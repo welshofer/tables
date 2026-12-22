@@ -39,3 +39,14 @@ codex mcp add tables -- /Applications/Tables.app/Contents/MacOS/Tables mcp
 ```
 
 Then ask for something like "Make a table comparing these three quotes". Tables opens by itself if it is closed.
+
+## Trying the canvas prototype
+
+Run `cargo run --locked -- --canvas` on macOS. This opens two temporary 4 × 6 tables. It leaves your saved tables alone and discards the session when you close the window.
+
+- Drag either title to move a table. Drag empty space or scroll to pan. **Reset layout** brings both tables back and keeps your edits.
+- Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200.
+- To build that formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. The formula reads `=SUM(Revenue::B2:B5)`.
+- Double-click a cell or click the formula bar to edit the existing input. Escape cancels the edit.
+
+The prototype uses fixed names and evaluates both tables on a temporary sheet. `COLUMN()` is unavailable because the temporary column numbers differ. Run `cargo test --locked canvas` for the interaction and calculation tests.

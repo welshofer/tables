@@ -6,6 +6,8 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+#[cfg(not(target_arch = "wasm32"))]
+mod canvas;
 #[cfg(unix)]
 mod connect;
 mod edit;
@@ -123,6 +125,10 @@ fn menus() -> Vec<MenuItem<App>> {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().nth(1).as_deref() == Some("--canvas") {
+        return canvas::run();
+    }
     let app = build(App::launch);
     #[cfg(not(target_arch = "wasm32"))]
     let app = {

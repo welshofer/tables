@@ -17,26 +17,56 @@ pub(super) enum Target {
 }
 
 impl Target {
-    // x and y are local to the originally pressed cell or header.
-    fn endpoints(self, t: &Table, x: f32, y: f32) -> (Pos, Pos) {
+    fn far(self, start: Pos, end: Pos) -> Option<Pos> {
+        (start != end || matches!(self, Self::Column(_) | Self::All)).then_some(end)
+    }
+
+    // Drag coordinates are local to the originally pressed cell or header.
+    fn endpoints(self, t: &Table, pan: [f32; 2], drag: Option<&Drag>) -> (Pos, Pos) {
         let last = Pos::new(t.cols - 1, t.rows - 1);
-        let col = |c| t.column_at(t.x(c) + x);
+        let [dx, dy] = t.pinned(pan);
+        let col = |c| {
+            let Some(d) = drag else { return c };
+            let at = if c == 0 { dx } else { t.x(c) } + d.x;
+            if at < dx + t.sheet.width(0) {
+                0
+            } else {
+                t.column_at(at)
+            }
+        };
         let row = |r: u32| {
-            r.saturating_add_signed((y / CELL_H).floor() as i32)
-                .min(last.row)
+            let Some(d) = drag else { return r };
+            let at = if r == 0 {
+                dy
+            } else {
+                t.row_slot(r) as f32 * CELL_H
+            } + d.y;
+            let slot = if at < dy + CELL_H {
+                0
+            } else {
+                (at / CELL_H).floor() as usize
+            };
+            t.visible_rows()
+                .nth(slot)
+                .or_else(|| t.visible_rows().next_back())
+                .unwrap_or(0)
         };
         match self {
             Self::Cell(p) => (p, Pos::new(col(p.col), row(p.row))),
-            Self::Column(c) => (Pos::new(c, 0), Pos::new(col(c), last.row)),
+            Self::Column(c) => (Pos::new(c, t.first_row()), Pos::new(col(c), last.row)),
             Self::Row(r) => (Pos::new(0, r), Pos::new(last.col, row(r))),
-            Self::All => (Pos::new(0, 0), last),
+            Self::All => (Pos::new(0, t.first_row()), last),
         }
     }
 }
 
 impl Canvas {
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
-        let (start, end) = target.endpoints(&self.project().tables[i], d.x, d.y);
+        let p = self.project();
+        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), Some(d));
+        if self.pick_chart_data(i, start, end, d, tx) {
+            return;
+        }
         if d.phase == Phase::Down {
             self.end_rename(true);
             self.notice = None;
@@ -56,7 +86,7 @@ impl Canvas {
                 let at = if d.press_mods.shift && p.active.0 == i {
                     match target {
                         Target::Row(_) => Pos::new(0, p.active.1.row),
-                        Target::Column(_) => Pos::new(p.active.1.col, 0),
+                        Target::Column(_) => Pos::new(p.active.1.col, start.row),
                         Target::Cell(_) => p.active.1,
                         Target::All => start,
                     }
@@ -64,7 +94,7 @@ impl Canvas {
                     start
                 };
                 p.active = (i, at);
-                p.far = (end != at).then_some(end);
+                p.far = target.far(at, end);
                 if d.clicks == 2 && matches!(target, Target::Cell(_)) {
                     self.begin(Place::Cell, None, tx);
                 }
@@ -74,7 +104,7 @@ impl Canvas {
         let project = &mut self.projects[self.current];
         let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
             if self.editing.is_none() {
-                project.far = (end != project.active.1 && !d.cancelled()).then_some(end);
+                project.far = target.far(project.active.1, end).filter(|_| !d.cancelled());
                 if d.phase == Phase::Up {
                     self.changed();
                 }
@@ -96,24 +126,27 @@ impl Canvas {
     }
 
     pub(super) fn context_menu(&mut self, i: usize, target: Target, at: PointerPress, tx: &mut Tx) {
+        self.deselect_chart();
         self.end_rename(true);
         self.finish(true, tx);
         self.raise(i);
         self.notice = None;
         let p = self.project_mut();
-        let (start, end) = target.endpoints(&p.tables[i], 0.0, 0.0);
+        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), None);
         if !p.selected.is_empty()
             || p.active.0 != i
             || !p.range().contains(start)
             || !p.range().contains(end)
         {
             p.active = (i, start);
-            p.far = (start != end).then_some(end);
+            p.far = target.far(start, end);
         }
         p.selected.clear();
-        let menu = actions::selection_menu(p.range(), p.range(), &p.tables[i].sheet, |pos| {
-            p.results.display(i, pos)
-        });
+        let r = p.structure_range();
+        let menu =
+            actions::selection_menu(r, r, &p.tables[i].sheet, |pos| p.results.display(i, pos));
+        let menu = p.filter_menu(menu, target);
+        self.changed();
         tx.popup_menu(menu, at, |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
                 s.command(id, tx);
@@ -128,8 +161,11 @@ impl Canvas {
             "paste" => tx.request_paste(),
             "clear" => self.write(""),
             "clear-style" => self.format(id, tx),
+            "freeze-row" | "freeze-col" | "filter-clear" => self.project_mut().filter_command(id),
+            _ if id.starts_with("filter:") => self.project_mut().filter_command(id),
             _ => self.structure(id),
         }
+        self.changed();
         tx.instant();
     }
 
@@ -146,19 +182,23 @@ impl Canvas {
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project_mut();
-        if !p.selected.is_empty() {
+        if !p.cells_selected() {
             return;
         }
         // Unlike the single-sheet grid, the canvas has finite table edges.
         // Apply styles even to the empty part of a whole column or row.
         let range = p.range();
-        let sheet = &mut p.tables[p.active.0].sheet;
+        let table = &mut p.tables[p.active.0];
         for pos in range.iter() {
-            let mut cell = sheet.cell(pos).cloned().unwrap_or_default();
+            if !table.row_visible(pos.row) {
+                continue;
+            }
+            let mut cell = table.sheet.cell(pos).cloned().unwrap_or_default();
             change(&mut cell.style);
-            sheet.put(pos, cell);
+            table.sheet.put(pos, cell);
         }
         p.recalculate();
+        self.changed();
         tx.instant();
     }
 }

@@ -4,7 +4,6 @@
 use super::{Table, names};
 use crate::app::now_serial;
 use crate::engine::parse::{self, Tok};
-use crate::engine::refs::Reference;
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
 
@@ -41,6 +40,16 @@ impl Results {
         self.calc.run(&self.sheet, now_serial());
     }
 
+    pub(super) fn summary(
+        &self,
+        i: usize,
+        table: &Table,
+        range: Rect,
+    ) -> crate::engine::sheet::Summary {
+        let r = Rect::new(self.address(i, range.min), self.address(i, range.max));
+        self.calc.summary_where(r, |row| table.row_visible(row))
+    }
+
     fn address(&self, i: usize, p: Pos) -> Pos {
         Pos::new(self.bands[i].min.col + p.col, p.row)
     }
@@ -61,30 +70,16 @@ impl Results {
         self.calc.value(self.address(i, p))
     }
 
-    fn range(&self, i: usize, reference: Reference) -> Option<Rect> {
-        let mut r = reference.rect();
-        let band = self.bands[i];
-        // Whole rows and columns stop at their own table's edge.
-        if reference.start.col.is_none() {
-            r.max.col = band.cols() - 1;
-        }
-        if reference.start.row.is_none() {
-            r.max.row = band.rows() - 1;
-        }
-        if r.max.col >= band.cols() || r.max.row >= band.rows() {
-            return None;
-        }
-        Some(Rect::new(self.address(i, r.min), self.address(i, r.max)))
-    }
-
     fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {
         let mut out = String::new();
         let mut last = 0;
         for r in names::references(input) {
-            let source = r.source(tables, owner);
             out.push_str(&input[last..r.span.start]);
-            match source.and_then(|i| self.range(i, r.reference)) {
-                Some(rect) => out.push_str(&rect.to_string()),
+            match r.target(tables, owner) {
+                Some((i, local)) => {
+                    let rect = Rect::new(self.address(i, local.min), self.address(i, local.max));
+                    out.push_str(&rect.to_string());
+                }
                 None => out.push_str(ErrorKind::Ref.text()),
             }
             last = r.span.end;

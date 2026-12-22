@@ -57,6 +57,7 @@ impl Canvas {
 
     pub(super) fn resize_column(&mut self, i: usize, c: u32, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
+            self.deselect_chart();
             self.end_rename(true);
             self.finish(true, tx);
             self.raise(i);
@@ -74,6 +75,7 @@ impl Canvas {
         };
         if d.phase == Phase::Up {
             self.resizing = None;
+            self.changed();
         }
         let sheet = &mut self.project_mut().tables[i].sheet;
         if width != sheet.width(c) {

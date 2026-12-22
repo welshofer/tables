@@ -1020,25 +1020,6 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
     if s.filled < 2 {
         return None;
     }
-    let shown = |n: f64| value::display(&Value::Num(n), s.format, None);
-    let mut parts = Vec::new();
-    if s.numbers > 1 && s.format != Format::Date {
-        parts.push(("Sum", shown(s.sum)));
-        let mean = s.sum / s.numbers as f64;
-        let mean = if s.format == Format::Auto {
-            value::general(value::round_half_up(mean, 2), 12)
-        } else {
-            shown(mean)
-        };
-        parts.push(("Average", mean));
-    }
-    parts.push(("Count", s.filled.to_string()));
-    let pairs = parts.into_iter().map(|(name, v)| {
-        row()
-            .gap(5.0)
-            .child(text(name).font(font(12.0, 400.0)).color(t.muted))
-            .child(text(v).font(font(12.0, 600.0)).color(t.text))
-    });
     Some(
         panel(t)
             .key("summary")
@@ -1052,8 +1033,33 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
             .items_center()
             .radius(16.0)
             .inert()
-            .children(pairs),
+            .children(summary_pairs(s, t)),
     )
+}
+
+pub(crate) fn summary_pairs(
+    s: crate::engine::sheet::Summary,
+    t: &Theme,
+) -> impl Iterator<Item = El> {
+    let shown = |n: f64| value::display(&Value::Num(n), s.format, None);
+    let mut parts = Vec::new();
+    if s.numbers > 1 && s.format != Format::Date {
+        parts.push(("Sum", shown(s.sum)));
+        let mean = s.sum / s.numbers as f64;
+        let mean = if s.format == Format::Auto {
+            value::general(value::round_half_up(mean, 2), 12)
+        } else {
+            shown(mean)
+        };
+        parts.push(("Average", mean));
+    }
+    parts.push(("Count", s.filled.to_string()));
+    parts.into_iter().map(|(name, v)| {
+        row()
+            .gap(5.0)
+            .child(text(name).font(font(12.0, 400.0)).color(t.muted))
+            .child(text(v).font(font(12.0, 600.0)).color(t.text))
+    })
 }
 
 /// Function names that finish the word being typed, or the arguments of the one being filled in.

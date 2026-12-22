@@ -2,16 +2,16 @@
 //! other, so a rename and the formulas that follow it must land together.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, Table, names};
-use crate::engine::{Pos, Tint, refs::MAX_COLS};
+use super::{Canvas, Project, Table, charts::Chart, filters::Filter, names};
+use crate::engine::{Pos, Rect, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
-use rune::{Live, MessageButton, MessageDialog, QuitResponse, Tx};
+use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 
@@ -22,6 +22,7 @@ struct Workspace {
     sidebar: bool,
     inspector: bool,
     current: usize,
+    chart_preview: Option<SavedSource>,
     projects: Vec<SavedProject>,
     deleted: Vec<SavedProject>,
 }
@@ -35,6 +36,48 @@ struct SavedProject {
     active: (usize, u32, u32),
     far: Option<(u32, u32)>,
     selected: Vec<usize>,
+    #[serde(default)]
+    charts: Vec<SavedChart>,
+    chart: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedChart {
+    #[serde(flatten)]
+    source: SavedSource,
+    position: [f32; 2],
+    unlinked: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedSource {
+    table: usize,
+    range: [u32; 4],
+}
+
+impl SavedSource {
+    fn new(table: usize, range: Rect) -> Self {
+        Self {
+            table,
+            range: [range.min.col, range.min.row, range.max.col, range.max.row],
+        }
+    }
+
+    fn restore(self, p: &Project) -> io::Result<(usize, Rect)> {
+        let [left, top, right, bottom] = self.range;
+        if self.table >= p.tables.len()
+            || left > right
+            || top > bottom
+            || right >= p.tables[self.table].cols
+            || bottom >= p.tables[self.table].rows
+        {
+            return Err(invalid("Invalid chart data range."));
+        }
+        Ok((
+            self.table,
+            Rect::new(Pos::new(left, top), Pos::new(right, bottom)),
+        ))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +90,11 @@ struct SavedTable {
     tint: Tint,
     banded: bool,
     gridlines: bool,
+    #[serde(default)]
+    freeze_row: bool,
+    #[serde(default)]
+    freeze_col: bool,
+    filter: Option<Filter>,
 }
 
 impl From<&Project> for SavedProject {
@@ -63,6 +111,9 @@ impl From<&Project> for SavedProject {
                 tint: t.tint,
                 banded: t.banded,
                 gridlines: t.gridlines,
+                freeze_row: t.freeze_row,
+                freeze_col: t.freeze_col,
+                filter: t.filter.clone(),
             })
             .collect();
         let (i, cell) = p.active;
@@ -74,6 +125,16 @@ impl From<&Project> for SavedProject {
             active: (i, cell.col, cell.row),
             far: p.far.map(|pos| (pos.col, pos.row)),
             selected: p.selected.clone(),
+            charts: p
+                .charts
+                .iter()
+                .map(|c| SavedChart {
+                    source: SavedSource::new(c.table, c.range),
+                    position: c.position.get(),
+                    unlinked: c.unlinked,
+                })
+                .collect(),
+            chart: p.chart,
         }
     }
 }
@@ -90,6 +151,9 @@ impl SavedProject {
             || len > MAX_COLS as usize
             || i >= len
             || self.order.len() != len
+            || self
+                .chart
+                .is_some_and(|j| j >= self.charts.len() || !self.selected.is_empty())
             || !self.pan.into_iter().all(f32::is_finite)
         {
             return Err(invalid("Invalid canvas or table selection."));
@@ -111,6 +175,7 @@ impl SavedProject {
                 || t.name.trim().is_empty()
                 || tables.iter().any(|other| names::same(&other.name, &t.name))
                 || !t.position.into_iter().all(f32::is_finite)
+                || t.filter.as_ref().is_some_and(|f| f.col >= t.cols)
                 || t.sheet
                     .cells
                     .iter()
@@ -134,6 +199,9 @@ impl SavedProject {
                 tint: t.tint,
                 banded: t.banded,
                 gridlines: t.gridlines,
+                freeze_row: t.freeze_row,
+                freeze_col: t.freeze_col,
+                filter: t.filter,
             });
         }
         // Rebuild calculation bands from raw inputs only after every table is present.
@@ -143,6 +211,17 @@ impl SavedProject {
         p.active = (i, p.tables[i].clamp(Pos::new(col, row)));
         p.far = self.far.map(|(c, r)| p.tables[i].clamp(Pos::new(c, r)));
         p.selected = self.selected;
+        p.refresh_filters();
+        for c in self.charts {
+            let (table, range) = c.source.restore(&p)?;
+            if !c.position.into_iter().all(f32::is_finite) {
+                return Err(invalid("Invalid chart position."));
+            }
+            let mut chart = Chart::new(table, range, c.position);
+            chart.unlinked = c.unlinked;
+            p.charts.push(chart);
+        }
+        p.chart = self.chart;
         Ok(p)
     }
 }
@@ -155,6 +234,7 @@ impl Workspace {
             sidebar: s.sidebar,
             inspector: s.inspector,
             current: s.current,
+            chart_preview: s.chart_data.map(|(i, range)| SavedSource::new(i, range)),
             projects: s.projects.iter().map(SavedProject::from).collect(),
             deleted: s.deleted.iter().map(SavedProject::from).collect(),
         };
@@ -170,7 +250,7 @@ impl Workspace {
     }
 
     fn restore(self) -> io::Result<Canvas> {
-        if self.version != VERSION {
+        if !(1..=VERSION).contains(&self.version) {
             return Err(invalid(
                 "This version of Tables can’t read the saved canvas format.",
             ));
@@ -190,6 +270,13 @@ impl Workspace {
         let mut s = Canvas::with_projects(restore(self.projects)?);
         s.deleted = restore(self.deleted)?;
         s.current = self.current;
+        // Cancel must still restore the original source after a relaunch.
+        if let Some(source) = self.chart_preview {
+            if s.project().chart.is_none() {
+                return Err(invalid("Chart preview without a selected chart."));
+            }
+            s.chart_data = Some(source.restore(s.project())?);
+        }
         s.sidebar = self.sidebar;
         s.inspector = self.inspector;
         s.window = self.window;
@@ -336,18 +423,34 @@ impl Canvas {
     }
 
     pub(super) fn confirm_quit(&mut self, tx: &mut Tx) -> QuitResponse {
+        if self.can_leave(tx, "Quit Without Saving") {
+            QuitResponse::Quit
+        } else {
+            QuitResponse::Defer
+        }
+    }
+
+    pub(super) fn confirm_close(&mut self, tx: &mut Tx) -> CloseResponse {
+        if self.can_leave(tx, "Close Without Saving") {
+            CloseResponse::Close
+        } else {
+            CloseResponse::Defer
+        }
+    }
+
+    fn can_leave(&mut self, tx: &mut Tx, discard: &str) -> bool {
         self.leave(tx);
         if let Some(err) = self.storage.as_ref().and_then(|s| s.error.as_deref()) {
             let answer = MessageDialog::new("Your latest canvas changes couldn’t be saved.")
                 .detail(err)
                 .button(MessageButton::cancel("Keep Editing"))
-                .button(MessageButton::destructive("Quit Without Saving"))
+                .button(MessageButton::destructive(discard))
                 .try_show();
             if answer.clicked() != Some(1) {
-                return QuitResponse::Defer;
+                return false;
             }
             self.storage = None;
         }
-        QuitResponse::Quit
+        true
     }
 }

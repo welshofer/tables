@@ -2,9 +2,12 @@
 //! identities, independent of the tables' positions and drawing order.
 
 mod calc;
+mod charts;
 mod clipboard;
 mod columns;
 mod commands;
+mod filters;
+mod formulas;
 mod inspector;
 mod layout;
 mod names;
@@ -34,6 +37,9 @@ struct Table {
     tint: Tint,
     banded: bool,
     gridlines: bool,
+    freeze_row: bool,
+    freeze_col: bool,
+    filter: Option<filters::Filter>,
 }
 
 impl Table {
@@ -48,6 +54,9 @@ impl Table {
             tint: Tint::Blue,
             banded: false,
             gridlines: true,
+            freeze_row: false,
+            freeze_col: false,
+            filter: None,
         }
     }
 
@@ -87,6 +96,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
     .titlebar(Titlebar::new(view::BAR))
+    .on_close_request(Canvas::confirm_close)
     .on_quit_request(Canvas::confirm_quit)
     .on_close(Canvas::leave)
     .on_quit(Canvas::leave)
@@ -129,23 +139,27 @@ struct Project {
     far: Option<Pos>,
     // Empty when working with cells. Otherwise these are whole tables.
     selected: Vec<usize>,
+    charts: Vec<charts::Chart>,
+    chart: Option<usize>,
 }
 
 impl Project {
     fn new(name: String, tables: Vec<Table>) -> Self {
-        let mut results = calc::Results::default();
-        results.run(&tables);
-        Self {
+        let mut project = Self {
             name,
             order: (0..tables.len()).collect(),
             tables,
-            results,
+            results: calc::Results::default(),
             pan: Live::new([0.0; 2]),
             dot_offset: Live::new([0.0; 2]),
             active: (0, Pos::new(0, 0)),
             far: None,
             selected: vec![],
-        }
+            charts: vec![],
+            chart: None,
+        };
+        project.recalculate();
+        project
     }
 
     fn range(&self) -> Rect {
@@ -159,6 +173,15 @@ impl Project {
 
     fn recalculate(&mut self) {
         self.results.run(&self.tables);
+        self.refresh_filters();
+    }
+
+    fn cells_selected(&self) -> bool {
+        self.selected.is_empty() && self.chart.is_none()
+    }
+
+    fn active_visible(&self) -> bool {
+        self.tables[self.active.0].row_visible(self.active.1.row)
     }
 }
 
@@ -198,6 +221,8 @@ struct Canvas {
     dots: rune::Pixels,
     editing: Option<Place>,
     input: TextEdit,
+    functions: Option<formulas::Browser>,
+    chart_data: Option<(usize, Rect)>,
     // A reference being picked with the pointer, and where it starts in the editor.
     picking: Option<(usize, Rect, usize)>,
 }
@@ -256,6 +281,8 @@ impl Canvas {
             dots: view::dot_tile(),
             editing: None,
             input: TextEdit::new(""),
+            functions: None,
+            chart_data: None,
             picking: None,
         }
     }
@@ -290,6 +317,7 @@ impl Canvas {
     fn switch_project(&mut self, index: usize, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
+        self.chart_data = None;
         self.current = index;
         self.changed();
         self.notice = None;
@@ -347,7 +375,10 @@ impl Canvas {
             Tint::Teal,
         ];
         table.tint = palette[i % palette.len()];
-        self.project().place_new(&table, self.viewport);
+        self.deselect_chart();
+        table
+            .position
+            .set(self.project().place_object(table.size(), self.viewport));
         let p = self.project_mut();
         p.tables.push(table);
         p.order.push(i);
@@ -360,6 +391,7 @@ impl Canvas {
     }
 
     fn begin_rename(&mut self, i: usize, tx: &mut Tx) {
+        self.deselect_chart();
         self.raise(i);
         self.rename(Rename::Table(i), tx);
     }
@@ -465,6 +497,9 @@ impl Canvas {
     }
 
     fn begin(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
+        if !self.project().active_visible() {
+            return;
+        }
         self.end_rename(true);
         if self.editing.is_none() {
             self.project_mut().far = None;
@@ -480,11 +515,20 @@ impl Canvas {
         let project = self.project_mut();
         let (i, p) = project.active;
         let range = project.range();
-        let sheet = &mut project.tables[i].sheet;
+        let table = &mut project.tables[i];
         if text.is_empty() {
-            sheet.clear(range);
+            for row in range.min.row..=range.max.row {
+                if table.row_visible(row) {
+                    table.sheet.clear(Rect::new(
+                        Pos::new(range.min.col, row),
+                        Pos::new(range.max.col, row),
+                    ));
+                }
+            }
+        } else if table.row_visible(p.row) {
+            table.sheet.enter(p, text);
         } else {
-            sheet.enter(p, text);
+            return;
         }
         project.recalculate();
     }
@@ -511,7 +555,7 @@ impl Canvas {
         };
         let end = project.tables[i].clamp(Pos::new(
             p.col.saturating_add_signed(dx),
-            p.row.saturating_add_signed(dy),
+            project.tables[i].next_row(p.row, dy),
         ));
         project.far = extend.then_some(end);
         if !extend {
@@ -520,6 +564,7 @@ impl Canvas {
     }
 
     fn select_all_tables(&mut self, tx: &mut Tx) {
+        self.deselect_chart();
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project_mut();
@@ -533,18 +578,22 @@ impl Canvas {
             || self.editing.is_some()
             || self.resizing.is_some()
             || self.menu.is_some()
+            || self.functions.is_some()
             || tx.text_focused()
             || !self.drag_origins.is_empty()
         {
             return false;
         }
+        if self.chart_key(ev, tx) {
+            return true;
+        }
         if let Key::Command(c) = ev.key {
             match c {
                 'a' => self.select_all_tables(tx),
-                'c' | 'x' if self.project().selected.is_empty() => self.copy(c == 'x', tx),
-                'v' if self.project().selected.is_empty() => tx.request_paste(),
-                'b' => self.format("bold", tx),
-                'i' => self.format("italic", tx),
+                'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
+                'v' if self.project().cells_selected() => tx.request_paste(),
+                'b' if self.project().cells_selected() => self.format("bold", tx),
+                'i' if self.project().cells_selected() => self.format("italic", tx),
                 'n' => self.new_project(tx),
                 '\\' => self.toggle_sidebar(tx),
                 _ => return false,
@@ -562,7 +611,7 @@ impl Canvas {
             p.far = None;
             return true;
         }
-        if !self.project().selected.is_empty() {
+        if !self.project().cells_selected() || !self.project().active_visible() {
             return false;
         }
         match &ev.key {

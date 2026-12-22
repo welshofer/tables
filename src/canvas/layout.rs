@@ -1,10 +1,10 @@
 //! Table positions are in canvas points. Only the camera moves when panning.
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
-use super::{Canvas, Project, Table, names};
+use super::{Canvas, Project, Table, charts, names};
 use crate::engine::Cell;
 use crate::engine::refs::MAX_COLS;
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, Live, Phase, Tx};
 
 const GAP: f32 = 32.0;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -28,7 +28,7 @@ impl Table {
     pub(super) fn size(&self) -> [f32; 2] {
         [
             GUTTER + self.x(self.cols),
-            TITLE + HEAD + self.rows as f32 * CELL_H,
+            TITLE + HEAD + self.row_slot(self.rows).max(1) as f32 * CELL_H,
         ]
     }
 }
@@ -43,16 +43,22 @@ impl Project {
         self.dot_offset.set(pos.map(|v| v.rem_euclid(PITCH)));
     }
 
+    fn objects(&self) -> impl Iterator<Item = (&Live<[f32; 2]>, [f32; 2])> {
+        self.tables
+            .iter()
+            .map(|t| (&t.position, t.size()))
+            .chain(self.charts.iter().map(|c| (&c.position, charts::SIZE)))
+    }
+
     pub(super) fn arrange(&self, [w, h]: [f32; 2]) {
         let (mut x, mut y, mut row_h, mut width) = (0.0_f32, 0.0, 0.0_f32, 0.0_f32);
-        for table in &self.tables {
-            let [tw, th] = table.size();
+        for (position, [tw, th]) in self.objects() {
             if x > 0.0 && x + tw > w - GAP {
                 x = 0.0;
                 y += row_h + GAP;
                 row_h = 0.0;
             }
-            table.position.set([x, y]);
+            position.set([x, y]);
             x += tw + GAP;
             row_h = row_h.max(th);
             width = width.max(x - GAP);
@@ -105,21 +111,18 @@ impl Project {
         }
     }
 
-    // Try the viewport center and spaces beside existing tables, choosing the
+    // Try the viewport center and spaces beside existing objects, choosing the
     // free spot that takes the least panning to bring fully into view.
-    pub(super) fn place_new(&self, new: &Table, [w, h]: [f32; 2]) {
+    pub(super) fn place_object(&self, [nw, nh]: [f32; 2], [w, h]: [f32; 2]) -> [f32; 2] {
         let [px, py] = self.pan.get();
-        let [nw, nh] = new.size();
         let center = [(w - nw) / 2.0 - px, (h - nh) / 2.0 - py];
-        let candidates = self.tables.iter().flat_map(|t| {
-            let [x, y] = t.position.get();
-            let [tw, th] = t.size();
+        let candidates = self.objects().flat_map(|(position, [tw, th])| {
+            let [x, y] = position.get();
             [[x, y + th + GAP], [x + tw + GAP, y]]
         });
         let available = |&[x, y]: &[f32; 2]| {
-            self.tables.iter().all(|t| {
-                let [lx, ly] = t.position.get();
-                let [tw, th] = t.size();
+            self.objects().all(|(position, [tw, th])| {
+                let [lx, ly] = position.get();
                 x + nw + 12.0 <= lx
                     || lx + tw + 12.0 <= x
                     || y + nh + 12.0 <= ly
@@ -139,8 +142,8 @@ impl Project {
             });
         // The space to the right of the rightmost edge is always available.
         let (_, position, pan) = places.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        new.position.set(position);
         self.pan_to(pan);
+        position
     }
 
     // Keep explicitly referenced blank cells, too. Whole columns and rows
@@ -148,6 +151,13 @@ impl Project {
     fn minimum_size(&self, i: usize) -> (u32, u32) {
         let target = &self.tables[i];
         let (mut cols, mut rows) = (1, 1);
+        if let Some(filter) = &target.filter {
+            cols = cols.max(filter.col + 1);
+        }
+        for chart in self.charts.iter().filter(|c| c.table == i && !c.unlinked) {
+            cols = cols.max(chart.range.max.col + 1);
+            rows = rows.max(chart.range.max.row + 1);
+        }
         for (p, cell) in target.sheet.cells() {
             if !cell.input.is_empty() {
                 cols = cols.max(p.col + 1);
@@ -189,6 +199,7 @@ impl Canvas {
             self.drag_origins.clear();
             d.data_xy = self.project().pan.get();
             if let Some(i) = table {
+                self.deselect_chart();
                 self.raise(i);
                 // A press inside a selection may become a drag of the group.
                 // Wait for release before changing which tables are selected.
@@ -225,10 +236,13 @@ impl Canvas {
             }
         }
         if d.phase != Phase::Up {
-            tx.live_only();
+            if !self.project().has_frozen() {
+                tx.live_only();
+            }
             return;
         }
         if !d.cancelled() && !moved {
+            self.deselect_chart();
             if table.is_some() {
                 self.finish(true, tx);
             }
@@ -260,6 +274,7 @@ impl Canvas {
 
     pub(super) fn resize(&mut self, i: usize, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
+            self.deselect_chart();
             self.end_rename(true);
             self.finish(true, tx);
             self.project_mut().far = None;
@@ -313,6 +328,9 @@ impl Canvas {
             p.recalculate();
         } else if d.phase != Phase::Up {
             tx.live_only();
+        }
+        if d.phase == Phase::Up {
+            self.changed();
         }
         tx.instant();
     }

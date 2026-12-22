@@ -42,7 +42,7 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 ## Trying the canvas prototype
 
-Run `cargo run --locked -- --canvas` on macOS. The first launch opens **Sales overview** with two linked tables. Later launches reopen your last canvas. Each canvas remembers the table positions and sizes, column widths, formatting, formulas, selection and pan. The workspace also remembers the window size and open sidebars.
+Run `cargo run --locked -- --canvas` on macOS. The first launch opens **Sales overview** with two linked tables. Later launches reopen your last canvas. Each canvas remembers table positions and sizes, column widths, formatting, formulas, filters, frozen headers, linked charts, selection and pan. The workspace also remembers the window size and open sidebars.
 
 Tables autosaves locally to `~/Library/Application Support/app.tables/canvases.json` about 400 ms after a change. Look for **Saved** in the footer. Closing or quitting commits the current cell or valid rename and saves immediately. The workspace is separate from ordinary Tables documents and folder sync. Only one instance can open it at a time. Scripted and headless previews always use a temporary workspace.
 
@@ -52,18 +52,27 @@ Tables autosaves locally to `~/Library/Application Support/app.tables/canvases.j
 - Click a canvas to switch projects. Right-click to duplicate or delete it. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
 - Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
 - Shift-click or Command-click titles to select multiple tables. Drag one to move the group. Open **Arrange** to align two or more tables or distribute three or more with equal gaps. Press Escape to deselect.
-- Drag empty canvas space or scroll to pan. **Reset layout** arranges the tables again and keeps their sizes and edits. Drag the canvas name or unused top toolbar space to move the window.
+- Drag empty canvas space or scroll to pan. **Reset layout** arranges the tables and charts again and keeps their sizes and edits. Drag the canvas name or unused top toolbar space to move the window.
 
 ### Selection and formatting
 
-- Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table.
+- Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table. The footer counts filled cells and shows the sum and average of numeric selections.
 - Drag the divider between column letters to resize a column. Double-click the divider to fit its contents.
 - Use the top toolbar for number format, bold, italic and alignment. Open **Format** for decimals, text color and fill. Selecting a table title switches the inspector to arrangement and table styles.
 - Right-click a cell or selection to cut, copy, paste, sort, clear contents or formatting, or insert and delete rows and columns. A cut pasted into another canvas leaves the original cells intact.
+- Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single displayed value, blanks or nonblanks. Each table supports one filter. Click **Clear filter** in its title to restore all rows. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
+
+### Linked charts
+
+Select Revenue A1 through D5 and click **Add Chart** to compare sales, costs and profit by channel. Drag the chart independently or nudge it with the arrow keys. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Add Chart** uses the table and skips a recognized closing total.
+
+Select the chart and click **Edit Data** to see the source columns in matching colors. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each column chart uses one rectangular range from one table. Removing a chart leaves its data intact.
 
 ### Linked formulas
 
 Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
+
+Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
 
 Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
 

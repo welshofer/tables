@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::Table;
 use crate::engine::parse::{self, Tok};
-use crate::engine::refs::{Reference, Splice};
+use crate::engine::refs::{Rect, Reference, Splice};
 use crate::engine::value::ErrorKind;
 
 pub(super) struct ReferenceSpan {
@@ -20,6 +20,21 @@ impl ReferenceSpan {
             Some(name) => tables.iter().position(|t| same(&t.name, name)),
             None => Some(owner),
         }
+    }
+
+    /// Evaluation and formula highlights resolve to the same local cells.
+    pub(super) fn target(&self, tables: &[Table], owner: usize) -> Option<(usize, Rect)> {
+        let i = self.source(tables, owner)?;
+        let table = &tables[i];
+        let mut r = self.reference.rect();
+        // Whole rows and columns stop at their own table's edge.
+        if self.reference.start.col.is_none() {
+            r.max.col = table.cols - 1;
+        }
+        if self.reference.start.row.is_none() {
+            r.max.row = table.rows - 1;
+        }
+        (r.max.col < table.cols && r.max.row < table.rows).then_some((i, r))
     }
 }
 

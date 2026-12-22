@@ -12,7 +12,7 @@ impl Canvas {
 
 impl Project {
     fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
-        let r = self.range();
+        let r = self.structure_range();
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         let (cols, at, count) = match id {
             "row-above" => (false, r.min.row, h),
@@ -35,6 +35,9 @@ impl Project {
             }
         };
         let table = &self.tables[self.active.0];
+        if !cols && count < 0 && (r.min.row..=r.max.row).any(|row| !table.row_visible(row)) {
+            return Err("Clear the filter before deleting a range containing hidden rows.");
+        }
         let length = if cols { table.cols } else { table.rows };
         let new_length = i64::from(length) + count;
         if new_length < 1 {
@@ -72,6 +75,14 @@ impl Project {
 
     fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
+        self.splice_charts(target, edit);
+        if edit.cols {
+            let table = &mut self.tables[target];
+            table.filter = table.filter.take().and_then(|mut filter| {
+                filter.col = edit.moved(filter.col)?;
+                Some(filter)
+            });
+        }
         let name = self.tables[target].name.clone();
         for (i, table) in self.tables.iter_mut().enumerate() {
             let local = i == target;
@@ -102,7 +113,7 @@ impl Project {
         let (i, active) = self.active;
         let table = &self.tables[i];
         let sheet = &table.sheet;
-        let r = self.range();
+        let r = self.structure_range();
         if !(r.min.col..=r.max.col).contains(&col) {
             return Err("Choose a column in the selection.");
         }
@@ -125,8 +136,15 @@ impl Project {
 
         // Sort on the calculated values before moving any cells. Keep ties
         // stable and blanks last in either direction.
-        let mut order: Vec<_> = (region.min.row..=region.max.row)
-            .map(|row| (row, self.results.value(i, Pos::new(col, row))))
+        let visible: Vec<_> = (region.min.row..=region.max.row)
+            .filter(|&r| table.row_visible(r))
+            .collect();
+        if visible.len() < 2 {
+            return Err("Select at least two visible rows of data to sort.");
+        }
+        let mut order: Vec<_> = visible
+            .iter()
+            .map(|&row| (row, self.results.value(i, Pos::new(col, row))))
             .collect();
         order.sort_by(|(_, a), (_, b)| {
             let empty = |v: &Value| *v == Value::Empty;
@@ -140,7 +158,7 @@ impl Project {
         });
         let before = sheet.clone();
         let sheet = &mut self.tables[i].sheet;
-        for (to, (from, _)) in (region.min.row..).zip(order) {
+        for (to, (from, _)) in visible.into_iter().zip(order) {
             if from == to {
                 continue;
             }

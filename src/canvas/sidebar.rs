@@ -155,10 +155,15 @@ fn search(s: &Canvas, t: &Theme) -> El {
 fn entry(s: &Canvas, t: &Theme, i: usize) -> El {
     let project = &s.projects[i];
     let current = i == s.current;
-    let count = match project.tables.len() {
+    let mut count = match project.tables.len() {
         1 => "1 table".to_string(),
         n => format!("{n} tables"),
     };
+    match project.charts.len() {
+        0 => {}
+        1 => count.push_str(" · 1 chart"),
+        n => count.push_str(&format!(" · {n} charts")),
+    }
     let item = row()
         .key(format!("project-{i}"))
         .w_full()
@@ -200,11 +205,12 @@ fn entry(s: &Canvas, t: &Theme, i: usize) -> El {
                         .color(t.text)
                         .truncate(),
                 )
-                .child(text(count).font(font(12.0, 400.0)).color(if current {
-                    t.secondary
-                } else {
-                    t.muted
-                })),
+                .child(
+                    text(count)
+                        .truncate_fade()
+                        .font(font(12.0, 400.0))
+                        .color(if current { t.secondary } else { t.muted }),
+                ),
         );
     if current {
         item.pr(6.0).child(
@@ -295,6 +301,9 @@ fn duplicate(source: &Project) -> Project {
             tint: t.tint,
             banded: t.banded,
             gridlines: t.gridlines,
+            freeze_row: t.freeze_row,
+            freeze_col: t.freeze_col,
+            filter: t.filter.clone(),
         })
         .collect();
     let mut copy = Project::new(format!("{} copy", source.name), tables);
@@ -303,6 +312,8 @@ fn duplicate(source: &Project) -> Project {
     copy.active = source.active;
     copy.far = source.far;
     copy.selected.clone_from(&source.selected);
+    copy.charts.clone_from(&source.charts);
+    copy.chart = source.chart;
     copy
 }
 

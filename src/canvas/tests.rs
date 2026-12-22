@@ -1,5 +1,11 @@
 #[path = "arrange_tests.rs"]
 mod arrange_tests;
+#[path = "chart_tests.rs"]
+mod chart_tests;
+#[path = "filter_tests.rs"]
+mod filter_tests;
+#[path = "formula_tests.rs"]
+mod formula_tests;
 #[path = "persistence_tests.rs"]
 mod persistence_tests;
 #[path = "project_tests.rs"]
@@ -327,6 +333,27 @@ impl Window {
         if rune::popup_menu_supported() {
             self.rt.resolve_popup(Some(action)).unwrap();
         } else {
+            // Rune's fallback only mounts children once their parent is open.
+            let popup = self.rt.state.menu.clone().unwrap();
+            let mut level = popup.menu();
+            let mut key = String::from("menu-sub");
+            while let Some((i, child)) =
+                level
+                    .entries()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, e)| match e {
+                        rune::PopupEntry::Submenu { menu, .. } if menu.find(action).is_some() => {
+                            Some((i, menu))
+                        }
+                        _ => None,
+                    })
+            {
+                key.push_str(&format!("-{i}"));
+                self.rt.click(&key);
+                self.rt.frame(FRAME);
+                level = child;
+            }
             self.rt.click(&format!("menu-item-{action}"));
         }
         self.rt.frame(FRAME);
@@ -510,4 +537,25 @@ fn narrow_window_keeps_the_toolbar_and_both_sidebars_usable() {
     assert!(!rt.state.inspector);
     rt.click("add-table");
     assert_eq!(rt.state.project().tables.len(), 3);
+}
+
+#[test]
+fn range_totals_include_live_formulas_and_only_visible_rows() {
+    let mut w = Window::open();
+    w.drag(w.at("table-1-B2"), w.at("table-1-B3"));
+    assert!(w.rt.find("selection-totals").is_some());
+    let p = w.rt.state.project();
+    let totals = p.results.summary(1, &p.tables[1], p.range());
+    assert_eq!((totals.filled, totals.numbers, totals.sum), (2, 2, 17200.0));
+    assert_eq!(totals.format, crate::engine::Format::Currency);
+    w.rt.click("table-0-A1");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("selection-totals").is_none());
+    let p = w.rt.state.project_mut();
+    p.filter_command("filter:0:2");
+    let totals = p
+        .results
+        .summary(0, &p.tables[0], Rect::new(B2, Pos::new(2, 4)));
+    assert_eq!((totals.filled, totals.sum), (2, 4850.0));
+    assert_eq!(p.results.display(1, B2), "$12,000.00");
 }

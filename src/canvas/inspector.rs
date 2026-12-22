@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, table_controls, view};
+use super::{Canvas, charts, table_controls, view};
 use crate::engine::{Format, HAlign, Tint};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -13,7 +13,9 @@ static RIGHT_PANE: Icon = Icon::svg(
 );
 
 pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
-    let name = if s.project().selected.is_empty() {
+    let name = if s.project().chart.is_some() {
+        "Chart"
+    } else if s.project().selected.is_empty() {
         "Format"
     } else {
         "Arrange"
@@ -107,7 +109,17 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme) -> El {
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (key, title, description, controls) = if p.selected.is_empty() {
+    let (key, title, description, controls) = if let Some(j) = p.chart {
+        (
+            "chart-inspector",
+            "Chart",
+            charts::source(s, j).map_or_else(
+                || "Choose a data range".to_owned(),
+                |(i, range)| format!("{}  ·  {range}", p.tables[i].name),
+            ),
+            charts::controls(s, t),
+        )
+    } else if p.selected.is_empty() {
         (
             "cell-inspector",
             "Cell format",

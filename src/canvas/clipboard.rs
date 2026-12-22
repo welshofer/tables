@@ -11,8 +11,15 @@ pub(super) struct Clipboard {
     project: usize,
     table: usize,
     rect: Rect,
+    // Keep original row numbers so relative references and cuts survive filters.
+    rows: Vec<u32>,
     cells: Vec<Cell>,
     cut: bool,
+}
+
+fn positions(rect: Rect, rows: &[u32]) -> impl Iterator<Item = Pos> {
+    rows.iter()
+        .flat_map(move |&r| (rect.min.col..=rect.max.col).map(move |c| Pos::new(c, r)))
 }
 
 impl Clipboard {
@@ -28,35 +35,44 @@ impl Clipboard {
 
     fn unchanged(&self, source: &Sheet) -> bool {
         let blank = Cell::default();
-        self.rect
-            .iter()
+        positions(self.rect, &self.rows)
             .map(|p| source.cell(p).unwrap_or(&blank))
             .eq(&self.cells)
     }
 
-    fn write(&self, sheet: &mut Sheet, dst: Rect, moving: bool, qualifier: Option<&str>) {
-        let (w, h) = (self.rect.cols(), self.rect.rows());
-        for p in dst.iter() {
-            let col = (p.col - dst.min.col) % w;
-            let row = (p.row - dst.min.row) % h;
-            let mut cell = self.cells[(row * w + col) as usize].clone();
-            if cell.is_formula() && !moving {
-                let dc = i64::from(p.col) - i64::from(self.rect.min.col + col);
-                let dr = i64::from(p.row) - i64::from(self.rect.min.row + row);
-                cell.input = names::shifted(&cell.input, dc, dr).into();
-            } else if cell.is_formula()
-                && let Some(name) = qualifier
-            {
-                // A formula moved into another table still reads its original inputs.
-                let mut input = cell.input.to_string();
-                for r in names::references(&input).into_iter().rev() {
-                    if r.name.is_none() {
-                        input.insert_str(r.span.start, name);
+    fn write(
+        &self,
+        sheet: &mut Sheet,
+        dst: Rect,
+        rows: &[u32],
+        moving: bool,
+        qualifier: Option<&str>,
+    ) {
+        let w = self.rect.cols();
+        for (index, &row) in rows.iter().enumerate() {
+            let source = index % self.rows.len();
+            for c in dst.min.col..=dst.max.col {
+                let p = Pos::new(c, row);
+                let col = (p.col - dst.min.col) % w;
+                let mut cell = self.cells[source * w as usize + col as usize].clone();
+                if cell.is_formula() && !moving {
+                    let dc = i64::from(p.col) - i64::from(self.rect.min.col + col);
+                    let dr = i64::from(p.row) - i64::from(self.rows[source]);
+                    cell.input = names::shifted(&cell.input, dc, dr).into();
+                } else if cell.is_formula()
+                    && let Some(name) = qualifier
+                {
+                    // A formula moved into another table still reads its original inputs.
+                    let mut input = cell.input.to_string();
+                    for r in names::references(&input).into_iter().rev() {
+                        if r.name.is_none() {
+                            input.insert_str(r.span.start, name);
+                        }
                     }
+                    cell.input = input.into();
                 }
-                cell.input = input.into();
+                sheet.put(p, cell);
             }
-            sheet.put(p, cell);
         }
     }
 }
@@ -68,7 +84,9 @@ impl Canvas {
             && self.editing.is_none()
             && self.resizing.is_none()
             && self.drag_origins.is_empty()
-            && self.project().selected.is_empty()
+            && self.functions.is_none()
+            && self.project().cells_selected()
+            && self.project().active_visible()
     }
 
     pub(super) fn copy(&mut self, cut: bool, tx: &mut Tx) {
@@ -79,7 +97,13 @@ impl Canvas {
         let table = project.active.0;
         let sheet = &project.tables[table].sheet;
         let rect = project.range();
-        let rows = (rect.min.row..=rect.max.row).map(|r| {
+        let visible: Vec<_> = (rect.min.row..=rect.max.row)
+            .filter(|&r| project.tables[table].row_visible(r))
+            .collect();
+        if visible.is_empty() {
+            return;
+        }
+        let rows = visible.iter().map(|&r| {
             (rect.min.col..=rect.max.col)
                 .map(|c| project.results.display(table, Pos::new(c, r)))
                 .collect()
@@ -91,10 +115,10 @@ impl Canvas {
             project: self.current,
             table,
             rect,
-            cells: rect
-                .iter()
+            cells: positions(rect, &visible)
                 .map(|p| sheet.cell(p).cloned().unwrap_or_default())
                 .collect(),
+            rows: visible,
             cut,
         });
     }
@@ -109,7 +133,7 @@ impl Canvas {
         let clip = self.clip.as_ref();
         let mut rows = Vec::new();
         let (w, h, repeat) = if let Some(c) = clip {
-            (c.rect.cols() as usize, c.rect.rows() as usize, !c.cut)
+            (c.rect.cols() as usize, c.rows.len(), !c.cut)
         } else {
             rows = delimited::read(text, '\t');
             let width = rows.iter().map(Vec::len).max().unwrap_or(1);
@@ -125,13 +149,31 @@ impl Canvas {
             self.notice = Some("The pasted cells would exceed the table size limit.");
             return;
         }
-        let (w, h) = (w as u32, h as u32);
-        let dst =
-            if repeat && selection.cols().is_multiple_of(w) && selection.rows().is_multiple_of(h) {
-                selection
-            } else {
-                Rect::new(at, Pos::new(at.col + w - 1, at.row + h - 1))
-            };
+        let target = &project.tables[i];
+        let mut dest_rows: Vec<_> = (at.row..=selection.max.row)
+            .filter(|&r| target.row_visible(r))
+            .collect();
+        let tile = repeat
+            && selection.cols().is_multiple_of(w as u32)
+            && !dest_rows.is_empty()
+            && dest_rows.len().is_multiple_of(h);
+        if !tile {
+            dest_rows = (at.row..MAX_TABLE_ROWS)
+                .filter(|&r| r >= target.rows || target.row_visible(r))
+                .take(h)
+                .collect();
+            if dest_rows.len() != h {
+                self.notice = Some("The pasted cells would exceed the table size limit.");
+                return;
+            }
+        }
+        let at = Pos::new(at.col, dest_rows[0]);
+        let right = if tile {
+            selection.max.col
+        } else {
+            at.col + w as u32 - 1
+        };
+        let dst = Rect::new(at, Pos::new(right, *dest_rows.last().unwrap()));
         if let Some(c) = clip {
             // Separate canvases have independent formulas. As with separate
             // documents, pasting into another one leaves the original intact.
@@ -146,26 +188,27 @@ impl Canvas {
                 if i != c.table {
                     qualifier = Some(names::qualifier(&source.name));
                 }
-                for p in c.rect.iter() {
+                for p in positions(c.rect, &c.rows) {
                     source.sheet.put(p, Cell::default());
                 }
             }
             c.write(
                 &mut project.tables[i].sheet,
                 dst,
+                &dest_rows,
                 moving,
                 qualifier.as_deref(),
             );
         } else {
             let sheet = &mut project.tables[i].sheet;
             if repeat {
-                for p in dst.iter() {
-                    sheet.enter(p, &rows[0][0]);
+                for pos in positions(dst, &dest_rows) {
+                    sheet.enter(pos, &rows[0][0]);
                 }
             } else {
                 for (r, row) in rows.iter().enumerate() {
                     for (c, input) in row.iter().enumerate() {
-                        sheet.enter(Pos::new(at.col + c as u32, at.row + r as u32), input);
+                        sheet.enter(Pos::new(at.col + c as u32, dest_rows[r]), input);
                     }
                 }
             }
@@ -192,6 +235,30 @@ mod tests {
     const B2: Pos = Pos::new(1, 1);
     const D2: Pos = Pos::new(3, 1);
     const D3: Pos = Pos::new(3, 2);
+
+    #[test]
+    fn filtered_ranges_copy_paste_and_clear_only_visible_cells() {
+        let (mut s, mut tx) = (Canvas::new(), Tx::default());
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 3), "Online");
+        p.recalculate();
+        p.active = (0, B2);
+        p.filter_command("filter:0:1");
+        p.active = (0, B2);
+        p.far = Some(Pos::new(1, 3));
+        s.copy(false, &mut tx);
+        assert_eq!(s.clip.as_ref().unwrap().text, "$4,800.00\n$2,400.00");
+        s.paste("55\n66", &mut tx);
+        let cells = &s.project().tables[0].sheet;
+        assert_eq!(cells.input(B2), "55");
+        assert_eq!(cells.input(Pos::new(1, 2)), "$3200");
+        assert_eq!(cells.input(Pos::new(1, 3)), "66");
+        s.write("");
+        let cells = &s.project().tables[0].sheet;
+        assert_eq!(cells.input(B2), "");
+        assert_eq!(cells.input(Pos::new(1, 2)), "$3200");
+        assert_eq!(cells.input(Pos::new(1, 3)), "");
+    }
 
     #[test]
     fn rich_copy_tiles_the_selection_and_shifts_only_relative_coordinates() {

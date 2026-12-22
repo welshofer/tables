@@ -222,6 +222,12 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
     w.rt.frame(1.0);
     assert!(w.rt.state.save_status().2);
     assert_eq!(fs::read(file.path()).unwrap(), last_good);
+    // Headless dialogs have no affirmative response to discarding edits.
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    assert_eq!(
+        w.rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Defer
+    );
     fs::remove_dir(temp).unwrap();
     w.rt.frame(4.0);
     assert!(!w.rt.state.save_status().2);
@@ -279,4 +285,103 @@ fn a_long_drag_saves_its_final_selection_after_the_first_deadline() {
     w.rt.frame(1.0);
     drop(w);
     assert_eq!(file.open().rt.state.project().range(), Rect::new(B2, D5));
+}
+
+#[test]
+fn reopen_preserves_the_selected_chart_and_filtered_frozen_source() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.menu("table-0-row-0", "freeze-row");
+    w.menu("table-0-col-0", "freeze-col");
+    w.rt.state.project_mut().filter_command("filter:0:2");
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.key(Key::Right.into());
+    w.rt.frame(FRAME);
+    let chart = &w.rt.state.project().charts[0];
+    let (position, range) = (chart.position.get(), chart.range);
+    w.rt.frame(1.0);
+    drop(w);
+
+    let mut w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.chart, Some(0));
+    assert!(w.rt.find("chart-inspector").is_some());
+    assert!(p.tables[0].freeze_row && p.tables[0].freeze_col);
+    assert_eq!(p.tables[0].visible_rows().collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(p.results.display(1, B2), "$12,000.00");
+    assert_eq!(p.charts[0].table, 0);
+    assert_eq!(p.charts[0].range, range);
+    assert_eq!(p.charts[0].position.get(), position);
+    w.menu("project-0", "duplicate");
+    w.rt.key(Key::Left.into());
+    w.rt.frame(FRAME);
+    let s = &w.rt.state;
+    assert_eq!(s.projects[0].charts[0].position.get(), position);
+    assert_ne!(s.projects[1].charts[0].position.get(), position);
+    assert!(s.projects[1].tables[0].filter.is_some());
+}
+
+#[test]
+fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("7999\n");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = 1.into();
+    let project = json["projects"][0].as_object_mut().unwrap();
+    project.remove("charts");
+    project.remove("chart");
+    for table in project["tables"].as_array_mut().unwrap() {
+        let obj = table.as_object_mut().unwrap();
+        obj.remove("filter");
+        obj.remove("freeze_row");
+        obj.remove("freeze_col");
+    }
+    fs::write(file.path(), json.to_string()).unwrap();
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7999");
+    drop(w);
+    json["version"] = 2.into();
+    json["projects"][0]["charts"] = serde_json::json!([{
+        "table": 0, "range": [0, 1, 999, 5], "position": [12, 34], "unlinked": false
+    }]);
+    fs::write(file.path(), json.to_string()).unwrap();
+    assert!(Canvas::open(file.path()).is_err());
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), json.to_string());
+}
+
+#[test]
+fn reopened_chart_preview_can_still_be_cancelled() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+    let draft = Some((1, Rect::new(Pos::new(0, 0), Pos::new(1, 2))));
+    assert_eq!(w.rt.state.chart_data, draft);
+    w.rt.frame(1.0);
+    drop(w);
+
+    let mut w = file.open();
+    assert_eq!(w.rt.state.chart_data, draft);
+    w.rt.click("chart-cancel");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+
+    let w = file.open();
+    let s = &w.rt.state;
+    assert_eq!(s.chart_data, None);
+    assert_eq!(s.project().charts[0].table, 0);
+    assert_eq!(s.project().charts[0].range.to_string(), "B2:B4");
 }

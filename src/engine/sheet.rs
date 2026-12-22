@@ -364,6 +364,9 @@ impl Sheet {
         if self.header && r.min.row == 0 {
             r.min.row = 1;
         }
+        if r.min.row >= r.max.row {
+            return None;
+        }
         let filled = self.filled(r);
         r.max.row = (filled.iter().filter(|p| !self.input(**p).is_empty()))
             .map(|p| p.row)
@@ -795,12 +798,19 @@ impl Calc {
     }
 
     pub fn summary(&self, r: Rect) -> Summary {
+        self.summary_where(r, |_| true)
+    }
+
+    pub(crate) fn summary_where(&self, r: Rect, include_row: impl Fn(u32) -> bool) -> Summary {
         let mut s = Summary::default();
         for c in r.min.col..=r.max.col {
-            for (_, v) in self
+            for (pos, v) in self
                 .values
                 .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
             {
+                if !include_row(pos.row) {
+                    continue;
+                }
                 match v.value {
                     Value::Num(n) => {
                         s.sum += n;

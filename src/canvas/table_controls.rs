@@ -47,7 +47,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 .focusable(true)
                 .hover(t.hover)
                 .press(t.press)
-                .on_press(move |s: &mut Canvas| s.project().arrange_selected(action))
+                .on_press(move |s: &mut Canvas| s.project_mut().arrange_selected(action))
         }
     };
     let align = |vertical, items: [(Arrange, &'static str, &'static str); 3]| {

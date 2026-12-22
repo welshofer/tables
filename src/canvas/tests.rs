@@ -1,5 +1,7 @@
 #[path = "arrange_tests.rs"]
 mod arrange_tests;
+#[path = "persistence_tests.rs"]
+mod persistence_tests;
 #[path = "project_tests.rs"]
 mod project_tests;
 

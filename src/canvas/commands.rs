@@ -75,6 +75,9 @@ impl Canvas {
         let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
             if self.editing.is_none() {
                 project.far = (end != project.active.1 && !d.cancelled()).then_some(end);
+                if d.phase == Phase::Up {
+                    self.changed();
+                }
             }
             return;
         };

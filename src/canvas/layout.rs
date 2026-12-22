@@ -177,7 +177,8 @@ impl Project {
 
 impl Canvas {
     pub(super) fn reset_layout(&mut self) {
-        self.project().arrange(self.viewport);
+        let viewport = self.viewport;
+        self.project_mut().arrange(viewport);
     }
 
     pub(super) fn drag(&mut self, table: Option<usize>, d: &mut Drag, tx: &mut Tx) {
@@ -253,6 +254,7 @@ impl Canvas {
             p.selected.extend(self.drag_origins.iter().map(|&(j, _)| j));
         }
         self.drag_origins.clear();
+        self.changed();
         tx.instant();
     }
 

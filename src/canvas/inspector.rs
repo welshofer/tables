@@ -40,6 +40,7 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
         .child(icon(&RIGHT_PANE, 19.0).color(ink))
         .on_press(|s: &mut Canvas, tx: &mut Tx| {
             s.inspector = !s.inspector;
+            s.changed();
             tx.instant();
         });
     if s.inspector {

@@ -49,7 +49,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     let left = if s.sidebar { sidebar::WIDTH } else { 0.0 };
     let right = if s.inspector { inspector::WIDTH } else { 0.0 };
     // Place the samples before Rune binds the live offsets on the first frame.
-    if s.viewport == [0.0; 2] {
+    if s.initial_layout {
         p.arrange([w - left - right, h - BAR - FORMULA - FOOT - 3.0]);
     }
     let mut world = el().w_full().h_full().live_offset(&p.pan);
@@ -70,20 +70,27 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .clip_soft(0.0)
         .cursor(Cursor::Grab)
         .preserve_focus_on_press(s.editing.is_some())
-        .on_layout_tx(|s: &mut Canvas, [_, _, w, h], tx| {
-            if s.viewport[0] != 0.0 && s.viewport[0] != w {
+        .on_layout_tx(move |s: &mut Canvas, [_, _, width, height], tx| {
+            if s.viewport[0] != 0.0 && s.viewport[0] != width {
                 let p = s.project();
                 let [x, y] = p.pan.get();
-                p.pan_to([x + ((w - s.viewport[0]) / 2.0).round(), y]);
+                p.pan_to([x + ((width - s.viewport[0]) / 2.0).round(), y]);
             }
-            s.viewport = [w, h];
+            if s.initial_layout || s.window != (w, h) {
+                s.window = (w, h);
+                s.initial_layout = false;
+                s.changed();
+                tx.request_poll();
+            }
+            s.viewport = [width, height];
             tx.live_only();
         })
         .on_drag(|s: &mut Canvas, d, tx| s.drag(None, d, tx))
         .on_wheel(|s: &mut Canvas, ev, tx| {
-            let p = s.project();
+            let p = s.project_mut();
             let [x, y] = p.pan.get();
             p.pan_to([x + ev.dx, y + ev.dy]);
+            tx.request_poll();
             tx.live_only();
             true
         })
@@ -156,6 +163,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else {
         "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan"
     };
+    let (status, detail, failed) = s.save_status();
     row()
         .w_full()
         .h(FOOT)
@@ -171,9 +179,11 @@ fn footer(s: &Canvas, t: &Theme) -> El {
                 .truncate_fade(),
         )
         .child(
-            text("Changes aren’t saved")
+            text(status)
+                .key("save-status")
+                .help(detail)
                 .font(font(12.0, 500.0))
-                .color(t.muted),
+                .color(if failed { t.danger } else { t.muted }),
         )
 }
 

@@ -1,4 +1,4 @@
-//! A disposable, in-memory Rune experiment. Table indices are stable
+//! A workspace of named canvases in Rune. Table indices are stable
 //! identities, independent of the tables' positions and drawing order.
 
 mod calc;
@@ -8,6 +8,7 @@ mod commands;
 mod inspector;
 mod layout;
 mod names;
+mod persistence;
 mod sidebar;
 mod structure;
 mod table_controls;
@@ -22,6 +23,7 @@ use rune::{AppSpec, Key, KeyEvent, Live, TextEdit, Titlebar, Tx};
 
 const INITIAL_COLS: u32 = 4;
 const INITIAL_ROWS: u32 = 6;
+const WINDOW: (f32, f32) = (1420.0, 800.0);
 
 struct Table {
     name: String,
@@ -55,17 +57,39 @@ impl Table {
 }
 
 pub(super) fn run() {
-    build().run();
+    // Rendering a snapshot or playing a script must never edit someone's work.
+    if rune::is_headless() {
+        build().run();
+        return;
+    }
+    match Canvas::launch() {
+        Ok(s) => app(s.window).with_state(s).run(),
+        Err(err) => {
+            eprintln!("Could not open canvases: {err}");
+            rune::MessageDialog::new("Couldn’t open your canvases")
+                .detail(err.to_string())
+                .button(rune::MessageButton::default_action("OK"))
+                .try_show();
+        }
+    }
 }
 
 fn build() -> rune::App<Canvas> {
+    app(WINDOW)
+}
+
+fn app(size: (f32, f32)) -> rune::App<Canvas> {
     rune::App::new(AppSpec {
         min_size: Some((740.0, 440.0)),
         families: ("system-ui", "ui-monospace"),
         on_key: Some(Canvas::key),
-        ..AppSpec::new("Tables Canvas", (1420.0, 800.0), Canvas::new, view::view)
+        poll: Some(Canvas::poll),
+        ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
     .titlebar(Titlebar::new(view::BAR))
+    .on_quit_request(Canvas::confirm_quit)
+    .on_close(Canvas::leave)
+    .on_quit(Canvas::leave)
     .on_popup_menu(|s: &mut Canvas, request, _| s.menu = Some(request))
 }
 
@@ -154,6 +178,9 @@ impl Rename {
 }
 
 struct Canvas {
+    storage: Option<persistence::Autosave>,
+    window: (f32, f32),
+    initial_layout: bool,
     projects: Vec<Project>,
     current: usize,
     deleted: Vec<Project>,
@@ -204,8 +231,15 @@ impl Canvas {
         let mut demo = Project::new("Sales overview".into(), tables);
         demo.tables[1].tint = Tint::Green;
         demo.active = (1, Pos::new(1, 1));
+        Self::with_projects(vec![demo])
+    }
+
+    fn with_projects(projects: Vec<Project>) -> Self {
         Self {
-            projects: vec![demo],
+            storage: None,
+            window: WINDOW,
+            initial_layout: true,
+            projects,
             current: 0,
             deleted: vec![],
             clip: None,
@@ -231,6 +265,7 @@ impl Canvas {
     }
 
     fn project_mut(&mut self) -> &mut Project {
+        self.changed();
         &mut self.projects[self.current]
     }
 
@@ -240,6 +275,7 @@ impl Canvas {
             tx.blur();
         }
         self.sidebar = !self.sidebar;
+        self.changed();
         tx.instant();
     }
 
@@ -255,6 +291,7 @@ impl Canvas {
         self.end_rename(true);
         self.finish(true, tx);
         self.current = index;
+        self.changed();
         self.notice = None;
         tx.blur();
         tx.instant();
@@ -375,6 +412,7 @@ impl Canvas {
         if !commit || !valid {
             return;
         }
+        self.changed();
         let new = self.title.text.trim();
         let project = &mut self.projects[self.current];
         let Rename::Table(i) = target else {

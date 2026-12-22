@@ -322,6 +322,7 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
             }
         }
         s.deleted.remove(i);
+        s.changed();
         return;
     }
     s.end_rename(true);

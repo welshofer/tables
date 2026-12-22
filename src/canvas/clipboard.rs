@@ -179,6 +179,7 @@ impl Canvas {
         project.active = (i, at);
         project.far = (!dst.is_single()).then_some(dst.max);
         project.recalculate();
+        self.changed();
         self.notice = None;
         tx.instant();
     }

@@ -42,12 +42,14 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 ## Trying the canvas prototype
 
-Run `cargo run --locked -- --canvas` on macOS. The prototype opens **Sales overview** with two linked tables. Canvases are temporary. Closing the window discards the session and leaves your saved Tables documents alone.
+Run `cargo run --locked -- --canvas` on macOS. The first launch opens **Sales overview** with two linked tables. Later launches reopen your last canvas. Each canvas remembers the table positions and sizes, column widths, formatting, formulas, selection and pan. The workspace also remembers the window size and open sidebars.
+
+Tables autosaves locally to `~/Library/Application Support/app.tables/canvases.json` about 400 ms after a change. Look for **Saved** in the footer. Closing or quitting commits the current cell or valid rename and saves immediately. The workspace is separate from ordinary Tables documents and folder sync. Only one instance can open it at a time. Scripted and headless previews always use a temporary workspace.
 
 ### Canvases and tables
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Use the pencil to rename it. Search matches canvas and table names.
-- Click a canvas to switch projects. Right-click to duplicate or delete it. You can recover a deleted canvas from **Recently Deleted** during the session.
+- Click a canvas to switch projects. Right-click to duplicate or delete it. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
 - Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
 - Shift-click or Command-click titles to select multiple tables. Drag one to move the group. Open **Arrange** to align two or more tables or distribute three or more with equal gaps. Press Escape to deselect.
 - Drag empty canvas space or scroll to pan. **Reset layout** arranges the tables again and keeps their sizes and edits. Drag the canvas name or unused top toolbar space to move the window.

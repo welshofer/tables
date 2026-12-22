@@ -1,4 +1,4 @@
-use super::{COLS, Canvas, NAMES, ROWS};
+use super::{Canvas, INITIAL_COLS, names};
 use crate::edit::Place;
 use crate::engine::{Pos, Tint, Value, col_name};
 use crate::theme::{Theme, cell_font, font, icons, theme};
@@ -7,11 +7,9 @@ use rune::{Align, Cursor, Cx, El, Icon, Spring, Tx, col, el, icon, row, text, te
 pub(super) const BAR: f32 = 52.0;
 pub(super) const CELL_W: f32 = 110.0;
 pub(super) const CELL_H: f32 = 34.0;
-const GUTTER: f32 = 34.0;
-const TITLE: f32 = 42.0;
-const HEAD: f32 = 25.0;
-const WIDTH: f32 = GUTTER + CELL_W * COLS as f32;
-const HEIGHT: f32 = TITLE + HEAD + CELL_H * ROWS as f32;
+pub(super) const GUTTER: f32 = 34.0;
+pub(super) const TITLE: f32 = 42.0;
+pub(super) const HEAD: f32 = 25.0;
 const FOOT: f32 = 34.0;
 pub(super) const PITCH: f32 = 24.0;
 
@@ -32,19 +30,29 @@ static GRIP: Icon = Icon::svg(
 <circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>"#,
 );
 
+static ADD: Icon = Icon::svg(
+    "add-table",
+    r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11"/></svg>"#,
+);
+static RESIZE: Icon = Icon::svg(
+    "resize-table",
+    r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 12l8-8M9 12l3-3"/></svg>"#,
+);
+
 pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     cx.keyboard_focus_only();
     let t = theme(cx.system_dark());
     let (w, h) = cx.window_size();
-    let gap = 48.0;
-    let x = ((w - WIDTH * 2.0 - gap) / 2.0).round().max(24.0);
-    let y = ((h - BAR - FOOT - HEIGHT) / 2.0).round();
+    // Place the samples before Rune binds the live offsets on the first frame.
+    if s.viewport == [0.0; 2] {
+        s.arrange([w, h - BAR - FOOT - 2.0]);
+    }
     let mut world = el().w_full().h_full().live_offset(&s.pan);
-    for i in [1 - s.front, s.front] {
+    for &i in &s.order {
         world = world.child(
             table(s, i, &t)
-                .absolute(x + i as f32 * (WIDTH + gap), y)
-                .live_offset(&s.offsets[i]),
+                .absolute(0.0, 0.0)
+                .live_offset(&s.tables[i].position),
         );
     }
     let stage = el()
@@ -55,6 +63,11 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .fill(t.sidebar)
         .clip_soft(0.0)
         .cursor(Cursor::Grab)
+        .preserve_focus_on_press(s.editing.is_some())
+        .on_layout_tx(|s: &mut Canvas, [_, _, w, h], tx| {
+            s.viewport = [w, h];
+            tx.live_only();
+        })
         .on_drag(|s: &mut Canvas, d, tx| s.drag(None, d, tx))
         .on_wheel(|s: &mut Canvas, ev, tx| {
             let [x, y] = s.pan.get();
@@ -71,10 +84,17 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 .inert(),
         )
         .child(world);
-    let help = if s.editing.is_some() {
+    let error = s.name_error();
+    let help = if let Some(msg) = error {
+        msg
+    } else if s.renaming.is_some() {
+        "Return to rename    ·    Esc to cancel    ·    Formulas will follow the new name"
+    } else if s.resizing.is_some() {
+        "Occupied and referenced cells stay in the table    ·    Esc to cancel"
+    } else if s.editing.is_some() {
         "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference in a formula"
     } else {
-        "Drag a title to move a table    ·    Drag the canvas or scroll to pan    ·    Double-click a cell to edit"
+        "Drag a title to move or double-click to rename    ·    Drag a corner to resize    ·    Scroll or drag the canvas to pan"
     };
     col()
         .w_full()
@@ -94,7 +114,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 .child(
                     text(help)
                         .font(font(12.0, 400.0))
-                        .color(t.muted)
+                        .color(if error.is_some() { t.danger } else { t.muted })
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate_fade(),
@@ -124,6 +144,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place) -> El {
 
 fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
     let (i, p) = s.active;
+    let address = format!("{}{p}", names::qualifier(&s.tables[i].name));
     let field = if s.editing == Some(Place::Bar) {
         editor(s, t, Place::Bar)
     } else {
@@ -141,6 +162,17 @@ fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
             .cursor(Cursor::Text)
             .on_press(|s: &mut Canvas, tx: &mut Tx| s.begin(Place::Bar, None, tx))
     };
+    let can_add = s.free_columns() >= INITIAL_COLS;
+    let add = row()
+        .key("add-table")
+        .h(30.0)
+        .px(10.0)
+        .items_center()
+        .gap(5.0)
+        .radius(7.0)
+        .fill(t.accent)
+        .child(icon(&ADD, 15.0).color(t.on_accent))
+        .child(text("Add Table").font(font(13.0, 550.0)).color(t.on_accent));
     row()
         .w_full()
         .h(BAR)
@@ -158,18 +190,29 @@ fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
                 .fill(t.field)
                 .radius(7.0)
                 .child(
-                    text(format!("{}::{p}", NAMES[i]))
+                    text(address.clone())
+                        .help(address)
                         .font(font(12.0, 550.0))
                         .color(t.muted)
                         .align(Align::Center)
-                        .w(104.0),
+                        .min_w(104.0)
+                        .max_w(180.0)
+                        .px(8.0)
+                        .truncate_fade(),
                 )
                 .child(el().size(1.0, 16.0).fill(t.edge))
                 .child(field.grow(1.0).min_w(0.0).h_full().px(10.0)),
         )
+        .child(if can_add {
+            add.on_press(Canvas::add_table).cursor(Cursor::Pointer)
+        } else {
+            add.opacity(0.5)
+                .help("The canvas has reached its column limit.")
+        })
         .child(
             row()
                 .key("reset")
+                .preserve_focus_on_press(s.editing.is_some())
                 .h(30.0)
                 .px(9.0)
                 .items_center()
@@ -183,31 +226,102 @@ fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
         )
 }
 
-fn table(s: &Canvas, i: usize, t: &Theme) -> El {
-    let name = NAMES[i];
-    let tint = [Tint::Blue, Tint::Green][i];
-    let color = t.ink(tint);
-    let title = row()
-        .key(format!("{name}-title"))
-        .label(format!("Move {name}"))
+fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
+    let table = &s.tables[i];
+    let name = &table.name;
+    let base = row()
         .absolute(0.0, 0.0)
-        .size(WIDTH, TITLE)
+        .size(width, TITLE)
         .items_center()
-        .px(12.0)
-        .gap(8.0)
-        .fill(t.bg)
+        .px(9.0)
+        .gap(7.0)
+        .fill(t.bg);
+    if s.renaming == Some(i) {
+        let color = if s.name_error().is_some() {
+            t.danger
+        } else {
+            t.accent
+        };
+        return base.child(
+            text_input(&s.title, font(15.0, 600.0))
+                .key("table-name")
+                .label("Table name")
+                .single_line()
+                .color(t.text)
+                .caret(color, color.alpha(0.2))
+                .align_y(Align::Center)
+                .no_focus_ring()
+                .h(30.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .px(7.0)
+                .radius(5.0)
+                .border(1.5, color)
+                .on_edit(|s: &mut Canvas| &mut s.title)
+                .on_input_key(Canvas::rename_key)
+                .on_focus_change(move |s: &mut Canvas, on, _| {
+                    if !on && s.renaming == Some(i) {
+                        s.end_rename(true);
+                    }
+                }),
+        );
+    }
+    let mut title = base
+        .key(format!("table-{i}-title"))
+        .label(format!("Move {name}"))
         .hover(t.header)
         .cursor(Cursor::Grab)
+        .preserve_focus_on_press(s.editing.is_some())
         .child(icon(&GRIP, 15.0).color(t.faint))
-        .child(text(name).font(font(15.0, 600.0)).color(t.text))
+        .child(
+            text(name.clone())
+                .font(font(15.0, 600.0))
+                .color(t.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_fade(),
+        )
         .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx));
+    if table.cols >= 2 {
+        title = title.child(
+            text(format!("{} × {}", table.cols, table.rows))
+                .font(font(11.5, 500.0))
+                .color(t.muted),
+        );
+    }
+    title.child(
+        el().key(format!("table-{i}-rename"))
+            .label(format!("Rename {name}"))
+            .help("Rename table")
+            .size(26.0, 26.0)
+            .radius(5.0)
+            .center()
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .child(icon(&icons::COMPOSE, 15.0).color(t.muted))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.begin_rename(i, tx)),
+    )
+}
+
+fn table(s: &Canvas, i: usize, t: &Theme) -> El {
+    let table = &s.tables[i];
+    let [width, height] = table.size();
+    let palette = [
+        Tint::Blue,
+        Tint::Green,
+        Tint::Purple,
+        Tint::Orange,
+        Tint::Teal,
+    ];
+    let tint = palette[i % palette.len()];
+    let color = t.ink(tint);
     let mut body = el()
         .role("grid")
-        .label(name)
-        .size(WIDTH, HEIGHT)
+        .label(table.name.clone())
+        .size(width, height)
         .fill(t.edge)
         .clip_rounded(10.0)
-        .child(title);
+        .child(title(s, i, t, width));
     let heading = |label: String, on: bool| {
         text(label)
             .font(font(11.0, 500.0))
@@ -222,27 +336,28 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
             .absolute(0.0, TITLE)
             .size(GUTTER, HEAD),
     );
-    for c in 0..COLS {
+    for c in 0..table.cols {
         body = body.child(
             heading(col_name(c), selected == i && active.col == c)
                 .absolute(GUTTER + c as f32 * CELL_W, TITLE)
                 .size(CELL_W, HEAD - 1.0),
         );
     }
-    for r in 0..ROWS {
+    for r in 0..table.rows {
         let y = TITLE + HEAD + r as f32 * CELL_H;
         body = body.child(
             heading((r + 1).to_string(), selected == i && active.row == r)
                 .absolute(0.0, y)
                 .size(GUTTER - 1.0, CELL_H - 1.0),
         );
-        for c in 0..COLS {
+        for c in 0..table.cols {
             let p = Pos::new(c, r);
             let chosen = selected == i && p == active;
             let hit = s
                 .picking
                 .is_some_and(|(target, range, _)| target == i && range.contains(p));
             let value = s.results.value(i, p);
+            let bold = table.sheet.style(p).bold;
             let label = if chosen && s.editing == Some(Place::Cell) {
                 editor(s, t, Place::Cell)
             } else {
@@ -257,7 +372,7 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
                     t.text
                 };
                 text(shown)
-                    .font(cell_font(r == 0 || r == ROWS - 1, false))
+                    .font(cell_font(r == 0 || bold, false))
                     .color(ink)
                     .truncate_fade()
                     .align_y(Align::Center)
@@ -270,13 +385,13 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
             };
             let fill = if hit || r == 0 {
                 t.fill(tint)
-            } else if r == ROWS - 1 {
+            } else if bold {
                 t.header
             } else {
                 t.bg
             };
             let cell = el()
-                .key(format!("{name}-{p}"))
+                .key(format!("table-{i}-{p}"))
                 .absolute(GUTTER + c as f32 * CELL_W, y)
                 .size(CELL_W - 1.0, CELL_H - 1.0)
                 .fill(fill)
@@ -290,9 +405,28 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
             });
         }
     }
-    el().key(name)
-        .size(WIDTH, HEIGHT)
+    let grip = el()
+        .key(format!("table-{i}-resize"))
+        .label(format!("Resize {}", table.name))
+        .help("Drag to resize rows and columns")
+        .absolute(width - 12.0, height - 12.0)
+        .size(24.0, 24.0)
+        .center()
+        .cursor(Cursor::ResizeNwse)
+        .child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .fill(t.panel)
+                .border(1.0, t.edge)
+                .shadow(1.0, 4.0, t.shadow)
+                .center()
+                .child(icon(&RESIZE, 14.0).color(color)),
+        )
+        .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, d, tx));
+    el().key(format!("table-{i}"))
+        .size(width, height)
         .radius(10.0)
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
+        .child(grip)
 }

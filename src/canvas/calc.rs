@@ -1,7 +1,7 @@
-//! For this demo only, calculate both tables on a scratch sheet. Nothing in the
-//! original cells, including formula text, depends on where the tables are drawn.
+//! Evaluate all the tables together on a temporary sheet. Each table gets a
+//! disjoint band of columns, independent of its position or stacking order.
 
-use super::{COLS, NAMES, ROWS};
+use super::{Table, names};
 use crate::app::now_serial;
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::Reference;
@@ -12,87 +12,82 @@ use crate::engine::{Calc, Pos, Rect, Sheet, Value};
 pub(super) struct Results {
     sheet: Sheet,
     calc: Calc,
+    bands: Vec<Rect>,
 }
 
 impl Results {
-    pub(super) fn run(&mut self, sheets: &[Sheet; 2]) {
+    pub(super) fn run(&mut self, tables: &[Table]) {
         self.sheet = Sheet::default();
-        for (table, sheet) in sheets.iter().enumerate() {
-            for (&p, cell) in sheet.cells() {
-                let Some(at) = address(table, p) else {
-                    continue;
-                };
+        self.bands.clear();
+        let mut left = 0;
+        for t in tables {
+            let end = Pos::new(left + t.cols - 1, t.rows - 1);
+            self.bands.push(Rect::new(Pos::new(left, 0), end));
+            left += t.cols;
+        }
+        for (i, table) in tables.iter().enumerate() {
+            for (&p, cell) in table.sheet.cells() {
                 let mut cell = cell.clone();
                 if cell.is_formula() {
-                    cell.input = formula(table, &cell.input).into();
+                    cell.input = self.formula(tables, i, &cell.input).into();
                 }
-                self.sheet.put(at, cell);
+                self.sheet.put(self.address(i, p), cell);
             }
         }
         self.calc.run(&self.sheet, now_serial());
     }
 
-    pub(super) fn display(&self, table: usize, p: Pos) -> String {
-        match address(table, p) {
-            Some(at) => self.calc.display(&self.sheet, at),
-            None => ErrorKind::Ref.text().into(),
+    fn address(&self, i: usize, p: Pos) -> Pos {
+        Pos::new(self.bands[i].min.col + p.col, p.row)
+    }
+
+    pub(super) fn display(&self, i: usize, p: Pos) -> String {
+        self.calc.display(&self.sheet, self.address(i, p))
+    }
+
+    pub(super) fn value(&self, i: usize, p: Pos) -> Value {
+        self.calc.value(self.address(i, p))
+    }
+
+    fn range(&self, i: usize, reference: Reference) -> Option<Rect> {
+        let mut r = reference.rect();
+        let band = self.bands[i];
+        // Whole rows and columns stop at their own table's edge.
+        if reference.start.col.is_none() {
+            r.max.col = band.cols() - 1;
         }
-    }
-
-    pub(super) fn value(&self, table: usize, p: Pos) -> Value {
-        match address(table, p) {
-            Some(at) => self.calc.value(at),
-            None => Value::Err(ErrorKind::Ref),
+        if reference.start.row.is_none() {
+            r.max.row = band.rows() - 1;
         }
+        if r.max.col >= band.cols() || r.max.row >= band.rows() {
+            return None;
+        }
+        Some(Rect::new(self.address(i, r.min), self.address(i, r.max)))
     }
-}
 
-fn address(table: usize, p: Pos) -> Option<Pos> {
-    (table < NAMES.len() && p.col < COLS && p.row < ROWS)
-        .then(|| Pos::new(table as u32 * COLS + p.col, p.row))
-}
-
-fn range(table: usize, reference: Reference) -> Option<Rect> {
-    let mut r = reference.rect();
-    // Whole rows and columns stop at the edge of their own table.
-    if reference.start.col.is_none() {
-        r.max.col = COLS - 1;
-    }
-    if reference.start.row.is_none() {
-        r.max.row = ROWS - 1;
-    }
-    Some(Rect::new(address(table, r.min)?, address(table, r.max)?))
-}
-
-fn formula(table: usize, input: &str) -> String {
-    // Mask the separator for the lexer, keeping byte offsets into the original
-    // formula. Only rewrite reference tokens, so even quoted "::" survives.
-    let (tokens, _) = parse::tokenize(&input.replace("::", "  "));
-    let mut out = String::new();
-    let mut last = 0;
-    // The leading '=' gives even the first reference a preceding token.
-    for [prev, token] in tokens.array_windows() {
-        // COLUMN would expose the scratch coordinates of the second table.
-        if matches!(&prev.tok, Tok::Name(n) if n == "COLUMN") && token.tok == Tok::Open {
+    fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {
+        let mut out = String::new();
+        let mut last = 0;
+        for r in names::references(input) {
+            let source = r.source(tables, owner);
+            out.push_str(&input[last..r.span.start]);
+            match source.and_then(|i| self.range(i, r.reference)) {
+                Some(rect) => out.push_str(&rect.to_string()),
+                None => out.push_str(ErrorKind::Ref.text()),
+            }
+            last = r.span.end;
+        }
+        out.push_str(&input[last..]);
+        // COLUMN would expose the scratch coordinates of later tables.
+        if parse::tokenize(&out)
+            .0
+            .array_windows()
+            .any(|[a, b]| matches!(&a.tok, Tok::Name(n) if n == "COLUMN") && b.tok == Tok::Open)
+        {
             return "=#NAME?".into();
         }
-        let Tok::Ref(r) = token.tok else { continue };
-        let (source, start) = match &prev.tok {
-            Tok::Name(name) if input[prev.span.end..token.span.start].trim() == "::" => (
-                NAMES.iter().position(|n| n.eq_ignore_ascii_case(name)),
-                prev.span.start,
-            ),
-            _ => (Some(table), token.span.start),
-        };
-        out.push_str(&input[last..start]);
-        match source.and_then(|t| range(t, r)) {
-            Some(r) => out.push_str(&r.to_string()),
-            None => out.push_str(ErrorKind::Ref.text()),
-        }
-        last = token.span.end;
+        out
     }
-    out.push_str(&input[last..]);
-    out
 }
 
 #[cfg(test)]
@@ -102,43 +97,54 @@ mod tests {
     const A1: Pos = Pos::new(0, 0);
     const B2: Pos = Pos::new(1, 1);
 
+    fn pair() -> [Table; 2] {
+        ["Revenue", "Summary"].map(|name| Table::new(name, Sheet::default()))
+    }
+
     #[test]
     fn qualified_and_local_cells_recalculate_together() {
-        let mut sheets = [Sheet::default(), Sheet::default()];
+        let mut tables = pair();
         let mut results = Results::default();
         let input = "=SUM(revenue::$B$2:B5)+B2";
-        sheets[0].enter(B2, "$5");
-        sheets[0].enter(Pos::new(1, 4), "$7");
-        sheets[1].enter(B2, "2");
-        sheets[1].enter(A1, input);
-        results.run(&sheets);
+        tables[0].sheet.enter(B2, "$5");
+        tables[0].sheet.enter(Pos::new(1, 4), "$7");
+        tables[1].sheet.enter(B2, "2");
+        tables[1].sheet.enter(A1, input);
+        results.run(&tables);
         assert_eq!(results.display(1, A1), "$14.00");
-        sheets[0].enter(B2, "$1");
-        results.run(&sheets);
+        tables[0].sheet.enter(B2, "$1");
+        tables[0].cols = 7;
+        results.run(&tables);
         assert_eq!(results.value(1, A1), Value::Num(10.0));
-        assert_eq!(sheets[1].input(A1), input);
+        assert_eq!(tables[1].sheet.input(A1), input);
     }
 
     #[test]
     fn cross_table_cycles_are_reported() {
-        let mut sheets = [Sheet::default(), Sheet::default()];
-        sheets[0].enter(A1, "=Summary::A1");
-        sheets[1].enter(A1, "=Revenue::A1");
+        let mut tables = pair();
         let mut results = Results::default();
-        results.run(&sheets);
+        tables[0].sheet.enter(A1, "=Summary::A1");
+        tables[1].sheet.enter(A1, "=Revenue::A1");
+        results.run(&tables);
         assert_eq!(results.display(0, A1), "#CIRC!");
         assert_eq!(results.display(1, A1), "#CIRC!");
     }
 
     #[test]
     fn addresses_stay_inside_their_table() {
+        let mut tables = pair();
+        tables[1].cols = 5;
+        tables[1].rows = 7;
+        let mut results = Results::default();
+        results.run(&tables);
+        let formula = |i, input: &str| results.formula(&tables, i, input);
         assert_eq!(formula(1, "=COLUMN()"), "=#NAME?");
-        assert_eq!(formula(0, "=Summary::D6"), "=H6");
-        assert_eq!(formula(1, "=SUM(1:1)"), "=SUM(E1:H1)");
+        assert_eq!(formula(0, "=Summary::E7"), "=I7");
+        assert_eq!(formula(1, "=SUM(1:1)"), "=SUM(E1:I1)");
         assert_eq!(formula(1, "=Revenue::B:B"), "=B1:B6");
         assert_eq!(formula(1, r#"="Revenue::A1"&A1"#), r#"="Revenue::A1"&E1"#);
-        for bad in ["=E1", "=A7", "=Summary::D1:E1", "=Unknown::A1"] {
-            assert_eq!(formula(0, bad), "=#REF!");
+        for bad in ["=F1", "=A8", "=Revenue::D1:E1", "=Unknown::A1"] {
+            assert_eq!(formula(1, bad), "=#REF!");
         }
     }
 }

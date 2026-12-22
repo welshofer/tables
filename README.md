@@ -42,11 +42,14 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 ## Trying the canvas prototype
 
-Run `cargo run --locked -- --canvas` on macOS. This opens two temporary 4 × 6 tables. It leaves your saved tables alone and discards the session when you close the window.
+Run `cargo run --locked -- --canvas` on macOS. The canvas starts with Revenue and Summary. It leaves your saved tables alone and discards the session when you close the window.
 
-- Drag either title to move a table. Drag empty space or scroll to pan. **Reset layout** brings both tables back and keeps your edits.
+- Click **Add Table** to create a blank table with four columns and six rows. Start typing in A1.
+- Drag a title to move a table. Drag empty space or scroll to pan. **Reset layout** arranges all tables again and keeps your edits and table sizes.
+- Drag the bottom-right handle to add or remove whole rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
 - Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200.
 - To build that formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. The formula reads `=SUM(Revenue::B2:B5)`.
+- Double-click a title or click its pencil to rename a table. Names must be unique, ignoring case. Rename Revenue to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value.
 - Double-click a cell or click the formula bar to edit the existing input. Escape cancels the edit.
 
-The prototype uses fixed names and evaluates both tables on a temporary sheet. `COLUMN()` is unavailable because the temporary column numbers differ. Run `cargo test --locked canvas` for the interaction and calculation tests.
+The prototype renders up to 26 columns and 100 rows per table. All tables share a temporary calculation sheet with a combined limit of 702 columns. `COLUMN()` is unavailable because the temporary column numbers differ. Run `cargo test --locked canvas` for the interaction and calculation tests.

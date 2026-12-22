@@ -326,6 +326,65 @@ fn reopen_preserves_the_selected_chart_and_filtered_frozen_source() {
 }
 
 #[test]
+fn resized_chart_keeps_its_position_and_size_on_reopen_and_duplicate() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.frame(1.0);
+    let [x, y] = w.rt.state.project().charts[0].position.get();
+    let (gx, gy) = w.at("chart-0-resize-nw");
+    w.drag((gx, gy), (gx + 40.0, gy + 20.0));
+    w.rt.frame(1.0);
+    drop(w);
+
+    let mut w = file.open();
+    let check = |p: &Project| {
+        let chart = &p.charts[0];
+        assert_eq!(chart.position.get(), [x + 40.0, y + 20.0]);
+        assert_eq!(chart.size, [charts::SIZE[0] - 40.0, charts::SIZE[1] - 20.0]);
+    };
+    check(w.rt.state.project());
+    w.menu("project-0", "duplicate");
+    check(&w.rt.state.projects[1]);
+}
+
+#[test]
+fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_file() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.frame(1.0);
+    drop(w);
+
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(json["version"], 3);
+    json["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("size");
+    let original = json.to_string();
+    fs::write(file.path(), &original).unwrap();
+    let mut w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].size, charts::SIZE);
+    w.rt.state.project_mut().charts[0].size[0] = f32::NAN;
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    drop(w);
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), original);
+
+    for size in [
+        [charts::MIN_SIZE[0] - 1.0, charts::SIZE[1]],
+        [charts::SIZE[0], charts::MAX_SIZE[1] + 1.0],
+    ] {
+        json["projects"][0]["charts"][0]["size"] = serde_json::json!(size);
+        fs::write(file.path(), json.to_string()).unwrap();
+        assert!(Canvas::open(file.path()).is_err());
+    }
+}
+
+#[test]
 fn chart_inspector_choices_survive_autosave_and_reopen() {
     let file = Workspace::new();
     let mut w = file.open();
@@ -390,6 +449,7 @@ fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
     let chart = &w.rt.state.project().charts[0];
     assert_eq!(chart.kind, ChartKind::Column);
     assert_eq!(chart.series, None);
+    assert_eq!(chart.size, charts::SIZE);
     drop(w);
 
     json["projects"][0]["charts"][0]["range"][2] = 999.into();

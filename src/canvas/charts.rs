@@ -4,6 +4,7 @@
 mod cartesian;
 mod picker;
 mod radial;
+mod resize;
 
 use super::{Canvas, Project, Table, inspector, names, view};
 use crate::engine::refs::{Axis, Corner, Reference};
@@ -13,6 +14,8 @@ use rune::{Align, Color, Cursor, Drag, El, Key, KeyEvent, Live, Phase, Tx, col, 
 use serde::{Deserialize, Serialize};
 
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
+pub(super) const MIN_SIZE: [f32; 2] = [300.0, 210.0];
+pub(super) const MAX_SIZE: [f32; 2] = [8192.0; 2];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +52,7 @@ pub(super) struct Chart {
     pub(super) table: usize,
     pub(super) range: Rect,
     pub(super) position: Live<[f32; 2]>,
+    pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
 }
 
@@ -60,6 +64,7 @@ impl Chart {
             table,
             range,
             position: Live::new(position),
+            size: SIZE,
             unlinked: false,
         }
     }
@@ -162,40 +167,6 @@ impl Canvas {
         self.chart_data = None;
         if self.project().chart.is_some() {
             self.project_mut().chart = None;
-        }
-    }
-
-    fn drag_chart(&mut self, i: usize, d: &mut Drag, tx: &mut Tx) {
-        if d.phase == Phase::Down {
-            self.end_rename(true);
-            self.finish(true, tx);
-            self.notice = None;
-            if self.project().chart != Some(i) {
-                self.chart_data = None;
-            }
-            let p = self.project_mut();
-            p.far = None;
-            p.selected.clear();
-            p.chart = Some(i);
-            d.data_xy = p.charts[i].position.get();
-            self.drag_origins.push((i, d.data_xy));
-            tx.blur();
-            tx.instant();
-            return;
-        }
-        let [x, y] = d.data_xy;
-        let at = if d.cancelled() {
-            [x, y]
-        } else {
-            [x + d.dx, y + d.dy]
-        };
-        self.project().charts[i].position.set(at);
-        if d.phase == Phase::Up {
-            self.drag_origins.clear();
-            self.changed();
-            tx.instant();
-        } else {
-            tx.live_only();
         }
     }
 
@@ -461,7 +432,7 @@ impl<'a> Plot<'a> {
     fn draw(&self, card: El, t: &Theme, i: usize) -> El {
         let chart = &self.p.charts[i];
         if self.series.is_empty() {
-            return message(card, t, "Choose cells with visible numbers");
+            return message(card, t, chart.size, "Choose cells with visible numbers");
         }
         if chart.kind.radial() {
             self.draw_radial(card, t, i, chart)
@@ -475,11 +446,11 @@ fn swatch(ink: Color) -> El {
     el().size(9.0, 9.0).radius(2.5).fill(ink)
 }
 
-fn message(card: El, t: &Theme, label: &str) -> El {
+fn message(card: El, t: &Theme, [w, h]: [f32; 2], label: &str) -> El {
     card.child(
         text(label)
-            .absolute(16.0, 118.0)
-            .size(SIZE[0] - 32.0, 22.0)
+            .absolute(16.0, h / 2.0 - 11.0)
+            .size(w - 32.0, 22.0)
             .truncate_fade()
             .align(Align::Center)
             .font(font(14.0, 500.0))
@@ -494,13 +465,15 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
         .chain(p.chart)
         .map(|i| {
             let source = source(s, i);
-            let title = source.map_or(p.charts[i].kind.title(), |(table, _)| &p.tables[table].name);
+            let chart = &p.charts[i];
+            let [w, h] = chart.size;
+            let title = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
             let selected = p.chart == Some(i);
             let card = el()
                 .key(format!("chart-{i}"))
                 .absolute(0.0, 0.0)
-                .live_offset(&p.charts[i].position)
-                .size(SIZE[0], SIZE[1])
+                .live_offset(&chart.position)
+                .size(w, h)
                 .radius(10.0)
                 .shadow(2.0, 12.0, t.shadow)
                 .fill(t.bg)
@@ -509,20 +482,26 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     if selected { 2.0 } else { 1.0 },
                     if selected { t.accent } else { t.edge },
                 )
-                .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, d, tx))
+                .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx))
                 .child(
                     text(title.to_owned())
                         .key(format!("chart-{i}-title"))
                         .absolute(16.0, 12.0)
-                        .size(SIZE[0] - 32.0, 22.0)
-                        .font(font(16.0, 650.0))
+                        .size(w - 32.0, 24.0)
+                        .font(font((16.0 * w / SIZE[0]).clamp(15.0, 19.0), 650.0))
                         .color(t.text)
                         .truncate_fade(),
                 );
-            match source {
+            let card = match source {
                 Some((table, r)) => Plot::new(p, table, r).draw(card, t, i),
-                None => message(card, t, "Source deleted. Choose a new data range."),
-            }
+                None => message(
+                    card,
+                    t,
+                    chart.size,
+                    "Source deleted. Choose a new data range.",
+                ),
+            };
+            resize::handles(card, t, i, chart.size, selected)
         })
         .collect()
 }

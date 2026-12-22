@@ -1,11 +1,105 @@
 use super::*;
 
 #[test]
+fn every_chart_edge_and_corner_anchors_the_opposite_side() {
+    for (grip, offset, growth) in [
+        ("n", [0., 16.], [0., -16.]),
+        ("s", [0., 0.], [0., 16.]),
+        ("w", [24., 0.], [-24., 0.]),
+        ("e", [0., 0.], [24., 0.]),
+        ("nw", [24., 16.], [-24., -16.]),
+        ("ne", [0., 16.], [24., -16.]),
+        ("sw", [24., 0.], [-24., 16.]),
+        ("se", [0., 0.], [24., 16.]),
+    ] {
+        let mut w = Window::open();
+        w.rt.click("add-chart");
+        w.rt.frame(FRAME); // Let the viewport recenter after the inspector opens.
+        let p = w.rt.state.project();
+        let [x, y] = p.charts[0].position.get();
+        let [width, height] = p.charts[0].size;
+        let range = p.charts[0].range;
+        let pan = p.pan.get();
+        let (u, v) = w.at(&format!("chart-0-resize-{grip}"));
+        w.drag((u, v), (u + 24., v + 16.));
+        let p = w.rt.state.project();
+        let chart = &p.charts[0];
+        assert_eq!(
+            chart.position.get(),
+            [x + offset[0], y + offset[1]],
+            "{grip}"
+        );
+        assert_eq!(
+            chart.size,
+            [width + growth[0], height + growth[1]],
+            "{grip}"
+        );
+        assert_eq!(p.pan.get(), pan);
+        assert_eq!(chart.range, range);
+        assert_eq!(p.chart, Some(0));
+        let (left, top) = w.at("chart-0-resize-nw");
+        let (right, bottom) = w.at("chart-0-resize-se");
+        assert_eq!([right - left, bottom - top], chart.size);
+    }
+}
+
+#[test]
+fn resize_reflows_live_and_escape_restores_geometry_after_clamping() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.click("chart-type-line");
+    let nw = w.at("chart-0-resize-nw");
+    let se = w.at("chart-0-resize-se");
+    let point = w.at("chart-0-point-B2");
+    let category = w.at("chart-0-category-1");
+    let legend = w.at("chart-0-legend-1");
+    w.rt.pointer_move(nw.0, nw.1);
+    w.rt.pointer_down(nw.0, nw.1);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(nw.0 + 220.0, nw.1 + 160.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].size, charts::MIN_SIZE);
+    assert_eq!(w.at("chart-0-resize-se"), se);
+    assert_ne!(w.at("chart-0-point-B2"), point);
+    assert_ne!(w.at("chart-0-category-1"), category);
+    assert_ne!(w.at("chart-0-legend-1"), legend);
+    w.rt.pointer_move(nw.0 - 50.0, nw.1 - 80.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("chart-0-resize-nw"), (nw.0 - 50.0, nw.1 - 80.0));
+    assert_eq!(w.at("chart-0-resize-se"), se);
+    w.keys("\x1b");
+    w.rt.pointer_up(nw.0 - 50.0, nw.1 - 80.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("chart-0-resize-nw"), nw);
+    assert_eq!(w.at("chart-0-resize-se"), se);
+    assert_eq!(w.at("chart-0-point-B2"), point);
+    assert_eq!(w.rt.state.project().chart, Some(0));
+    assert!(w.rt.state.drag_origins.is_empty());
+}
+
+#[test]
+fn dragging_an_unselected_chart_border_resizes_only_that_axis() {
+    let mut w = Window::open();
+    w.rt.click("add-chart");
+    w.keys("\x1b");
+    assert!(w.rt.state.project().chart.is_none());
+    let (x, y) = w.at("chart-0-resize-w");
+    let right = w.at("chart-0-resize-e");
+    w.drag((x + 2., y - 55.), (x - 58., y - 20.));
+    assert_eq!(w.at("chart-0-resize-w"), (x - 60., y));
+    assert_eq!(w.at("chart-0-resize-e"), right);
+    assert_eq!(w.rt.state.project().chart, Some(0));
+}
+
+#[test]
 fn chart_type_switches_in_place_and_preserves_the_full_source() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
     w.rt.click("add-chart");
     w.rt.frame(FRAME);
+    let (x, y) = w.at("chart-0-resize-nw");
+    w.drag((x, y), (x - 80.0, y - 30.0));
     let position = w.rt.state.project().charts[0].position.get();
     let sales = w.at("chart-0-bar-B2");
     let title = w.at("chart-0-title");
@@ -61,8 +155,37 @@ fn chart_type_switches_in_place_and_preserves_the_full_source() {
     let p = w.rt.state.project();
     assert_eq!(p.charts.len(), 1);
     assert_eq!(p.charts[0].position.get(), position);
+    assert_eq!(
+        p.charts[0].size,
+        [charts::SIZE[0] + 80., charts::SIZE[1] + 30.]
+    );
     assert_eq!(p.charts[0].range.to_string(), "A1:D5");
     assert_eq!(p.tables[0].sheet.input(Pos::new(3, 1)), "=B2-C2");
+}
+
+#[test]
+fn layout_and_new_objects_respect_a_resized_chart() {
+    let mut w = Window::open();
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("chart-0-resize-nw");
+    w.drag((x, y), (x - 260.0, y - 80.0));
+    let p = w.rt.state.project_mut();
+    let [width, height] = p.charts[0].size;
+    // Center the proposed object in the extra area gained by resizing.
+    for table in &p.tables {
+        table.position.set([0., -1000.]);
+    }
+    p.charts[0].position.set([0., 0.]);
+    p.pan_to([-300., 0.]);
+    let [x, y] = p.place_object([100., 100.], [800., 440.]);
+    assert!(x >= width || y >= height || x + 100. <= 0. || y + 100. <= 0.);
+    p.charts.push(p.charts[0].clone());
+    p.arrange([3300., 900.]);
+    let [a, b] = p.charts[0].position.get();
+    let [c, d] = p.charts[1].position.get();
+    assert_eq!(b, d);
+    assert!(c >= a + width);
 }
 
 #[test]

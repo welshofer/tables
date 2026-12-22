@@ -1,13 +1,91 @@
 //! One value per category. Keep small parts readable without changing their total.
 use super::{Chart, ChartKind, Plot, message, swatch};
 use crate::engine::{Format, Pos, Value, value};
-use crate::theme::{Theme, font};
+use crate::theme::{Theme, font, text_width};
 use rune::{Align, Color, El, LineCap, Path, Shape, row, text};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-const CENTER: [f32; 2] = [113.0, 147.0];
-const RADIUS: f32 = 94.0;
 const LIMIT: usize = 8;
+const TOP: f32 = 40.0;
+
+struct Layout {
+    center: [f32; 2],
+    radius: f32,
+    legend: [f32; 2],
+    width: f32,
+    columns: usize,
+    pitch: f32,
+    scale: f32,
+}
+
+impl Layout {
+    fn new([w, h]: [f32; 2], count: usize, negatives: bool) -> Self {
+        let scale = (w / super::SIZE[0])
+            .min(h / super::SIZE[1])
+            .sqrt()
+            .clamp(0.92, 1.32);
+        let gap = (w.min(h) * 0.06).round().clamp(12.0, 32.0);
+        let width = w - 2.0 * gap;
+        let height = h - TOP - gap;
+        let lines = |columns| (count.div_ceil(columns) + 1 + usize::from(negatives)) as f32;
+        let pitch = 21.0 * scale;
+        let inset = 4.0 * scale;
+
+        // Compare the available diameters. Below the plot, split a long
+        // legend in two only when that leaves more room for the circle.
+        let side = ((width - gap) * 0.47).clamp(130.0, 270.0 * scale);
+        let across = (width - gap - side).min(height);
+        let spare = height - gap - inset;
+        let columns = if count >= 4 && spare - lines(1) * pitch < width {
+            2
+        } else {
+            1
+        };
+        let below = (spare - lines(columns) * pitch).min(width);
+        if below > across + 12.0 {
+            let legend_width = width.min(270.0 * columns as f32 * scale);
+            let y = TOP + (spare - lines(columns) * pitch - below) * 0.5;
+            Self {
+                center: [w * 0.5, y + below * 0.5],
+                radius: below * 0.5,
+                legend: [(w - legend_width) * 0.5, y + below + gap],
+                width: legend_width,
+                columns,
+                pitch,
+                scale,
+            }
+        } else {
+            // Even with all eight categories, reserve a full line for the
+            // heading and, when needed, the positive-only note.
+            let pitch = pitch.min((height - inset) / lines(1));
+            let x = (w - across - gap - side) * 0.5;
+            let y = TOP + height * 0.5;
+            Self {
+                center: [x + across * 0.5, y],
+                radius: across * 0.5,
+                legend: [x + across + gap, y - (pitch * lines(1) + inset) * 0.5],
+                width: side,
+                columns: 1,
+                pitch,
+                scale,
+            }
+        }
+    }
+
+    fn row(&self, k: usize) -> [f32; 3] {
+        let step = (self.width + 12.0) / self.columns as f32;
+        let x = self.legend[0] + (k % self.columns) as f32 * step;
+        let y = self.legend[1] + 4.0 * self.scale + (1 + k / self.columns) as f32 * self.pitch;
+        [x, y, step - 12.0]
+    }
+
+    fn point(&self, angle: f32, distance: f32) -> [f32; 2] {
+        [
+            self.center[0] + angle.cos() * distance,
+            self.center[1] + angle.sin() * distance,
+        ]
+    }
+}
 
 struct Slice {
     row: Option<u32>,
@@ -71,13 +149,6 @@ fn ink(index: usize, t: &Theme) -> Color {
     Color::srgb(palette[index])
 }
 
-fn point(angle: f32, radius: f32) -> [f32; 2] {
-    [
-        CENTER[0] + angle.cos() * radius,
-        CENTER[1] + angle.sin() * radius,
-    ]
-}
-
 impl Plot<'_> {
     pub(super) fn slice_colors(&self, column: u32, t: &Theme) -> Vec<Option<Color>> {
         let data = Breakdown::new(self, column);
@@ -103,6 +174,7 @@ impl Plot<'_> {
             return message(
                 card,
                 t,
+                chart.size,
                 &format!("Choose positive values for {}", self.name(column)),
             );
         }
@@ -113,16 +185,23 @@ impl Plot<'_> {
         let mut shape = Shape::new();
         let mut start = -FRAC_PI_2;
         let count = data.slices.len();
-        let legend_y = CENTER[1]
-            - 0.5 * (count as f32 * 21.0 + 26.0)
-            - if data.negatives { 10.0 } else { 0.0 };
+        let layout = Layout::new(chart.size, count, data.negatives);
+        let Layout {
+            center,
+            radius,
+            scale,
+            pitch,
+            ..
+        } = layout;
+        let [x, y] = layout.legend;
         card = card.child(
             text(self.name(column))
                 .key(format!("chart-{i}-series-{column}"))
-                .absolute(226.0, legend_y)
-                .size(181.0, 20.0)
+                .absolute(x, y)
+                .size(layout.width, pitch)
+                .align_y(Align::Center)
                 .truncate_fade()
-                .font(font(13.0, 600.0))
+                .font(font(13.0 * scale, 600.0))
                 .color(t.text),
         );
         for (k, slice) in data.slices.iter().enumerate() {
@@ -153,12 +232,24 @@ impl Plot<'_> {
                 ),
             };
             let tip = format!("{category} · {amount} · {label}");
+            let [x, y, width] = layout.row(k);
+            let amount_size = (11.5 * scale).max(11.0);
+            let amount_width = width * 0.49;
+            let amount = if text_width(&amount, false) * amount_size / 13.0 > amount_width
+                && self.unit == format
+                && format != Format::Date
+                && data.total.is_finite()
+            {
+                self.tick(data.total * slice.share)
+            } else {
+                amount
+            };
             card = card.child(
                 row()
                     .key(format!("chart-{i}-slice-{id}"))
-                    .absolute(226.0, legend_y + 26.0 + k as f32 * 21.0)
-                    .size(181.0, 21.0)
-                    .gap(6.0)
+                    .absolute(x, y)
+                    .size(width, pitch)
+                    .gap(if width < 160.0 { 4.0 } else { 6.0 })
                     .items_center()
                     .label(tip.clone())
                     .help(tip)
@@ -168,39 +259,47 @@ impl Plot<'_> {
                             .grow(1.0)
                             .min_w(0.0)
                             .truncate_fade()
-                            .font(font(12.0, 450.0))
+                            .font(font(12.0 * scale, 450.0))
                             .color(t.text),
                     )
                     .child(
                         text(amount)
-                            .max_w(84.0)
+                            .max_w(amount_width)
                             .truncate_fade()
-                            .font(font(11.5, 500.0))
+                            .font(font(amount_size, 500.0))
                             .color(t.muted),
                     ),
             );
             shape = shape.fill_path(
-                &Path::arc(CENTER, RADIUS, start, end)
-                    .line_to(CENTER)
+                &Path::arc(center, radius, start, end)
+                    .line_to(center)
                     .close(),
                 ink,
             );
-            if slice.share >= 0.085 {
-                let distance = if donut {
-                    0.75
+            // A label has to fit between the two rays as well as inside
+            // the ring. Narrow slices keep the percentage in their tooltip.
+            let distance = radius
+                * if donut {
+                    0.76
                 } else if count == 1 {
                     0.0
                 } else {
                     0.64
                 };
-                let [x, y] = point((start + end) / 2.0, RADIUS * distance);
+            let half_angle = ((end - start) * 0.5).min(FRAC_PI_2);
+            let room = (distance * half_angle.sin()).min(radius - distance);
+            let font_size = 12.0 * scale;
+            let half_width = 0.5 * text_width(&label, true) * font_size / 13.0;
+            if count == 1 || room >= half_width.hypot(font_size * 0.6) + 1.0 {
+                let [x, y] = layout.point((start + end) / 2.0, distance);
                 card = card.child(
                     text(label)
-                        .absolute(x - 22.0, y - 9.0)
-                        .size(44.0, 18.0)
+                        .key(format!("chart-{i}-percent-{id}"))
+                        .absolute(x - 22.0 * scale, y - 9.0 * scale)
+                        .size(44.0 * scale, 18.0 * scale)
                         .align(Align::Center)
                         .align_y(Align::Center)
-                        .font(font(12.0, 650.0))
+                        .font(font(font_size, 650.0))
                         .color(if t.dark { t.bg } else { Color::WHITE })
                         .inert(),
                 );
@@ -210,47 +309,62 @@ impl Plot<'_> {
         if count > 1 {
             let mut angle = -FRAC_PI_2;
             for s in &data.slices {
-                shape = shape.line(CENTER, point(angle, RADIUS), 1.4, LineCap::Butt, t.bg);
+                shape = shape.line(
+                    center,
+                    layout.point(angle, radius),
+                    1.4 * scale,
+                    LineCap::Butt,
+                    t.bg,
+                );
                 angle += TAU * s.share as f32;
             }
         }
         if donut {
-            let hole = RADIUS * 0.52;
-            shape = shape.rounded_rect(
-                [CENTER[0] - hole, CENTER[1] - hole, 2.0 * hole, 2.0 * hole],
-                hole,
-                t.bg,
-            );
+            let [x, y] = center;
+            let hole = radius * 0.52;
+            shape = shape.rounded_rect([x - hole, y - hole, 2.0 * hole, 2.0 * hole], hole, t.bg);
             if data.total.is_finite() && format != Format::Date {
                 let total = formatted(data.total);
+                let height = 18.0 * scale;
+                let width = 2.0 * (hole * hole - height * height).sqrt() - 4.0;
+                let shown = if text_width(&total, true) * scale > width && self.unit == format {
+                    self.tick(data.total)
+                } else {
+                    total.clone()
+                };
                 card = card
                     .child(
                         text("Total")
-                            .absolute(CENTER[0] - 44.0, CENTER[1] - 18.0)
-                            .size(88.0, 18.0)
+                            .absolute(x - width * 0.5, y - height)
+                            .size(width, height)
                             .align(Align::Center)
-                            .font(font(11.0, 500.0))
+                            .align_y(Align::Center)
+                            .font(font(11.0 * scale, 500.0))
                             .color(t.muted),
                     )
                     .child(
-                        text(total.clone())
+                        text(shown)
                             .key(format!("chart-{i}-total"))
-                            .absolute(CENTER[0] - 44.0, CENTER[1])
-                            .size(88.0, 20.0)
+                            .absolute(x - width * 0.5, y)
+                            .size(width, height)
                             .align(Align::Center)
+                            .align_y(Align::Center)
                             .truncate_fade()
                             .help(total)
-                            .font(font(13.0, 650.0))
+                            .font(font(13.0 * scale, 650.0))
                             .color(t.text),
                     );
             }
         }
         if data.negatives {
+            let [_, last_y, _] = layout.row(count - 1);
             card = card.child(
                 text("Positive values only")
                     .key(format!("chart-{i}-positive-only"))
-                    .absolute(226.0, 236.0)
-                    .font(font(11.0, 500.0))
+                    .absolute(layout.legend[0], last_y + pitch)
+                    .size(layout.width, pitch)
+                    .align_y(Align::Center)
+                    .font(font((11.0 * scale).max(10.5), 500.0))
                     .color(t.muted),
             );
         }
@@ -263,6 +377,45 @@ mod tests {
     use super::*;
     use crate::canvas::Canvas;
     use crate::engine::Rect;
+
+    #[test]
+    fn full_legend_and_note_stay_clear_of_the_disk_and_card_edges() {
+        for [w, h] in [
+            super::super::MIN_SIZE,
+            super::super::SIZE,
+            [300.0, 390.0],
+            [320.0, 640.0],
+            [8192.0, 210.0],
+            [300.0, 8192.0],
+            super::super::MAX_SIZE,
+        ] {
+            let layout = Layout::new([w, h], LIMIT, true);
+            let [x, y] = layout.center;
+            let r = layout.radius;
+            assert!(x >= r && x + r <= w && y - r >= TOP && y + r <= h);
+            let [left, top] = layout.legend;
+            assert!(left >= x + r || top >= y + r);
+            assert!(layout.pitch >= 15.0 && top >= TOP);
+            for k in 0..LIMIT {
+                let [x, y, width] = layout.row(k);
+                assert!(x >= 10.0 && x + width <= w - 10.0 && width >= 120.0);
+                // Last category, plus room underneath for the note.
+                assert!(y + 2.0 * layout.pitch <= h - 10.0);
+            }
+        }
+    }
+
+    #[test]
+    fn resize_uses_the_larger_axis_and_reflows_the_legend() {
+        let wide = Layout::new([600.0, 330.0], LIMIT, false);
+        assert!(wide.legend[0] > wide.center[0] + wide.radius);
+        let tall = Layout::new([330.0, 410.0], LIMIT, false);
+        assert!(tall.legend[1] > tall.center[1] + tall.radius);
+        assert_eq!(tall.columns, 2);
+        let taller = Layout::new([330.0, 640.0], LIMIT, false);
+        assert!(taller.radius > tall.radius);
+        assert_eq!(taller.columns, 1);
+    }
 
     #[test]
     fn smallest_categories_share_one_slice_without_losing_value() {

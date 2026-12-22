@@ -1,7 +1,7 @@
 //! One atomic snapshot per workspace. Tables on a canvas can depend on each
 //! other, so a rename and the formulas that follow it must land together.
 
-use super::charts::{Chart, ChartKind};
+use super::charts::{self, Chart, ChartKind};
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, filters::Filter, names};
 use crate::engine::{Pos, Rect, Tint, refs::MAX_COLS};
@@ -48,10 +48,16 @@ struct SavedChart {
     #[serde(flatten)]
     source: SavedSource,
     position: [f32; 2],
+    #[serde(default = "default_chart_size")]
+    size: [f32; 2],
     unlinked: bool,
     #[serde(default)]
     kind: ChartKind,
     series: Option<u32>,
+}
+
+fn default_chart_size() -> [f32; 2] {
+    charts::SIZE
 }
 
 #[derive(Serialize, Deserialize)]
@@ -136,6 +142,7 @@ impl From<&Project> for SavedProject {
                 .map(|c| SavedChart {
                     source: SavedSource::new(c.table, c.range),
                     position: c.position.get(),
+                    size: c.size,
                     unlinked: c.unlinked,
                     kind: c.kind,
                     series: c.series,
@@ -230,6 +237,7 @@ impl SavedProject {
                 return Err(invalid("Invalid chart series column."));
             }
             let mut chart = Chart::new(table, range, c.position);
+            chart.size = c.size;
             chart.unlinked = c.unlinked;
             chart.kind = c.kind;
             chart.series = c.series;
@@ -241,6 +249,20 @@ impl SavedProject {
 }
 
 impl Workspace {
+    // Check both directions so a broken resize cannot replace a good file.
+    fn validate_chart_sizes(&self) -> io::Result<()> {
+        for p in self.projects.iter().chain(&self.deleted) {
+            for c in &p.charts {
+                for (axis, value) in c.size.iter().enumerate() {
+                    if !(charts::MIN_SIZE[axis]..=charts::MAX_SIZE[axis]).contains(value) {
+                        return Err(invalid("Invalid chart dimensions."));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn capture(s: &Canvas) -> Self {
         let mut snapshot = Self {
             version: VERSION,
@@ -269,6 +291,7 @@ impl Workspace {
                 "This version of Tables can’t read the saved canvas format.",
             ));
         }
+        self.validate_chart_sizes()?;
         if self.current >= self.projects.len()
             || !(1.0..=65536.0).contains(&self.window.0)
             || !(1.0..=65536.0).contains(&self.window.1)
@@ -309,6 +332,7 @@ pub(super) struct Autosave {
 }
 
 fn replace(path: &Path, workspace: &Workspace) -> io::Result<()> {
+    workspace.validate_chart_sizes()?;
     let bytes = serde_json::to_vec(workspace)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;

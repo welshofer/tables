@@ -1,7 +1,7 @@
 //! Table positions are in canvas points. Only the camera moves when panning.
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
-use super::{Canvas, Project, Table, charts, names};
+use super::{Canvas, Project, Table, names};
 use crate::engine::Cell;
 use crate::engine::refs::MAX_COLS;
 use rune::{Drag, Live, Phase, Tx};
@@ -47,7 +47,7 @@ impl Project {
         self.tables
             .iter()
             .map(|t| (&t.position, t.size()))
-            .chain(self.charts.iter().map(|c| (&c.position, charts::SIZE)))
+            .chain(self.charts.iter().map(|c| (&c.position, c.size)))
     }
 
     pub(super) fn arrange(&self, [w, h]: [f32; 2]) {

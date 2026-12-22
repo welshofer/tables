@@ -175,7 +175,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if s.chart_data.is_some() {
         "Drag over the source cells to choose chart data    ·    Esc to cancel"
     } else if s.project().chart.is_some() {
-        "Drag the chart to move it    ·    Delete to remove    ·    Esc to deselect"
+        "Drag inside to move    ·    Drag an edge or corner to resize    ·    Delete to remove    ·    Esc to cancel"
     } else if !s.project().selected.is_empty() {
         "Shift-click titles to change the selection    ·    Drag a title to move the group    ·    Esc to deselect"
     } else {
@@ -212,6 +212,14 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         .items_center()
         .gap(12.0)
         .child(leading.grow(1.0).min_w(0.0))
+        .children(p.chart.map(|i| {
+            let [w, h] = p.charts[i].size;
+            text(format!("{w:.0} × {h:.0}"))
+                .key("chart-dimensions")
+                .help("Chart width and height in points")
+                .font(font(12.0, 500.0))
+                .color(t.muted)
+        }))
         .child(
             text(status)
                 .key("save-status")

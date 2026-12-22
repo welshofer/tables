@@ -1,3 +1,4 @@
+use super::charts::ChartKind;
 use super::*;
 use std::{fs, path::PathBuf};
 
@@ -325,6 +326,38 @@ fn reopen_preserves_the_selected_chart_and_filtered_frozen_source() {
 }
 
 #[test]
+fn chart_inspector_choices_survive_autosave_and_reopen() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.drag(w.at("table-0-A1"), w.at("table-0-D5"));
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+
+    // Reopen after each action so a series-only change must trigger its own save.
+    for (button, kind, preferred) in [
+        ("chart-type-bar", ChartKind::Bar, None),
+        ("chart-type-line", ChartKind::Line, None),
+        ("chart-type-pie", ChartKind::Pie, None),
+        ("chart-series-2", ChartKind::Pie, Some(2)),
+        ("chart-type-donut", ChartKind::Donut, Some(2)),
+        ("chart-series-3", ChartKind::Donut, Some(3)),
+        ("chart-type-column", ChartKind::Column, Some(3)),
+    ] {
+        w.rt.click(button);
+        w.rt.frame(FRAME);
+        w.rt.frame(1.0);
+        drop(w);
+        w = file.open();
+        let chart = &w.rt.state.project().charts[0];
+        assert_eq!(chart.kind, kind);
+        assert_eq!(chart.range.to_string(), "A1:D5");
+        assert_eq!(chart.series, preferred);
+    }
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    assert!(json["version"].as_u64().unwrap() > 2);
+}
+
+#[test]
 fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
     let file = Workspace::new();
     let mut w = file.open();
@@ -350,8 +383,26 @@ fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
     drop(w);
     json["version"] = 2.into();
     json["projects"][0]["charts"] = serde_json::json!([{
-        "table": 0, "range": [0, 1, 999, 5], "position": [12, 34], "unlinked": false
+        "table": 0, "range": [1, 1, 2, 5], "position": [12, 34], "unlinked": false
     }]);
+    fs::write(file.path(), json.to_string()).unwrap();
+    let w = file.open();
+    let chart = &w.rt.state.project().charts[0];
+    assert_eq!(chart.kind, ChartKind::Column);
+    assert_eq!(chart.series, None);
+    drop(w);
+
+    json["projects"][0]["charts"][0]["range"][2] = 999.into();
+    fs::write(file.path(), json.to_string()).unwrap();
+    assert!(Canvas::open(file.path()).is_err());
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), json.to_string());
+
+    // Column D exists in the table but lies outside this chart's B:C range.
+    json["version"] = 3.into();
+    let chart = &mut json["projects"][0]["charts"][0];
+    chart["range"][2] = 2.into();
+    chart["kind"] = serde_json::to_value(ChartKind::Pie).unwrap();
+    chart["series"] = 3.into();
     fs::write(file.path(), json.to_string()).unwrap();
     assert!(Canvas::open(file.path()).is_err());
     assert_eq!(fs::read_to_string(file.path()).unwrap(), json.to_string());

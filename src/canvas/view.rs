@@ -529,6 +529,7 @@ fn table(s: &Canvas, i: usize, t: &Theme, links: &formulas::Links<'_>) -> El {
     let selected = project.selected.contains(&i);
     let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
     let highlights = links.highlights(i);
+    let chart_highlight = charts::highlights(s, i, t);
     let mut body = el()
         .role("grid")
         .label(table.name.clone())
@@ -650,7 +651,7 @@ fn table(s: &Canvas, i: usize, t: &Theme, links: &formulas::Links<'_>) -> El {
                     .fill(fill)
                     .cursor(Cursor::Default)
                     .child(label.w_full().h_full().px(9.0));
-                if let Some(ink) = super::charts::highlight(s, i, p, t) {
+                if let Some(ink) = chart_highlight(p) {
                     cell = cell.fill(fill.mix(ink, 0.18)).border(1.5, ink);
                 }
                 body = body.child(selectable(cell, i, Target::Cell(p)));

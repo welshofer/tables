@@ -1,15 +1,51 @@
-//! Linked column charts. A chart owns only a source address and a position.
+//! Linked charts. The card and data selection stay in place when its type changes.
 //! Values, visible rows, series names and units always come from the table.
+
+mod cartesian;
+mod picker;
+mod radial;
 
 use super::{Canvas, Project, Table, inspector, names, view};
 use crate::engine::refs::{Axis, Corner, Reference};
 use crate::engine::{Format, Pos, Rect, Splice, Value, col_name, value};
 use crate::theme::{Theme, font};
 use rune::{Align, Color, Cursor, Drag, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
+use serde::{Deserialize, Serialize};
 
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ChartKind {
+    #[default]
+    Column,
+    Bar,
+    Line,
+    Pie,
+    Donut,
+}
+
+impl ChartKind {
+    fn radial(self) -> bool {
+        matches!(self, Self::Pie | Self::Donut)
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Column => "Column chart",
+            Self::Bar => "Bar chart",
+            Self::Line => "Line chart",
+            Self::Pie => "Pie chart",
+            Self::Donut => "Donut chart",
+        }
+    }
+}
+
 pub(super) struct Chart {
+    pub(super) kind: ChartKind,
+    // Absolute source column for pie and donut. Switching back to a
+    // multi-series type keeps this preference without narrowing the range.
+    pub(super) series: Option<u32>,
     pub(super) table: usize,
     pub(super) range: Rect,
     pub(super) position: Live<[f32; 2]>,
@@ -19,11 +55,18 @@ pub(super) struct Chart {
 impl Chart {
     pub(super) fn new(table: usize, range: Rect, position: [f32; 2]) -> Self {
         Self {
+            kind: ChartKind::default(),
+            series: None,
             table,
             range,
             position: Live::new(position),
             unlinked: false,
         }
+    }
+
+    fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
+        self.series
+            .filter(|col| self.table == table && (range.min.col..=range.max.col).contains(col))
     }
 }
 
@@ -54,10 +97,14 @@ impl Project {
             };
             if let Some(moved) = source.spliced(edit) {
                 chart.range = moved.rect();
+                if edit.cols {
+                    chart.series = chart.series.and_then(|c| edit.moved(c));
+                }
             } else {
                 // Keep the visual object. Do not silently plot unrelated cells
                 // that moved into the deleted range.
                 chart.unlinked = true;
+                chart.series = None;
                 chart.range = Rect::cell(Pos::new(0, 0));
             }
         }
@@ -202,6 +249,7 @@ impl Canvas {
     fn apply_chart(&mut self, tx: &mut Tx) {
         if let (Some(i), Some((table, range))) = (self.project().chart, self.chart_data.take()) {
             let chart = &mut self.project_mut().charts[i];
+            chart.series = chart.series_in(table, range);
             chart.table = table;
             chart.range = range;
             chart.unlinked = false;
@@ -265,10 +313,37 @@ fn color(t: &Theme, r: Rect, c: u32) -> Color {
     t.reference((c - r.min.col) as usize)
 }
 
-pub(super) fn highlight(s: &Canvas, i: usize, at: Pos, t: &Theme) -> Option<Color> {
-    let (table, r) = s.chart_data?;
-    (i == table && r.contains(at) && s.project().tables[i].row_visible(at.row))
-        .then(|| color(t, r, at.col))
+// Resolve a pie's source once per table, rather than once for every cell.
+pub(super) fn highlights<'a>(
+    s: &'a Canvas,
+    i: usize,
+    t: &'a Theme,
+) -> impl Fn(Pos) -> Option<Color> + 'a {
+    let p = s.project();
+    let source = s.chart_data.filter(|&(table, _)| table == i);
+    let slices = source.and_then(|(_, range)| {
+        let chart = &p.charts[p.chart?];
+        if !chart.kind.radial() {
+            return None;
+        }
+        let plot = Plot::new(p, i, range);
+        let column = plot.radial_column(chart)?;
+        let labels = !plot.series.contains(&range.min.col);
+        Some((column, labels, plot.slice_colors(column, t)))
+    });
+    move |at: Pos| {
+        let (_, range) = source?;
+        if !range.contains(at) || !p.tables[i].row_visible(at.row) {
+            return None;
+        }
+        if let Some((column, labels, colors)) = &slices {
+            if at.col == *column || (*labels && at.col == range.min.col) {
+                return Some(colors[at.row as usize].unwrap_or(t.faint));
+            }
+            return None;
+        }
+        Some(color(t, range, at.col))
+    }
 }
 
 struct Plot<'a> {
@@ -377,96 +452,22 @@ impl<'a> Plot<'a> {
         format!("{prefix}{}{suffix}", value::general(digits, 3))
     }
 
-    fn draw(&self, mut card: El, t: &Theme, i: usize) -> El {
+    fn radial_column(&self, chart: &Chart) -> Option<u32> {
+        chart
+            .series_in(self.table, self.range)
+            .or_else(|| self.series.first().copied())
+    }
+
+    fn draw(&self, card: El, t: &Theme, i: usize) -> El {
+        let chart = &self.p.charts[i];
         if self.series.is_empty() {
             return message(card, t, "Choose cells with visible numbers");
         }
-        let mut legend = row().absolute(16.0, 41.0).items_center().gap(14.0);
-        for &c in self.series.iter().take(3) {
-            legend = legend.child(
-                row()
-                    .items_center()
-                    .gap(6.0)
-                    .child(swatch(color(t, self.range, c)))
-                    .child(
-                        text(self.name(c))
-                            .max_w(88.0)
-                            .truncate_fade()
-                            .font(font(12.0, 500.0))
-                            .color(t.text),
-                    ),
-            );
-        }
-        if self.series.len() > 3 {
-            legend = legend.child(
-                text(format!("+{}", self.series.len() - 3))
-                    .font(font(12.0, 500.0))
-                    .color(t.muted),
-            );
-        }
-        card = card.child(legend);
-
-        // Scale before subtracting to keep finite values at either end of
-        // the f64 range from overflowing the axis span.
-        let magnitude = self.max.max(-self.min);
-        let scale = if magnitude == 0.0 { 1.0 } else { magnitude };
-        let high = if magnitude == 0.0 {
-            1.0
+        if chart.kind.radial() {
+            self.draw_radial(card, t, i, chart)
         } else {
-            self.max / scale
-        };
-        let low = self.min / scale;
-        let y = |n: f64| 75.0 + ((high - n / scale) / (high - low)) as f32 * 145.0;
-        let baseline = y(0.0);
-        let width = SIZE[0] - 78.0;
-        for step in 0..=4 {
-            let n = (high * (4 - step) as f64 + low * step as f64) * 0.25 * scale;
-            if (y(n) - baseline).abs() < 14.0 {
-                continue;
-            }
-            card = card
-                .child(el().absolute(62.0, y(n)).size(width, 1.0).fill(t.line))
-                .child(tick_label(self.tick(n), y(n), t));
+            self.draw_cartesian(card, t, i, chart.kind)
         }
-        card = card
-            .child(el().absolute(62.0, baseline).size(width, 1.0).fill(t.faint))
-            .child(tick_label("0".to_owned(), baseline, t));
-        let group = width / self.rows.len() as f32;
-        let step = (group * 0.76 / self.series.len() as f32).min(50.0);
-        let stride = (44.0 / group).ceil().max(1.0) as usize;
-        for (k, &r) in self.rows.iter().enumerate() {
-            let category = self.category(r);
-            let mid = 62.0 + (k as f32 + 0.5) * group;
-            let start = mid - step * self.series.len() as f32 / 2.0;
-            for (j, &c) in self.series.iter().enumerate() {
-                let at = Pos::new(c, r);
-                let Some(n) = self.number(at) else { continue };
-                let val = self.p.results.display(self.table, at);
-                let label = format!("{category} · {} · {val}", self.name(c));
-                card = card.child(
-                    el().key(format!("chart-{i}-bar-{at}"))
-                        .absolute(start + (j as f32 + 0.06) * step, y(n).min(baseline))
-                        .size(0.88 * step, (y(n) - baseline).abs())
-                        .fill(color(t, self.range, c))
-                        .radius(2.0_f32.min(step * 0.25))
-                        .label(label.clone())
-                        .help(label),
-                );
-            }
-            if k % stride == 0 {
-                let w = stride as f32 * group - 4.0;
-                card = card.child(
-                    text(category)
-                        .absolute((mid - w / 2.0).clamp(48.0, SIZE[0] - w - 6.0), 229.0)
-                        .size(w, 18.0)
-                        .align(Align::Center)
-                        .truncate_fade()
-                        .color(t.muted)
-                        .font(font(11.0, 450.0)),
-                );
-            }
-        }
-        card
     }
 }
 
@@ -474,22 +475,12 @@ fn swatch(ink: Color) -> El {
     el().size(9.0, 9.0).radius(2.5).fill(ink)
 }
 
-fn tick_label(label: String, y: f32, t: &Theme) -> El {
-    text(label)
-        .absolute(4.0, y - 8.0)
-        .size(51.0, 16.0)
-        .align_y(Align::Center)
-        .align(Align::End)
-        .truncate_fade()
-        .font(font(11.0, 450.0))
-        .color(t.muted)
-}
-
 fn message(card: El, t: &Theme, label: &str) -> El {
     card.child(
         text(label)
             .absolute(16.0, 118.0)
             .size(SIZE[0] - 32.0, 22.0)
+            .truncate_fade()
             .align(Align::Center)
             .font(font(14.0, 500.0))
             .color(t.muted),
@@ -503,7 +494,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
         .chain(p.chart)
         .map(|i| {
             let source = source(s, i);
-            let title = source.map_or("Column chart", |(table, _)| &p.tables[table].name);
+            let title = source.map_or(p.charts[i].kind.title(), |(table, _)| &p.tables[table].name);
             let selected = p.chart == Some(i);
             let card = el()
                 .key(format!("chart-{i}"))
@@ -567,7 +558,7 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
             text(if s.chart_data.is_some() {
                 "Chart data"
             } else {
-                "Column chart"
+                p.charts[p.chart.unwrap()].kind.title()
             })
             .font(font(12.0, 550.0))
             .color(t.accent),
@@ -594,10 +585,8 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
 
 pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let mut section = col()
-        .w_full()
-        .gap(10.0)
-        .child(text("Column chart").font(font(13.0, 600.0)).color(t.text));
+    let chart = &p.charts[p.chart.unwrap()];
+    let mut section = col().w_full().gap(10.0).child(picker::types(chart.kind, t));
     if s.chart_data.is_some() {
         section = section
             .child(
@@ -619,37 +608,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         let plot = Plot::new(p, table, r);
         section = section
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
-            .child(text("Data series").font(font(12.0, 550.0)).color(t.muted));
-        for &c in &plot.series {
-            let rect = Rect::new(Pos::new(c, r.min.row), Pos::new(c, r.max.row));
-            section = section.child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(8.0)
-                    .child(swatch(color(t, r, c)))
-                    .child(
-                        text(plot.name(c))
-                            .font(font(13.0, 500.0))
-                            .color(t.text)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate_fade(),
-                    )
-                    .child(
-                        text(rect.to_string())
-                            .font(font(12.0, 450.0))
-                            .color(t.muted),
-                    ),
-            );
-        }
-        if plot.series.is_empty() {
-            section = section.child(
-                text("No visible numeric values")
-                    .font(font(12.0, 450.0))
-                    .color(t.muted),
-            );
-        }
+            .child(picker::series(&plot, chart, s.chart_data.is_some(), t));
     }
     if s.chart_data.is_none() {
         section = section

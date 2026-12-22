@@ -1,8 +1,9 @@
 //! One atomic snapshot per workspace. Tables on a canvas can depend on each
 //! other, so a rename and the formulas that follow it must land together.
 
+use super::charts::{Chart, ChartKind};
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, Table, charts::Chart, filters::Filter, names};
+use super::{Canvas, Project, Table, filters::Filter, names};
 use crate::engine::{Pos, Rect, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
@@ -11,7 +12,8 @@ use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 2;
+// Older builds only understand column charts and would discard the chart type.
+const VERSION: u32 = 3;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 
@@ -47,6 +49,9 @@ struct SavedChart {
     source: SavedSource,
     position: [f32; 2],
     unlinked: bool,
+    #[serde(default)]
+    kind: ChartKind,
+    series: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -132,6 +137,8 @@ impl From<&Project> for SavedProject {
                     source: SavedSource::new(c.table, c.range),
                     position: c.position.get(),
                     unlinked: c.unlinked,
+                    kind: c.kind,
+                    series: c.series,
                 })
                 .collect(),
             chart: p.chart,
@@ -217,8 +224,15 @@ impl SavedProject {
             if !c.position.into_iter().all(f32::is_finite) {
                 return Err(invalid("Invalid chart position."));
             }
+            if c.series
+                .is_some_and(|col| c.unlinked || !(range.min.col..=range.max.col).contains(&col))
+            {
+                return Err(invalid("Invalid chart series column."));
+            }
             let mut chart = Chart::new(table, range, c.position);
             chart.unlinked = c.unlinked;
+            chart.kind = c.kind;
+            chart.series = c.series;
             p.charts.push(chart);
         }
         p.chart = self.chart;

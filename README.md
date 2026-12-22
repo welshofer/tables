@@ -66,7 +66,11 @@ Tables autosaves locally to `~/Library/Application Support/app.tables/canvases.j
 
 Select Revenue A1 through D5 and click **Add Chart** to compare sales, costs and profit by channel. Drag the chart independently or nudge it with the arrow keys. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Add Chart** uses the table and skips a recognized closing total.
 
-Select the chart and click **Edit Data** to see the source columns in matching colors. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each column chart uses one rectangular range from one table. Removing a chart leaves its data intact.
+Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar** and **Line** show all numeric series. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+
+Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.
+
+Chart type and series selection autosave with the canvas. Existing charts open as Column charts. Once this build saves the workspace, older builds cannot open it.
 
 ### Linked formulas
 

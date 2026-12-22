@@ -4,11 +4,13 @@ use std::ops::Range;
 
 use super::Table;
 use crate::engine::parse::{self, Tok};
-use crate::engine::refs::Reference;
+use crate::engine::refs::{Reference, Splice};
+use crate::engine::value::ErrorKind;
 
 pub(super) struct ReferenceSpan {
     pub(super) name: Option<String>,
     pub(super) span: Range<usize>,
+    cell_start: usize,
     pub(super) reference: Reference,
 }
 
@@ -94,10 +96,41 @@ pub(super) fn references(input: &str) -> Vec<ReferenceSpan> {
         out.push(ReferenceSpan {
             name,
             span,
+            cell_start: token.span.start,
             reference,
         });
     }
     out
+}
+
+// Preserve the spelling, quotes and spacing of a qualifier when its address
+// moves. A deleted address takes its qualifier with it, leaving just #REF!.
+fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) -> String {
+    let mut out = input.to_owned();
+    for r in references(input).into_iter().rev() {
+        match change(&r) {
+            Some(next) if next != r.reference => {
+                out.replace_range(r.cell_start..r.span.end, &next.to_string());
+            }
+            None => out.replace_range(r.span, ErrorKind::Ref.text()),
+            _ => {}
+        }
+    }
+    out
+}
+
+pub(super) fn shifted(input: &str, dc: i64, dr: i64) -> String {
+    rewrite(input, |r| r.reference.shifted(dc, dr))
+}
+
+pub(super) fn spliced(input: &str, target: &str, local: bool, edit: Splice) -> String {
+    rewrite(input, |r| {
+        if r.name.as_deref().map_or(local, |name| same(name, target)) {
+            r.reference.spliced(edit)
+        } else {
+            Some(r.reference)
+        }
+    })
 }
 
 pub(super) fn renamed(input: &str, old: &str, new: &str) -> String {
@@ -147,5 +180,31 @@ mod tests {
         assert_eq!(&input[refs[1].span.clone()], "A1");
         assert_eq!(renamed(&input, &name.to_lowercase(), "A1"), "=A1::A1+A1");
         assert_eq!(qualifier("Table1"), "Table1::");
+    }
+
+    #[test]
+    fn copying_moves_only_relative_coordinates_and_preserves_qualifiers() {
+        let input = r#"=A1::A$1+'Bob''s :: Q2' :: $A2+SUM(B2:C4, $C:$D, 1:2)&"A1::C3""#;
+        let expected = r#"=A1::C$1+'Bob''s :: Q2' :: $A3+SUM(D3:E5, $C:$D, 2:3)&"A1::C3""#;
+        assert_eq!(shifted(input, 2, 1), expected);
+        assert_eq!(shifted("='Net sales'::A1+$B$2", -1, 0), "=#REF!+$B$2");
+    }
+
+    #[test]
+    fn deleting_rows_follows_only_references_into_the_edited_table() {
+        let edit = Splice {
+            cols: false,
+            at: 1,
+            count: -1,
+        };
+        let input = "=$A$3+'Net sales'::A2+SUM('Net sales'::B2:B5)+A1::C3";
+        assert_eq!(
+            spliced(input, "NET SALES", false, edit),
+            "=$A$3+#REF!+SUM('Net sales'::B2:B4)+A1::C3"
+        );
+        assert_eq!(
+            spliced(input, "A1", true, edit),
+            "=$A$2+'Net sales'::A2+SUM('Net sales'::B2:B5)+A1::C2"
+        );
     }
 }

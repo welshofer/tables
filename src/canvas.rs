@@ -2,16 +2,23 @@
 //! identities, independent of the tables' positions and drawing order.
 
 mod calc;
+mod clipboard;
+mod columns;
+mod commands;
+mod inspector;
 mod layout;
 mod names;
+mod sidebar;
+mod structure;
+mod table_controls;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use crate::edit::Place;
-use crate::engine::{Cell, Pos, Rect, Sheet};
+use crate::engine::{HAlign, Pos, Rect, Sheet, Style, Tint};
 use crate::grid;
-use rune::{AppSpec, Drag, Key, KeyEvent, Live, Phase, TextEdit, Titlebar, Tx};
+use rune::{AppSpec, Key, KeyEvent, Live, TextEdit, Titlebar, Tx};
 
 const INITIAL_COLS: u32 = 4;
 const INITIAL_ROWS: u32 = 6;
@@ -22,16 +29,23 @@ struct Table {
     cols: u32,
     rows: u32,
     position: Live<[f32; 2]>,
+    tint: Tint,
+    banded: bool,
+    gridlines: bool,
 }
 
 impl Table {
-    fn new(name: &str, sheet: Sheet) -> Self {
+    fn new(name: &str, mut sheet: Sheet) -> Self {
+        sheet.header = true;
         Self {
             name: name.to_owned(),
             sheet,
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
             position: Live::new([0.0; 2]),
+            tint: Tint::Blue,
+            banded: false,
+            gridlines: true,
         }
     }
 
@@ -49,9 +63,10 @@ fn build() -> rune::App<Canvas> {
         min_size: Some((740.0, 440.0)),
         families: ("system-ui", "ui-monospace"),
         on_key: Some(Canvas::key),
-        ..AppSpec::new("Tables Canvas", (1120.0, 740.0), Canvas::new, view::view)
+        ..AppSpec::new("Tables Canvas", (1420.0, 800.0), Canvas::new, view::view)
     })
     .titlebar(Titlebar::new(view::BAR))
+    .on_popup_menu(|s: &mut Canvas, request, _| s.menu = Some(request))
 }
 
 fn sample(name: &str, rows: [[&str; INITIAL_COLS as usize]; INITIAL_ROWS as usize]) -> Table {
@@ -61,6 +76,14 @@ fn sample(name: &str, rows: [[&str; INITIAL_COLS as usize]; INITIAL_ROWS as usiz
             sheet.enter(Pos::new(c as u32, r as u32), input);
         }
     }
+    sheet.restyle(
+        Rect::new(Pos::new(0, 0), Pos::new(INITIAL_COLS - 1, 0)),
+        |style| style.bold = true,
+    );
+    sheet.restyle(
+        Rect::new(Pos::new(1, 0), Pos::new(INITIAL_COLS - 1, 0)),
+        |style| style.align = Some(HAlign::Right),
+    );
     // Keep the total row styled even when more rows are added below it.
     let last = INITIAL_ROWS - 1;
     sheet.restyle(
@@ -70,18 +93,82 @@ fn sample(name: &str, rows: [[&str; INITIAL_COLS as usize]; INITIAL_ROWS as usiz
     Table::new(name, sheet)
 }
 
-struct Canvas {
+// Tables, their calculation space, and the current view belong to one canvas.
+struct Project {
+    name: String,
     tables: Vec<Table>,
     order: Vec<usize>,
-    viewport: [f32; 2],
-    resizing: Option<usize>,
-    renaming: Option<usize>,
-    title: TextEdit,
     results: calc::Results,
     pan: Live<[f32; 2]>,
-    dots: rune::Pixels,
     dot_offset: Live<[f32; 2]>,
     active: (usize, Pos),
+    far: Option<Pos>,
+    // Empty when working with cells. Otherwise these are whole tables.
+    selected: Vec<usize>,
+}
+
+impl Project {
+    fn new(name: String, tables: Vec<Table>) -> Self {
+        let mut results = calc::Results::default();
+        results.run(&tables);
+        Self {
+            name,
+            order: (0..tables.len()).collect(),
+            tables,
+            results,
+            pan: Live::new([0.0; 2]),
+            dot_offset: Live::new([0.0; 2]),
+            active: (0, Pos::new(0, 0)),
+            far: None,
+            selected: vec![],
+        }
+    }
+
+    fn range(&self) -> Rect {
+        Rect::new(self.active.1, self.far.unwrap_or(self.active.1))
+    }
+
+    fn style(&self) -> Style {
+        let (i, pos) = self.active;
+        self.tables[i].sheet.style(pos)
+    }
+
+    fn recalculate(&mut self) {
+        self.results.run(&self.tables);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rename {
+    Project,
+    Table(usize),
+}
+
+impl Rename {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Project => "canvas-name",
+            Self::Table(_) => "table-name",
+        }
+    }
+}
+
+struct Canvas {
+    projects: Vec<Project>,
+    current: usize,
+    deleted: Vec<Project>,
+    clip: Option<clipboard::Clipboard>,
+    notice: Option<&'static str>,
+    sidebar: bool,
+    search: TextEdit,
+    inspector: bool,
+    menu: Option<rune::PopupMenuRequest>,
+    drag_origins: Vec<(usize, [f32; 2])>,
+    viewport: [f32; 2],
+    resizing: Option<usize>,
+    renaming: Option<Rename>,
+    title: TextEdit,
+    dots: rune::Pixels,
     editing: Option<Place>,
     input: TextEdit,
     // A reference being picked with the pointer, and where it starts in the editor.
@@ -114,90 +201,192 @@ impl Canvas {
                 ],
             ),
         ];
-        let mut results = calc::Results::default();
-        results.run(&tables);
+        let mut demo = Project::new("Sales overview".into(), tables);
+        demo.tables[1].tint = Tint::Green;
+        demo.active = (1, Pos::new(1, 1));
         Self {
-            order: (0..tables.len()).collect(),
-            tables,
+            projects: vec![demo],
+            current: 0,
+            deleted: vec![],
+            clip: None,
+            notice: None,
+            sidebar: true,
+            search: TextEdit::new(""),
+            inspector: false,
+            menu: None,
+            drag_origins: vec![],
             viewport: [0.0; 2],
             resizing: None,
             renaming: None,
             title: TextEdit::new(""),
-            results,
-            pan: Live::new([0.0; 2]),
             dots: view::dot_tile(),
-            dot_offset: Live::new([0.0; 2]),
-            active: (1, Pos::new(1, 1)),
             editing: None,
             input: TextEdit::new(""),
             picking: None,
         }
     }
 
+    fn project(&self) -> &Project {
+        &self.projects[self.current]
+    }
+
+    fn project_mut(&mut self) -> &mut Project {
+        &mut self.projects[self.current]
+    }
+
+    fn toggle_sidebar(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        if tx.text_focused() && self.editing.is_none() {
+            tx.blur();
+        }
+        self.sidebar = !self.sidebar;
+        tx.instant();
+    }
+
+    fn focus_search(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        if self.editing.is_some() {
+            self.finish(true, tx);
+            tx.focus("canvas-search", false);
+        }
+    }
+
+    fn switch_project(&mut self, index: usize, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        self.current = index;
+        self.notice = None;
+        tx.blur();
+        tx.instant();
+    }
+
+    fn new_project(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        let name = (1..)
+            .map(|n| format!("Canvas {n}"))
+            .find(|name| !self.projects.iter().any(|p| names::same(&p.name, name)))
+            .unwrap();
+        self.search.clear();
+        self.projects.push(Project::new(
+            name,
+            vec![Table::new("Table1", Sheet::default())],
+        ));
+        self.switch_project(self.projects.len() - 1, tx);
+        self.reset_layout();
+        self.sidebar = true;
+        tx.scroll_to_bottom_instant("canvas-list");
+        self.rename_project(tx);
+    }
+
     fn raise(&mut self, i: usize) {
-        self.order.retain(|id| *id != i);
-        self.order.push(i);
+        let p = self.project_mut();
+        p.order.retain(|id| *id != i);
+        p.order.push(i);
     }
 
     fn add_table(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        if self.free_columns() < INITIAL_COLS {
+        if self.project().free_columns() < INITIAL_COLS {
             return;
         }
         let name = (1..)
             .map(|n| format!("Table{n}"))
-            .find(|name| !self.tables.iter().any(|t| names::same(&t.name, name)))
+            .find(|name| {
+                !self
+                    .project()
+                    .tables
+                    .iter()
+                    .any(|t| names::same(&t.name, name))
+            })
             .unwrap();
-        let table = Table::new(&name, Sheet::default());
-        self.place_new(&table);
-        let i = self.tables.len();
-        self.tables.push(table);
-        self.order.push(i);
-        self.active = (i, Pos::new(0, 0));
-        self.results.run(&self.tables);
+        let mut table = Table::new(&name, Sheet::default());
+        let i = self.project().tables.len();
+        let palette = [
+            Tint::Blue,
+            Tint::Green,
+            Tint::Purple,
+            Tint::Orange,
+            Tint::Teal,
+        ];
+        table.tint = palette[i % palette.len()];
+        self.project().place_new(&table, self.viewport);
+        let p = self.project_mut();
+        p.tables.push(table);
+        p.order.push(i);
+        p.selected.clear();
+        p.far = None;
+        p.active = (i, Pos::new(0, 0));
+        p.recalculate();
+        tx.blur();
         tx.instant();
     }
 
     fn begin_rename(&mut self, i: usize, tx: &mut Tx) {
+        self.raise(i);
+        self.rename(Rename::Table(i), tx);
+    }
+
+    fn rename_project(&mut self, tx: &mut Tx) {
+        self.search.clear();
+        self.rename(Rename::Project, tx);
+    }
+
+    fn rename(&mut self, target: Rename, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        self.raise(i);
-        self.renaming = Some(i);
-        self.title = TextEdit::new(self.tables[i].name.clone());
+        self.renaming = Some(target);
+        let name = match target {
+            Rename::Project => &self.project().name,
+            Rename::Table(i) => &self.project().tables[i].name,
+        };
+        self.title = TextEdit::new(name.clone());
         self.title.set_selection(0, self.title.text.len());
-        tx.focus("table-name", false);
+        tx.focus(target.key(), false);
         tx.instant();
     }
 
     fn name_error(&self) -> Option<&'static str> {
-        let i = self.renaming?;
+        let target = self.renaming?;
         let name = self.title.text.trim();
         if name.is_empty() {
-            Some("Enter a table name.")
-        } else if self
-            .tables
-            .iter()
-            .enumerate()
-            .any(|(j, t)| j != i && names::same(&t.name, name))
-        {
-            Some("That name is already in use. Choose another name.")
-        } else {
-            None
+            return Some("Enter a name.");
         }
+        let duplicate = match target {
+            Rename::Project => self
+                .projects
+                .iter()
+                .enumerate()
+                .any(|(j, p)| j != self.current && names::same(&p.name, name)),
+            Rename::Table(i) => self
+                .project()
+                .tables
+                .iter()
+                .enumerate()
+                .any(|(j, t)| j != i && names::same(&t.name, name)),
+        };
+        duplicate.then_some("That name is already in use. Choose another name.")
     }
 
     fn end_rename(&mut self, commit: bool) {
-        let Some(i) = self.renaming else { return };
+        let Some(target) = self.renaming else { return };
         let valid = self.name_error().is_none();
         self.renaming = None;
-        let new = self.title.text.trim();
-        if !commit || !valid || self.tables[i].name == new {
+        if !commit || !valid {
             return;
         }
-        // Rewrite only qualified references, including references in the renamed table.
-        let old = std::mem::replace(&mut self.tables[i].name, new.to_owned());
-        for table in &mut self.tables {
+        let new = self.title.text.trim();
+        let project = &mut self.projects[self.current];
+        let Rename::Table(i) = target else {
+            project.name = new.to_owned();
+            return;
+        };
+        if project.tables[i].name == new {
+            return;
+        }
+        // Only this canvas owns references to this name.
+        let old = std::mem::replace(&mut project.tables[i].name, new.to_owned());
+        for table in &mut project.tables {
             let edits: Vec<_> = table
                 .sheet
                 .cells()
@@ -212,7 +401,7 @@ impl Canvas {
                 table.sheet.enter(p, &input);
             }
         }
-        self.results.run(&self.tables);
+        project.recalculate();
     }
 
     fn rename_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -233,12 +422,14 @@ impl Canvas {
     }
 
     fn raw(&self) -> &str {
-        self.tables[self.active.0].sheet.input(self.active.1)
+        let p = self.project();
+        p.tables[p.active.0].sheet.input(p.active.1)
     }
 
     fn begin(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
         self.end_rename(true);
         if self.editing.is_none() {
+            self.project_mut().far = None;
             self.input = TextEdit::new(typed.unwrap_or_else(|| self.raw()).to_owned());
             self.input.set_caret(self.input.text.len());
         }
@@ -248,14 +439,16 @@ impl Canvas {
     }
 
     fn write(&mut self, text: &str) {
-        let (i, p) = self.active;
+        let project = self.project_mut();
+        let (i, p) = project.active;
+        let range = project.range();
+        let sheet = &mut project.tables[i].sheet;
         if text.is_empty() {
-            // Remove any inferred style too, so the cleared cell can be resized away.
-            self.tables[i].sheet.put(p, Cell::default());
+            sheet.clear(range);
         } else {
-            self.tables[i].sheet.enter(p, text);
+            sheet.enter(p, text);
         }
-        self.results.run(&self.tables);
+        project.recalculate();
     }
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
@@ -270,21 +463,68 @@ impl Canvas {
         tx.instant();
     }
 
-    fn step(&mut self, (dx, dy): (i32, i32)) {
-        let (i, p) = self.active;
-        self.active.1 = self.tables[i].clamp(Pos::new(
+    fn step(&mut self, (dx, dy): (i32, i32), extend: bool) {
+        let project = self.project_mut();
+        let (i, anchor) = project.active;
+        let p = if extend {
+            project.far.unwrap_or(anchor)
+        } else {
+            anchor
+        };
+        let end = project.tables[i].clamp(Pos::new(
             p.col.saturating_add_signed(dx),
             p.row.saturating_add_signed(dy),
         ));
+        project.far = extend.then_some(end);
+        if !extend {
+            project.active.1 = end;
+        }
+    }
+
+    fn select_all_tables(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        let p = self.project_mut();
+        p.far = None;
+        p.selected = (0..p.tables.len()).collect();
+        tx.instant();
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.renaming.is_some()
             || self.editing.is_some()
             || self.resizing.is_some()
-            || ev.mods.cmd
-            || ev.mods.ctrl
+            || self.menu.is_some()
+            || tx.text_focused()
+            || !self.drag_origins.is_empty()
         {
+            return false;
+        }
+        if let Key::Command(c) = ev.key {
+            match c {
+                'a' => self.select_all_tables(tx),
+                'c' | 'x' if self.project().selected.is_empty() => self.copy(c == 'x', tx),
+                'v' if self.project().selected.is_empty() => tx.request_paste(),
+                'b' => self.format("bold", tx),
+                'i' => self.format("italic", tx),
+                'n' => self.new_project(tx),
+                '\\' => self.toggle_sidebar(tx),
+                _ => return false,
+            }
+            return true;
+        }
+        if ev.mods.cmd || ev.mods.ctrl {
+            return false;
+        }
+        if ev.key == Key::Escape {
+            self.clip = None;
+            self.notice = None;
+            let p = self.project_mut();
+            p.selected.clear();
+            p.far = None;
+            return true;
+        }
+        if !self.project().selected.is_empty() {
             return false;
         }
         match &ev.key {
@@ -293,9 +533,9 @@ impl Canvas {
             }
             Key::Enter | Key::Function(2) => self.begin(Place::Cell, None, tx),
             Key::Backspace | Key::Delete => self.write(""),
-            Key::Tab => self.step((if ev.mods.shift { -1 } else { 1 }, 0)),
+            Key::Tab => self.step((if ev.mods.shift { -1 } else { 1 }, 0), false),
             _ => match grid::arrow(&ev.key) {
-                Some(delta) => self.step(delta),
+                Some(delta) => self.step(delta, ev.mods.shift),
                 None => return false,
             },
         }
@@ -308,61 +548,17 @@ impl Canvas {
             Key::Escape => self.finish(false, tx),
             Key::Enter | Key::Tab => {
                 self.finish(true, tx);
-                self.step(if ev.key == Key::Tab {
-                    (step, 0)
-                } else {
-                    (0, step)
-                });
+                self.step(
+                    if ev.key == Key::Tab {
+                        (step, 0)
+                    } else {
+                        (0, step)
+                    },
+                    false,
+                );
             }
             _ => return false,
         }
         true
-    }
-
-    fn cell_drag(&mut self, i: usize, start: Pos, d: &mut Drag, tx: &mut Tx) {
-        if d.phase == Phase::Down {
-            self.end_rename(true);
-            let (a, b) = self.input.range();
-            let before = self.input.text[..a].trim_end();
-            if self.editing.is_some()
-                && before.starts_with('=')
-                && before.ends_with(|c: char| "=+-*/^&(,;<>".contains(c))
-            {
-                self.picking = Some((i, Rect::cell(start), a));
-                self.input.set_selection(a, b);
-            } else {
-                self.finish(true, tx);
-                self.active = (i, start);
-                self.raise(i);
-                if d.clicks == 2 {
-                    self.begin(Place::Cell, None, tx);
-                }
-                return;
-            }
-        }
-        let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
-            return;
-        };
-        // Rune reports coordinates local to the pressed cell, including both live offsets.
-        let end = self.tables[i].clamp(Pos::new(
-            start
-                .col
-                .saturating_add_signed((d.x / view::CELL_W).floor() as i32),
-            start
-                .row
-                .saturating_add_signed((d.y / view::CELL_H).floor() as i32),
-        ));
-        *range = Rect::new(start, end);
-        let reference = if i == self.active.0 {
-            range.to_string()
-        } else {
-            format!("{}{range}", names::qualifier(&self.tables[i].name))
-        };
-        self.input.set_selection(*at, self.input.range().1);
-        self.input.insert(&reference);
-        tx.focus(place.key(), false);
-        if d.phase == Phase::Up {
-            self.picking = None;
-        }
     }
 }

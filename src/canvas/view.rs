@@ -1,11 +1,13 @@
-use super::{Canvas, INITIAL_COLS, names};
+use super::{Canvas, INITIAL_COLS, Rename, commands::Target, inspector, names, sidebar};
 use crate::edit::Place;
-use crate::engine::{Pos, Tint, Value, col_name};
+use crate::engine::{HAlign, Pos, Rect, Value, col_name};
 use crate::theme::{Theme, cell_font, font, icons, theme};
+use crate::ui;
 use rune::{Align, Cursor, Cx, El, Icon, Spring, Tx, col, el, icon, row, text, text_input};
+use rune_kit::Menu;
 
 pub(super) const BAR: f32 = 52.0;
-pub(super) const CELL_W: f32 = 110.0;
+const FORMULA: f32 = 36.0;
 pub(super) const CELL_H: f32 = 34.0;
 pub(super) const GUTTER: f32 = 34.0;
 pub(super) const TITLE: f32 = 42.0;
@@ -43,21 +45,25 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     cx.keyboard_focus_only();
     let t = theme(cx.system_dark());
     let (w, h) = cx.window_size();
+    let p = s.project();
+    let left = if s.sidebar { sidebar::WIDTH } else { 0.0 };
+    let right = if s.inspector { inspector::WIDTH } else { 0.0 };
     // Place the samples before Rune binds the live offsets on the first frame.
     if s.viewport == [0.0; 2] {
-        s.arrange([w, h - BAR - FOOT - 2.0]);
+        p.arrange([w - left - right, h - BAR - FORMULA - FOOT - 3.0]);
     }
-    let mut world = el().w_full().h_full().live_offset(&s.pan);
-    for &i in &s.order {
+    let mut world = el().w_full().h_full().live_offset(&p.pan);
+    for &i in &p.order {
         world = world.child(
             table(s, i, &t)
                 .absolute(0.0, 0.0)
-                .live_offset(&s.tables[i].position),
+                .live_offset(&p.tables[i].position),
         );
     }
     let stage = el()
         .key("canvas")
-        .w_full()
+        .h_full()
+        .min_w(0.0)
         .grow(1.0)
         .min_h(0.0)
         .fill(t.sidebar)
@@ -65,13 +71,19 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .cursor(Cursor::Grab)
         .preserve_focus_on_press(s.editing.is_some())
         .on_layout_tx(|s: &mut Canvas, [_, _, w, h], tx| {
+            if s.viewport[0] != 0.0 && s.viewport[0] != w {
+                let p = s.project();
+                let [x, y] = p.pan.get();
+                p.pan_to([x + ((w - s.viewport[0]) / 2.0).round(), y]);
+            }
             s.viewport = [w, h];
             tx.live_only();
         })
         .on_drag(|s: &mut Canvas, d, tx| s.drag(None, d, tx))
         .on_wheel(|s: &mut Canvas, ev, tx| {
-            let [x, y] = s.pan.get();
-            s.pan_to([x + ev.dx, y + ev.dy]);
+            let p = s.project();
+            let [x, y] = p.pan.get();
+            p.pan_to([x + ev.dx, y + ev.dy]);
             tx.live_only();
             true
         })
@@ -80,57 +92,94 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 .size(w + PITCH, h + PITCH)
                 .pixels_tile(&s.dots, [PITCH; 2])
                 .pixels_tint(t.faint.alpha(0.55))
-                .live_offset(&s.dot_offset)
+                .live_offset(&p.dot_offset)
                 .inert(),
         )
         .child(world);
-    let error = s.name_error();
+    let mut content = row().w_full().grow(1.0).min_h(0.0).child(stage);
+    if s.inspector {
+        content = content.child(inspector::panel(s, &t));
+    }
+    let rule = || el().w_full().h(1.0).fill(t.edge);
+    let lights = cx.titlebar_inset();
+    let main = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(toolbar(
+            s,
+            &t,
+            if s.sidebar { 0.0 } else { lights },
+            w - left,
+        ))
+        .child(rule())
+        .child(formula(s, &t))
+        .child(rule())
+        .child(content)
+        .child(rule())
+        .child(footer(s, &t));
+    let mut root = row().w_full().h_full().fill(t.bg).on_paste(Canvas::paste);
+    if s.sidebar {
+        root = root.child(sidebar::sidebar(s, &t, lights));
+    }
+    root = root.child(main);
+    if let Some(request) = &s.menu {
+        let mut layer = Vec::new();
+        Menu::from_popup_menu(
+            "menu",
+            request,
+            |s: &mut Canvas, id: Option<&str>, tx: &mut Tx| {
+                s.menu = None;
+                tx.resolve_popup_menu(id);
+            },
+        )
+        .build(&ui::kit(t.dark), &mut layer);
+        root = root.children(layer);
+    }
+    root.instant_changes().motion(Spring::NONE)
+}
+
+fn footer(s: &Canvas, t: &Theme) -> El {
+    let error = s.name_error().or(s.notice);
     let help = if let Some(msg) = error {
         msg
+    } else if s.renaming == Some(Rename::Project) {
+        "Return to name the canvas    ·    Esc to cancel"
     } else if s.renaming.is_some() {
         "Return to rename    ·    Esc to cancel    ·    Formulas will follow the new name"
     } else if s.resizing.is_some() {
-        "Occupied and referenced cells stay in the table    ·    Esc to cancel"
+        "Drag to resize    ·    Esc to cancel"
     } else if s.editing.is_some() {
         "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference in a formula"
+    } else if !s.project().selected.is_empty() {
+        "Shift-click titles to change the selection    ·    Drag a title to move the group    ·    Esc to deselect"
     } else {
-        "Drag a title to move or double-click to rename    ·    Drag a corner to resize    ·    Scroll or drag the canvas to pan"
+        "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan"
     };
-    col()
+    row()
         .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(bar(s, &t, cx.titlebar_inset()))
-        .child(el().w_full().h(1.0).fill(t.edge))
-        .child(stage)
-        .child(el().w_full().h(1.0).fill(t.edge))
+        .h(FOOT)
+        .px(16.0)
+        .items_center()
+        .gap(12.0)
         .child(
-            row()
-                .w_full()
-                .h(FOOT)
-                .px(16.0)
-                .items_center()
-                .gap(12.0)
-                .child(
-                    text(help)
-                        .font(font(12.0, 400.0))
-                        .color(if error.is_some() { t.danger } else { t.muted })
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate_fade(),
-                )
-                .child(
-                    text("Changes aren’t saved")
-                        .font(font(12.0, 500.0))
-                        .color(t.muted),
-                ),
+            text(help)
+                .font(font(12.0, 400.0))
+                .color(if error.is_some() { t.danger } else { t.muted })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_fade(),
         )
-        .instant_changes()
-        .motion(Spring::NONE)
+        .child(
+            text("Changes aren’t saved")
+                .font(font(12.0, 500.0))
+                .color(t.muted),
+        )
 }
 
 fn editor(s: &Canvas, t: &Theme, place: Place) -> El {
-    text_input(&s.input, cell_font(false, false))
+    let style = s.project().style();
+    text_input(&s.input, cell_font(style.bold, style.italic))
         .key(place.key())
         .label("Edit cell")
         .single_line()
@@ -142,9 +191,52 @@ fn editor(s: &Canvas, t: &Theme, place: Place) -> El {
         .on_input_key(Canvas::edit_key)
 }
 
-fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
-    let (i, p) = s.active;
-    let address = format!("{}{p}", names::qualifier(&s.tables[i].name));
+fn formula(s: &Canvas, t: &Theme) -> El {
+    let p = s.project();
+    let base = row().w_full().h(FORMULA).px(14.0).items_center().gap(12.0);
+    if !p.selected.is_empty() {
+        let names = p
+            .selected
+            .iter()
+            .map(|&i| p.tables[i].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return base
+            .child(
+                text(format!(
+                    "{} selected",
+                    if p.selected.len() == 1 {
+                        "1 table".into()
+                    } else {
+                        format!("{} tables", p.selected.len())
+                    }
+                ))
+                .font(font(12.0, 550.0))
+                .color(t.accent),
+            )
+            .child(el().size(1.0, 16.0).fill(t.edge))
+            .child(
+                text(names)
+                    .font(font(13.0, 400.0))
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate_fade(),
+            )
+            .child(
+                text("Select all tables")
+                    .key("select-tables")
+                    .font(font(12.0, 550.0))
+                    .color(t.accent)
+                    .cursor(Cursor::Pointer)
+                    .on_press(Canvas::select_all_tables),
+            );
+    }
+    let address = format!(
+        "{}{}",
+        names::qualifier(&p.tables[p.active.0].name),
+        p.range()
+    );
     let field = if s.editing == Some(Place::Bar) {
         editor(s, t, Place::Bar)
     } else {
@@ -162,72 +254,142 @@ fn bar(s: &Canvas, t: &Theme, lights: f32) -> El {
             .cursor(Cursor::Text)
             .on_press(|s: &mut Canvas, tx: &mut Tx| s.begin(Place::Bar, None, tx))
     };
-    let can_add = s.free_columns() >= INITIAL_COLS;
-    let add = row()
+    base.child(
+        text(address.clone())
+            .help(address)
+            .font(font(12.0, 550.0))
+            .color(t.muted)
+            .min_w(104.0)
+            .max_w(240.0)
+            .truncate_fade(),
+    )
+    .child(el().size(1.0, 16.0).fill(t.edge))
+    .child(text("ƒx").font(font(14.0, 500.0)).color(t.faint))
+    .child(field.grow(1.0).min_w(0.0).h_full())
+}
+
+fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
+    let compact = width - lights < 760.0;
+    let p = s.project();
+    let mut bar = row()
+        .key("toolbar")
+        .role("toolbar")
+        .label("Canvas tools")
+        .w_full()
+        .h(BAR)
+        .items_center()
+        .pl(lights + 12.0)
+        .pr(12.0)
+        .gap(8.0)
+        .window_drag();
+    if !s.sidebar {
+        bar = bar.child(
+            ui::icon_button(t, "sidebar-toggle", "Show Sidebar", &icons::SIDEBAR, false)
+                .on_press(Canvas::toggle_sidebar),
+        );
+    }
+    bar = bar.child(
+        text(&p.name)
+            .key("window-title")
+            .font(font(15.0, 600.0))
+            .color(t.text)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate_fade(),
+    );
+    if p.selected.is_empty() {
+        bar = bar.child(inspector::quick_format(s, t));
+    }
+    bar = bar.child(el().key("window-drag").grow(1.0).min_w(12.0).h_full());
+    let mut add = row()
         .key("add-table")
-        .h(30.0)
-        .px(10.0)
+        .role("button")
+        .label("Add Table")
+        .help("Add Table")
+        .h(29.0)
+        .px(9.0)
         .items_center()
         .gap(5.0)
         .radius(7.0)
         .fill(t.accent)
-        .child(icon(&ADD, 15.0).color(t.on_accent))
-        .child(text("Add Table").font(font(13.0, 550.0)).color(t.on_accent));
-    row()
-        .w_full()
-        .h(BAR)
+        .child(icon(&ADD, 15.0).color(t.on_accent));
+    if !compact {
+        add = add.child(text("Add Table").font(font(13.0, 550.0)).color(t.on_accent));
+    }
+    let mut reset = row()
+        .key("reset")
+        .role("button")
+        .label("Reset layout")
+        .help("Reset layout")
+        .preserve_focus_on_press(s.editing.is_some())
+        .h(30.0)
+        .px(6.0)
         .items_center()
-        .pl(lights + 16.0)
-        .pr(16.0)
-        .gap(14.0)
-        .child(text("Canvas").font(font(15.0, 600.0)).color(t.text))
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .h(30.0)
-                .items_center()
-                .fill(t.field)
-                .radius(7.0)
-                .child(
-                    text(address.clone())
-                        .help(address)
-                        .font(font(12.0, 550.0))
-                        .color(t.muted)
-                        .align(Align::Center)
-                        .min_w(104.0)
-                        .max_w(180.0)
-                        .px(8.0)
-                        .truncate_fade(),
-                )
-                .child(el().size(1.0, 16.0).fill(t.edge))
-                .child(field.grow(1.0).min_w(0.0).h_full().px(10.0)),
-        )
-        .child(if can_add {
-            add.on_press(Canvas::add_table).cursor(Cursor::Pointer)
-        } else {
-            add.opacity(0.5)
-                .help("The canvas has reached its column limit.")
-        })
-        .child(
-            row()
-                .key("reset")
-                .preserve_focus_on_press(s.editing.is_some())
-                .h(30.0)
-                .px(9.0)
-                .items_center()
-                .gap(6.0)
-                .radius(7.0)
-                .hover(t.hover)
-                .press(t.press)
-                .child(icon(&icons::RECOVER, 15.0).color(t.muted))
-                .child(text("Reset layout").font(font(13.0, 500.0)).color(t.text))
-                .on_press(Canvas::reset_layout),
-        )
+        .gap(6.0)
+        .radius(7.0)
+        .hover(t.hover)
+        .press(t.press)
+        .child(icon(&icons::RECOVER, 15.0).color(t.muted));
+    if !compact {
+        reset = reset.child(text("Reset layout").font(font(13.0, 500.0)).color(t.text));
+    }
+    bar.child(if p.free_columns() >= INITIAL_COLS {
+        add.on_press(Canvas::add_table).cursor(Cursor::Pointer)
+    } else {
+        add.opacity(0.5)
+            .help("The canvas has reached its column limit.")
+    })
+    .child(reset.on_press(Canvas::reset_layout))
+    .child(el().size(1.0, 18.0).fill(t.edge))
+    .child(inspector::toggle(s, t, compact))
+}
+
+pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
+    let color = if s.name_error().is_some() {
+        t.danger
+    } else {
+        t.accent
+    };
+    text_input(
+        &s.title,
+        font(
+            if target == Rename::Project {
+                13.0
+            } else {
+                15.0
+            },
+            600.0,
+        ),
+    )
+    .key(target.key())
+    .label(if target == Rename::Project {
+        "Canvas name"
+    } else {
+        "Table name"
+    })
+    .single_line()
+    .color(t.text)
+    .caret(color, color.alpha(0.2))
+    .align_y(Align::Center)
+    .no_focus_ring()
+    .h(30.0)
+    .grow(1.0)
+    .min_w(0.0)
+    .px(7.0)
+    .radius(5.0)
+    .fill(t.bg)
+    .border(1.5, color)
+    .on_edit(|s: &mut Canvas| &mut s.title)
+    .on_input_key(Canvas::rename_key)
+    .on_focus_change(move |s: &mut Canvas, on, _| {
+        if !on && s.renaming == Some(target) {
+            s.end_rename(true);
+        }
+    })
 }
 
 fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
-    let table = &s.tables[i];
+    let table = &s.project().tables[i];
     let name = &table.name;
     let base = row()
         .absolute(0.0, 0.0)
@@ -236,35 +398,8 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
         .px(9.0)
         .gap(7.0)
         .fill(t.bg);
-    if s.renaming == Some(i) {
-        let color = if s.name_error().is_some() {
-            t.danger
-        } else {
-            t.accent
-        };
-        return base.child(
-            text_input(&s.title, font(15.0, 600.0))
-                .key("table-name")
-                .label("Table name")
-                .single_line()
-                .color(t.text)
-                .caret(color, color.alpha(0.2))
-                .align_y(Align::Center)
-                .no_focus_ring()
-                .h(30.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .px(7.0)
-                .radius(5.0)
-                .border(1.5, color)
-                .on_edit(|s: &mut Canvas| &mut s.title)
-                .on_input_key(Canvas::rename_key)
-                .on_focus_change(move |s: &mut Canvas, on, _| {
-                    if !on && s.renaming == Some(i) {
-                        s.end_rename(true);
-                    }
-                }),
-        );
+    if s.renaming == Some(Rename::Table(i)) {
+        return base.child(name_field(s, t, Rename::Table(i)));
     }
     let mut title = base
         .key(format!("table-{i}-title"))
@@ -282,7 +417,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
                 .truncate_fade(),
         )
         .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx));
-    if table.cols >= 2 {
+    if width >= 220.0 {
         title = title.child(
             text(format!("{} × {}", table.cols, table.rows))
                 .font(font(11.5, 500.0))
@@ -304,17 +439,14 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
 }
 
 fn table(s: &Canvas, i: usize, t: &Theme) -> El {
-    let table = &s.tables[i];
+    let table = &s.project().tables[i];
     let [width, height] = table.size();
-    let palette = [
-        Tint::Blue,
-        Tint::Green,
-        Tint::Purple,
-        Tint::Orange,
-        Tint::Teal,
-    ];
-    let tint = palette[i % palette.len()];
+    let project = s.project();
+    let tint = table.tint;
     let color = t.ink(tint);
+    let selected = project.selected.contains(&i);
+    let range = (project.selected.is_empty() && project.active.0 == i).then(|| project.range());
+    let picking = s.picking.filter(|(j, _, _)| *j == i).map(|(_, r, _)| r);
     let mut body = el()
         .role("grid")
         .label(table.name.clone())
@@ -322,88 +454,156 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
         .fill(t.edge)
         .clip_rounded(10.0)
         .child(title(s, i, t, width));
-    let heading = |label: String, on: bool| {
-        text(label)
-            .font(font(11.0, 500.0))
+    let heading = |key: String, label: String, on: bool, target: Target| {
+        let heading = text(label)
+            .key(key)
+            .font(font(11.0, if on { 650.0 } else { 500.0 }))
             .align(Align::Center)
             .align_y(Align::Center)
-            .fill(t.header)
+            .fill(if on {
+                t.header.mix(color, if t.dark { 0.26 } else { 0.14 })
+            } else {
+                t.header
+            })
             .color(if on { color } else { t.muted })
+            .cursor(Cursor::Default);
+        selectable(heading, i, target)
     };
-    let (selected, active) = s.active;
     body = body.child(
-        heading(String::new(), false)
-            .absolute(0.0, TITLE)
-            .size(GUTTER, HEAD),
+        heading(
+            format!("table-{i}-corner"),
+            String::new(),
+            false,
+            Target::All,
+        )
+        .label("Select all cells")
+        .absolute(0.0, TITLE)
+        .size(GUTTER - 1.0, HEAD - 1.0),
     );
-    for c in 0..table.cols {
+    let top = TITLE + HEAD;
+    for r in 0..table.rows {
+        let on = range.is_some_and(|rect| (rect.min.row..=rect.max.row).contains(&r));
         body = body.child(
-            heading(col_name(c), selected == i && active.col == c)
-                .absolute(GUTTER + c as f32 * CELL_W, TITLE)
-                .size(CELL_W, HEAD - 1.0),
+            heading(
+                format!("table-{i}-row-{r}"),
+                (r + 1).to_string(),
+                on,
+                Target::Row(r),
+            )
+            .absolute(0.0, top + r as f32 * CELL_H)
+            .size(GUTTER - 1.0, CELL_H - 1.0),
         );
     }
-    for r in 0..table.rows {
-        let y = TITLE + HEAD + r as f32 * CELL_H;
+    for c in 0..table.cols {
+        let x = GUTTER + table.x(c);
+        let w = table.sheet.width(c);
+        let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
         body = body.child(
-            heading((r + 1).to_string(), selected == i && active.row == r)
-                .absolute(0.0, y)
-                .size(GUTTER - 1.0, CELL_H - 1.0),
+            heading(
+                format!("table-{i}-col-{c}"),
+                col_name(c),
+                on,
+                Target::Column(c),
+            )
+            .absolute(x, TITLE)
+            .size(w - 1.0, HEAD - 1.0),
         );
-        for c in 0..table.cols {
+        for r in 0..table.rows {
             let p = Pos::new(c, r);
-            let chosen = selected == i && p == active;
-            let hit = s
-                .picking
-                .is_some_and(|(target, range, _)| target == i && range.contains(p));
-            let value = s.results.value(i, p);
-            let bold = table.sheet.style(p).bold;
+            let chosen = range.is_some() && p == project.active.1;
+            let style = table.sheet.style(p);
+            let value = project.results.value(i, p);
             let label = if chosen && s.editing == Some(Place::Cell) {
                 editor(s, t, Place::Cell)
             } else {
                 let shown = if chosen && s.editing.is_some() {
                     s.input.text.clone()
                 } else {
-                    s.results.display(i, p)
+                    project.results.display(i, p)
                 };
-                let ink = if matches!(value, Value::Err(_)) {
-                    t.danger
-                } else {
-                    t.text
+                let ink = match (&value, style.color) {
+                    (Value::Err(_), _) => t.danger,
+                    (_, Some(tint)) => t.ink(tint),
+                    _ => t.text_on(style.fill),
                 };
                 text(shown)
-                    .font(cell_font(r == 0 || bold, false))
+                    .font(cell_font(style.bold, style.italic))
                     .color(ink)
                     .truncate_fade()
                     .align_y(Align::Center)
-                    .align(if matches!(value, Value::Num(_)) || (r == 0 && c > 0) {
-                        Align::End
-                    } else {
-                        Align::Start
+                    .align(match alignment(style.align, &value) {
+                        HAlign::Left => Align::Start,
+                        HAlign::Center => Align::Center,
+                        HAlign::Right => Align::End,
                     })
                     .inert()
             };
-            let fill = if hit || r == 0 {
+            let fill = if let Some(tint) = style.fill {
                 t.fill(tint)
-            } else if bold {
-                t.header
+            } else if table.sheet.header && r == 0 {
+                t.fill(tint)
+            } else if table.banded && r % 2 == 0 {
+                t.bg.mix(t.fill(tint), 0.42)
             } else {
                 t.bg
             };
+            let gap = if table.gridlines { 1.0 } else { 0.0 };
             let cell = el()
                 .key(format!("table-{i}-{p}"))
-                .absolute(GUTTER + c as f32 * CELL_W, y)
-                .size(CELL_W - 1.0, CELL_H - 1.0)
+                .absolute(x, top + r as f32 * CELL_H)
+                .size(w - gap, CELL_H - gap)
                 .fill(fill)
                 .cursor(Cursor::Default)
-                .on_drag(move |s: &mut Canvas, d, tx| s.cell_drag(i, p, d, tx))
                 .child(label.w_full().h_full().px(9.0));
-            body = body.child(if chosen {
-                cell.border(2.0, color)
-            } else {
-                cell
-            });
+            body = body.child(selectable(cell, i, Target::Cell(p)));
         }
+    }
+    // Dividers get a wider hit area than the line itself.
+    for c in 0..table.cols {
+        let right = GUTTER + table.x(c + 1);
+        body = body.child(
+            el().key(format!("table-{i}-resize-col-{c}"))
+                .label(format!("Resize column {}", col_name(c)))
+                .help("Drag to resize or double-click to fit")
+                .absolute((right - 5.0).min(width - 9.0), TITLE)
+                .size(9.0, HEAD)
+                .center()
+                .cursor(Cursor::ResizeColumn)
+                .hover_group()
+                .on_drag(move |s: &mut Canvas, d, tx| s.resize_column(i, c, d, tx))
+                .child(
+                    el().size(2.0, HEAD - 7.0)
+                        .radius(1.0)
+                        .fill(t.accent)
+                        .group_opacity(0.0, 1.0),
+                ),
+        );
+    }
+    let overlay = |rect: Rect| {
+        let x = table.x(rect.min.col);
+        el().absolute(GUTTER + x, top + rect.min.row as f32 * CELL_H)
+            .size(table.x(rect.max.col + 1) - x, rect.rows() as f32 * CELL_H)
+            .inert()
+    };
+    if let Some(r) = range {
+        let mut mark = overlay(r).border(2.0, color);
+        if !r.is_single() {
+            mark = mark.fill(color.alpha(if t.dark { 0.17 } else { 0.09 }));
+            body = body.child(overlay(Rect::cell(project.active.1)).border(1.5, color));
+        }
+        body = body.child(mark);
+    }
+    if let Some(r) = picking {
+        body = body.child(overlay(r).fill(color.alpha(0.16)).border(2.0, color));
+    }
+    if selected {
+        body = body.child(
+            el().absolute(0.0, 0.0)
+                .size(width, height)
+                .radius(10.0)
+                .border(2.0, t.accent)
+                .inert(),
+        );
     }
     let grip = el()
         .key(format!("table-{i}-resize"))
@@ -429,4 +629,17 @@ fn table(s: &Canvas, i: usize, t: &Theme) -> El {
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
         .child(grip)
+}
+
+pub(super) fn alignment(align: Option<HAlign>, value: &Value) -> HAlign {
+    align.unwrap_or(match value {
+        Value::Num(_) => HAlign::Right,
+        Value::Bool(_) | Value::Err(_) => HAlign::Center,
+        _ => HAlign::Left,
+    })
+}
+
+fn selectable(e: El, i: usize, target: Target) -> El {
+    e.on_drag(move |s: &mut Canvas, d, tx| s.pointer(i, target, d, tx))
+        .on_secondary_press(move |s: &mut Canvas, at, tx| s.context_menu(i, target, at, tx))
 }

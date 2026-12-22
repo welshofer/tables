@@ -23,10 +23,7 @@ const LIST_PAD: f32 = 10.0;
 /// How wide a table's row in the list is.
 pub const ENTRY_W: f32 = SIDEBAR_W - 2.0 * LIST_PAD;
 
-pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    // Presses in the toolbar leave the keyboard with the grid.
-    cx.keyboard_focus_only();
-    let dark = cx.system_dark();
+pub(crate) fn kit(dark: bool) -> Kit {
     let t = theme(dark);
     let mut kit = Kit::neutral(dark);
     kit.c.bg_accent = t.accent;
@@ -37,6 +34,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         fill: Some(t.panel),
         ..MenuMetrics::kit(&kit)
     });
+    kit
+}
+
+pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    // Presses in the toolbar leave the keyboard with the grid.
+    cx.keyboard_focus_only();
+    let dark = cx.system_dark();
+    let t = theme(dark);
+    let kit = kit(dark);
     let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
     let lights = cx.titlebar_inset();
 
@@ -112,7 +118,7 @@ fn button(t: &Theme, key: &str, label: &str) -> El {
         .press(t.press)
 }
 
-fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
+pub(crate) fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
     let b =
         button(t, key, label).child(icon(glyph, 18.0).color(if on { t.accent } else { t.muted }));
     if on { b.fill(t.accent.alpha(0.13)) } else { b }
@@ -390,7 +396,7 @@ fn storage(app: &App, t: &Theme) -> El {
 }
 
 /// The fill of the open table's row in the list.
-fn selected_fill(t: &Theme) -> Color {
+pub(crate) fn selected_fill(t: &Theme) -> Color {
     t.accent.alpha(if t.dark { 0.28 } else { 0.18 })
 }
 
@@ -459,7 +465,7 @@ fn entry(app: &App, t: &Theme, d: &Doc, open: bool, today: f64) -> El {
 }
 
 /// What can be done to a deleted table, from its menu or its swipe.
-fn deleted_menu() -> PopupMenu {
+pub(crate) fn deleted_menu() -> PopupMenu {
     PopupMenu::new()
         .item(PopupItem::new("recover", "Recover"))
         .separator()
@@ -731,6 +737,23 @@ fn when(ms: i64, today: f64) -> String {
 
 // The toolbar
 
+pub(crate) fn format_button(t: &Theme, format: Format) -> El {
+    let format_name = match format {
+        Format::Auto => "Automatic",
+        Format::Number => "Number",
+        Format::Currency => "Currency",
+        Format::Percent => "Percent",
+        Format::Date => "Date",
+        Format::Text => "Plain Text",
+    };
+    button(t, "format", "Number Format")
+        .pl(10.0)
+        .pr(5.0)
+        .gap(2.0)
+        .child(text(format_name).font(font(13.0, 500.0)).color(t.muted))
+        .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
+}
+
 fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
     let style = app.style();
     let computed = app.calc.values().get(&app.sel().active);
@@ -780,21 +803,9 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
             }),
     );
 
-    let format_name = match app.shown_format() {
-        Format::Auto => "Automatic",
-        Format::Number => "Number",
-        Format::Currency => "Currency",
-        Format::Percent => "Percent",
-        Format::Date => "Date",
-        Format::Text => "Plain Text",
-    };
-    let format = button(t, "format", "Number Format")
-        .pl(10.0)
-        .pr(5.0)
-        .gap(2.0)
-        .child(text(format_name).font(font(13.0, 500.0)).color(t.muted))
-        .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
-        .on_press(|s: &mut App, tx: &mut Tx| open_menu(tx, actions::format_menu(s), "format"));
+    let format = format_button(t, app.shown_format()).on_press(|s: &mut App, tx: &mut Tx| {
+        open_menu(tx, actions::format_menu(s.shown_format()), "format");
+    });
     let align_button = |key: &'static str, label: &str, glyph, a| {
         icon_button(t, key, label, glyph, align == Some(a)).on_press(command(key))
     };
@@ -1214,41 +1225,45 @@ fn chosen(app: &App, p: Popover) -> Option<Tint> {
     }
 }
 
+pub(crate) fn tint_button(t: &Theme, fill: bool, now: Option<Tint>, tint: Option<Tint>) -> El {
+    let (name, face, ink) = match tint {
+        None => {
+            let name = if fill { "No Fill" } else { "Default" };
+            (name.to_string(), t.bg, t.text)
+        }
+        Some(c) => (c.name(), if fill { t.fill(c) } else { t.bg }, t.ink(c)),
+    };
+    let mark = match (now == tint, fill) {
+        (true, true) => icon(&icons::CHECK, 14.0).color(ink),
+        (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(t.faint),
+        (_, true) => el(),
+        (_, false) => text("A").font(font(14.0, 600.0)).color(ink),
+    };
+    let ring = if now == tint {
+        t.accent
+    } else {
+        ink.alpha(0.18)
+    };
+    el().key(format!("tint-{name}"))
+        .role("button")
+        .label(name.clone())
+        .help(name)
+        .checked(now == tint)
+        .focusable(true)
+        .size(28.0, 28.0)
+        .center()
+        .radius(14.0)
+        .fill(face)
+        .border(if now == tint { 2.0 } else { 1.0 }, ring)
+        .press_scale(0.92)
+        .child(mark)
+}
+
 fn palette(app: &App, t: &Theme, p: Popover) -> El {
     let fill = p == Popover::Fill;
     let now = chosen(app, p);
     let dot = |tint: Option<Tint>| {
-        let (name, face, ink) = match tint {
-            None => {
-                let name = if fill { "No Fill" } else { "Default" };
-                (name.to_string(), t.bg, t.text)
-            }
-            Some(c) => (c.name(), if fill { t.fill(c) } else { t.bg }, t.ink(c)),
-        };
-        let mark = match (now == tint, fill) {
-            (true, true) => icon(&icons::CHECK, 14.0).color(ink),
-            (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(t.faint),
-            (_, true) => el(),
-            (_, false) => text("A").font(font(14.0, 600.0)).color(ink),
-        };
-        let ring = if now == tint {
-            t.accent
-        } else {
-            ink.alpha(0.18)
-        };
-        el().key(format!("tint-{name}"))
-            .role("button")
-            .label(name.clone())
-            .help(name)
-            .checked(now == tint)
-            .focusable(true)
-            .size(28.0, 28.0)
-            .center()
-            .radius(14.0)
-            .fill(face)
-            .border(if now == tint { 2.0 } else { 1.0 }, ring)
-            .press_scale(0.92)
-            .child(mark)
+        tint_button(t, fill, now, tint)
             .on_press(move |s: &mut App, tx: &mut Tx| s.tint(fill, tint, tx))
     };
     let all: Vec<Option<Tint>> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();

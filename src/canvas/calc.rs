@@ -6,7 +6,7 @@ use crate::app::now_serial;
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::Reference;
 use crate::engine::value::ErrorKind;
-use crate::engine::{Calc, Pos, Rect, Sheet, Value};
+use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
 
 #[derive(Default)]
 pub(super) struct Results {
@@ -27,6 +27,10 @@ impl Results {
         }
         for (i, table) in tables.iter().enumerate() {
             for (&p, cell) in table.sheet.cells() {
+                // A resize preview can temporarily hide formatted empty cells.
+                if p.col >= table.cols || p.row >= table.rows {
+                    continue;
+                }
                 let mut cell = cell.clone();
                 if cell.is_formula() {
                     cell.input = self.formula(tables, i, &cell.input).into();
@@ -43,6 +47,14 @@ impl Results {
 
     pub(super) fn display(&self, i: usize, p: Pos) -> String {
         self.calc.display(&self.sheet, self.address(i, p))
+    }
+
+    pub(super) fn format(&self, i: usize, p: Pos) -> Format {
+        let pos = self.address(i, p);
+        self.calc
+            .values()
+            .get(&pos)
+            .map_or_else(|| self.sheet.style(pos).format, |c| c.format)
     }
 
     pub(super) fn value(&self, i: usize, p: Pos) -> Value {

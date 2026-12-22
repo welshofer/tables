@@ -42,14 +42,27 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 ## Trying the canvas prototype
 
-Run `cargo run --locked -- --canvas` on macOS. The canvas starts with Revenue and Summary. It leaves your saved tables alone and discards the session when you close the window.
+Run `cargo run --locked -- --canvas` on macOS. The prototype opens **Sales overview** with two linked tables. Canvases are temporary. Closing the window discards the session and leaves your saved Tables documents alone.
 
-- Click **Add Table** to create a blank table with four columns and six rows. Start typing in A1.
-- Drag a title to move a table. Drag empty space or scroll to pan. **Reset layout** arranges all tables again and keeps your edits and table sizes.
-- Drag the bottom-right handle to add or remove whole rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
-- Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200.
-- To build that formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. The formula reads `=SUM(Revenue::B2:B5)`.
-- Double-click a title or click its pencil to rename a table. Names must be unique, ignoring case. Rename Revenue to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value.
-- Double-click a cell or click the formula bar to edit the existing input. Escape cancels the edit.
+### Canvases and tables
 
-The prototype renders up to 26 columns and 100 rows per table. All tables share a temporary calculation sheet with a combined limit of 702 columns. `COLUMN()` is unavailable because the temporary column numbers differ. Run `cargo test --locked canvas` for the interaction and calculation tests.
+- Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Use the pencil to rename it. Search matches canvas and table names.
+- Click a canvas to switch projects. Right-click to duplicate or delete it. You can recover a deleted canvas from **Recently Deleted** during the session.
+- Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
+- Shift-click or Command-click titles to select multiple tables. Drag one to move the group. Open **Arrange** to align two or more tables or distribute three or more with equal gaps. Press Escape to deselect.
+- Drag empty canvas space or scroll to pan. **Reset layout** arranges the tables again and keeps their sizes and edits. Drag the canvas name or unused top toolbar space to move the window.
+
+### Selection and formatting
+
+- Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table.
+- Drag the divider between column letters to resize a column. Double-click the divider to fit its contents.
+- Use the top toolbar for number format, bold, italic and alignment. Open **Format** for decimals, text color and fill. Selecting a table title switches the inspector to arrangement and table styles.
+- Right-click a cell or selection to cut, copy, paste, sort, clear contents or formatting, or insert and delete rows and columns. A cut pasted into another canvas leaves the original cells intact.
+
+### Linked formulas
+
+Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
+
+Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
+
+The prototype renders up to 26 columns and 100 rows per table. Each canvas uses a temporary calculation sheet with a combined limit of 702 columns. `COLUMN()` is unavailable because the temporary column numbers differ. Run `cargo test --locked canvas` for the interaction and calculation tests.

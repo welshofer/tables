@@ -1,0 +1,260 @@
+//! Row and column edits live on the canvas because other tables can refer to them.
+
+use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::{Canvas, Project, names};
+use crate::engine::{Pos, Rect, Splice, Value};
+
+impl Canvas {
+    pub(super) fn structure(&mut self, id: &str) {
+        self.notice = self.project_mut().change_structure(id).err();
+    }
+}
+
+impl Project {
+    fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
+        let r = self.range();
+        let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
+        let (cols, at, count) = match id {
+            "row-above" => (false, r.min.row, h),
+            "row-below" => (false, r.max.row + 1, h),
+            "col-left" => (true, r.min.col, w),
+            "col-right" => (true, r.max.col + 1, w),
+            "delete-rows" => (false, r.min.row, -h),
+            "delete-cols" => (true, r.min.col, -w),
+            _ => {
+                let (way, col) = match id.split_once(':') {
+                    Some((way, col)) => {
+                        (way, col.parse().map_err(|_| "Choose a column to sort by.")?)
+                    }
+                    None => (id, self.active.1.col),
+                };
+                if matches!(way, "sort-up" | "sort-down") {
+                    self.sort_rows(col, way == "sort-down")?;
+                }
+                return Ok(());
+            }
+        };
+        let table = &self.tables[self.active.0];
+        let length = if cols { table.cols } else { table.rows };
+        let new_length = i64::from(length) + count;
+        if new_length < 1 {
+            return Err("A table needs at least one row and one column.");
+        }
+        if cols && new_length > i64::from(MAX_TABLE_COLS) {
+            return Err("This table would exceed the column limit.");
+        }
+        if cols && count > i64::from(self.free_columns()) {
+            return Err("This canvas has no room for that many more columns.");
+        }
+        if !cols && new_length > i64::from(MAX_TABLE_ROWS) {
+            return Err("This table would exceed the row limit.");
+        }
+        self.splice(Splice { cols, at, count });
+        let table = &mut self.tables[self.active.0];
+        if cols {
+            table.cols = new_length as u32;
+        } else {
+            table.rows = new_length as u32;
+        }
+        if count < 0 {
+            let mut active = self.active.1;
+            if cols {
+                active.col = at;
+            } else {
+                active.row = at;
+            }
+            self.active.1 = table.clamp(active);
+            self.far = None;
+        }
+        self.recalculate();
+        Ok(())
+    }
+
+    fn splice(&mut self, edit: Splice) {
+        let target = self.active.0;
+        let name = self.tables[target].name.clone();
+        for (i, table) in self.tables.iter_mut().enumerate() {
+            let local = i == target;
+            // Sheet::splice moves cells, widths and ordinary references. It
+            // doesn't know qualifiers, so rewrite those formulas from their
+            // original inputs and restore them at their new addresses.
+            let qualified: Vec<_> = table
+                .sheet
+                .cells()
+                .iter()
+                .filter(|(_, cell)| cell.is_formula() && cell.input.contains("::"))
+                .filter_map(|(&pos, cell)| {
+                    let pos = if local { edit.moved_pos(pos)? } else { pos };
+                    let input = names::spliced(&cell.input, &name, local, edit);
+                    (local || input != *cell.input).then_some((pos, input))
+                })
+                .collect();
+            if local {
+                table.sheet.splice(edit);
+            }
+            for (pos, input) in qualified {
+                table.sheet.enter(pos, &input);
+            }
+        }
+    }
+
+    fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
+        let (i, active) = self.active;
+        let table = &self.tables[i];
+        let sheet = &table.sheet;
+        let r = self.range();
+        if !(r.min.col..=r.max.col).contains(&col) {
+            return Err("Choose a column in the selection.");
+        }
+        // A single column heading sorts complete rows. A multi-column
+        // rectangle leaves its neighbours in place, as in the original grid.
+        let region = if r.rows() > 1 && r.cols() > 1 {
+            sheet.sort_within(r)
+        } else if r.rows() == table.rows && table.rows > 1 {
+            sheet.sort_within(Rect::new(
+                Pos::new(0, 0),
+                Pos::new(table.cols - 1, table.rows - 1),
+            ))
+        } else {
+            let row = active.row.max(u32::from(sheet.header));
+            sheet
+                .sort_region(Pos::new(col, row))
+                .and_then(|r| sheet.sort_within(r))
+        }
+        .ok_or("Select at least two rows of data to sort.")?;
+
+        // Sort on the calculated values before moving any cells. Keep ties
+        // stable and blanks last in either direction.
+        let mut order: Vec<_> = (region.min.row..=region.max.row)
+            .map(|row| (row, self.results.value(i, Pos::new(col, row))))
+            .collect();
+        order.sort_by(|(_, a), (_, b)| {
+            let empty = |v: &Value| *v == Value::Empty;
+            empty(a).cmp(&empty(b)).then_with(|| {
+                if descending {
+                    b.compare(a)
+                } else {
+                    a.compare(b)
+                }
+            })
+        });
+        let before = sheet.clone();
+        let sheet = &mut self.tables[i].sheet;
+        for (to, (from, _)) in (region.min.row..).zip(order) {
+            if from == to {
+                continue;
+            }
+            for c in region.min.col..=region.max.col {
+                let mut cell = before.cell(Pos::new(c, from)).cloned().unwrap_or_default();
+                if cell.is_formula() {
+                    cell.input =
+                        names::shifted(&cell.input, 0, i64::from(to) - i64::from(from)).into();
+                }
+                sheet.put(Pos::new(c, to), cell);
+            }
+        }
+        self.recalculate();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::Table;
+    use crate::engine::Sheet;
+    use crate::engine::sheet::DEFAULT_COL_WIDTH;
+
+    const A1: Pos = Pos::new(0, 0);
+    const B2: Pos = Pos::new(1, 1);
+
+    fn pair() -> Project {
+        let tables = ["Bob's sales", "A1"].map(|name| Table::new(name, Sheet::default()));
+        Project::new("Test".into(), tables.into())
+    }
+
+    #[test]
+    fn columns_move_widths_and_only_their_own_references() {
+        let mut p = pair();
+        p.tables[0].sheet.set_width(1, 213.0);
+        p.tables[0].sheet.enter(B2, "7");
+        p.tables[0].sheet.enter(Pos::new(2, 1), "=B2+A1::B2");
+        p.tables[1].sheet.enter(B2, "5");
+        p.tables[1].sheet.enter(A1, "='Bob''s sales'::$B$2+B2");
+        p.active = (0, B2);
+        p.change_structure("col-left").unwrap();
+        assert_eq!(p.tables[0].cols, 5);
+        assert_eq!(p.tables[0].sheet.width(1), DEFAULT_COL_WIDTH);
+        assert_eq!(p.tables[0].sheet.width(2), 213.0);
+        assert_eq!(p.tables[0].sheet.input(Pos::new(3, 1)), "=C2+A1::B2");
+        assert_eq!(p.tables[1].sheet.input(A1), "='Bob''s sales'::$C$2+B2");
+        assert_eq!(p.results.display(1, A1), "12");
+        p.active = (0, Pos::new(2, 1));
+        p.change_structure("delete-cols").unwrap();
+        assert_eq!(p.tables[0].sheet.input(Pos::new(2, 1)), "=#REF!+A1::B2");
+        assert_eq!(p.results.display(1, A1), "#REF!");
+    }
+
+    #[test]
+    fn multi_row_edits_follow_ranges_and_clamp_the_selection() {
+        let mut p = pair();
+        p.tables[1].sheet.enter(A1, "=SUM('Bob''s sales'::B2:B6)");
+        p.active = (0, Pos::new(1, 3));
+        p.far = Some(B2);
+        p.change_structure("row-below").unwrap();
+        assert_eq!(p.tables[0].rows, 9);
+        assert_eq!(p.tables[1].sheet.input(A1), "=SUM('Bob''s sales'::B2:B9)");
+        p.far = Some(Pos::new(1, 8));
+        p.change_structure("delete-rows").unwrap();
+        assert_eq!(p.tables[0].rows, 3);
+        assert_eq!(p.range(), Rect::cell(Pos::new(1, 2)));
+        assert_eq!(p.tables[1].sheet.input(A1), "=SUM('Bob''s sales'::B2:B3)");
+    }
+
+    #[test]
+    fn sort_keeps_header_total_and_neighbouring_columns_in_place() {
+        let mut p = pair();
+        let sheet = &mut p.tables[1].sheet;
+        for (row, key) in ["Key", "3", "1", "2", "=SUM(B2:B4)"]
+            .into_iter()
+            .enumerate()
+        {
+            sheet.enter(Pos::new(1, row as u32), key);
+        }
+        sheet.enter(Pos::new(0, 1), "fixed");
+        sheet.enter(Pos::new(2, 1), "=B2+'Bob''s sales'::$B2");
+        p.active = (1, Pos::new(2, 4));
+        p.far = Some(Pos::new(1, 0));
+        p.recalculate();
+        p.change_structure("sort-up:1").unwrap();
+        let sheet = &p.tables[1].sheet;
+        assert_eq!(sheet.input(Pos::new(1, 0)), "Key");
+        assert_eq!(sheet.input(Pos::new(0, 1)), "fixed");
+        assert_eq!(sheet.input(B2), "1");
+        assert_eq!(sheet.input(Pos::new(2, 3)), "=B4+'Bob''s sales'::$B4");
+        assert_eq!(sheet.input(Pos::new(1, 4)), "=SUM(B2:B4)");
+        p.active = (1, B2);
+        p.far = None;
+        p.change_structure("sort-down").unwrap();
+        assert_eq!(p.tables[1].sheet.input(B2), "3");
+        assert_eq!(
+            p.tables[1].sheet.input(Pos::new(2, 1)),
+            "=B2+'Bob''s sales'::$B2"
+        );
+    }
+
+    #[test]
+    fn impossible_edits_leave_the_table_intact() {
+        let mut p = pair();
+        p.tables[0].sheet.enter(A1, "keep");
+        p.tables[0].cols = MAX_TABLE_COLS;
+        p.tables[0].rows = MAX_TABLE_ROWS;
+        p.far = Some(Pos::new(MAX_TABLE_COLS - 1, MAX_TABLE_ROWS - 1));
+        for command in ["delete-rows", "delete-cols", "col-right", "row-above"] {
+            assert!(p.change_structure(command).is_err());
+        }
+        assert_eq!(p.tables[0].sheet.input(A1), "keep");
+        assert_eq!(p.tables[0].cols, MAX_TABLE_COLS);
+        assert_eq!(p.tables[0].rows, MAX_TABLE_ROWS);
+    }
+}

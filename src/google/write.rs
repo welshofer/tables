@@ -238,6 +238,44 @@ mod tests {
     }
 
     #[test]
+    fn google_write_completion_does_not_claim_newer_edits() {
+        let mut rt = crate::build(|| App::with(rune::prefs::Prefs::memory()))
+            .headless_runtime((1000.0, 700.0), rune::Env::new(false, 2.0));
+        let (send, recv) = channel();
+        rt.state.google.pending = Some((
+            Tab {
+                book: "test".into(),
+                gid: 0,
+            },
+            recv,
+        ));
+        send.send(Ok(remote(BTreeMap::new()))).unwrap();
+        rt.frame(0.1);
+        let p = Pos::new(0, 0);
+        let mut complete = |n, status: &str| {
+            let (send, recv) = channel();
+            let link = rt.state.doc_mut().google.as_mut().unwrap();
+            link.pending = Some(recv);
+            link.writing = true;
+            rt.update(|s, tx| s.change(tx, |sheet| sheet.enter(p, "2")));
+            send.send(Ok(remote(BTreeMap::from([(p, Input::Number(n))]))))
+                .unwrap();
+            rt.frame(0.1);
+            assert!(rt.elements().iter().any(|e| {
+                e.key.as_deref() == Some("google-status")
+                    && e.label.as_deref() == Some(&format!("{status} · Budget"))
+            }));
+        };
+        complete(1.0, "Unsent changes");
+        complete(2.0, "Sent to Google");
+        rt.update(|s, tx| s.undo(tx, false));
+        assert_eq!(
+            rt.state.doc().google.as_ref().unwrap().notice,
+            Some("Local changes")
+        );
+    }
+
+    #[test]
     fn google_write_checks_both_sides_of_the_request() {
         let base = BTreeMap::new();
         let local = BTreeMap::from([(Pos::new(1, 0), Input::Bool(true))]);

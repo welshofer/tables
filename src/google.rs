@@ -483,7 +483,11 @@ impl App {
         });
         link.base = remote.cells;
         link.title = remote.title;
-        link.notice = Some("Refreshed from Google");
+        link.notice = Some(if inputs(self.sheet()) == link.base {
+            "Refreshed from Google"
+        } else {
+            "Unsent changes"
+        });
         Ok(())
     }
 
@@ -503,7 +507,11 @@ impl App {
                     Ok(remote) => {
                         link.base = remote.cells;
                         link.title = remote.title;
-                        link.notice = Some("Sent to Google");
+                        link.notice = Some(if inputs(self.sheet()) == link.base {
+                            "Sent to Google"
+                        } else {
+                            "Unsent changes"
+                        });
                     }
                     Err(e) => link.error = Some(e),
                 }
@@ -587,6 +595,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                 .or(link.notice)
                 .unwrap_or("Google Sheets")
         };
+        let message = format!("{message} · {}", link.title);
         return Some(
             row()
                 .w_full()
@@ -596,7 +605,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                 .items_center()
                 .fill(t.sidebar)
                 .child(
-                    text(message)
+                    text(message.clone())
                         .key("google-status")
                         .role("status")
                         .label(message.to_string())

@@ -19,6 +19,7 @@ impl Mode {
 
 impl Link {
     pub fn edited(&mut self, tx: &mut Tx) {
+        self.notice = Some("Local changes");
         if self.live.active() {
             let due = tx.clock() + QUIET;
             self.live = Mode::On { due, dirty: true };
@@ -155,6 +156,7 @@ pub(super) fn panel(link: &Link, t: &Theme) -> Option<El> {
             } else {
                 "Live Sync · Google Sheets"
             };
+            let status = format!("{status} · {}", link.title);
             Some(
                 row()
                     .w_full()
@@ -165,10 +167,12 @@ pub(super) fn panel(link: &Link, t: &Theme) -> Option<El> {
                     .fill(t.sidebar)
                     .child(rune::el().size(7.0, 7.0).radius(3.5).fill(t.accent))
                     .child(
-                        text(status)
+                        text(status.clone())
                             .key("google-live-status")
                             .role("status")
                             .label(status)
+                            .min_w(0.0)
+                            .truncate()
                             .font(font(12.0, 500.0))
                             .color(t.text)
                             .grow(1.0),

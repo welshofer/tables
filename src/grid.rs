@@ -1016,9 +1016,15 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .scroll_xy()
         .on_scroll_offset(move |at| scroll.set([at.offset[0].max(0.0), at.offset[1].max(0.0)]))
         .on_layout_tx(|s: &mut App, r, tx| {
-            let same = s.viewport == r;
+            let old = s.viewport;
             s.viewport = r;
-            if same || band_covers(s) {
+            if (r[2] < old[2] || r[3] < old[3])
+                && let Some(edit) = &s.editing
+                && edit.place == Place::Cell
+            {
+                reveal(s, edit.pos, tx);
+                tx.instant();
+            } else if old == r || band_covers(s) {
                 tx.live_only();
             } else {
                 s.band = band(s);

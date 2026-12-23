@@ -441,6 +441,34 @@ fn a_column_drags_wider_and_undoes_in_one_step() {
 }
 
 #[test]
+fn alternating_rows_follow_data_and_leave_individual_cells_alone() {
+    let mut w = Window::blank();
+    let plain = store::Saved::of(w.rt.state.doc()).json();
+    assert!(store::Saved::parse(&plain).unwrap().sheet().bands.is_none());
+    w.keys("Name\tCost\nTea\t1\nCake\t2\n");
+    w.rt.update(|s, tx| {
+        s.command("header", tx);
+        s.command("bands-blue", tx);
+    });
+    w.frames(4);
+    assert!(w.rt.find("band-0").is_some());
+    assert!(w.rt.find("band-1").is_none());
+    assert!(w.rt.find("band-3").is_none());
+    let band = w.rt.capture_subtree_pixels("band-2").unwrap();
+    let width = w.rt.state.sheet().width(0) + w.rt.state.sheet().width(1);
+    assert_eq!(band.size().0, (2.0 * width) as u32);
+    let rgba = band.rgba();
+    let (pixels, _) = rgba.as_chunks::<4>();
+    assert!(pixels.iter().any(|p| p[2] > p[0] && p[3] > 0));
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    let before = w.rt.state.sheet().clone();
+    assert_eq!(store::Saved::parse(&saved).unwrap().sheet(), before);
+    w.cmd('z');
+    assert!(w.rt.find("band-2").is_none());
+    assert_eq!(before.cells(), w.rt.state.sheet().cells());
+}
+
+#[test]
 fn a_menu_command_and_a_colour_apply_to_the_whole_selection() {
     let mut w = Window::blank();
     w.keys("0.5\n0.25\n");

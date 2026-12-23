@@ -169,6 +169,7 @@ pub struct Sheet {
     widths: Rc<BTreeMap<u32, f32>>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
+    pub bands: Option<Tint>,
     cols: u32,
     rows: u32,
     used_rows: u32,
@@ -180,6 +181,7 @@ impl Default for Sheet {
             cells: Rc::default(),
             widths: Rc::default(),
             header: false,
+            bands: None,
             cols: START_COLS,
             rows: START_ROWS,
             used_rows: 0,

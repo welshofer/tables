@@ -10,7 +10,7 @@ use std::{
 use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{Cell, Pos, Sheet, Style};
+use crate::engine::{Cell, Pos, Sheet, Style, Tint};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
 
@@ -76,6 +76,8 @@ pub struct Saved {
     pub title: String,
     pub modified: i64,
     header: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bands: Option<Tint>,
     widths: Vec<(u32, f32)>,
     cells: Vec<(u32, u32, String, Style)>,
 }
@@ -86,6 +88,7 @@ impl Saved {
             title: doc.title.clone(),
             modified: doc.modified,
             header: doc.sheet.header,
+            bands: doc.sheet.bands,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
             cells: doc
                 .sheet
@@ -107,6 +110,7 @@ impl Saved {
     pub fn sheet(self) -> Sheet {
         let mut sheet = Sheet::default();
         sheet.header = self.header;
+        sheet.bands = self.bands;
         for (col, w) in self.widths {
             sheet.set_width(col, w);
         }

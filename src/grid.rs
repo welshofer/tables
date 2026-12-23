@@ -415,6 +415,31 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let (y0, y1) = (layer.y(layer.rows.0), layer.y(layer.rows.1));
     let mut out = Vec::new();
 
+    if let Some(tint) = sheet.bands {
+        let (width, height) = sheet.used();
+        let right = col_x(sheet, width.min(cols.1));
+        if right > x0 {
+            let ink = t.ink(tint);
+            for row in layer.rows.0..layer.rows.1.min(height) {
+                let header = sheet.header && row == 0;
+                if header || row % 2 != first_row(sheet) {
+                    let opacity = match (header, t.dark) {
+                        (true, _) => 0.18,
+                        (_, true) => 0.10,
+                        _ => 0.06,
+                    };
+                    out.push(
+                        el().key(format!("band-{row}"))
+                            .absolute(x0, layer.y(row))
+                            .size(right - x0, ROW_H)
+                            .fill(ink.alpha(opacity))
+                            .inert(),
+                    );
+                }
+            }
+        }
+    }
+
     for row in layer.rows.0..layer.rows.1 {
         out.push(
             el().absolute(x0, layer.y(row + 1) - hair)

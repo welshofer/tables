@@ -1,6 +1,6 @@
 //! A live view of the selection. No chart data is stored in the sheet.
 
-use rune::{Align, El, ScrollSpec, col, el, row, text};
+use rune::{Align, El, ScrollSpec, Shape, canvas, col, el, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 use crate::app::App;
@@ -66,7 +66,48 @@ fn bars(app: &App) -> Result<Vec<Bar>, &'static str> {
     Ok(bars)
 }
 
+fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
+    let height = if width > WIDTH { 88.0 } else { 148.0 };
+    let step = (width - 12.0).max(0.0) / (numbers.len() - 1) as f32;
+    let points: Vec<_> = value::heights(numbers)
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| {
+            [
+                6.0 + i as f32 * step,
+                8.0 + (height - 16.0) * (1.0 - v as f32),
+            ]
+        })
+        .collect();
+    let guides = [8.0, height / 2.0, height - 8.0]
+        .map(|y| el().absolute(0.0, y).size(width, 1.0).fill(t.edge));
+    let dots = points
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| step > 10.0 || *i == 0 || *i == points.len() - 1)
+        .map(|(i, &[x, y])| {
+            el().key(format!("chart-dot-{i}"))
+                .absolute(x - 3.5, y - 3.5)
+                .size(7.0, 7.0)
+                .radius(3.5)
+                .fill(t.bg)
+                .border(2.0, t.accent)
+        });
+    el().key("chart-line-plot")
+        .label("Trend in selection order")
+        .size(width, height)
+        .children(guides)
+        .child(canvas(Shape::new().stroke(points.clone(), 2.5, t.accent)).size(width, height))
+        .children(dots)
+}
+
 pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
+    let mode = |key, label, glyph, line| {
+        icon_button(t, key, label, glyph, app.chart_line == line)
+            .checked(app.chart_line == line)
+            .preserve_focus_on_press(true)
+            .on_press(move |s: &mut App| s.chart_line = line)
+    };
     let header = row()
         .h(44.0)
         .px(12.0)
@@ -77,8 +118,16 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
             text(app.sel().rect().to_string())
                 .font(font(12.0, 500.0))
                 .color(t.muted)
+                .min_w(0.0)
                 .truncate()
                 .grow(1.0),
+        )
+        .child(
+            row()
+                .radius(7.0)
+                .fill(t.field)
+                .child(mode("chart-bars", "Bar Chart", &icons::CHART, false))
+                .child(mode("chart-line", "Line Chart", &icons::TREND, true)),
         )
         .child(
             icon_button(t, "close-chart", "Close Chart", &icons::CLOSE, false)
@@ -111,6 +160,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
         .chain(bars.iter().map(|b| b.amount))
         .collect();
     let span = (width - 2.0 * PAD).max(1.0);
+    let plot = app.chart_line.then(|| trend(t, &numbers[1..], span));
     let heights = value::heights(&numbers);
     let zero = heights[0] as f32 * span;
     let rows = bars.into_iter().zip(&heights[1..]).map(|(bar, &height)| {
@@ -147,7 +197,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
                             .truncate(),
                     ),
             )
-            .child(
+            .children((!app.chart_line).then(|| {
                 el().size(span, 10.0)
                     .radius(4.0)
                     .fill(t.field)
@@ -162,12 +212,16 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
                         el().absolute(zero.min(span - 1.0), -2.0)
                             .size(1.0, 14.0)
                             .fill(t.muted),
-                    ),
-            )
+                    )
+            }))
     });
     panel.child(
         col()
-            .key("chart-rows")
+            .key(if app.chart_line {
+                "trend-rows"
+            } else {
+                "chart-rows"
+            })
             .w_full()
             .grow(1.0)
             .min_h(0.0)
@@ -178,6 +232,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .children(plot)
             .children(rows)
             .scroll_bar(kit)
             .instant_changes(),

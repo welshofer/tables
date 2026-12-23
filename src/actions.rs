@@ -69,16 +69,21 @@ impl App {
         let sheet = self.sheet();
         let filled = |p: Pos| !sheet.input(p).is_empty();
         let mut p = if extend { sel.far } else { sel.active };
-        let first = grid::step(sheet, p, step);
-        let within = filled(p) && filled(first);
-        p = first;
-        loop {
-            let next = grid::step(sheet, p, step);
-            if next == p || (within && !filled(next)) || (!within && filled(p)) {
-                break;
+        if step.1 != 0 {
+            p = sheet.jump_row(p, step.1 > 0);
+        } else {
+            let first = grid::step(sheet, p, step);
+            let within = filled(p) && filled(first);
+            p = first;
+            loop {
+                let next = grid::step(sheet, p, step);
+                if next == p || (within && !filled(next)) || (!within && filled(p)) {
+                    break;
+                }
+                p = next;
             }
-            p = next;
         }
+        self.tab_from = None;
         self.select(if extend { sel.active } else { p }, p);
         grid::reveal(self, p, tx);
     }

@@ -1065,6 +1065,32 @@ fn go_to_cell_reveals_a_range_and_rejects_partial_addresses() {
 }
 
 #[test]
+fn command_arrow_skips_empty_styled_rows_and_ends_a_tab_run() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.change(tx, |sheet| {
+            sheet.enter(pos("B1"), "top");
+            sheet.restyle(crate::engine::Rect::cell(pos("B50000")), |st| st.bold = true);
+            sheet.enter(pos("B99998"), "first");
+            sheet.enter(pos("B99999"), "=1+1");
+            sheet.enter(pos("B100000"), "last");
+        });
+    });
+    w.keys("\t");
+    w.press(Key::Down, Mods::CMD);
+    assert_eq!(w.selected(), "B99998");
+    w.keys("edited\n");
+    assert_eq!(w.selected(), "B99999");
+    w.press(Key::Down, Mods::CMD);
+    assert_eq!(w.selected(), "B100000");
+    let extend = Mods { shift: true, ..Mods::CMD };
+    w.press(Key::Up, extend);
+    assert_eq!(w.selected(), "B99998:B100000");
+    w.press(Key::Up, extend);
+    assert_eq!(w.selected(), "B1:B100000");
+}
+
+#[test]
 fn a_far_cell_is_scrolled_to_and_drawn() {
     let mut w = Window::blank();
     for _ in 0..3 {

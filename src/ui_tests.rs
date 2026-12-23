@@ -454,6 +454,7 @@ fn sparse_copy_keeps_only_occupied_cells_but_preserves_blank_fields() {
     w.cmd('c');
     let clip = w.rt.state.clip.as_ref().unwrap();
     assert_eq!(clip.cells.len(), 4);
+    assert_eq!(clip.destinations(clip.rect).count(), 4);
     assert_eq!(clip.results.len(), 1);
     assert_eq!(clip.text.lines().count(), 4999);
     assert!(clip.text.ends_with("\tend"));
@@ -468,6 +469,37 @@ fn sparse_copy_keeps_only_occupied_cells_but_preserves_blank_fields() {
     w.frames(3);
     assert!(w.rt.state.sheet().style(pos("C8")).bold);
     assert_eq!(w.input("A9"), "=2+3");
+}
+
+#[test]
+fn sparse_paste_replaces_gaps_across_tiles_and_preserves_value_only_styles() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.paste("5\t\n\t=A1+1", tx);
+        s.change(tx, |sheet| {
+            sheet.enter(pos("F4"), "old");
+            sheet.restyle(crate::engine::Rect::cell(pos("F4")), |st| st.bold = true);
+        });
+    });
+    assert_eq!(w.input("B2"), "=A1+1");
+    assert_eq!(w.selected(), "A1:B2");
+    w.cmd('c');
+    w.drag(w.at("C4"), w.at("F7"));
+    w.cmd('v');
+    w.frames(3);
+    assert_eq!(w.input("F4"), "");
+    assert!(!w.rt.state.sheet().style(pos("F4")).bold);
+    assert_eq!(w.input("F7"), "=E6+1");
+    assert_eq!(w.shown("F7"), "6");
+    w.cmd('z');
+    assert_eq!(w.input("F4"), "old");
+    w.rt.update(|s, tx| {
+        s.command("paste-values", tx);
+    });
+    w.frames(3);
+    assert_eq!(w.input("F4"), "");
+    assert!(w.rt.state.sheet().style(pos("F4")).bold);
+    assert_eq!(w.input("F7"), "6");
 }
 
 #[test]

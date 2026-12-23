@@ -231,6 +231,36 @@ fn shrinking_the_grid_keeps_a_distant_draft_on_screen() {
 }
 
 #[test]
+fn increased_contrast_strengthens_drawn_grid_rules_in_both_appearances() {
+    let mut w = Window::blank();
+    let sample = |w: &mut Window| {
+        w.frames(20);
+        let bounds = w.rt.elements().into_iter()
+            .find(|e| e.key.as_deref() == Some("workspace")).unwrap().rect;
+        let image = w.rt.capture_subtree_pixels("workspace").unwrap();
+        let rgba = image.rgba();
+        let (x, y) = w.at("D4");
+        let x = ((x - bounds[0]) * 2.0) as usize;
+        let y = ((y - bounds[1]) * 2.0) as usize;
+        let at = |row| rgba[(row * image.size().0 as usize + x) * 4];
+        let edge = y + crate::grid::ROW_H as usize;
+        (edge - 3..=edge + 1).map(|r| at(y).abs_diff(at(r))).max().unwrap()
+    };
+    for dark in [false, true] {
+        w.rt.set_system_dark(dark);
+        w.rt.set_system_increased_contrast(false);
+        let normal = sample(&mut w);
+        let view = w.rt.state.viewport;
+        w.rt.set_system_increased_contrast(true);
+        let strong = sample(&mut w);
+        assert!(strong > normal + 40, "{normal} vs {strong}");
+        assert_eq!(w.rt.state.viewport, view);
+        w.rt.set_system_increased_contrast(false);
+        assert_eq!(sample(&mut w), normal);
+    }
+}
+
+#[test]
 #[cfg(target_os = "macos")]
 fn mac_materials_follow_selection_visibility_and_transparency_preferences() {
     use rune::SystemMaterial::{Glass, Sidebar};

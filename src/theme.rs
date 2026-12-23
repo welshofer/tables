@@ -33,9 +33,9 @@ pub struct Theme {
     pub danger: Color,
 }
 
-pub fn theme(dark: bool) -> Theme {
+pub fn theme(dark: bool, contrast: bool) -> Theme {
     let c = Color::srgb;
-    if dark {
+    let mut t = if dark {
         Theme {
             dark,
             bg: c(0x1C1C1E),
@@ -79,7 +79,16 @@ pub fn theme(dark: bool) -> Theme {
             shadow: Color::srgba(0x00000026),
             danger: c(0xD70015),
         }
+    };
+    if contrast {
+        t.muted = c(if dark { 0xDBDBE0 } else { 0x39393D });
+        t.secondary = t.text;
+        t.faint = t.muted;
+        t.line = c(if dark { 0x818189 } else { 0x888890 });
+        t.edge = c(if dark { 0x9898A0 } else { 0x74747D });
+        t.accent = c(if dark { 0x62E795 } else { 0x00682F });
     }
+    t
 }
 
 impl Theme {

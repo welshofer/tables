@@ -1139,6 +1139,26 @@ fn a_far_cell_is_scrolled_to_and_drawn() {
 }
 
 #[test]
+fn reopening_remembers_the_last_table_and_window_preferences() {
+    let mut w = Window::open();
+    w.click("table-trip");
+    w.cmd('\\');
+    w.cmd('+');
+    w.rt.update(crate::leave);
+    let prefs = std::mem::replace(&mut w.rt.state.prefs, Prefs::memory());
+    let mut app = App::with(prefs);
+    assert_eq!(app.doc().id, "trip");
+    assert!(!app.sidebar);
+    assert_eq!(app.zoom, 110);
+    store::Workspace { table: "gone".into(), sidebar: false, zoom: 90 }.save(&mut app.prefs);
+    let mut app = App::with(app.prefs);
+    assert_eq!(app.doc().id, "budget");
+    assert_eq!(app.zoom, 90);
+    store::Workspace { table: "trip".into(), sidebar: true, zoom: 0 }.save(&mut app.prefs);
+    assert_eq!(App::with(app.prefs).zoom, 100);
+}
+
+#[test]
 fn switching_tables_restores_both_scroll_axes() {
     let mut w = Window::blank();
     let id = w.rt.state.doc().id.clone();

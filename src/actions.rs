@@ -108,6 +108,9 @@ impl App {
                 ('n', false) => "new",
                 ('\\', _) => "sidebar",
                 ('k', true) => "chart",
+                ('+' | '=', _) => "zoom-in",
+                ('-', _) => "zoom-out",
+                ('0', _) => "zoom-reset",
                 ('l', false) => "go-to",
                 ('f', false) => "find",
                 ('g', false) => "find-next",
@@ -165,6 +168,15 @@ impl App {
         self.popover = None;
         // These leave a cell being edited as it is.
         match id {
+            "zoom-in" | "zoom-out" | "zoom-reset" => {
+                self.zoom = match id {
+                    "zoom-in" => (self.zoom + 10).min(120),
+                    "zoom-out" => (self.zoom - 10).max(80),
+                    _ => 100,
+                };
+                tx.instant();
+                return true;
+            }
             "sidebar" => {
                 self.sidebar = !self.sidebar;
                 return true;

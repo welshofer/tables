@@ -25,6 +25,7 @@ const LIST_PAD: f32 = 10.0;
 pub const ENTRY_W: f32 = SIDEBAR_W - 2.0 * LIST_PAD;
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    cx.zoom(f32::from(app.zoom) / 100.0);
     // Presses in the toolbar leave the keyboard with the grid.
     cx.keyboard_focus_only();
     let dark = cx.system_dark();
@@ -81,7 +82,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             below = Some(
                 col()
                     .child(el().w_full().h(hair).fill(t.edge))
-                    .child(chart::view(app, &t, &kit, width).h(156.0)),
+                    .child(chart::view(app, &t, &kit, width).h((height * 0.38).min(156.0))),
             );
         } else {
             body = body
@@ -894,7 +895,12 @@ fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
         .pl(10.0)
         .pr(5.0)
         .gap(2.0)
-        .child(text(format_name).font(font(13.0, 500.0)).color(t.muted))
+        .help(format!("Number Format: {format_name}"))
+        .child(
+            text(if available < 430.0 { "123" } else { format_name })
+                .font(font(13.0, 500.0))
+                .color(t.muted),
+        )
         .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
         .on_press(|s: &mut App, tx: &mut Tx| open_menu(tx, actions::format_menu(s), "format"));
     let align_button = |key: &'static str, label: &str, glyph, a| {
@@ -1102,6 +1108,16 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 .shrink()
                 .truncate()
                 .pr(14.0),
+        );
+    }
+    if app.zoom != 100 {
+        bar = bar.child(
+            button(t, "actual-size", "Actual Size")
+                .preserve_focus_on_press(true)
+                .px(6.0)
+                .mx(4.0)
+                .child(text(format!("{}%", app.zoom)).font(font(12.0, 500.0)).color(t.muted))
+                .on_press(command("zoom-reset")),
         );
     }
     bar = bar

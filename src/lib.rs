@@ -125,6 +125,10 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
         item!("Edit", "Paste Values", "paste-values", "cmd+shift+v"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
+        MenuItem::separator().menu("View"),
+        item!("View", "Zoom In", "zoom-in", "cmd+="),
+        item!("View", "Zoom Out", "zoom-out", "cmd+-"),
+        item!("View", "Actual Size", "zoom-reset", "cmd+0"),
     ];
     #[cfg(unix)]
     if cfg!(target_os = "macos") {

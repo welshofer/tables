@@ -289,13 +289,16 @@ impl App {
             }
             "fill-down" => self.fill_edge(true, tx),
             "fill-right" => self.fill_edge(false, tx),
-            "copy-csv" => tx.copy(self.csv()),
+            "copy-csv" | "copy-selection-csv" => {
+                self.clip = None;
+                tx.copy(self.csv(id == "copy-selection-csv"));
+            }
             #[cfg(not(target_arch = "wasm32"))]
             "import" => self.import(tx),
             #[cfg(target_os = "macos")]
             "google" => self.show_google(tx),
             #[cfg(not(target_arch = "wasm32"))]
-            "export" => self.export(tx),
+            "export" | "export-selection" => self.export(id == "export-selection", tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "duplicate" => {
@@ -623,7 +626,13 @@ impl App {
     }
 
     /// The table as shown, for other spreadsheets.
-    fn csv(&self) -> String {
+    fn csv(&self, selection: bool) -> String {
+        if selection {
+            let r = self.sheet().trim(self.sel().rect());
+            return delimited::write_grid(r, &mut self.sheet().filled(r), ',', |p| {
+                self.calc.display(self.sheet(), p)
+            });
+        }
         let (cols, rows) = self.sheet().used();
         let row = |r| {
             (0..cols)
@@ -679,22 +688,31 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn export(&mut self, tx: &mut Tx) {
+    fn export(&mut self, selection: bool, tx: &mut Tx) {
         let name = if self.doc().title.is_empty() {
             "Untitled"
         } else {
             &self.doc().title
         };
+        let (title, suffix) = if selection {
+            ("Export Selection as CSV", " - Selection")
+        } else {
+            ("Export CSV", "")
+        };
         let options = rune::FileDialogOptions {
-            title: "Export CSV".into(),
-            file_name: Some(format!("{}.csv", name.replace(['/', ':'], "-"))),
+            title: title.into(),
+            file_name: Some(format!("{}{suffix}.csv", name.replace(['/', ':'], "-"))),
             ..Default::default()
         };
-        let csv = self.csv();
-        tx.save_file(options, move |_: &mut Self, picked, tx| {
-            if let Ok(Some(path)) = picked
-                && let Err(e) = std::fs::write(&path, csv)
-            {
+        let csv = self.csv(selection);
+        tx.save_file(options, move |s: &mut Self, picked, tx| {
+            let path = match picked {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(_) => return s.report_error("Couldn’t open the save dialog.", tx),
+            };
+            if let Err(e) = std::fs::write(&path, csv) {
+                s.grid_error = Some("Couldn’t save the CSV file. Check the destination.");
                 tx.announce(format!("Couldn’t export: {e}"), rune::LiveRegion::Assertive);
             }
         });
@@ -777,6 +795,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
         &[
             ("cut", "Cut"),
             ("copy", "Copy"),
+            ("copy-selection-csv", "Copy Selection as CSV"),
             ("paste", "Paste"),
             ("paste-values", "Paste Values"),
             ("", ""),
@@ -842,6 +861,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
+        .item(PopupItem::new("export-selection", "Export Selection as CSV…"))
         .item(PopupItem::new("export", "Export CSV…"));
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()

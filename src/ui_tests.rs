@@ -147,6 +147,18 @@ impl Window {
         self.rt.state.sheet().input(pos(name))
     }
 
+    fn clipboard(&mut self) -> String {
+        let text = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let target = text.clone();
+        self.rt.update(|_, tx| {
+            tx.read_clipboard(move |_: &mut App, content, _| {
+                *target.borrow_mut() = content.text().to_string();
+            });
+        });
+        self.frames(2);
+        text.take()
+    }
+
     fn shown(&self, name: &str) -> String {
         self.rt.state.calc.display(self.rt.state.sheet(), pos(name))
     }
@@ -619,6 +631,24 @@ fn oversized_paste_is_atomic_and_preserves_a_cut_for_retry() {
     });
     assert_eq!(w.input("ZZ100000"), "edge");
     assert_eq!(w.rt.state.doc().undo.len(), history + 1);
+}
+
+#[test]
+fn csv_selection_excludes_other_cells_and_keeps_quoted_display_values() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.paste("outside\t\"a,b\"\t=2+3\nhidden\t\t4", tx);
+        s.select(pos("B1"), pos("C2"));
+        s.command("copy-selection-csv", tx);
+    });
+    w.frames(2);
+    assert_eq!(w.clipboard(), "\"a,b\",5\n,4");
+    assert_eq!(w.selected(), "B1:C2");
+    w.rt.update(|s, tx| {
+        s.command("copy-csv", tx);
+    });
+    w.frames(2);
+    assert_eq!(w.clipboard(), "outside,\"a,b\",5\nhidden,,4");
 }
 
 #[test]

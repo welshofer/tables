@@ -92,6 +92,7 @@ fn menus() -> Vec<MenuItem<App>> {
         #[cfg(target_os = "macos")]
         item!("File", "Open Google Sheet…", "google"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
+        item!("File", "Export Selection as CSV…", "export-selection"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
         item!("File", "Connect Claude or ChatGPT…", "agents"),

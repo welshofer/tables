@@ -120,7 +120,7 @@ impl App {
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
-            Key::Escape if self.chart_open => self.chart_open = false,
+            Key::Escape if self.chart_open => self.close_chart(),
             Key::Escape => self.clip = None,
             _ => return false,
         }
@@ -137,7 +137,11 @@ impl App {
                 return true;
             }
             "chart" => {
-                self.chart_open = !self.chart_open;
+                if self.chart_open {
+                    self.close_chart();
+                } else {
+                    self.chart_open = true;
+                }
                 return true;
             }
             "deleted" => {

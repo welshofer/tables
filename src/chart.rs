@@ -4,7 +4,7 @@ use rune::{Align, El, ScrollSpec, Shape, canvas, col, el, row, text};
 use rune_kit::{Kit, ScrollBar};
 
 use crate::app::App;
-use crate::engine::{Format, Pos, Tint, Value, value};
+use crate::engine::{Format, Pos, Rect, Tint, Value, value};
 use crate::theme::{Theme, font, icons};
 use crate::ui::icon_button;
 
@@ -18,8 +18,14 @@ struct Bar {
     amount: f64,
 }
 
-fn bars(app: &App) -> Result<Vec<Bar>, &'static str> {
-    let r = app.sel().rect();
+impl App {
+    pub fn close_chart(&mut self) {
+        self.chart_open = false;
+        self.chart_pin = None;
+    }
+}
+
+fn bars(app: &App, r: Rect) -> Result<Vec<Bar>, &'static str> {
     let across = r.rows() == 1;
     if !across && r.cols() > 2 {
         return Err("Select a column of numbers, optionally with labels to its left.");
@@ -102,6 +108,9 @@ fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
 }
 
 pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
+    let range = app.chart_pin.unwrap_or_else(|| app.sel().rect());
+    let pinned = app.chart_pin.is_some();
+    let source = bars(app, range);
     let mode = |key, label, glyph, line| {
         icon_button(t, key, label, glyph, app.chart_line == line)
             .checked(app.chart_line == line)
@@ -115,13 +124,27 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
         .items_center()
         .child(text("Chart").font(font(14.0, 600.0)).color(t.text))
         .child(
-            text(app.sel().rect().to_string())
+            text(range.to_string())
+                .help(range.to_string())
                 .font(font(12.0, 500.0))
                 .color(t.muted)
                 .min_w(0.0)
                 .truncate()
                 .grow(1.0),
         )
+        .children((pinned || source.is_ok()).then(|| {
+            let label = if pinned {
+                "Follow Selection"
+            } else {
+                "Pin Chart Range"
+            };
+            icon_button(t, "chart-pin", label, &icons::PIN, pinned)
+                .checked(pinned)
+                .preserve_focus_on_press(true)
+                .on_press(|s: &mut App| {
+                    s.chart_pin = s.chart_pin.is_none().then(|| s.sel().rect());
+                })
+        }))
         .child(
             row()
                 .radius(7.0)
@@ -132,7 +155,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
         .child(
             icon_button(t, "close-chart", "Close Chart", &icons::CLOSE, false)
                 .preserve_focus_on_press(true)
-                .on_press(|s: &mut App| s.chart_open = false),
+                .on_press(App::close_chart),
         );
     let panel = col()
         .key("chart-panel")
@@ -142,7 +165,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
         .w(width)
         .fill(t.header)
         .child(header);
-    let bars = match bars(app) {
+    let bars = match source {
         Ok(bars) => bars,
         Err(message) => {
             return panel.child(

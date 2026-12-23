@@ -205,6 +205,34 @@ fn sheet_canvas_keeps_hits_aligned_at_both_window_sizes() {
 }
 
 #[test]
+fn chart_pin_tracks_recalculation_not_the_next_selection() {
+    let mut w = Window::blank();
+    w.keys("5\n=A1*2\n");
+    w.drag(w.at("A1"), w.at("A2"));
+    w.click("chart");
+    w.click("chart-pin");
+    w.click_cell("A1");
+    w.keys("8\n");
+    let has = |w: &Window, label: &str| {
+        w.rt.elements().iter().any(|e| e.label.as_deref() == Some(label))
+    };
+    assert!(has(&w, "A2: 16"));
+    w.cmd('z');
+    assert!(has(&w, "A2: 10"));
+    w.click("chart-pin");
+    assert!(w.rt.find("chart-help").is_some());
+    w.drag(w.at("A1"), w.at("A2"));
+    w.click("chart-pin");
+    w.click("close-chart");
+    assert!(w.rt.state.chart_pin.is_none());
+    w.click("chart");
+    w.click("chart-pin");
+    assert!(w.rt.state.chart_pin.is_some());
+    w.click("table-budget");
+    assert!(w.rt.state.chart_pin.is_none());
+}
+
+#[test]
 fn chart_line_keeps_the_order_and_shape_of_the_series() {
     let mut w = Window::blank();
     w.keys("-10\t10\t0\n5\t5\t5\n");

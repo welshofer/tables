@@ -661,6 +661,7 @@ impl Series {
 #[derive(Default)]
 pub struct Calc {
     values: Values,
+    last_summary: StdCell<Option<(Rect, Summary)>>,
     parsed: HashMap<Rc<str>, Rc<Formula>>,
     seed: StdCell<u64>,
 }
@@ -711,6 +712,7 @@ impl Calc {
         let mut formulas: BTreeMap<Pos, Rc<Formula>> = BTreeMap::new();
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         self.values.clear();
+        self.last_summary.set(None);
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
                 let f = parsed.entry(cell.input.clone()).or_insert_with(|| {
@@ -812,6 +814,11 @@ impl Calc {
     }
 
     pub fn summary(&self, r: Rect) -> Summary {
+        if let Some((area, summary)) = self.last_summary.get()
+            && area == r
+        {
+            return summary;
+        }
         let mut s = Summary::default();
         for c in r.min.col..=r.max.col {
             for (_, v) in self
@@ -839,6 +846,7 @@ impl Calc {
                 s.filled += 1;
             }
         }
+        self.last_summary.set(Some((r, s)));
         s
     }
 }
@@ -866,4 +874,25 @@ pub struct Summary {
     pub numbers: usize,
     pub filled: usize,
     pub format: Format,
+}
+
+#[test]
+fn summary_cache_follows_the_range_and_recalculation() {
+    let mut sheet = Sheet::default();
+    let a = Pos::new(0, 0);
+    let b = Pos::new(1, 0);
+    sheet.enter(a, "5");
+    sheet.enter(b, "=A1*2");
+    let mut calc = Calc::default();
+    calc.run(&sheet, 0.0);
+    let all = Rect::new(a, Pos::new(1, MAX_ROWS - 1));
+    let total = calc.summary(all);
+    assert_eq!(total.sum, 15.0);
+    assert_eq!(calc.last_summary.get(), Some((all, total)));
+    assert_eq!(calc.summary(all), total);
+    assert_eq!(calc.summary(Rect::cell(b)).sum, 10.0);
+    sheet.enter(a, "7");
+    calc.run(&sheet, 0.0);
+    assert_eq!(calc.summary(Rect::cell(b)).sum, 14.0);
+    assert_eq!(calc.summary(all).sum, 21.0);
 }

@@ -12,7 +12,7 @@ use crate::app::{App, Popover, now_ms, now_serial};
 use crate::chart;
 use crate::edit::Place;
 use crate::engine::tailwind::HUES;
-use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
+use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date};
 use crate::grid;
 use crate::store::{self, Doc};
 use crate::swipe;
@@ -1160,24 +1160,11 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
     if r.is_single() || app.editing.is_some() {
         return None;
     }
-    let s = app.calc.summary(r);
-    if s.filled < 2 {
+    let parts = actions::calculations(app, false);
+    if parts.is_empty() {
         return None;
     }
-    let shown = |n: f64| value::display(&Value::Num(n), s.format, None);
-    let mut parts = Vec::new();
-    if s.numbers > 1 && s.format != Format::Date {
-        parts.push(("Sum", shown(s.sum)));
-        let mean = s.sum / s.numbers as f64;
-        let mean = if s.format == Format::Auto {
-            value::general(value::round_half_up(mean, 2), 12)
-        } else {
-            shown(mean)
-        };
-        parts.push(("Average", mean));
-    }
-    parts.push(("Count", s.filled.to_string()));
-    let pairs = parts.into_iter().map(|(name, v)| {
+    let pairs = parts.into_iter().map(|(_, name, v)| {
         row()
             .gap(5.0)
             .child(text(name).font(font(12.0, 400.0)).color(t.muted))

@@ -125,6 +125,24 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         } else {
             overlay = Some(totals);
         }
+    } else if dock {
+        let (cols, rows) = app.sheet().used();
+        let dimensions = if rows == 0 {
+            "Empty table".to_string()
+        } else {
+            format!("Rows: {rows}    Columns: {cols}")
+        };
+        main = main.child(
+            text(dimensions)
+                .key("dimensions")
+                .font(font(12.0, 500.0))
+                .align_y(Align::Center)
+                .color(t.muted)
+                .fill(t.bg)
+                .w_full()
+                .h(36.0)
+                .px(18.0),
+        );
     }
     let mut root = row()
         .w_full()
@@ -1186,11 +1204,20 @@ fn summary(app: &App, t: &Theme, dock: bool) -> Option<El> {
     if parts.is_empty() {
         return None;
     }
-    let pairs = parts.into_iter().map(|(_, name, v)| {
-        row()
-            .gap(5.0)
+    let pairs = parts.into_iter().map(|(id, name, v)| {
+        let pair = if dock {
+            button(t, id, &format!("Copy {name}: {v}"))
+                .preserve_focus_on_press(true)
+                .px(8.0)
+                .shrink()
+                .min_w(0.0)
+                .on_press(command(id))
+        } else {
+            row()
+        };
+        pair.gap(5.0)
             .child(text(name).font(font(12.0, 400.0)).color(t.muted))
-            .child(text(v).font(font(12.0, 600.0)).color(t.text))
+            .child(text(v).font(font(12.0, 600.0)).color(t.text).shrink().truncate())
     });
     let surface = if dock {
         row()
@@ -1204,16 +1231,16 @@ fn summary(app: &App, t: &Theme, dock: bool) -> Option<El> {
             .mr(18.0)
             .h(32.0)
             .radius(16.0)
+            .inert()
     };
     Some(
         surface
             .key("summary")
-            .role("status")
+            .role(if dock { "group" } else { "status" })
             .label("Selection totals")
             .px(14.0)
-            .gap(16.0)
+            .gap(if dock { 2.0 } else { 16.0 })
             .items_center()
-            .inert()
             .children(pairs),
     )
 }

@@ -825,6 +825,24 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
 }
 
 #[test]
+fn selection_footer_stays_level_and_copies_the_visible_total() {
+    let mut w = Window::open();
+    let viewport = w.rt.state.viewport;
+    assert!(w.rt.find("dimensions").is_some());
+    w.drag(w.at("B2"), w.at("B3"));
+    assert_eq!(w.rt.state.viewport, viewport);
+    w.click("copy-stat-sum");
+    assert_eq!(w.clipboard(), "$3,050.00");
+    assert_eq!(w.selected(), "B2:B3");
+    w.click_cell("A1");
+    w.frames(10);
+    assert_eq!(w.rt.state.viewport, viewport);
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    w.frames(10);
+    assert!(w.rt.find("dimensions").is_none());
+}
+
+#[test]
 fn copy_calculation_formats_extremes_without_adding_formulas() {
     let mut w = Window::blank();
     w.keys("-$4\t-$8\n2026-01-02\t2026-01-03\n");

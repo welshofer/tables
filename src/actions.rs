@@ -327,7 +327,7 @@ impl App {
                 tx.copy(self.csv(id == "copy-selection-csv"));
             }
             _ if id.starts_with("copy-stat-") => {
-                let Some((_, _, result)) = calculations(self, true)
+                let Some((_, name, result)) = calculations(self, true)
                     .into_iter()
                     .find(|(key, _, _)| *key == id)
                 else {
@@ -335,6 +335,7 @@ impl App {
                 };
                 self.clip = None;
                 tx.copy(result);
+                tx.announce(format!("Copied {name}"), rune::LiveRegion::Polite);
             }
             #[cfg(not(target_arch = "wasm32"))]
             "import" => self.import(tx),

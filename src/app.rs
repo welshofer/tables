@@ -68,6 +68,7 @@ pub struct App {
     pub sidebar: bool,
     pub chart_open: bool,
     pub chart_line: bool,
+    pub chart_pin: Option<Rect>,
     pub popover: Option<Popover>,
     /// Whether the colour popover also shows Tailwind's colours.
     pub more_colors: bool,
@@ -150,6 +151,7 @@ impl App {
             sidebar: true,
             chart_open: false,
             chart_line: false,
+            chart_pin: None,
             popover: None,
             more_colors: false,
             over_color: None,
@@ -206,6 +208,7 @@ impl App {
 
     fn show(&mut self, i: usize) {
         self.open = i;
+        self.chart_pin = None;
         self.title = TextEdit::new(self.doc().title.clone());
         self.editing = None;
         self.popover = None;

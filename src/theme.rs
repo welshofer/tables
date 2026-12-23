@@ -218,6 +218,7 @@ pub mod icons {
         SEARCH r#"<circle cx="8.75" cy="8.75" r="5"/><path d="M12.5 12.5l4 4"/>"#;
         CHART r#"<rect x="3" y="10" width="3" height="6.5" rx="1"/><rect x="8.5" y="3.5" width="3" height="13" rx="1"/><rect x="14" y="7" width="3" height="9.5" rx="1"/>"#;
         TREND r#"<path d="M2.5 15.5 7 9l4 3.5L17.5 4M2.5 3v14h15"/>"#;
+        PIN r#"<path d="m10 3 7 7m-6-6-4 4-3 .5 7.5 7.5.5-3 4-4M8 12l-5 5"/>"#;
         DOWNLOAD r#"<circle cx="10" cy="10" r="7"/><path d="M10 6.5v7M7 10.5l3 3 3-3"/>"#;
         BOLD r#"<path stroke-width="2" d="M6.25 4h4.5a3 3 0 0 1 0 6h-4.5zM6.25 10h5.25a3 3 0 0 1 0 6H6.25z"/>"#;
         ITALIC r#"<path d="M8.5 4h6M5.5 16h6M11.5 4l-3 12"/>"#;

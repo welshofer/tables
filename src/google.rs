@@ -1,6 +1,6 @@
 //! An explicit Google Sheets import. Only typed cell inputs cross the worker boundary.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -13,7 +13,7 @@ use serde_json::Value as Json;
 
 use crate::app::App;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS};
-use crate::engine::{Cell, Pos, Sheet, Value, value};
+use crate::engine::{Cell, Format, Pos, Sheet, Value, value};
 use crate::theme::{Theme, font, icons};
 use crate::ui::{button, icon_button};
 
@@ -151,7 +151,7 @@ struct Entry {
     user_entered_value: Option<Input>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 enum Input {
     #[serde(rename = "stringValue")]
     Text(String),
@@ -164,6 +164,24 @@ enum Input {
 }
 
 impl Input {
+    fn local(cell: &Cell) -> Option<Self> {
+        if cell.input.is_empty() {
+            return None;
+        }
+        if cell.style.format == Format::Text {
+            return Some(Self::Text(cell.input.to_string()));
+        }
+        if cell.is_formula() {
+            return Some(Self::Formula(cell.input.to_string()));
+        }
+        Some(match value::parse_literal(&cell.input).0 {
+            Value::Num(n) => Self::Number(n),
+            Value::Bool(b) => Self::Bool(b),
+            Value::Text(t) => Self::Text(t.to_string()),
+            _ => Self::Text(cell.input.to_string()),
+        })
+    }
+
     fn cell(&self) -> Cell {
         let input = match self {
             Self::Text(s)
@@ -289,7 +307,47 @@ pub struct Google {
     visible: bool,
     address: TextEdit,
     error: Option<String>,
-    pending: Option<Receiver<Result<Remote, String>>>,
+    pending: Option<(Tab, Reply)>,
+}
+
+type Reply = Receiver<Result<Remote, String>>;
+
+/// Session-only, never copied into a duplicated or synchronized document.
+pub struct Link {
+    tab: Tab,
+    base: BTreeMap<Pos, Input>,
+    pending: Option<Reply>,
+    preview: Option<(Sheet, Remote)>,
+    error: Option<String>,
+}
+
+fn inputs(sheet: &Sheet) -> BTreeMap<Pos, Input> {
+    sheet
+        .cells()
+        .iter()
+        .filter_map(|(&p, cell)| Some((p, Input::local(cell)?)))
+        .collect()
+}
+
+fn fetch(tab: Tab, tx: &mut Tx) -> Reply {
+    let (send, recv) = channel();
+    std::thread::spawn(move || {
+        // Cancel or unlink drops the receiver.
+        let _ = send.send(tab.fetch());
+    });
+    tx.wake_at(tx.clock() + 0.1);
+    recv
+}
+
+fn receive(recv: &Reply, clock: f64, tx: &mut Tx) -> Option<Result<Remote, String>> {
+    match recv.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => {
+            tx.wake_at(clock + 0.1);
+            None
+        }
+        Err(TryRecvError::Disconnected) => Some(Err("Google Sheets request stopped.".into())),
+    }
 }
 
 impl Default for Google {
@@ -322,36 +380,125 @@ impl App {
         };
         tx.blur();
         self.google.error = None;
-        let (send, recv) = channel();
-        self.google.pending = Some(recv);
-        std::thread::spawn(move || {
-            // Closing the bar drops the receiver and discards the import.
-            let _ = send.send(tab.fetch());
+        self.google.pending = Some((tab.clone(), fetch(tab, tx)));
+    }
+
+    fn refresh_google(&mut self, tx: &mut Tx) {
+        self.settle(tx);
+        if let Some(link) = &mut self.doc_mut().google
+            && link.pending.is_none()
+        {
+            link.preview = None;
+            link.error = None;
+            link.pending = Some(fetch(link.tab.clone(), tx));
+        }
+    }
+
+    fn confirm_refresh(&mut self, tx: &mut Tx) {
+        let Some(mut link) = self.doc_mut().google.take() else {
+            return;
+        };
+        if let Some((before, remote)) = link.preview.take() {
+            link.error = if self.sheet() != &before {
+                Some("Your table changed. Refresh again.".into())
+            } else {
+                self.apply_google(&mut link, remote, true, tx).err()
+            };
+        }
+        self.doc_mut().google = Some(link);
+    }
+
+    fn apply_google(
+        &mut self,
+        link: &mut Link,
+        remote: Remote,
+        confirmed: bool,
+        tx: &mut Tx,
+    ) -> Result<(), String> {
+        if self.editing.is_some() {
+            return Err("Finish your cell edit, then refresh again.".into());
+        }
+        let mut updates = Vec::new();
+        let positions: BTreeSet<_> = link
+            .base
+            .keys()
+            .chain(remote.cells.keys())
+            .copied()
+            .collect();
+        for p in positions {
+            let (old, new) = (link.base.get(&p), remote.cells.get(&p));
+            if old == new {
+                continue;
+            }
+            let local = self.sheet().cell(p).and_then(Input::local);
+            if local.as_ref() == new {
+                continue;
+            }
+            if local.as_ref() != old {
+                return Err(format!("Both copies changed {p}. Nothing was replaced."));
+            }
+            let mut cell = new.map(Input::cell).unwrap_or_default();
+            cell.style = self.sheet().style(p);
+            if cell.style.format == Format::Text && new.is_some() {
+                if let Some(Input::Text(s)) = new {
+                    cell.input = s.as_str().into();
+                } else {
+                    cell.style.format = Format::Auto;
+                }
+            }
+            updates.push((p, cell));
+        }
+        // An edit may have reordered records. Sheets identifies cells by address, not row identity.
+        if !confirmed && !updates.is_empty() && inputs(self.sheet()) != link.base {
+            link.preview = Some((self.sheet().clone(), remote));
+            return Ok(());
+        }
+        self.change(tx, |sheet| {
+            for (p, cell) in updates {
+                sheet.put(p, cell);
+            }
         });
-        tx.wake_at(tx.clock() + 0.1);
+        link.base = remote.cells;
+        Ok(())
     }
 
     pub fn poll_google(&mut self, clock: f64, tx: &mut Tx) -> bool {
-        let Some(recv) = &self.google.pending else {
-            return false;
+        // A background response waits on its own document until that document is visible.
+        let mut changed = false;
+        if let Some(link) = &self.doc().google
+            && let Some(recv) = &link.pending
+            && let Some(result) = receive(recv, clock, tx)
+        {
+            let mut link = self.doc_mut().google.take().unwrap();
+            link.pending = None;
+            link.error = result
+                .and_then(|remote| self.apply_google(&mut link, remote, false, tx))
+                .err();
+            self.doc_mut().google = Some(link);
+            changed = true;
+        }
+        let Some((_, recv)) = &self.google.pending else {
+            return changed;
         };
-        let result = match recv.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => {
-                tx.wake_at(clock + 0.1);
-                return false;
-            }
-            Err(TryRecvError::Disconnected) => Err("Google Sheets import stopped.".into()),
+        let Some(result) = receive(recv, clock, tx) else {
+            return changed;
         };
-        self.google.pending = None;
+        let (tab, _) = self.google.pending.take().unwrap();
         match result {
             Ok(remote) => {
                 let mut sheet = Sheet::default();
-                for (p, input) in remote.cells {
+                for (&p, input) in &remote.cells {
                     sheet.put(p, input.cell());
                 }
                 self.google = Google::default();
                 self.new_doc(&remote.title, sheet, tx);
+                self.doc_mut().google = Some(Link {
+                    tab,
+                    base: remote.cells,
+                    pending: None,
+                    preview: None,
+                    error: None,
+                });
             }
             Err(e) => self.google.error = Some(e),
         }
@@ -362,7 +509,68 @@ impl App {
 pub fn bar(app: &App, t: &Theme) -> Option<El> {
     let g = &app.google;
     if !g.visible {
-        return None;
+        let link = app.doc().google.as_ref()?;
+        if link.preview.is_some() {
+            return Some(col().w_full().px(12.0).py(6.0).fill(t.sidebar)
+                .child(text("Both copies changed. Match by cell address only if rows and columns still line up.")
+                    .font(font(12.0,500.0)).wrap().color(t.text))
+                .child(row().gap(12.0)
+                    .child(button(t,"google-apply","Apply by Cell Address").preserve_focus_on_press(true)
+                        .child(text("Apply by Cell Address").font(font(12.0,600.0)).color(t.ink(crate::engine::Tint::Green)))
+                        .on_press(App::confirm_refresh))
+                    .child(button(t,"google-discard","Cancel Refresh").preserve_focus_on_press(true)
+                        .child(text("Cancel").font(font(12.0,500.0)).color(t.text))
+                        .on_press(|s:&mut App| {
+                            if let Some(link)=&mut s.doc_mut().google {link.preview=None;}
+                        }))));
+        }
+        let message = if link.pending.is_some() {
+            "Refreshing Google Sheet…"
+        } else {
+            link.error.as_deref().unwrap_or("Google Sheets · Read only")
+        };
+        return Some(
+            row()
+                .w_full()
+                .px(12.0)
+                .h(36.0)
+                .gap(8.0)
+                .items_center()
+                .fill(t.sidebar)
+                .child(
+                    text(message)
+                        .key("google-status")
+                        .role("status")
+                        .label(message.to_string())
+                        .help(message.to_string())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate()
+                        .font(font(12.0, 500.0))
+                        .color(if link.error.is_some() {
+                            t.danger
+                        } else {
+                            t.muted
+                        }),
+                )
+                .children(link.pending.is_none().then(|| {
+                    button(t, "google-refresh", "Refresh Google Sheet")
+                        .px(8.0)
+                        .child(
+                            text("Refresh")
+                                .font(font(12.0, 600.0))
+                                .color(t.ink(crate::engine::Tint::Green)),
+                        )
+                        .on_press(App::refresh_google)
+                }))
+                .child(
+                    button(t, "google-unlink", "Unlink Google Sheet")
+                        .preserve_focus_on_press(true)
+                        .px(8.0)
+                        .child(text("Unlink").font(font(12.0, 500.0)).color(t.text))
+                        .on_press(|s: &mut App| s.doc_mut().google = None),
+                ),
+        );
     }
     let cancel = |s: &mut App, tx: &mut Tx| {
         s.google = Google::default();
@@ -460,7 +668,7 @@ mod tests {
             .headless_runtime((900.0, 600.0), rune::Env::new(false, 2.0));
         let before = rt.state.docs.len();
         let (send, recv) = channel();
-        rt.state.google.pending = Some(recv);
+        rt.state.google.pending = Some((tab.clone(), recv));
         let mut calls = 0;
         let imported = tab.read_with(|url, range| {
             assert!(
@@ -495,5 +703,82 @@ mod tests {
         reply["sheets"][0]["data"][0]["rowData"][0]["values"][0]["userEnteredValue"] =
             json!({"numberValue":"not a number"});
         assert!(tab.decode(reply).is_err());
+    }
+
+    #[test]
+    fn google_refresh_merges_inputs_or_stops_before_any_conflicting_change() {
+        let mut rt = crate::build(|| App::with(rune::prefs::Prefs::memory()))
+            .headless_runtime((900.0, 600.0), rune::Env::new(false, 2.0));
+        let (a, b, c) = (Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0));
+        let remote = |n| Remote {
+            title: "Sheet".into(),
+            cells: BTreeMap::from([(a, Input::Number(n)), (b, Input::Number(8.0))]),
+        };
+        let (send, recv) = channel();
+        rt.state.google.pending = Some((
+            Tab {
+                book: "test".into(),
+                gid: 0,
+            },
+            recv,
+        ));
+        send.send(Ok(remote(5.0))).unwrap();
+        rt.frame(0.1);
+        rt.update(|s, tx| {
+            s.change(tx, |sheet| {
+                sheet.enter(b, "9");
+                sheet.restyle(crate::engine::Rect::cell(a), |style| style.bold = true);
+            })
+        });
+        let refresh = |s: &mut App, r: Remote| {
+            let (send, recv) = channel();
+            s.doc_mut().google.as_mut().unwrap().pending = Some(recv);
+            send.send(Ok(r)).unwrap();
+        };
+        let mut incoming = remote(6.0);
+        incoming.cells.insert(c, Input::Formula("=A1+B1".into()));
+        refresh(&mut rt.state, incoming);
+        rt.frame(0.1);
+        assert_eq!(rt.state.sheet().input(a), "5");
+        assert_eq!(rt.state.sheet().input(c), "");
+        rt.click("google-apply");
+        rt.frame(0.1);
+        assert_eq!(rt.state.calc.value(c), Value::Num(15.0));
+        assert!(rt.state.sheet().style(a).bold);
+        let mut conflict = remote(7.0);
+        conflict.cells.remove(&b);
+        refresh(&mut rt.state, conflict);
+        rt.frame(0.1);
+        assert_eq!(rt.state.sheet().input(a), "6");
+        assert!(
+            rt.state
+                .doc()
+                .google
+                .as_ref()
+                .unwrap()
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("B1")
+        );
+        rt.update(|s, tx| s.undo(tx, false));
+        assert_eq!(rt.state.sheet().input(a), "5");
+        assert_eq!(rt.state.sheet().input(c), "");
+        assert_eq!(rt.state.sheet().input(b), "9");
+        let d = Pos::new(3, 0);
+        let mut next = remote(6.0);
+        next.cells.insert(d, Input::Bool(true));
+        refresh(&mut rt.state, next);
+        rt.frame(0.1);
+        assert!(rt.find("google-apply").is_some());
+        rt.update(|s, tx| s.change(tx, |sheet| sheet.enter(c, "newer")));
+        rt.click("google-apply");
+        rt.frame(0.1);
+        assert_eq!(rt.state.sheet().input(a), "5");
+        assert_eq!(rt.state.sheet().input(c), "newer");
+        assert_eq!(rt.state.sheet().input(d), "");
+        rt.click("google-unlink");
+        rt.frame(0.1);
+        assert!(rt.state.doc().google.is_none());
     }
 }

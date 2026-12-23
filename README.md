@@ -20,7 +20,9 @@ This optional feature uses [Google Cloud CLI application default credentials](ht
 gcloud auth application-default login --client-id-file=/path/to/client.json --scopes=https://www.googleapis.com/auth/spreadsheets.readonly
 ```
 
-This sets the Google Cloud CLI's local application default credentials, which other apps may also use. Tables uses them only when you request a Google import. Imports are limited to 50,000 entries, 8 MB and the range A1:ZZ100000.
+This sets the Google Cloud CLI's local application default credentials, which other apps may also use. Imports are limited to 50,000 entries, 8 MB and the range A1:ZZ100000.
+
+**Refresh** brings changes from that tab into the imported table in one undoable step. If both copies changed, Tables asks before combining edits by cell address. Cancel if either copy has been sorted or rows or columns have moved. If both copies changed the same cell differently, refresh stops before changing anything. The link lasts until you choose **Unlink**, quit, delete the table or replace it through folder sync. Your local copy stays in Tables.
 
 ## Features in the original project
 

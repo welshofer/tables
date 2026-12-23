@@ -201,6 +201,37 @@ fn google_sheet_import_refuses_an_invalid_link_without_losing_edits() {
 }
 
 #[test]
+fn workspace_zoom_scales_the_grid_without_committing_a_draft() {
+    let mut w = Window::blank();
+    w.keys("draft");
+    w.cmd('+');
+    w.frames(4);
+    assert!((w.rt.zoom() - 1.1).abs() < 0.001);
+    w.click("actual-size");
+    w.keys("!\n");
+    assert_eq!(w.input("A1"), "draft!");
+    assert_eq!(w.rt.state.doc().undo.len(), 1);
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    for _ in 0..4 {
+        w.cmd('=');
+    }
+    w.frames(10);
+    assert!((w.rt.zoom() - 1.2).abs() < 0.001);
+    assert!(w.rt.find("more").unwrap().0 < 600.0);
+    w.click_cell("B2");
+    assert_eq!(w.selected(), "B2");
+    for _ in 0..6 {
+        w.cmd('-');
+    }
+    w.frames(4);
+    assert!((w.rt.zoom() - 0.8).abs() < 0.001);
+    w.cmd('0');
+    w.frames(4);
+    assert_eq!(w.rt.zoom(), 1.0);
+    assert_eq!(w.selected(), "B2");
+}
+
+#[test]
 fn sheet_canvas_keeps_hits_aligned_at_both_window_sizes() {
     let mut w = Window::open();
     for (width, height) in [(1180.0, 760.0), (720.0, 420.0)] {

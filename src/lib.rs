@@ -116,6 +116,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
         item!("Table", "Show or Hide Chart", "chart", "cmd+shift+k"),
+        item!("Table", "Go to Cell…", "go-to", "cmd+l"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]

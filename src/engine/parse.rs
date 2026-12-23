@@ -398,6 +398,15 @@ pub fn references(input: &str) -> Vec<(Reference, Range<usize>)> {
         .collect()
 }
 
+/// One A1 address or range, not a formula that happens to contain one.
+pub fn address(text: &str) -> Option<Reference> {
+    let input = format!("={}", text.trim());
+    match references(&input)[..] {
+        [(r, ref span)] if *span == (1..input.len()) => Some(r),
+        _ => None,
+    }
+}
+
 fn rewrite(input: &str, f: impl Fn(&Reference) -> Option<Reference>) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last = 0;

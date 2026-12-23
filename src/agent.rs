@@ -315,13 +315,9 @@ fn not_typing(app: &App, i: usize) -> Result<(), String> {
 }
 
 fn rect(range: &str) -> Result<Rect, String> {
-    let input = format!("={}", range.trim());
-    match parse::references(&input)[..] {
-        [(r, ref span)] if *span == (1..input.len()) => Ok(r.rect()),
-        _ => Err(format!(
-            "{range:?} isn’t a range. Write one like B2 or A1:D20."
-        )),
-    }
+    parse::address(range)
+        .map(|r| r.rect())
+        .ok_or_else(|| format!("{range:?} isn’t a range. Write one like B2 or A1:D20."))
 }
 
 fn cell(name: &str) -> Result<Pos, String> {

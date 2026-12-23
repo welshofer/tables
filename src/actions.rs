@@ -534,10 +534,24 @@ impl App {
                         s.put(p, Cell::default());
                     }
                 }
-                for p in dst.iter() {
-                    let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
-                    let from = Pos::new(src.min.col + dc, src.min.row + dr);
-                    let mut cell = c.cells.get(&from).cloned().unwrap_or_default();
+                // A blank replaces content, but only where a cell already exists.
+                if c.cells.len() < (w * h) as usize {
+                    for p in s.filled(dst) {
+                        let from = Pos::new(
+                            src.min.col + (p.col - dst.min.col) % w,
+                            src.min.row + (p.row - dst.min.row) % h,
+                        );
+                        if !c.cells.contains_key(&from) {
+                            let mut blank = Cell::default();
+                            if values_only {
+                                blank.style = s.style(p);
+                            }
+                            s.put(p, blank);
+                        }
+                    }
+                }
+                for (from, p, source) in c.destinations(dst) {
+                    let mut cell = source.clone();
                     if values_only {
                         let v = c.results.get(&from).cloned().unwrap_or_else(|| {
                             if cell.style.format == Format::Text && !cell.input.is_empty() {
@@ -551,8 +565,8 @@ impl App {
                     }
                     if cell.is_formula() && !cut {
                         let (dcol, drow) = (
-                            i64::from(p.col) - i64::from(src.min.col + dc),
-                            i64::from(p.row) - i64::from(src.min.row + dr),
+                            i64::from(p.col) - i64::from(from.col),
+                            i64::from(p.row) - i64::from(from.row),
                         );
                         cell.input =
                             crate::engine::parse::shift_input(&cell.input, dcol, drow).into();
@@ -673,6 +687,21 @@ impl App {
                 tx.announce(format!("Couldn’t export: {e}"), rune::LiveRegion::Assertive);
             }
         });
+    }
+}
+
+impl Clip {
+    pub fn destinations(&self, dst: Rect) -> impl Iterator<Item = (Pos, Pos, &Cell)> {
+        let src = self.rect;
+        self.cells.iter().flat_map(move |(&from, cell)| {
+            let x = dst.min.col + (from.col - src.min.col);
+            let y = dst.min.row + (from.row - src.min.row);
+            (x..=dst.max.col).step_by(src.cols() as usize).flat_map(move |col| {
+                (y..=dst.max.row)
+                    .step_by(src.rows() as usize)
+                    .map(move |row| (from, Pos::new(col, row), cell))
+            })
+        })
     }
 }
 

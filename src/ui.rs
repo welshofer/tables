@@ -109,7 +109,27 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(backing)
-        .child(toolbar(app, &t, lights, width).fill(t.bg));
+        .child(toolbar(app, &t, lights, width).fill(t.bg))
+        .children(app.save_failed.then(|| {
+            let message = "Changes aren’t saved. Keep Tables open and check storage.";
+            row()
+                .key("save-warning")
+                .role("alert")
+                .label(message)
+                .items_center()
+                .w_full()
+                .px(12.0)
+                .py(5.0)
+                .gap(8.0)
+                .fill(t.fill(Tint::Red))
+                .child(text(message).font(font(12.0, 500.0)).color(t.text).grow(1.0).wrap())
+                .child(
+                    button(&t, "retry-save", "Retry Save")
+                        .px(8.0)
+                        .child(text("Retry").font(font(12.0, 600.0)).color(t.text))
+                        .on_press(command("save")),
+                )
+        }));
     #[cfg(target_os = "macos")]
     let main = main.children(crate::google::bar(app, &t));
     let mut main = main

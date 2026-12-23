@@ -16,6 +16,8 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 Tables remembers where you scrolled in each table while the app stays open. On your Mac, reopening the app restores the last table, zoom and sidebar setting.
 
+Tables saves as you work. If local storage is unavailable, keep the app open and fix the storage problem. Tables retries automatically, or you can click **Retry** or press Command-S.
+
 **Select data.** Shift-Command-A selects from A1 through the last used row and column. Use **Table → Select Rows** or **Select Columns** to expand an existing range.
 
 **Find in Table.** Press Command-F, type part of a value or formula, and press Return. Command-G advances to the next match, and Shift-Command-G goes back. Escape returns to the grid.

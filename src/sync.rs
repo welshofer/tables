@@ -537,6 +537,9 @@ impl App {
     }
 
     pub fn snapshot(&self) -> Option<Snapshot> {
+        if self.save_failed {
+            return None;
+        }
         Some(Snapshot {
             dir: self.link.dir.clone()?,
             synced: self.link.synced.clone(),
@@ -582,6 +585,9 @@ impl App {
     /// Takes in what changed in the folder. Returns what it made of each table, and whether that
     /// was everything.
     pub fn absorb(&mut self, work: Work, tx: &mut Tx) -> (Vec<(String, Option<u64>)>, bool) {
+        if self.save_failed {
+            return (Vec::new(), false);
+        }
         if self.link.dir.as_ref() != Some(&work.dir) {
             return (Vec::new(), true);
         }

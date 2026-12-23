@@ -1271,6 +1271,35 @@ fn a_far_cell_is_scrolled_to_and_drawn() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn failed_autosave_keeps_edits_pending_until_a_real_disk_retry() {
+    let dir = std::env::temp_dir().join(format!("tables-retry-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let blocked = dir.join("blocked");
+    std::fs::write(&blocked, "not a directory").unwrap();
+    let path = blocked.join("prefs.json");
+    let mut w = Window::blank();
+    w.rt.state.prefs = Prefs::at(&path);
+    let id = w.rt.state.doc().id.clone();
+    w.keys("draft\n");
+    w.frames(60);
+    assert!(w.rt.state.is_unsaved(&id));
+    assert!(w.rt.find("save-warning").is_some());
+    w.rt.update(|s, tx| s.delete_doc(&id, tx));
+    assert_eq!(w.rt.state.doc().id, id);
+    w.keys("latest\n");
+    std::fs::remove_file(&blocked).unwrap();
+    w.click("retry-save");
+    assert!(w.rt.find("save-warning").is_none());
+    assert!(!w.rt.state.is_unsaved(&id));
+    let saved = store::load(&Prefs::at(&path)).unwrap();
+    let doc = saved.iter().find(|d| d.id == id).unwrap();
+    assert_eq!(doc.sheet.input(pos("A1")), "draft");
+    assert_eq!(doc.sheet.input(pos("A2")), "latest");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn reopening_remembers_the_last_table_and_window_preferences() {
     let mut w = Window::open();
     w.click("table-trip");

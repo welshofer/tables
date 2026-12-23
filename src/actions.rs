@@ -127,6 +127,7 @@ impl App {
                 ('0', _) => "zoom-reset",
                 ('l', false) => "go-to",
                 ('f', false) => "find",
+                ('s', false) => "save",
                 ('g', false) => "find-next",
                 ('g', true) => "find-previous",
                 _ if tx.text_focused() => return false,
@@ -238,6 +239,7 @@ impl App {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
             "new" => self.new_doc("", Default::default(), tx),
+            "save" => self.settle(tx),
             "templates" => {
                 self.settle(tx);
                 self.popover = Some(Popover::Templates);

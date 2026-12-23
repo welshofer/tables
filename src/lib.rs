@@ -96,6 +96,7 @@ fn menus() -> Vec<MenuItem<App>> {
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
         item!("File", "New from Template…", "templates", "cmd+shift+n"),
+        item!("File", "Save", "save", "cmd+s"),
         item!("File", "Import CSV…", "import", "cmd+o"),
         #[cfg(target_os = "macos")]
         item!("File", "Open Google Sheet…", "google"),

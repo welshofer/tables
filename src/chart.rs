@@ -111,6 +111,34 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
     let range = app.chart_pin.unwrap_or_else(|| app.sel().rect());
     let pinned = app.chart_pin.is_some();
     let source = bars(app, range);
+    let kind = if app.chart_line { "Line" } else { "Bar" };
+    let mut address = text(range.to_string())
+        .help(range.to_string())
+        .font(font(12.0, 500.0))
+        .color(t.muted)
+        .min_w(0.0)
+        .truncate()
+        .grow(1.0);
+    if pinned {
+        address = address
+            .key("chart-source")
+            .role("button")
+            .label(format!("Select chart source {range}"))
+            .help(format!("Select {range}"))
+            .focusable(true)
+            .h(28.0)
+            .align_y(Align::Center)
+            .color(t.ink(Tint::Green))
+            .radius(6.0)
+            .hover(t.hover)
+            .on_press(move |s: &mut App, tx: &mut rune::Tx| {
+                s.settle(tx);
+                s.select(range.min, range.max);
+                s.tab_from = None;
+                tx.blur();
+                crate::grid::reveal(s, s.sel().active, tx);
+            });
+    }
     let mode = |key, label, glyph, line| {
         icon_button(t, key, label, glyph, app.chart_line == line)
             .checked(app.chart_line == line)
@@ -123,22 +151,14 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
         .gap(8.0)
         .items_center()
         .child(text("Chart").font(font(14.0, 600.0)).color(t.text))
-        .child(
-            text(range.to_string())
-                .help(range.to_string())
-                .font(font(12.0, 500.0))
-                .color(t.muted)
-                .min_w(0.0)
-                .truncate()
-                .grow(1.0),
-        )
+        .child(address)
         .children((pinned || source.is_ok()).then(|| {
-            let label = if pinned {
-                "Follow Selection"
-            } else {
-                "Pin Chart Range"
-            };
-            icon_button(t, "chart-pin", label, &icons::PIN, pinned)
+            icon_button(t, "chart-pin", "Pin Chart Range", &icons::PIN, pinned)
+                .help(if pinned {
+                    "Unpin Chart Range"
+                } else {
+                    "Pin Chart Range"
+                })
                 .checked(pinned)
                 .preserve_focus_on_press(true)
                 .on_press(|s: &mut App| {
@@ -160,7 +180,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
     let panel = col()
         .key("chart-panel")
         .role("group")
-        .label("Selection chart")
+        .label(format!("{kind} chart of {range}"))
         .preserve_focus_on_press(true)
         .w(width)
         .fill(t.header)
@@ -168,9 +188,15 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
     let bars = match source {
         Ok(bars) => bars,
         Err(message) => {
+            let message = if pinned {
+                "This pinned range can’t be plotted. Click the address to edit it or unpin to follow your selection."
+            } else {
+                message
+            };
             return panel.child(
                 text(message)
                     .key("chart-help")
+                    .label(message)
                     .font(font(13.0, 400.0))
                     .color(t.muted)
                     .px(PAD)

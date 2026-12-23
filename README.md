@@ -12,7 +12,7 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. Switch between bars and a line to compare amounts or see a trend. The chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
-Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Unpin it, close the chart or switch tables to follow the selection again.
+Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Click its range to jump back to the source cells. Unpin it, close the chart or switch tables to follow the selection again.
 
 **Alternate row colors.** Choose **More → Alternating Rows** to give the table a subtle stripe in Graphite, Mint, Sky or Lavender. Bands grow with the data and sit underneath your own cell colors. Choose **Plain** to remove them.
 

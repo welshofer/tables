@@ -11,6 +11,7 @@ pub const PACE: f32 = 2.5;
 pub struct Theme {
     pub dark: bool,
     pub bg: Color,
+    pub workspace: Color,
     pub sidebar: Color,
     pub header: Color,
     pub text: Color,
@@ -38,6 +39,7 @@ pub fn theme(dark: bool) -> Theme {
         Theme {
             dark,
             bg: c(0x1C1C1E),
+            workspace: c(0x131516),
             sidebar: c(0x262628),
             header: c(0x222224),
             text: c(0xF2F2F5),
@@ -59,6 +61,7 @@ pub fn theme(dark: bool) -> Theme {
         Theme {
             dark,
             bg: c(0xFFFFFF),
+            workspace: c(0xECEFF1),
             sidebar: c(0xF5F5F7),
             header: c(0xFBFBFC),
             text: c(0x1D1D1F),

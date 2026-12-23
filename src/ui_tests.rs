@@ -189,6 +189,22 @@ fn google_sheet_import_refuses_an_invalid_link_without_losing_edits() {
 }
 
 #[test]
+fn sheet_canvas_keeps_hits_aligned_at_both_window_sizes() {
+    let mut w = Window::open();
+    for (width, height) in [(1180.0, 760.0), (720.0, 420.0)] {
+        w.rt.set_viewport((width, height), 2.0);
+        w.frames(30);
+        let [x, y, grid_w, grid_h] = w.rt.state.viewport;
+        assert!(width - x - grid_w >= 8.0 && height - y - grid_h >= 8.0);
+        w.click_cell("B3");
+        assert_eq!(w.selected(), "B3");
+        let (cx, cy) = w.rt.find("B3").unwrap();
+        let (hit_x, hit_y) = w.at("B3");
+        assert!((cx - hit_x).abs() < 1.0 && (cy - hit_y).abs() < 1.0);
+    }
+}
+
+#[test]
 fn chart_follows_the_selection_and_uses_displayed_values() {
     let mut w = Window::blank();
     w.keys("Item\tCost\nSales\t$12\nReturns\t=-B2/2\n");

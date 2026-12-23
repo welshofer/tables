@@ -43,6 +43,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
 
     // Keep the scroll view and its editor mounted when the inspector changes sides.
     let mut body = row()
+        .key("grid-area")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -74,7 +75,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.bg)
-        .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
+        .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }));
+    #[cfg(target_os = "macos")]
+    let main = main.children(crate::google::bar(app, &t));
+    let main = main
         .child(formula_bar(app, &t, hair))
         .child(body)
         .children(below);
@@ -127,7 +131,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     root.time_scale(PACE)
 }
 
-fn button(t: &Theme, key: &str, label: &str) -> El {
+pub(crate) fn button(t: &Theme, key: &str, label: &str) -> El {
     el().key(key.to_string())
         .role("button")
         .label(label.to_string())
@@ -1061,6 +1065,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 .on_press(command("chart")),
         );
     col()
+        .key("formula-bar")
         .w_full()
         .child(el().w_full().h(hair).fill(t.edge))
         .child(bar)

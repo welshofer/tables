@@ -221,6 +221,8 @@ impl App {
             "copy-csv" => tx.copy(self.csv()),
             #[cfg(not(target_arch = "wasm32"))]
             "import" => self.import(tx),
+            #[cfg(target_os = "macos")]
+            "google" => self.show_google(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -646,6 +648,8 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();
     let m = add_sorts(m, app).separator();
+    #[cfg(target_os = "macos")]
+    let m = m.item(PopupItem::new("google", "Open Google Sheet…"));
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))

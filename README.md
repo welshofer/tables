@@ -12,7 +12,7 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Go to a cell.** Press Command-L or click the address beside the formula bar. Type an address in the current table, such as `G40`, `B2:D20` or `B:C`, and press Return.
 
-Tables remembers where you scrolled in each table while the app stays open.
+Tables remembers where you scrolled in each table while the app stays open. On your Mac, reopening the app restores the last table, zoom and sidebar setting.
 
 **Select data.** Shift-Command-A selects from A1 through the last used row and column. Use **Table → Select Rows** or **Select Columns** to expand an existing range.
 

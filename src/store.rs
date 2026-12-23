@@ -134,6 +134,33 @@ impl Saved {
 
 const IDS: &str = "tables";
 
+#[derive(Serialize, Deserialize)]
+pub struct Workspace {
+    pub table: String,
+    pub sidebar: bool,
+    pub zoom: u16,
+}
+
+impl Workspace {
+    pub fn load(prefs: &Prefs) -> Option<Self> {
+        let data: String = prefs.get("workspace")?;
+        match serde_json::from_str::<Self>(&data) {
+            Ok(view) if matches!(view.zoom, 80 | 90 | 100 | 110 | 120) => Some(view),
+            _ => {
+                eprintln!("Tables couldn’t restore the previous window settings.");
+                None
+            }
+        }
+    }
+
+    pub fn save(&self, prefs: &mut Prefs) {
+        let data = serde_json::to_string(self).expect("window settings contain only simple values");
+        if let Err(e) = prefs.set("workspace", &data) {
+            eprintln!("Tables couldn’t save the window settings: {e}");
+        }
+    }
+}
+
 fn key(id: &str) -> String {
     format!("table.{id}")
 }

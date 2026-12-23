@@ -62,6 +62,12 @@ fn build(init: fn() -> App) -> rune::App<App> {
 /// Keeps everything typed so far before the window goes.
 fn leave(s: &mut App, tx: &mut Tx) {
     s.settle(tx);
+    store::Workspace {
+        table: s.doc().id.clone(),
+        sidebar: s.sidebar,
+        zoom: s.zoom,
+    }
+    .save(&mut s.prefs);
     #[cfg(not(target_arch = "wasm32"))]
     s.flush();
 }

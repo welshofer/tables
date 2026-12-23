@@ -193,7 +193,14 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         app.load_link();
-        app.show(0);
+        if let Some(view) = store::Workspace::load(&app.prefs) {
+            app.sidebar = view.sidebar;
+            app.zoom = view.zoom;
+            if let Some(i) = app.docs.iter().position(|d| d.id == view.table) {
+                app.open = i;
+            }
+        }
+        app.show(app.open);
         app
     }
 

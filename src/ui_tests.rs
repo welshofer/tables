@@ -211,12 +211,15 @@ fn chart_pin_tracks_recalculation_not_the_next_selection() {
     w.drag(w.at("A1"), w.at("A2"));
     w.click("chart");
     w.click("chart-pin");
+    assert_eq!(w.selected(), "A1:A2");
     w.click_cell("A1");
     w.keys("8\n");
     let has = |w: &Window, label: &str| {
         w.rt.elements().iter().any(|e| e.label.as_deref() == Some(label))
     };
     assert!(has(&w, "A2: 16"));
+    assert!(has(&w, "Pin Chart Range"));
+    assert!(has(&w, "Bar chart of A1:A2"));
     w.cmd('z');
     assert!(has(&w, "A2: 10"));
     w.click("chart-pin");
@@ -228,6 +231,14 @@ fn chart_pin_tracks_recalculation_not_the_next_selection() {
     w.click("chart");
     w.click("chart-pin");
     assert!(w.rt.state.chart_pin.is_some());
+    w.click_cell("C3");
+    w.click("chart-source");
+    assert_eq!(w.selected(), "A1:A2");
+    w.press(Key::Delete, Mods::NONE);
+    assert!(w.rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("chart-help")
+            && e.label.as_deref().is_some_and(|s| s.contains("unpin"))
+    }));
     w.click("table-budget");
     assert!(w.rt.state.chart_pin.is_none());
 }

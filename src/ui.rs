@@ -95,7 +95,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.bg)
-        .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }));
+        .child(toolbar(app, &t, lights, width));
     #[cfg(target_os = "macos")]
     let main = main.children(crate::google::bar(app, &t));
     let main = main
@@ -803,14 +803,11 @@ fn when(ms: i64, today: f64) -> String {
 
 // The toolbar
 
-fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
+fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
+    let available = width - if app.sidebar { SIDEBAR_W } else { lights + 36.0 };
+    let lights = if app.sidebar { 0.0 } else { lights };
     let style = app.style();
-    let computed = app.calc.values().get(&app.sel().active);
-    let align = style.align.or(computed.map(|c| match c.value {
-        Value::Num(_) => HAlign::Right,
-        Value::Bool(_) | Value::Err(_) => HAlign::Center,
-        _ => HAlign::Left,
-    }));
+    let align = app.shown_alignment();
     let mut left = row().grow(1.0).min_w(0.0).items_center().gap(8.0);
     if !app.sidebar {
         left = left.child(
@@ -917,7 +914,34 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 (s.more_colors, s.over_color) = (false, None);
             })
     };
-    let gap = || el().w(10.0);
+    let group = || {
+        row()
+            .items_center()
+            .gap(2.0)
+            .padding(3.0)
+            .radius(11.0)
+            .fill(t.field)
+    };
+    let type_tools = group()
+        .child(icon_button(t, "bold", "Bold", &icons::BOLD, style.bold).on_press(command("bold")))
+        .child(
+            icon_button(t, "italic", "Italic", &icons::ITALIC, style.italic)
+                .on_press(command("italic")),
+        )
+        .child(swatch_button(
+            "text-color", "Text Color", &icons::LETTER, Popover::TextColor,
+            style.color.map_or(t.text, |c| t.ink(c)),
+        ))
+        .child(swatch_button(
+            "fill-color", "Fill Color", &icons::BUCKET, Popover::Fill,
+            style.fill.map_or(t.press, |c| t.fill(c).mix(t.ink(c), 0.35)),
+        ));
+    let alignment = (available >= 560.0).then(|| {
+        group()
+            .child(align_button("left", "Align Left", &icons::LEFT, HAlign::Left))
+            .child(align_button("center", "Align Center", &icons::CENTER, HAlign::Center))
+            .child(align_button("right", "Align Right", &icons::RIGHT, HAlign::Right))
+    });
     row()
         .key("toolbar")
         .role("toolbar")
@@ -936,58 +960,19 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 .instant_changes()
                 .motion(Spring::NONE)
                 .items_center()
-                .gap(2.0)
-                .child(format)
-                .child(gap())
-                .child(
-                    icon_button(t, "bold", "Bold", &icons::BOLD, style.bold)
-                        .on_press(command("bold")),
-                )
-                .child(
-                    icon_button(t, "italic", "Italic", &icons::ITALIC, style.italic)
-                        .on_press(command("italic")),
-                )
-                .child(swatch_button(
-                    "text-color",
-                    "Text Color",
-                    &icons::LETTER,
-                    Popover::TextColor,
-                    style.color.map_or(t.text, |c| t.ink(c)),
-                ))
-                .child(swatch_button(
-                    "fill-color",
-                    "Fill Color",
-                    &icons::BUCKET,
-                    Popover::Fill,
-                    style
-                        .fill
-                        .map_or(t.press, |c| t.fill(c).mix(t.ink(c), 0.35)),
-                ))
-                .child(gap())
-                .child(align_button(
-                    "left",
-                    "Align Left",
-                    &icons::LEFT,
-                    HAlign::Left,
-                ))
-                .child(align_button(
-                    "center",
-                    "Align Center",
-                    &icons::CENTER,
-                    HAlign::Center,
-                ))
-                .child(align_button(
-                    "right",
-                    "Align Right",
-                    &icons::RIGHT,
-                    HAlign::Right,
-                ))
-                .child(gap())
+                .gap(8.0)
+                .child(group().child(format))
+                .child(type_tools)
+                .children(alignment)
                 .child(
                     icon_button(t, "total", "Insert Total", &icons::SUM, false).on_press(
                         |_: &mut App, tx: &mut Tx| open_menu(tx, actions::total_menu(), "total"),
                     ),
                 )
+                .children((available >= 660.0).then(|| {
+                    icon_button(t, "find", "Find in Table", &icons::SEARCH, app.find.visible)
+                        .on_press(command("find"))
+                }))
                 .child(
                     icon_button(t, "more", "More", &icons::MORE, false).on_press(
                         |s: &mut App, tx: &mut Tx| open_menu(tx, actions::more_menu(s), "more"),

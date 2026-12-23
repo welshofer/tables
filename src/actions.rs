@@ -325,6 +325,16 @@ impl App {
         self.sheet().style(self.sel().active)
     }
 
+    pub fn shown_alignment(&self) -> Option<HAlign> {
+        self.style().align.or_else(|| {
+            self.calc.values().get(&self.sel().active).map(|c| match c.value {
+                Value::Num(_) => HAlign::Right,
+                Value::Bool(_) | Value::Err(_) => HAlign::Center,
+                _ => HAlign::Left,
+            })
+        })
+    }
+
     /// The active cell's format, including one a formula took from its inputs.
     pub fn shown_format(&self) -> Format {
         self.calc
@@ -852,8 +862,15 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let bands = BANDS.map(|(id, label, tint)| {
         PopupItem::new(id, label).checked(tint == app.sheet().bands)
     });
+    let alignment = [
+        ("left", "Align Left", HAlign::Left),
+        ("center", "Align Center", HAlign::Center),
+        ("right", "Align Right", HAlign::Right),
+    ]
+    .map(|(id, label, align)| PopupItem::new(id, label).checked(app.shown_alignment() == Some(align)));
     let m = PopupMenu::new()
         .item(PopupItem::new("find", "Find in Table…"))
+        .submenu("Alignment", PopupMenu::new().items(alignment))
         .submenu("Alternating Rows", PopupMenu::new().items(bands))
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();

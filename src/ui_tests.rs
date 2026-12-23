@@ -1010,6 +1010,9 @@ fn clicking_the_name_selects_it_and_a_second_click_places_the_caret() {
 #[test]
 fn a_long_name_gives_way_to_the_tools_in_the_narrowest_window() {
     let mut w = Window::open();
+    w.click("find");
+    assert!(w.rt.find("find-query").is_some());
+    w.press(Key::Escape, Mods::NONE);
     w.click("title");
     w.keys("Kryptea Program and the Twelve Week Strength Plan\n");
     w.rt.set_viewport((720.0, 760.0), 2.0);
@@ -1020,6 +1023,25 @@ fn a_long_name_gives_way_to_the_tools_in_the_narrowest_window() {
     };
     let (name, format) = (rect("title"), rect("format"));
     assert!(name[0] + name[2] < format[0], "{name:?} runs under {format:?}");
+    assert!(name[2] >= 80.0);
+    assert!(w.rt.find("center").is_none());
+    assert!(w.rt.find("more").unwrap().0 < 710.0);
+    if rune::popup_menu_supported() {
+        w.click("more");
+        w.rt.resolve_popup(Some("center")).unwrap();
+        w.frames(2);
+        assert_eq!(w.rt.state.style().align, Some(crate::engine::HAlign::Center));
+    }
+    w.cmd('\\');
+    w.frames(30);
+    assert!(w.rt.find("center").is_some());
+    w.click_cell("B2");
+    assert_eq!(w.rt.state.shown_alignment(), Some(crate::engine::HAlign::Right));
+    w.click("left");
+    w.cmd('\\');
+    w.frames(30);
+    assert!(w.rt.find("left").is_none());
+    assert_eq!(w.rt.state.shown_alignment(), Some(crate::engine::HAlign::Left));
 }
 
 #[test]

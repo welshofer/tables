@@ -1,6 +1,7 @@
 //! What the window shows, and the table-level things a person does: open, make, rename, undo.
 
 use std::cell::Cell as StdCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rune::prefs::Prefs;
@@ -36,8 +37,8 @@ pub struct Clip {
     pub text: String,
     pub doc: String,
     pub rect: Rect,
-    pub cells: Vec<Cell>,
-    pub results: std::collections::BTreeMap<usize, Value>,
+    pub cells: BTreeMap<Pos, Cell>,
+    pub results: BTreeMap<Pos, Value>,
     pub cut: bool,
 }
 

@@ -341,6 +341,26 @@ impl App {
             "import" => self.import(tx),
             #[cfg(target_os = "macos")]
             "google" => self.show_google(tx),
+            #[cfg(target_os = "macos")]
+            "open-google-link" | "copy-google-link" => {
+                let Some(link) = &self.doc().google else { return false };
+                let url = link.url();
+                if id == "copy-google-link" {
+                    self.clip = None;
+                    tx.copy(url);
+                } else {
+                    let doc = self.doc().id.clone();
+                    let message = "Couldn’t open Google Sheets in the browser.";
+                    let result = tx.open_url_redacted_then(&url, move |s: &mut App, result, tx| {
+                        if result.is_err() && s.doc().id == doc {
+                            s.report_error(message, tx);
+                        }
+                    });
+                    if result.is_err() {
+                        self.report_error(message, tx);
+                    }
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             "export" | "export-selection" => self.export(id == "export-selection", tx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -964,6 +984,14 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();
     let m = add_sorts(m, app).separator();
+    #[cfg(target_os = "macos")]
+    let m = if app.doc().google.is_some() {
+        m.item(PopupItem::new("open-google-link", "Open in Google Sheets"))
+            .item(PopupItem::new("copy-google-link", "Copy Google Sheets Link"))
+            .separator()
+    } else {
+        m
+    };
     #[cfg(target_os = "macos")]
     let m = m.item(PopupItem::new("google", "Open Google Sheet…"));
     #[cfg(not(target_arch = "wasm32"))]

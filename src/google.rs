@@ -379,6 +379,15 @@ pub struct Link {
     error: Option<String>,
 }
 
+impl Link {
+    pub fn url(&self) -> String {
+        format!(
+            "https://docs.google.com/spreadsheets/d/{}/edit#gid={}",
+            self.tab.book, self.tab.gid
+        )
+    }
+}
+
 fn inputs(sheet: &Sheet) -> BTreeMap<Pos, Input> {
     sheet
         .cells()
@@ -820,6 +829,37 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn google_source_actions_use_the_validated_tab_only() {
+        let mut rt = crate::build(|| App::with(rune::prefs::Prefs::memory()))
+            .headless_runtime((900.0, 600.0), rune::Env::new(false, 2.0));
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let source = "https://docs.google.com/spreadsheets/d/book_1/edit?usp=sharing#gid=19";
+        let tab = Tab::parse(source).unwrap();
+        let (send, recv) = channel();
+        rt.state.google.pending = Some((tab, recv));
+        send.send(Ok(Remote {
+            title: "Sales".into(),
+            cells: BTreeMap::new(),
+            formats: BTreeMap::new(),
+        }))
+        .unwrap();
+        rt.frame(0.1);
+        let expected = "https://docs.google.com/spreadsheets/d/book_1/edit#gid=19";
+        rt.update(|s, tx| assert!(s.command("copy-google-link", tx)));
+        rt.frame(0.1);
+        assert_eq!(clipboard.text().unwrap().as_str(), expected);
+        assert!(rt.take_url_requests().is_empty());
+        rt.update(|s, tx| assert!(s.command("open-google-link", tx)));
+        rt.frame(0.1);
+        assert_eq!(rt.take_url_requests(), [expected]);
+        rt.click("google-unlink");
+        rt.frame(0.1);
+        rt.update(|s, tx| assert!(!s.command("open-google-link", tx)));
+        assert!(rt.take_url_requests().is_empty());
+    }
 
     #[test]
     fn google_tab_identity_and_typed_entries() {

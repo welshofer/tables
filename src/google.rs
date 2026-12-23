@@ -1,6 +1,8 @@
 //! A session link to one Google tab. Only typed cell inputs cross the worker boundary.
 
 mod live;
+#[cfg(test)]
+mod roundtrip;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -281,27 +283,35 @@ enum Method<'a> {
     Post(&'a str),
 }
 
+fn curl() -> Command {
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-q",
+        "--silent",
+        "--max-time",
+        "25",
+        "--max-filesize",
+        "8388608",
+        "--write-out",
+        "\n%{http_code}",
+        "--config",
+        "-",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    #[cfg(test)]
+    cmd.args(["--noproxy", "127.0.0.1"]);
+    cmd
+}
+
 fn request(token: &str, url: &str, method: Method<'_>) -> Result<Json, String> {
-    let mut child = Command::new("/usr/bin/curl")
-        .args([
-            "-q",
-            "--silent",
-            "--max-time",
-            "25",
-            "--max-filesize",
-            "8388608",
-            "--write-out",
-            "\n%{http_code}",
-            "--config",
-            "-",
-            url,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+    let mut child = curl()
         .spawn()
         .map_err(|_| "Couldn’t start the Google Sheets request.")?;
-    let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
+    // The spreadsheet ID is also private. Keep all per-request data off the process list.
+    let url = Json::String(url.to_string());
+    let mut config = format!("url = {url}\nheader = \"Authorization: Bearer {token}\"\n");
     match method {
         Method::Get(None) => {}
         Method::Get(Some(range)) => {

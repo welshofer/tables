@@ -12,7 +12,10 @@ pub(super) struct Preview {
     body: String,
 }
 
-fn batch(link: &Link, local: &BTreeMap<Pos, Input>) -> Result<(String, usize, usize), String> {
+pub(super) fn batch(
+    link: &Link,
+    local: &BTreeMap<Pos, Input>,
+) -> Result<(String, usize, usize), String> {
     if local.len() > 50_000 {
         return Err("Use at most 50,000 entries in a linked table.".into());
     }
@@ -65,6 +68,25 @@ fn publish(
     Ok(checked)
 }
 
+pub(super) fn send_with(
+    tab: &Tab,
+    base: &BTreeMap<Pos, Input>,
+    local: &BTreeMap<Pos, Input>,
+    body: &str,
+    send: impl Fn(&str, Method<'_>) -> Result<Json, String>,
+) -> Result<Remote, String> {
+    let url = format!(
+        "https://sheets.googleapis.com/v4/spreadsheets/{}:batchUpdate",
+        tab.book
+    );
+    publish(
+        base,
+        local,
+        || tab.read_with(|url, range| send(url, Method::Get(range))),
+        || send(&url, Method::Post(body)),
+    )
+}
+
 impl App {
     pub(super) fn review_send(&mut self, tx: &mut Tx) {
         self.settle(tx);
@@ -109,16 +131,9 @@ impl App {
         link.writing = true;
         std::thread::spawn(move || {
             let result = access_token().and_then(|token| {
-                let url = format!(
-                    "https://sheets.googleapis.com/v4/spreadsheets/{}:batchUpdate",
-                    tab.book
-                );
-                publish(
-                    &base,
-                    &local,
-                    || tab.read_with(|url, range| request(&token, url, Method::Get(range))),
-                    || request(&token, &url, Method::Post(&preview.body)),
-                )
+                send_with(&tab, &base, &local, &preview.body, |url, method| {
+                    request(&token, url, method)
+                })
             });
             let _ = send.send(result);
         });

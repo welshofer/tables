@@ -171,6 +171,7 @@ pub struct Sheet {
     pub header: bool,
     cols: u32,
     rows: u32,
+    used_rows: u32,
 }
 
 impl Default for Sheet {
@@ -181,6 +182,7 @@ impl Default for Sheet {
             header: false,
             cols: START_COLS,
             rows: START_ROWS,
+            used_rows: 0,
         }
     }
 }
@@ -225,8 +227,17 @@ impl Sheet {
     /// One past the last column and row that hold anything.
     pub fn used(&self) -> (u32, u32) {
         let cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);
-        let rows = self.cells.keys().map(|p| p.row + 1).max().unwrap_or(0);
-        (cols, rows)
+        (cols, self.used_rows)
+    }
+
+    // Positions are column-major. Only the last key of each occupied column can win.
+    fn refresh_used_rows(&mut self) {
+        let mut last = self.cells.last_key_value();
+        self.used_rows = 0;
+        while let Some((p, _)) = last {
+            self.used_rows = self.used_rows.max(p.row + 1);
+            last = self.cells.range(..Pos::new(p.col, 0)).next_back();
+        }
     }
 
     /// Room to keep going past the last thing entered.
@@ -242,9 +253,12 @@ impl Sheet {
         }
         let cells = Rc::make_mut(&mut self.cells);
         if cell.is_blank() {
-            cells.remove(&p);
+            if cells.remove(&p).is_some() && self.used_rows == p.row + 1 {
+                self.refresh_used_rows();
+            }
         } else {
             cells.insert(p, cell);
+            self.used_rows = self.used_rows.max(p.row + 1);
         }
         if p.col + 1 >= self.cols || p.row + 1 >= self.rows {
             self.grow();
@@ -331,6 +345,7 @@ impl Sheet {
             })
             .collect();
         self.cells = Rc::new(cells);
+        self.refresh_used_rows();
         if edit.cols {
             self.widths = Rc::new(
                 self.widths

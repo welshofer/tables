@@ -346,6 +346,33 @@ fn circular_formulas_say_so_and_others_still_compute() {
 }
 
 #[test]
+fn used_bounds_follow_sparse_edits_and_snapshots() {
+    let mut s = sheet(&[("A4", "1"), ("Z10", "end")]);
+    s.restyle(rect("C60000"), |st| st.bold = true);
+    let saved = s.clone();
+    assert_eq!(s.used(), (26, 60_000));
+    s.clear(rect("C60000"));
+    assert_eq!(s.used(), (26, 60_000), "formatting still occupies the cell");
+    s.put(pos("C60000"), Cell::default());
+    assert_eq!(s.used(), (26, 10));
+    s.splice(Splice {
+        cols: false,
+        at: 2,
+        count: 3,
+    });
+    assert_eq!(s.used(), (26, 13));
+    s.splice(Splice {
+        cols: true,
+        at: 25,
+        count: -1,
+    });
+    assert_eq!(s.used(), (1, 7));
+    s.clear(rect("A:A"));
+    assert_eq!(s.used(), (0, 0));
+    assert_eq!(saved.used(), (26, 60_000));
+}
+
+#[test]
 fn a_very_long_chain_of_formulas_computes() {
     let mut s = Sheet::default();
     s.enter(Pos::new(0, 0), "1");

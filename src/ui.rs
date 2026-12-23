@@ -726,11 +726,18 @@ fn swipeable(app: &App, d: &Doc, row_el: El) -> El {
 
 /// The first words in a table, under its title in the list.
 fn preview(app: &App, d: &Doc, open: bool) -> String {
-    let words = grid_words(app, d, open);
-    if words.is_empty() {
-        "Empty table".into()
+    let build = || {
+        let words = grid_words(app, d, open);
+        if words.is_empty() {
+            "Empty table".into()
+        } else {
+            words.join(", ")
+        }
+    };
+    if open {
+        build()
     } else {
-        words.join(", ")
+        d.preview.get_or_init(build).clone()
     }
 }
 

@@ -218,6 +218,7 @@ impl App {
 
     fn show(&mut self, i: usize) {
         self.open = i;
+        self.doc_mut().preview.take();
         self.locating = false;
         self.find.last_run = None;
         self.grid_error = None;
@@ -269,6 +270,7 @@ impl App {
     pub fn touched_at(&mut self, i: usize, tx: &mut Tx) {
         self.undeletes.clear();
         let mut doc = self.docs.remove(i);
+        doc.preview.take();
         #[cfg(target_os = "macos")]
         if let Some(link) = &mut doc.google {
             link.edited(tx);
@@ -509,6 +511,7 @@ impl App {
             doc.google = None;
         }
         (doc.title, doc.modified) = (title, modified);
+        doc.preview.take();
         doc.undo
             .push((std::mem::replace(&mut doc.sheet, sheet), doc.sel));
         doc.redo.clear();

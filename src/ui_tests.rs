@@ -1019,6 +1019,28 @@ fn the_list_previews_what_formulas_in_the_first_column_show() {
     // Off screen, the table has no results of its own until it's opened.
     w.click("table-budget");
     assert_eq!(label(&w), "Untitled, Bench press");
+    let change = |w: &mut Window, name: &str, input: &str| {
+        w.rt.update(|s, tx| {
+            let i = s.docs.iter().position(|d| d.id == id).unwrap();
+            s.change_at(i, tx, |sheet| sheet.enter(pos(name), input));
+        });
+        w.frames(3);
+    };
+    change(&mut w, "C1", "Deadlift");
+    assert_eq!(label(&w), "Untitled, Deadlift");
+    change(&mut w, "A1", "=RAND()");
+    let sampled = label(&w);
+    assert!(sampled.strip_prefix("Untitled, ").unwrap().parse::<f64>().is_ok());
+    w.click_cell("D3");
+    assert_eq!(label(&w), sampled, "an unrelated selection resampled RAND");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut doc = Doc::new(id.clone(), "Trip".into(), 123, Default::default());
+        doc.sheet.enter(pos("A1"), "Porto");
+        w.rt.update(|s, _| s.take(&id, store::Saved::of(&doc)));
+        w.frames(3);
+        assert_eq!(label(&w), "Trip, Porto");
+    }
 }
 
 #[test]

@@ -20,6 +20,7 @@ pub struct Doc {
     /// Milliseconds since 1970, UTC.
     pub modified: i64,
     pub sheet: Sheet,
+    pub preview: std::cell::OnceCell<String>,
     pub undo: Vec<(Sheet, Selection)>,
     pub redo: Vec<(Sheet, Selection)>,
     pub sel: Selection,
@@ -51,6 +52,7 @@ impl Doc {
             title,
             modified,
             sheet,
+            preview: Default::default(),
             undo: Vec::new(),
             redo: Vec::new(),
             sel: Selection::cell(Pos::new(0, 0)),

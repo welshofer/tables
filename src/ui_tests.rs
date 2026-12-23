@@ -167,6 +167,110 @@ fn a_table_fills_in_from_the_keyboard_alone() {
 }
 
 #[test]
+fn chart_follows_the_selection_and_uses_displayed_values() {
+    let mut w = Window::blank();
+    w.keys("Item\tCost\nSales\t$12\nReturns\t=-B2/2\n");
+    w.drag(w.at("A1"), w.at("B3"));
+    let history = w.rt.state.doc().undo.len();
+    w.click("chart");
+    w.frames(30);
+    let rect = |w: &Window, key: &str| {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    let label = |w: &Window| {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("chart-row-B3"))
+            .and_then(|e| e.label)
+            .unwrap()
+    };
+    assert_eq!(label(&w), "Returns: -$6.00");
+    let (pos, neg) = (rect(&w, "chart-bar-B2"), rect(&w, "chart-bar-B3"));
+    assert!(neg[2] > 0.0 && (pos[2] - 2.0 * neg[2]).abs() < 2.0);
+    assert!((neg[0] + neg[2] - pos[0]).abs() < 1.0);
+    assert!(pos[0] >= w.rt.state.viewport[0] + w.rt.state.viewport[2]);
+    assert_eq!(w.rt.state.doc().undo.len(), history);
+
+    w.click_cell("B2");
+    w.keys("20\n");
+    w.drag(w.at("A2"), w.at("B3"));
+    assert_eq!(label(&w), "Returns: -$10.00");
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    w.frames(30);
+    let panel = rect(&w, "chart-panel");
+    let [_, y, width, height] = w.rt.state.viewport;
+    assert!(width > 400.0 && height > 130.0 && y + height <= panel[1]);
+    assert!(panel[1] + panel[3] <= 420.0);
+    w.click("close-chart");
+    assert!(w.rt.find("chart-panel").is_none());
+    w.cmd('z');
+    assert_eq!(w.shown("B2"), "$12.00");
+}
+
+#[test]
+fn chart_preserves_the_editor_and_scrolled_grid() {
+    let mut w = Window::blank();
+    w.press(Key::Down, Mods::CMD);
+    let cell = w.selected();
+    w.keys("draft");
+    w.frames(10);
+    let offset = w.rt.state.scroll.get();
+    assert!(offset[1] > 1000.0);
+    w.click("chart");
+    w.frames(20);
+    assert_eq!(w.rt.state.scroll.get(), offset);
+    w.keys(" one");
+    w.click("close-chart");
+    w.frames(20);
+    assert_eq!(w.rt.state.scroll.get(), offset);
+    w.keys("!\n");
+    assert_eq!(w.input(&cell), "draft one!");
+    w.keys("discard");
+    w.click("chart");
+    w.press(Key::Escape, Mods::NONE);
+    assert!(w.rt.state.editing.is_none());
+    assert!(w.rt.state.chart_open);
+    assert_eq!(w.input(&w.selected()), "");
+}
+
+#[test]
+fn chart_handles_a_row_and_explains_unusable_selections() {
+    let mut w = Window::blank();
+    w.press(
+        Key::Command('k'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(20);
+    assert!(w.rt.find("chart-help").is_some());
+    w.keys("0\t0\t=1/0\n");
+    w.drag(w.at("A1"), w.at("B1"));
+    assert!(w.rt.find("chart-row-A1").is_some());
+    assert!(w.rt.find("chart-row-B1").is_some());
+    w.drag(w.at("A1"), w.at("C1"));
+    assert!(w.rt.find("chart-help").is_some());
+    w.rt.update(|app, tx| {
+        app.change(tx, |s| {
+            for row in 0..65 {
+                s.enter(Pos::new(0, row), "10");
+            }
+        });
+        app.select(pos("A1"), pos("A65"));
+    });
+    w.frames(3);
+    assert!(w.rt.find("chart-help").is_some());
+    assert!(w.rt.find("chart-row-A1").is_none());
+    w.press(Key::Escape, Mods::NONE);
+    assert!(!w.rt.state.chart_open);
+}
+
+#[test]
 fn return_completes_the_usual_function_first() {
     for (typed, name) in [("=su", "SUM"), ("=co", "COUNT"), ("=sub", "SUBSTITUTE")] {
         let mut w = Window::blank();

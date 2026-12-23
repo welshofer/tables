@@ -213,6 +213,7 @@ pub mod icons {
         SIDEBAR r#"<rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M7.75 4v12"/>"#;
         COMPOSE r#"<path d="M16.5 10.5v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h4"/><path d="M8.5 11.5l.5-2.5 6.6-6.6 2 2L11 11z"/>"#;
         SEARCH r#"<circle cx="8.75" cy="8.75" r="5"/><path d="M12.5 12.5l4 4"/>"#;
+        CHART r#"<rect x="3" y="10" width="3" height="6.5" rx="1"/><rect x="8.5" y="3.5" width="3" height="13" rx="1"/><rect x="14" y="7" width="3" height="9.5" rx="1"/>"#;
         DOWNLOAD r#"<circle cx="10" cy="10" r="7"/><path d="M10 6.5v7M7 10.5l3 3 3-3"/>"#;
         BOLD r#"<path stroke-width="2" d="M6.25 4h4.5a3 3 0 0 1 0 6h-4.5zM6.25 10h5.25a3 3 0 0 1 0 6H6.25z"/>"#;
         ITALIC r#"<path d="M8.5 4h6M5.5 16h6M11.5 4l-3 12"/>"#;

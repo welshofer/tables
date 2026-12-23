@@ -9,6 +9,7 @@ use rune_kit::{Kit, Menu, MenuMetrics, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Popover, now_ms, now_serial};
+use crate::chart;
 use crate::edit::Place;
 use crate::engine::tailwind::HUES;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
@@ -40,6 +41,33 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
     let lights = cx.titlebar_inset();
 
+    // Keep the scroll view and its editor mounted when the inspector changes sides.
+    let mut body = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .child(grid::view(app, &t, &kit, hair)),
+        );
+    let mut below = None;
+    if app.chart_open {
+        let width = (cx.window_size().0 - if app.sidebar { SIDEBAR_W } else { 0.0 }).max(0.0);
+        if width < chart::WIDTH + 360.0 {
+            below = Some(
+                col()
+                    .child(el().w_full().h(hair).fill(t.edge))
+                    .child(chart::view(app, &t, &kit, width).h(156.0)),
+            );
+        } else {
+            body = body
+                .child(el().w(hair).h_full().fill(t.edge))
+                .child(chart::view(app, &t, &kit, chart::WIDTH).h_full());
+        }
+    }
     let main = col()
         .key("main")
         .grow(1.0)
@@ -48,7 +76,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(t.bg)
         .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
         .child(formula_bar(app, &t, hair))
-        .child(grid::view(app, &t, &kit, hair));
+        .child(body)
+        .children(below);
     let mut root = row()
         .w_full()
         .h_full()
@@ -112,7 +141,7 @@ fn button(t: &Theme, key: &str, label: &str) -> El {
         .press(t.press)
 }
 
-fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
+pub(crate) fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
     let b =
         button(t, key, label).child(icon(glyph, 18.0).color(if on { t.accent } else { t.muted }));
     if on { b.fill(on_fill(t)) } else { b }
@@ -1017,9 +1046,20 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 .key("error")
                 .font(font(12.0, 400.0))
                 .color(t.danger)
+                .shrink()
+                .truncate()
                 .pr(14.0),
         );
     }
+    bar = bar
+        .child(el().w(hair).h(16.0).fill(t.edge))
+        .child(
+            icon_button(t, "chart", "Chart Selection", &icons::CHART, app.chart_open)
+                .checked(app.chart_open)
+                .preserve_focus_on_press(true)
+                .mx(8.0)
+                .on_press(command("chart")),
+        );
     col()
         .w_full()
         .child(el().w_full().h(hair).fill(t.edge))

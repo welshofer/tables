@@ -1045,7 +1045,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 }
             })
     };
-    let error = app.paste_error.or(match app.calc.values().get(&sel.active).map(|c| &c.value) {
+    let error = app.grid_error.or(match app.calc.values().get(&sel.active).map(|c| &c.value) {
         Some(Value::Err(e)) if app.editing.is_none() => Some(e.explain()),
         _ => None,
     });
@@ -1103,6 +1103,8 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
         bar = bar.child(
             text(e)
                 .key("error")
+                .help(e)
+                .label(e)
                 .font(font(12.0, 400.0))
                 .color(t.danger)
                 .shrink()

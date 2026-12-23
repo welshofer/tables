@@ -45,7 +45,7 @@ impl App {
     }
 
     pub fn select(&mut self, active: Pos, far: Pos) {
-        self.paste_error = None;
+        self.grid_error = None;
         self.doc_mut().select(Selection { active, far });
         self.popover = None;
     }
@@ -150,7 +150,7 @@ impl App {
             Key::PageUp => self.go((0, -page), shift, tx),
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
-            Key::Escape if self.paste_error.is_some() => self.paste_error = None,
+            Key::Escape if self.grid_error.is_some() => self.grid_error = None,
             Key::Escape if self.find.visible => self.hide_find(tx),
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
             Key::Escape if self.chart_open => self.close_chart(),
@@ -475,15 +475,18 @@ impl App {
         });
     }
 
+    fn report_error(&mut self, message: &'static str, tx: &mut Tx) {
+        self.grid_error = Some(message);
+        tx.announce(message, rune::LiveRegion::Assertive);
+    }
+
     fn paste_fits(&mut self, at: Pos, width: usize, height: usize, tx: &mut Tx) -> bool {
         use crate::engine::refs::{MAX_COLS, MAX_ROWS};
 
         if width <= (MAX_COLS - at.col) as usize && height <= (MAX_ROWS - at.row) as usize {
             return true;
         }
-        let message = "Not enough room. Paste farther from the table’s edge.";
-        self.paste_error = Some(message);
-        tx.announce(message, rune::LiveRegion::Assertive);
+        self.report_error("Not enough room. Paste farther from the table’s edge.", tx);
         false
     }
 
@@ -521,9 +524,7 @@ impl App {
                 if current.len() != c.cells.len()
                     || current.iter().any(|p| self.sheet().cell(*p) != c.cells.get(p))
                 {
-                    let message = "The cut cells changed. Cut them again to move them.";
-                    self.paste_error = Some(message);
-                    tx.announce(message, rune::LiveRegion::Assertive);
+                    self.report_error("The cut cells changed. Cut them again to move them.", tx);
                     self.clip = Some(c);
                     return;
                 }
@@ -643,28 +644,38 @@ impl App {
             ..Default::default()
         };
         tx.open_file(options, |s: &mut Self, picked, tx| {
-            let Ok(Some(path)) = picked else { return };
+            let path = match picked {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(_) => return s.report_error("Couldn’t open the file picker.", tx),
+            };
             let Ok(text) = std::fs::read(&path) else {
-                return;
+                return s.report_error("Couldn’t read the file. Check its permissions.", tx);
             };
-            let text = String::from_utf8_lossy(&text);
-            let sep = if path.extension().is_some_and(|e| e == "csv") {
-                ','
-            } else {
-                '\t'
-            };
-            let mut sheet = crate::engine::Sheet::default();
-            for (r, row) in delimited::read(&text, sep).iter().enumerate() {
-                for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
-                    sheet.enter(Pos::new(c as u32, r as u32), input);
-                }
-            }
-            sheet.header = true;
-            let title = path
-                .file_stem()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            s.new_doc(&title, sheet, tx);
+            s.import_bytes(&path, &text, tx);
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn import_bytes(&mut self, path: &std::path::Path, bytes: &[u8], tx: &mut Tx) {
+        let sep = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+            ','
+        } else {
+            '\t'
+        };
+        let rows = match delimited::file(bytes, sep) {
+            Ok(rows) => rows,
+            Err(message) => return self.report_error(message, tx),
+        };
+        let mut sheet = crate::engine::Sheet::default();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
+                sheet.enter(Pos::new(c as u32, r as u32), input);
+            }
+        }
+        sheet.header = true;
+        let title = path.file_stem().unwrap_or_default().to_string_lossy();
+        self.new_doc(&title, sheet, tx);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

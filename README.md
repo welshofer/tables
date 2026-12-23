@@ -16,6 +16,8 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Paste Values.** Shift-Command-V pastes the results captured at copy time, without shifting formulas or replacing the destination’s formatting. Regular paste still carries formulas and styles.
 
+**Import files.** Open a UTF-8 CSV or tab-separated file with Command-O. Tables reports incomplete quoted fields or files beyond 702 columns or 100,000 rows instead of importing a partial table.
+
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. Switch between bars and a line to compare amounts or see a trend. The chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
 Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Click its range to jump back to the source cells. Unpin it, close the chart or switch tables to follow the selection again.

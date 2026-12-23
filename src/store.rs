@@ -23,6 +23,8 @@ pub struct Doc {
     pub undo: Vec<(Sheet, Selection)>,
     pub redo: Vec<(Sheet, Selection)>,
     pub sel: Selection,
+    #[cfg(target_os = "macos")]
+    pub google: Option<crate::google::Link>,
 }
 
 /// The active cell, and the opposite corner of the rectangle selected from it.
@@ -52,6 +54,8 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             sel: Selection::cell(Pos::new(0, 0)),
+            #[cfg(target_os = "macos")]
+            google: None,
         }
     }
 

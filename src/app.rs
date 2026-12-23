@@ -384,6 +384,10 @@ impl App {
     /// Moves the table at `i` to the deleted ones.
     pub fn remove_doc(&mut self, i: usize, tx: &mut Tx) {
         let was_open = i == self.open;
+        #[cfg(target_os = "macos")]
+        {
+            self.docs[i].google = None;
+        }
         let doc = self.docs.remove(i);
         self.deleted.insert(0, Deleted { doc, at: now_ms() });
         store::save_deleted(&mut self.prefs, &self.deleted);
@@ -476,6 +480,10 @@ impl App {
             self.title = TextEdit::new(title.clone());
         }
         let doc = &mut self.docs[i];
+        #[cfg(target_os = "macos")]
+        {
+            doc.google = None;
+        }
         (doc.title, doc.modified) = (title, modified);
         doc.undo
             .push((std::mem::replace(&mut doc.sheet, sheet), doc.sel));

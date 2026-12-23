@@ -12,6 +12,8 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. The bar chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
+**Alternate row colors.** Choose **More → Alternating Rows** to give the table a subtle stripe in Graphite, Mint, Sky or Lavender. Bands grow with the data and sit underneath your own cell colors. Choose **Plain** to remove them.
+
 **Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, including date and percent display hints, but not other styles, other tabs or Google-only calculations. Opening never writes to Google.
 
 This optional feature uses [Google Cloud CLI application default credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). Install `gcloud` in `/opt/homebrew/bin` or `/usr/local/bin`, enable the Sheets API in your Google Cloud project, and create a Desktop OAuth client. Keep its downloaded file outside this repository. Sign in once in Terminal:

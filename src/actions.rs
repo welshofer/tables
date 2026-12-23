@@ -10,6 +10,14 @@ use crate::engine::{
 use crate::grid;
 use crate::store::Selection;
 
+const BANDS: [(&str, &str, Option<Tint>); 5] = [
+    ("bands-off", "Plain", None),
+    ("bands-gray", "Graphite", Some(Tint::Gray)),
+    ("bands-green", "Mint", Some(Tint::Green)),
+    ("bands-blue", "Sky", Some(Tint::Blue)),
+    ("bands-purple", "Lavender", Some(Tint::Purple)),
+];
+
 impl App {
     pub fn select(&mut self, active: Pos, far: Pos) {
         self.doc_mut().select(Selection { active, far });
@@ -216,6 +224,12 @@ impl App {
             }
             "sort-up" | "sort-down" => self.sort(self.sel().active.col, id == "sort-down", tx),
             "header" => self.change(tx, |s| s.header = !s.header),
+            _ if id.starts_with("bands-") => {
+                let Some((_, _, tint)) = BANDS.iter().find(|b| b.0 == id) else {
+                    return false;
+                };
+                self.change(tx, |s| s.bands = *tint);
+            }
             "fill-down" => self.fill_edge(true, tx),
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
@@ -644,7 +658,11 @@ pub fn total_menu() -> PopupMenu {
 }
 
 pub fn more_menu(app: &App) -> PopupMenu {
+    let bands = BANDS.map(|(id, label, tint)| {
+        PopupItem::new(id, label).checked(tint == app.sheet().bands)
+    });
     let m = PopupMenu::new()
+        .submenu("Alternating Rows", PopupMenu::new().items(bands))
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();
     let m = add_sorts(m, app).separator();

@@ -54,6 +54,8 @@ This sets the Google Cloud CLI's local application default credentials, which ot
 
 **Refresh** brings changes from that tab into the imported table in one undoable step. If both copies changed, Tables asks before combining edits by cell address. Cancel if either copy has been sorted or rows or columns have moved. If both copies changed the same cell differently, refresh stops before changing anything. The link lasts until you choose **Unlink**, quit, delete the table or replace it through folder sync. Your local copy stays in Tables.
 
+On a linked table, **More → Open in Google Sheets** takes you back to that tab. **Copy Google Sheets Link** copies its address without changing anyone’s access.
+
 After a conflict, **Keep Google Copy** saves the incoming version as a separate, unlinked table for comparison. The original keeps your edits and undo history. **Dismiss** discards only the incoming preview.
 
 **Send Changes** is optional. To enable writes, sign in using the same command with `https://www.googleapis.com/auth/spreadsheets` instead of the read-only scope. Review the tab and the number of edits and clears, then confirm. Tables sends only changed cell inputs by address (up to 500 changes or 512 KB). It does not add rows or columns, copy styles, or preserve rich text runs on edited cells. Avoid concurrent edits: Tables checks Google before sending and reads back afterward, but Google doesn't lock the tab between those requests. Refresh if the result is uncertain.

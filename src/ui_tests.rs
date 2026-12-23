@@ -440,6 +440,37 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
 }
 
 #[test]
+fn sparse_copy_keeps_only_occupied_cells_but_preserves_blank_fields() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.change(tx, |sheet| {
+            sheet.enter(pos("C2"), "a\tb");
+            sheet.enter(pos("B4"), "=2+3");
+            sheet.restyle(crate::engine::Rect::cell(pos("D3")), |st| st.bold = true);
+            sheet.enter(pos("Z5000"), "end");
+        });
+        s.select(pos("B2"), pos("Z5000"));
+    });
+    w.cmd('c');
+    let clip = w.rt.state.clip.as_ref().unwrap();
+    assert_eq!(clip.cells.len(), 4);
+    assert_eq!(clip.results.len(), 1);
+    assert_eq!(clip.text.lines().count(), 4999);
+    assert!(clip.text.ends_with("\tend"));
+    w.rt.update(|s, _| s.select(pos("B2"), pos("D5")));
+    w.cmd('c');
+    assert_eq!(
+        w.rt.state.clip.as_ref().unwrap().text,
+        "\t\"a\tb\"\t\n\t\t\n5\t\t\n\t\t"
+    );
+    w.click_cell("A7");
+    w.cmd('v');
+    w.frames(3);
+    assert!(w.rt.state.sheet().style(pos("C8")).bold);
+    assert_eq!(w.input("A9"), "=2+3");
+}
+
+#[test]
 fn external_paste_values_keeps_identifiers_in_text_columns() {
     let mut w = Window::blank();
     w.drag(w.at("A1"), w.at("A3"));

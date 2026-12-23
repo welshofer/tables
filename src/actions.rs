@@ -449,22 +449,19 @@ impl App {
 
     fn copy(&mut self, cut: bool, tx: &mut Tx) {
         let rect = self.sheet().trim(self.sel().rect());
-        let rows = (rect.min.row..=rect.max.row).map(|r| {
-            (rect.min.col..=rect.max.col)
-                .map(|c| self.calc.display(self.sheet(), Pos::new(c, r)))
-                .collect()
+        let mut positions = self.sheet().filled(rect);
+        let text = delimited::write_grid(rect, &mut positions, '\t', |p| {
+            self.calc.display(self.sheet(), p)
         });
-        let text = delimited::write(rows, '\t');
         let mut results = std::collections::BTreeMap::new();
-        let cells = rect
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let cell = self.sheet().cell(p).cloned().unwrap_or_default();
+        let cells = positions
+            .into_iter()
+            .map(|p| {
+                let cell = self.sheet().cells()[&p].clone();
                 if cell.is_formula() {
-                    results.insert(i, self.calc.value(p));
+                    results.insert(p, self.calc.value(p));
                 }
-                cell
+                (p, cell)
             })
             .collect();
         tx.copy(text.clone());
@@ -520,9 +517,10 @@ impl App {
             let cut = !values_only && c.cut && c.doc == self.doc().id;
             let src = c.rect;
             if cut {
-                let blank = Cell::default();
-                let current = src.iter().map(|p| self.sheet().cell(p).unwrap_or(&blank));
-                if !current.eq(&c.cells) {
+                let current = self.sheet().filled(src);
+                if current.len() != c.cells.len()
+                    || current.iter().any(|p| self.sheet().cell(*p) != c.cells.get(p))
+                {
                     let message = "The cut cells changed. Cut them again to move them.";
                     self.paste_error = Some(message);
                     tx.announce(message, rune::LiveRegion::Assertive);
@@ -532,16 +530,16 @@ impl App {
             }
             self.change(tx, |s| {
                 if cut {
-                    for p in src.iter() {
+                    for &p in c.cells.keys() {
                         s.put(p, Cell::default());
                     }
                 }
                 for p in dst.iter() {
                     let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
-                    let i = (dr * w + dc) as usize;
-                    let mut cell = c.cells[i].clone();
+                    let from = Pos::new(src.min.col + dc, src.min.row + dr);
+                    let mut cell = c.cells.get(&from).cloned().unwrap_or_default();
                     if values_only {
-                        let v = c.results.get(&i).cloned().unwrap_or_else(|| {
+                        let v = c.results.get(&from).cloned().unwrap_or_else(|| {
                             if cell.style.format == Format::Text && !cell.input.is_empty() {
                                 Value::text(cell.input.clone())
                             } else {

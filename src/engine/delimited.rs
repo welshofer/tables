@@ -1,5 +1,47 @@
 //! CSV files and the tab-separated text spreadsheets exchange through the clipboard.
 
+use super::{Pos, Rect};
+
+fn field(out: &mut String, cell: &str, sep: char) {
+    if cell.contains([sep, '"', '\n', '\r']) {
+        out.push('"');
+        out.push_str(&cell.replace('"', "\"\""));
+        out.push('"');
+    } else {
+        out.push_str(cell);
+    }
+}
+
+/// Write the separators for a rectangular grid, formatting only occupied cells.
+pub fn write_grid(
+    r: Rect,
+    filled: &mut [Pos],
+    sep: char,
+    display: impl Fn(Pos) -> String,
+) -> String {
+    filled.sort_unstable_by_key(|p| (p.row, p.col));
+    let mut out = String::with_capacity((r.rows() * r.cols()) as usize);
+    let mut at = r.min;
+    for (p, cell) in filled
+        .iter()
+        .map(|&p| (p, Some(display(p))))
+        .chain(std::iter::once((r.max, None)))
+    {
+        while at.row < p.row {
+            out.extend(std::iter::repeat_n(sep, (r.max.col - at.col) as usize));
+            out.push('\n');
+            at.row += 1;
+            at.col = r.min.col;
+        }
+        out.extend(std::iter::repeat_n(sep, (p.col - at.col) as usize));
+        if let Some(cell) = cell {
+            field(&mut out, &cell, sep);
+        }
+        at = p;
+    }
+    out
+}
+
 pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
     let mut out = String::new();
     for (i, row) in rows.into_iter().enumerate() {
@@ -10,13 +52,7 @@ pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
             if j > 0 {
                 out.push(sep);
             }
-            if cell.contains([sep, '"', '\n', '\r']) {
-                out.push('"');
-                out.push_str(&cell.replace('"', "\"\""));
-                out.push('"');
-            } else {
-                out.push_str(cell);
-            }
+            field(&mut out, cell, sep);
         }
     }
     out

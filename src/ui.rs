@@ -40,6 +40,12 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     });
     let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
     let lights = cx.titlebar_inset();
+    let (width, height) = cx.window_size();
+    let inset = if width < 900.0 || height < 540.0 {
+        8.0
+    } else {
+        18.0
+    };
 
     // Keep the scroll view and its editor mounted when the inspector changes sides.
     let mut body = row()
@@ -49,14 +55,28 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .min_h(0.0)
         .child(
             col()
+                .key("workspace")
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
-                .child(grid::view(app, &t, &kit, hair)),
+                .fill(t.workspace)
+                .padding(inset)
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .radius(10.0)
+                        .fill(t.bg)
+                        .shadow(2.0, 8.0, t.shadow.alpha(if dark { 0.32 } else { 0.08 }))
+                        .border(hair, t.edge)
+                        .padding(hair)
+                        .child(grid::view(app, &t, &kit, hair).clip_rounded(9.5)),
+                ),
         );
     let mut below = None;
     if app.chart_open {
-        let width = (cx.window_size().0 - if app.sidebar { SIDEBAR_W } else { 0.0 }).max(0.0);
+        let width = (width - if app.sidebar { SIDEBAR_W } else { 0.0 }).max(0.0);
         if width < chart::WIDTH + 360.0 {
             below = Some(
                 col()

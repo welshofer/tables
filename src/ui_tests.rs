@@ -167,6 +167,28 @@ fn a_table_fills_in_from_the_keyboard_alone() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn google_sheet_import_refuses_an_invalid_link_without_losing_edits() {
+    let mut w = Window::blank();
+    w.keys("draft");
+    let id = w.rt.state.doc().id.clone();
+    w.rt.update(|s, tx| {
+        s.command("google", tx);
+    });
+    w.frames(3);
+    w.click("google-url");
+    w.keys("not a link\n");
+    assert!(w.rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("google-info")
+            && e.label.as_deref().is_some_and(|l| l.contains("docs.google.com"))
+    }));
+    w.click("google-cancel");
+    assert!(w.rt.find("google-url").is_none());
+    assert_eq!(w.rt.state.doc().id, id);
+    assert_eq!(w.input("A1"), "draft");
+}
+
+#[test]
 fn chart_follows_the_selection_and_uses_displayed_values() {
     let mut w = Window::blank();
     w.keys("Item\tCost\nSales\t$12\nReturns\t=-B2/2\n");

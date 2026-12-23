@@ -92,6 +92,8 @@ pub struct App {
     /// The rows and columns currently drawn.
     pub band: Band,
     pub prefs: Prefs,
+    #[cfg(target_os = "macos")]
+    pub google: crate::google::Google,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
     #[cfg(unix)]
@@ -161,6 +163,8 @@ impl App {
             viewport: [0.0, 0.0, 900.0, 700.0],
             band: Band::default(),
             prefs,
+            #[cfg(target_os = "macos")]
+            google: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
             #[cfg(unix)]
@@ -287,12 +291,16 @@ impl App {
 
     /// Writes unsaved edits once they are due. Runs every frame.
     pub fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        #[cfg(target_os = "macos")]
+        let google_changed = self.poll_google(clock, tx);
+        #[cfg(not(target_os = "macos"))]
+        let google_changed = false;
         match self.save_at {
             Some(due) if clock >= due => self.save(),
             Some(due) => tx.wake_at(due),
             None => {}
         }
-        self.poll_swipe(clock, tx)
+        self.poll_swipe(clock, tx) || google_changed
     }
 
     pub fn save(&mut self) {

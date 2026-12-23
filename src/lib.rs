@@ -11,6 +11,8 @@ mod chart;
 mod connect;
 mod edit;
 mod engine;
+#[cfg(target_os = "macos")]
+mod google;
 mod grid;
 #[cfg(unix)]
 mod mcp;
@@ -86,6 +88,8 @@ fn menus() -> Vec<MenuItem<App>> {
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
         item!("File", "Import CSV…", "import", "cmd+o"),
+        #[cfg(target_os = "macos")]
+        item!("File", "Open Google Sheet…", "google"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),

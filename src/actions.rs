@@ -574,7 +574,7 @@ impl App {
             };
             self.change(tx, |s| {
                 let mut enter = |p, input: &str| {
-                    if values_only {
+                    if values_only && s.style(p).format != Format::Text {
                         s.put(p, constant(value::parse_literal(input).0, s.style(p)));
                     } else {
                         s.enter(p, input);

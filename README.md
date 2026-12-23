@@ -28,6 +28,8 @@ Click **Pin Chart Range** to keep plotting the same cell addresses while you edi
 
 **Fit columns.** Select several columns and choose **Table → Fit Selected Columns**. Double-click a divider to fit a single column.
 
+**Insert Total** needs empty, formula-ready cells below the numeric columns. If any destination is occupied, the whole selection is left alone.
+
 In narrow windows, use **More → Alignment** to align cells. The wider toolbar also offers one-click alignment and Find.
 
 **Zoom.** Use Command-Plus and Command-Minus to scale the workspace from 80% to 120%. Command-0 or a click on the zoom percentage restores actual size.

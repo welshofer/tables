@@ -787,6 +787,40 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
 }
 
 #[test]
+fn insert_total_checks_every_target_before_writing() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.paste("1\t2\n3\t4\n\tnote", tx);
+        s.select(pos("A1"), pos("B2"));
+        let history = s.doc().undo.len();
+        s.command("sum", tx);
+        assert_eq!(s.doc().undo.len(), history);
+        assert!(s.grid_error.is_some());
+    });
+    assert_eq!((w.input("A3"), w.input("B3")), ("", "note"));
+    w.rt.update(|s, tx| {
+        s.change(tx, |sheet| sheet.enter(pos("B3"), ""));
+        s.command("sum", tx);
+    });
+    assert_eq!((w.shown("A3"), w.shown("B3")), ("4".into(), "6".into()));
+    w.cmd('z');
+    assert_eq!((w.input("A3"), w.input("B3")), ("", ""));
+    w.rt.update(|s, tx| {
+        s.select(pos("B3"), pos("B3"));
+        s.command("text", tx);
+        s.select(pos("A1"), pos("B2"));
+        s.command("average", tx);
+        assert!(s.grid_error.is_some());
+        assert_eq!(s.sheet().input(pos("A3")), "");
+        s.change(tx, |sheet| sheet.enter(pos("A100000"), "9"));
+        s.select(pos("A99999"), pos("A100000"));
+        s.command("sum", tx);
+        assert!(s.grid_error.is_some());
+        assert_eq!(s.sel().active, pos("A99999"));
+    });
+}
+
+#[test]
 fn fit_columns_uses_displayed_values_in_one_undo_step() {
     let mut w = Window::blank();
     w.keys("1\t=REPT(\"W\",24)\tleave me\n");

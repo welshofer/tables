@@ -440,6 +440,9 @@ impl App {
         let numbers = self.calc.summary(r).numbers;
         if !r.is_single() && numbers > 0 {
             let row = r.max.row + 1;
+            if row >= crate::engine::refs::MAX_ROWS {
+                return self.report_error("There’s no room for totals below this selection.", tx);
+            }
             let cols: Vec<u32> = (r.min.col..=r.max.col)
                 .filter(|c| {
                     self.calc
@@ -448,6 +451,15 @@ impl App {
                         > 0
                 })
                 .collect();
+            for &col in &cols {
+                let target = Pos::new(col, row);
+                if !self.sheet().input(target).is_empty() {
+                    return self.report_error("Totals need empty cells below the selection.", tx);
+                }
+                if self.sheet().style(target).format == Format::Text {
+                    return self.report_error("Change the cells below from Plain Text first.", tx);
+                }
+            }
             self.change(tx, |s| {
                 for col in &cols {
                     let above = Rect::new(Pos::new(*col, r.min.row), Pos::new(*col, r.max.row));

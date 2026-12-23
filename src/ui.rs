@@ -29,10 +29,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Presses in the toolbar leave the keyboard with the grid.
     cx.keyboard_focus_only();
     let dark = cx.system_dark();
-    let t = theme(dark);
-    let effects = cfg!(target_os = "macos")
-        && !cx.system_reduced_transparency()
-        && !cx.system_increased_contrast();
+    let contrast = cx.system_increased_contrast();
+    let t = theme(dark, contrast);
+    let effects = cfg!(target_os = "macos") && !cx.system_reduced_transparency() && !contrast;
     let material = |surface: El, kind| {
         if effects {
             surface.system_material(kind)
@@ -53,6 +52,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         ..MenuMetrics::kit(&kit)
     });
     let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
+    let rule = if contrast { 1.0 } else { hair };
     let lights = cx.titlebar_inset();
     let (width, height) = cx.window_size();
     let inset = if width < 900.0 || height < 540.0 {
@@ -85,7 +85,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                         .shadow(2.0, 8.0, t.shadow.alpha(if dark { 0.32 } else { 0.08 }))
                         .border(hair, t.edge)
                         .padding(hair)
-                        .child(grid::view(app, &t, &kit, hair).clip_rounded(9.5)),
+                        .child(grid::view(app, &t, &kit, rule).clip_rounded(9.5)),
                 ),
         );
     let mut below = None;

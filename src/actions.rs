@@ -130,7 +130,8 @@ impl App {
                 ('i', _) => "italic",
                 ('d', _) => "fill-down",
                 ('r', _) => "fill-right",
-                ('a', _) => "select-all",
+                ('a', true) => "select-data",
+                ('a', false) => "select-all",
                 _ => return false,
             };
             return self.command(id, tx);
@@ -253,9 +254,23 @@ impl App {
             }
             "clear" => self.change(tx, |s| s.clear(r)),
             "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
-            "select-all" => {
+            "select-all" | "select-data" | "select-rows" | "select-cols" => {
                 let last = Pos::new(self.sheet().cols() - 1, self.sheet().rows() - 1);
-                self.select(Pos::new(0, 0), last);
+                let first = Pos::new(0, 0);
+                let (start, end) = match id {
+                    "select-data" => {
+                        let (cols, rows) = self.sheet().used();
+                        (first, Pos::new(cols.saturating_sub(1), rows.saturating_sub(1)))
+                    }
+                    "select-rows" => (Pos::new(0, r.min.row), Pos::new(last.col, r.max.row)),
+                    "select-cols" => (Pos::new(r.min.col, 0), Pos::new(r.max.col, last.row)),
+                    _ => (first, last),
+                };
+                self.tab_from = None;
+                self.select(start, end);
+                if id == "select-data" {
+                    grid::reveal(self, start, tx);
+                }
             }
             "bold" => {
                 let on = !self.style().bold;

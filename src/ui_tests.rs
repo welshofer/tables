@@ -617,6 +617,54 @@ fn selected_columns_sort_by_any_one_of_them() {
 }
 
 #[test]
+fn find_in_table_wraps_and_matches_formula_inputs_and_results() {
+    let mut w = Window::blank();
+    w.keys("Tea\tgreen TEA\ntea\t=2*3\n");
+    w.cmd('f');
+    w.keys("tea\n");
+    assert_eq!(w.selected(), "A1");
+    w.keys("\n");
+    assert_eq!(w.selected(), "B1");
+    w.click("find-next");
+    assert_eq!(w.selected(), "A2");
+    w.keys("\n");
+    assert_eq!(w.selected(), "A1");
+    w.click("find-prev");
+    assert_eq!(w.selected(), "A2");
+    w.press(Key::Escape, Mods::NONE);
+    w.cmd('g');
+    assert_eq!(w.selected(), "A1");
+    assert!(w.rt.find("find-bar").is_none());
+    w.keys("Tea time");
+    assert!(w.rt.state.editing.is_some());
+    w.cmd('g');
+    assert_eq!(w.input("A1"), "Tea time");
+    assert_eq!(w.selected(), "B1");
+    w.press(
+        Key::Command('g'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    assert_eq!(w.selected(), "A1");
+    for query in ["6", "2*3", "absent"] {
+        w.press(Key::Escape, Mods::NONE);
+        assert!(w.rt.find("find-bar").is_none());
+        if query != "absent" {
+            w.click_cell("A1");
+        }
+        w.cmd('f');
+        w.keys(&format!("{query}\n"));
+        assert_eq!(w.selected(), "B2");
+    }
+    assert!(w.rt.elements().iter().any(|e| e.label.as_deref() == Some("No matches")));
+    w.press(Key::Escape, Mods::NONE);
+    w.keys("9\n");
+    assert_eq!(w.input("B2"), "9");
+}
+
+#[test]
 fn go_to_cell_reveals_a_range_and_rejects_partial_addresses() {
     let mut w = Window::blank();
     w.keys("keep");

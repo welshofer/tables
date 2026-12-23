@@ -99,6 +99,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     #[cfg(target_os = "macos")]
     let main = main.children(crate::google::bar(app, &t));
     let main = main
+        .children(crate::find::bar(app, &t))
         .child(formula_bar(app, &t, hair))
         .child(body)
         .children(below);

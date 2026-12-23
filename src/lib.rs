@@ -11,6 +11,7 @@ mod chart;
 mod connect;
 mod edit;
 mod engine;
+mod find;
 #[cfg(target_os = "macos")]
 mod google;
 mod grid;
@@ -117,6 +118,9 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
         item!("Table", "Show or Hide Chart", "chart", "cmd+shift+k"),
         item!("Table", "Go to Cell…", "go-to", "cmd+l"),
+        item!("Edit", "Find in Table…", "find", "cmd+f"),
+        item!("Edit", "Find Next", "find-next", "cmd+g"),
+        item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]

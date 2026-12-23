@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
+    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited, value,
 };
 use crate::grid;
 use crate::store::Selection;
@@ -117,6 +117,7 @@ impl App {
                 ('z', true) | ('y', _) => "redo",
                 ('c', _) => "copy",
                 ('x', _) => "cut",
+                ('v', true) => "paste-values",
                 ('b', _) => "bold",
                 ('i', _) => "italic",
                 ('d', _) => "fill-down",
@@ -220,6 +221,19 @@ impl App {
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
             "paste" => tx.request_paste(),
+            "paste-values" => {
+                let id = self.doc().id.clone();
+                let sel = self.sel();
+                tx.read_clipboard(move |s: &mut App, content, tx| {
+                    if s.doc().id != id || s.sel() != sel || s.editing.is_some() {
+                        tx.announce("Paste cancelled: selection changed.", rune::LiveRegion::Assertive);
+                    } else if content.text().is_empty() {
+                        tx.announce("No text to paste.", rune::LiveRegion::Assertive);
+                    } else {
+                        s.paste_block(content.text(), true, tx);
+                    }
+                });
+            }
             "clear" => self.change(tx, |s| s.clear(r)),
             "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
             "select-all" => {
@@ -441,9 +455,17 @@ impl App {
                 .collect()
         });
         let text = delimited::write(rows, '\t');
+        let mut results = std::collections::BTreeMap::new();
         let cells = rect
             .iter()
-            .map(|p| self.sheet().cell(p).cloned().unwrap_or_default())
+            .enumerate()
+            .map(|(i, p)| {
+                let cell = self.sheet().cell(p).cloned().unwrap_or_default();
+                if cell.is_formula() {
+                    results.insert(i, self.calc.value(p));
+                }
+                cell
+            })
             .collect();
         tx.copy(text.clone());
         self.clip = Some(Clip {
@@ -451,6 +473,7 @@ impl App {
             doc: self.doc().id.clone(),
             rect,
             cells,
+            results,
             cut,
         });
     }
@@ -469,6 +492,10 @@ impl App {
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
         self.commit(tx);
+        self.paste_block(text, false, tx);
+    }
+
+    fn paste_block(&mut self, text: &str, values_only: bool, tx: &mut Tx) {
         let at = self.sel().rect();
         // Line endings may come back changed from the system clipboard.
         let same = |a: &str, b: &str| {
@@ -490,7 +517,8 @@ impl App {
                 Pos::new(at.min.col + w - 1, at.min.row + h - 1)
             };
             let dst = Rect::new(at.min, max);
-            let (cells, cut, src) = (&c.cells, c.cut && c.doc == self.doc().id, c.rect);
+            let cut = !values_only && c.cut && c.doc == self.doc().id;
+            let src = c.rect;
             self.change(tx, |s| {
                 if cut {
                     for p in src.iter() {
@@ -499,7 +527,19 @@ impl App {
                 }
                 for p in dst.iter() {
                     let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
-                    let mut cell = cells[(dr * w + dc) as usize].clone();
+                    let i = (dr * w + dc) as usize;
+                    let mut cell = c.cells[i].clone();
+                    if values_only {
+                        let v = c.results.get(&i).cloned().unwrap_or_else(|| {
+                            if cell.style.format == Format::Text && !cell.input.is_empty() {
+                                Value::text(cell.input.clone())
+                            } else {
+                                value::parse_literal(&cell.input).0
+                            }
+                        });
+                        s.put(p, constant(v, s.style(p)));
+                        continue;
+                    }
                     if cell.is_formula() && !cut {
                         let (dcol, drow) = (
                             i64::from(p.col) - i64::from(src.min.col + dc),
@@ -511,7 +551,7 @@ impl App {
                     s.put(p, cell);
                 }
             });
-            if !c.cut {
+            if values_only || !c.cut {
                 self.clip = Some(c);
             }
             dst
@@ -533,13 +573,20 @@ impl App {
                 )
             };
             self.change(tx, |s| {
+                let mut enter = |p, input: &str| {
+                    if values_only {
+                        s.put(p, constant(value::parse_literal(input).0, s.style(p)));
+                    } else {
+                        s.enter(p, input);
+                    }
+                };
                 if single {
-                    dst.iter().for_each(|p| s.enter(p, &rows[0][0]));
+                    dst.iter().for_each(|p| enter(p, &rows[0][0]));
                     return;
                 }
                 for (r, row) in rows.iter().enumerate() {
                     for (c, input) in row.iter().enumerate() {
-                        s.enter(
+                        enter(
                             Pos::new(dst.min.col + c as u32, dst.min.row + r as u32),
                             input,
                         );
@@ -620,6 +667,15 @@ impl App {
     }
 }
 
+fn constant(v: Value, style: Style) -> Cell {
+    let input = match v {
+        Value::Text(s) if style.format != Format::Text => value::literal_text(&s),
+        Value::Num(n) => n.to_string(),
+        _ => value::display(&v, Format::Auto, None),
+    };
+    Cell { input: input.into(), style }
+}
+
 /// Adds `(id, title)` pairs to a menu, with a separator at each empty id.
 fn add(menu: PopupMenu, items: &[(&str, &str)]) -> PopupMenu {
     items.iter().fold(menu, |m, (id, title)| {
@@ -673,6 +729,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("cut", "Cut"),
             ("copy", "Copy"),
             ("paste", "Paste"),
+            ("paste-values", "Paste Values"),
             ("", ""),
             ("row-above", "Insert Row Above"),
             ("row-below", "Insert Row Below"),

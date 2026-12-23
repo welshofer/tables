@@ -121,6 +121,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Edit", "Find in Table…", "find", "cmd+f"),
         item!("Edit", "Find Next", "find-next", "cmd+g"),
         item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
+        item!("Edit", "Paste Values", "paste-values", "cmd+shift+v"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]

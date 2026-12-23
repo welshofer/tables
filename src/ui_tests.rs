@@ -622,6 +622,28 @@ fn oversized_paste_is_atomic_and_preserves_a_cut_for_retry() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn csv_import_refuses_partial_tables_and_keeps_quoted_fields() {
+    let mut w = Window::blank();
+    w.keys("original\n");
+    let count = w.rt.state.docs.len();
+    let path = std::path::Path::new("Trip.CSV");
+    for bytes in [b"\xff".as_slice(), b"header\n\"incomplete", &vec![b','; 702]] {
+        w.rt.update(|s, tx| s.import_bytes(path, bytes, tx));
+        w.frames(2);
+        assert!(w.rt.find("error").is_some());
+        assert_eq!(w.rt.state.docs.len(), count);
+        assert_eq!(w.input("A1"), "original");
+    }
+    w.rt.update(|s, tx| s.import_bytes(path, b"Place,Cost\r\n\"Portland, OR\",15", tx));
+    w.frames(2);
+    assert_eq!(w.rt.state.doc().title, "Trip");
+    assert!(w.rt.state.sheet().header);
+    assert_eq!((w.input("A2"), w.input("B2")), ("Portland, OR", "15"));
+    assert!(w.rt.find("error").is_none());
+}
+
+#[test]
 fn rows_from_another_app_paste_as_cells() {
     let mut w = Window::blank();
     w.click_cell("B2");

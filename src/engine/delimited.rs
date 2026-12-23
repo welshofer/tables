@@ -60,6 +60,25 @@ pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
 
 /// Reads quoted fields, any line ending, and one trailing newline.
 pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
+    parse(text, sep).0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn file(bytes: &[u8], sep: char) -> Result<Vec<Vec<String>>, &'static str> {
+    use super::refs::{MAX_COLS, MAX_ROWS};
+
+    let text = std::str::from_utf8(bytes).map_err(|_| "Save the file as UTF-8 and try again.")?;
+    let (rows, quoted) = parse(text, sep);
+    if quoted {
+        return Err("A quoted field is missing its closing quote.");
+    }
+    if rows.len() > MAX_ROWS as usize || rows.iter().any(|r| r.len() > MAX_COLS as usize) {
+        return Err("The file is larger than 702 columns or 100,000 rows.");
+    }
+    Ok(rows)
+}
+
+fn parse(text: &str, sep: char) -> (Vec<Vec<String>>, bool) {
     let mut rows = vec![vec![String::new()]];
     let mut chars = text
         .strip_prefix('\u{feff}')
@@ -90,5 +109,5 @@ pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
             c => cell.push(c),
         }
     }
-    rows
+    (rows, quoted)
 }

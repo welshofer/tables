@@ -63,7 +63,7 @@ fn row_at(sheet: &Sheet, y: f32) -> u32 {
 /// The rows and columns that fall in the viewport.
 fn visible(app: &App) -> Band {
     let sheet = app.sheet();
-    let [sx, sy] = app.scroll.get();
+    let [sx, sy] = app.doc().scroll.get();
     let [_, _, w, h] = app.viewport;
     Band {
         cols: (
@@ -116,7 +116,7 @@ pub fn step(sheet: &Sheet, p: Pos, (dc, dr): (i32, i32)) -> Pos {
 /// Scrolls just far enough to show a cell.
 pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     let sheet = app.sheet();
-    let [sx, sy] = app.scroll.get();
+    let [sx, sy] = app.doc().scroll.get();
     let [_, _, w, h] = app.viewport;
     let nudge = |at: f32, lo: f32, hi: f32, room: f32| {
         if lo < at || hi - lo > room {
@@ -147,7 +147,7 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
         None => sy,
     };
     if [x, y] != [sx, sy] {
-        app.scroll.set([x, y]);
+        app.doc().scroll.set([x, y]);
         tx.scroll_to_instant(SCROLLER, x, y);
     }
     app.band = band(app);
@@ -167,7 +167,7 @@ enum Zone {
 fn cell_at(app: &App, x: f32, y: f32, from: Zone) -> Pos {
     let sheet = app.sheet();
     let [vx, vy, ..] = app.viewport;
-    let [sx, sy] = app.scroll.get();
+    let [sx, sy] = app.doc().scroll.get();
     let top = strip_height(sheet);
     let row = if sheet.header && y - vy < top && (from == Zone::Strip || sy == 0.0) {
         0
@@ -793,7 +793,7 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
             .inert();
     }
     // Grows with its text, to the edge of the view.
-    let edge = app.scroll.get()[0] + app.viewport[2] - GUTTER - 8.0;
+    let edge = app.doc().scroll.get()[0] + app.viewport[2] - GUTTER - 8.0;
     let want = text_width(&app.input.text, style.bold) + 2.0 * PAD + 16.0;
     let w = want.min(edge - x).max(w);
     el().key("editor")
@@ -1007,7 +1007,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .instant_changes()
         .motion(Spring::NONE);
 
-    let scroll = app.scroll.clone();
+    let scroll = app.doc().scroll.clone();
     col()
         .key(SCROLLER)
         .w_full()

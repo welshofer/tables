@@ -53,7 +53,7 @@ impl Window {
         let p = pos(name);
         let app = &self.rt.state;
         let [vx, vy, ..] = app.viewport;
-        let [sx, sy] = app.scroll.get();
+        let [sx, sy] = app.doc().scroll.get();
         let left: f32 = (0..p.col).map(|c| app.sheet().width(c)).sum();
         let x = vx + crate::grid::GUTTER + left + app.sheet().width(p.col) / 2.0 - sx;
         (
@@ -391,15 +391,15 @@ fn chart_preserves_the_editor_and_scrolled_grid() {
     let cell = w.selected();
     w.keys("draft");
     w.frames(10);
-    let offset = w.rt.state.scroll.get();
+    let offset = w.rt.state.doc().scroll.get();
     assert!(offset[1] > 1000.0);
     w.click("chart");
     w.frames(20);
-    assert_eq!(w.rt.state.scroll.get(), offset);
+    assert_eq!(w.rt.state.doc().scroll.get(), offset);
     w.keys(" one");
     w.click("close-chart");
     w.frames(20);
-    assert_eq!(w.rt.state.scroll.get(), offset);
+    assert_eq!(w.rt.state.doc().scroll.get(), offset);
     w.keys("!\n");
     assert_eq!(w.input(&cell), "draft one!");
     w.keys("discard");
@@ -1136,6 +1136,28 @@ fn a_far_cell_is_scrolled_to_and_drawn() {
     w.frames(60);
     w.click_cell("B2");
     assert_eq!(w.selected(), "B2");
+}
+
+#[test]
+fn switching_tables_restores_both_scroll_axes() {
+    let mut w = Window::blank();
+    let id = w.rt.state.doc().id.clone();
+    w.cmd('l');
+    w.keys("U170\nback here\n");
+    w.frames(5);
+    let offset = w.rt.state.doc().scroll.get();
+    assert!(offset[0] > 0.0 && offset[1] > 0.0);
+    let point = w.rt.find("U170").unwrap();
+    for other in ["table-budget", "new"] {
+        w.click(other);
+        w.frames(5);
+        assert_eq!(w.rt.state.doc().scroll.get(), [0.0, 0.0]);
+        w.click(&format!("table-{id}"));
+        w.frames(5);
+        assert_eq!(w.rt.state.doc().scroll.get(), offset);
+        assert_eq!(w.rt.find("U170"), Some(point));
+        assert_eq!(w.selected(), "U171");
+    }
 }
 
 #[test]

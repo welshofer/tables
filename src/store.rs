@@ -24,6 +24,8 @@ pub struct Doc {
     pub undo: Vec<(Sheet, Selection)>,
     pub redo: Vec<(Sheet, Selection)>,
     pub sel: Selection,
+    /// Session-only. The scroll callback updates its own document, even across a switch.
+    pub scroll: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     #[cfg(target_os = "macos")]
     pub google: Option<crate::google::Link>,
 }
@@ -56,6 +58,7 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             sel: Selection::cell(Pos::new(0, 0)),
+            scroll: Default::default(),
             #[cfg(target_os = "macos")]
             google: None,
         }

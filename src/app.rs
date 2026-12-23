@@ -249,6 +249,10 @@ impl App {
     pub fn touched_at(&mut self, i: usize, tx: &mut Tx) {
         self.undeletes.clear();
         let mut doc = self.docs.remove(i);
+        #[cfg(target_os = "macos")]
+        if let Some(link) = &mut doc.google {
+            link.edited(tx);
+        }
         doc.modified = now_ms();
         if !self.unsaved.contains(&doc.id) {
             self.unsaved.push(doc.id.clone());

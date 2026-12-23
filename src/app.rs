@@ -16,6 +16,7 @@ use crate::swipe::Swipe;
 pub const APP_ID: &str = "app.tables";
 /// Seconds of quiet after an edit before it's written.
 const SAVE_AFTER: f64 = 0.4;
+const RETRY_AFTER: f64 = 5.0;
 const UNDO_LIMIT: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +111,7 @@ pub struct App {
     save_at: Option<f64>,
     /// The ids of the tables those edits are in.
     unsaved: Vec<String>,
+    pub save_failed: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -185,12 +187,11 @@ impl App {
             updates: Default::default(),
             save_at: None,
             unsaved: Vec::new(),
+            save_failed: false,
         };
         if fresh {
-            for doc in &app.docs {
-                store::save(&mut app.prefs, doc);
-            }
-            store::save_ids(&mut app.prefs, &app.docs);
+            app.unsaved = app.docs.iter().map(|d| d.id.clone()).collect();
+            app.save();
         }
         #[cfg(not(target_arch = "wasm32"))]
         app.load_link();
@@ -327,6 +328,7 @@ impl App {
 
     /// Writes unsaved edits once they are due. Runs every frame.
     pub fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let failed = self.save_failed;
         #[cfg(target_os = "macos")]
         let google_changed = self.poll_google(clock, tx);
         #[cfg(not(target_os = "macos"))]
@@ -336,20 +338,31 @@ impl App {
             Some(due) => tx.wake_at(due),
             None => {}
         }
-        self.poll_swipe(clock, tx) || google_changed
+        if self.save_failed && self.save_at.is_none() {
+            let retry = clock + RETRY_AFTER;
+            self.save_at = Some(retry);
+            tx.wake_at(retry);
+        }
+        self.poll_swipe(clock, tx) || google_changed || failed != self.save_failed
     }
 
     pub fn save(&mut self) {
-        if self.save_at.take().is_some() {
-            for id in std::mem::take(&mut self.unsaved) {
-                if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
-                    store::save(&mut self.prefs, doc);
-                }
-            }
-            store::save_ids(&mut self.prefs, &self.docs);
-            #[cfg(not(target_arch = "wasm32"))]
-            self.tables_saved();
+        if self.unsaved.is_empty() {
+            return;
         }
+        self.save_at = None;
+        let written = self.unsaved.iter().all(|id| {
+            self.docs.iter().find(|d| d.id == *id)
+                .is_some_and(|doc| store::save(&mut self.prefs, doc))
+        });
+        // Rune retains a failed write in memory. Keep the whole pending set until the
+        // backing store confirms both the individual documents and the index.
+        self.save_failed = !written || !store::save_ids(&mut self.prefs, &self.docs);
+        if !self.save_failed {
+            self.unsaved.clear();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tables_saved();
     }
 
     /// Leaves whatever is being edited, keeping it.
@@ -407,6 +420,10 @@ impl App {
     pub fn delete_doc(&mut self, id: &str, tx: &mut Tx) {
         self.swipe.close();
         self.settle(tx);
+        if self.save_failed {
+            tx.announce("Save your changes before deleting a table.", rune::LiveRegion::Assertive);
+            return;
+        }
         if let Some(i) = self.docs.iter().position(|d| d.id == id) {
             self.remove_doc(i, tx);
             self.undeletes.push(id.into());

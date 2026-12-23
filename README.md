@@ -12,7 +12,7 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. The bar chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
-**Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, not formatting, other tabs or Google-only calculations. Dates arrive as serial numbers. The copy does not write back to Google.
+**Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, not formatting, other tabs or Google-only calculations. Dates arrive as serial numbers. Opening never writes to Google.
 
 This optional feature uses [Google Cloud CLI application default credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). Install `gcloud` in `/opt/homebrew/bin` or `/usr/local/bin`, enable the Sheets API in your Google Cloud project, and create a Desktop OAuth client. Keep its downloaded file outside this repository. Sign in once in Terminal:
 
@@ -23,6 +23,8 @@ gcloud auth application-default login --client-id-file=/path/to/client.json --sc
 This sets the Google Cloud CLI's local application default credentials, which other apps may also use. Imports are limited to 50,000 entries, 8 MB and the range A1:ZZ100000.
 
 **Refresh** brings changes from that tab into the imported table in one undoable step. If both copies changed, Tables asks before combining edits by cell address. Cancel if either copy has been sorted or rows or columns have moved. If both copies changed the same cell differently, refresh stops before changing anything. The link lasts until you choose **Unlink**, quit, delete the table or replace it through folder sync. Your local copy stays in Tables.
+
+**Send Changes** is optional. To enable writes, sign in using the same command with `https://www.googleapis.com/auth/spreadsheets` instead of the read-only scope. Review the tab and the number of edits and clears, then confirm. Tables sends only changed cell inputs by address (up to 500 changes or 512 KB). It does not add rows or columns, copy styles, or preserve rich text runs on edited cells. Avoid concurrent edits: Tables checks Google before sending and reads back afterward, but Google doesn't lock the tab between those requests. Refresh if the result is uncertain.
 
 ## Features in the original project
 

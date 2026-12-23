@@ -163,6 +163,15 @@ pub enum Format {
     Text,
 }
 
+/// Escape strings that would otherwise change type when read back as cell input.
+pub fn literal_text(s: &str) -> String {
+    if s.starts_with(['=', '\'']) || !matches!(parse_literal(s).0, Value::Text(_)) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    }
+}
+
 /// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
 pub fn parse_literal(input: &str) -> (Value, Format) {
     let s = input.trim();

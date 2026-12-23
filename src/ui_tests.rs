@@ -440,6 +440,47 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
 }
 
 #[test]
+fn paste_values_freezes_formula_results_and_keeps_destination_style() {
+    let mut w = Window::blank();
+    w.keys("3\t=1/A1\t=\"=A1\"\n");
+    w.drag(w.at("B1"), w.at("C1"));
+    w.cmd('c');
+    w.click_cell("A1");
+    w.keys("4\n");
+    w.click_cell("B3");
+    w.cmd('b');
+    w.press(
+        Key::Command('v'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(3);
+    assert_eq!(
+        w.rt.state.calc.value(pos("B3")),
+        crate::engine::Value::Num(1.0 / 3.0)
+    );
+    assert!(w.rt.state.sheet().style(pos("B3")).bold);
+    assert_eq!(w.shown("C3"), "=A1");
+    w.cmd('z');
+    assert_eq!(w.input("B3"), "");
+    w.click_cell("B4");
+    w.cmd('v');
+    w.frames(3);
+    assert_eq!(w.input("B4"), "=1/A4");
+    w.click_cell("B1");
+    w.cmd('x');
+    w.click_cell("B5");
+    w.rt.update(|s, tx| {
+        s.command("paste-values", tx);
+    });
+    w.frames(3);
+    assert_eq!(w.input("B5"), "0.25");
+    assert_eq!(w.input("B1"), "=1/A1");
+}
+
+#[test]
 fn oversized_paste_is_atomic_and_preserves_a_cut_for_retry() {
     let mut w = Window::blank();
     w.keys("one\ttwo\n");

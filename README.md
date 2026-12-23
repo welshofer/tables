@@ -14,6 +14,8 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Find in Table.** Press Command-F, type part of a value or formula, and press Return. Command-G advances to the next match, and Shift-Command-G goes back. Escape returns to the grid.
 
+**Paste Values.** Shift-Command-V pastes the results captured at copy time, without shifting formulas or replacing the destination’s formatting. Regular paste still carries formulas and styles.
+
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. Switch between bars and a line to compare amounts or see a trend. The chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
 Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Click its range to jump back to the source cells. Unpin it, close the chart or switch tables to follow the selection again.

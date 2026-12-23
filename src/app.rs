@@ -8,7 +8,7 @@ use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 
 use crate::edit::Editing;
-use crate::engine::{Calc, Cell, Pos, Rect, Sheet, Tint, date};
+use crate::engine::{Calc, Cell, Pos, Rect, Sheet, Tint, Value, date};
 use crate::grid::{self, Band};
 use crate::samples;
 use crate::store::{self, Deleted, Doc, Selection};
@@ -37,6 +37,7 @@ pub struct Clip {
     pub doc: String,
     pub rect: Rect,
     pub cells: Vec<Cell>,
+    pub results: std::collections::BTreeMap<usize, Value>,
     pub cut: bool,
 }
 

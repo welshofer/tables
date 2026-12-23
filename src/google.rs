@@ -202,13 +202,8 @@ impl Input {
 
     fn cell(&self) -> Cell {
         let input = match self {
-            Self::Text(s)
-                if s.starts_with(['=', '\''])
-                    || !matches!(value::parse_literal(s).0, Value::Text(_)) =>
-            {
-                format!("'{s}")
-            }
-            Self::Text(s) | Self::Formula(s) => s.clone(),
+            Self::Text(s) => value::literal_text(s),
+            Self::Formula(s) => s.clone(),
             Self::Number(n) => n.to_string(),
             Self::Bool(b) => b.to_string().to_uppercase(),
         };

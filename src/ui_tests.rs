@@ -201,6 +201,36 @@ fn google_sheet_import_refuses_an_invalid_link_without_losing_edits() {
 }
 
 #[test]
+fn shrinking_the_grid_keeps_a_distant_draft_on_screen() {
+    let mut w = Window::blank();
+    w.click_cell("H22");
+    w.keys("part");
+    let visible = |w: &Window| {
+        let [x, y, width, height] = w.rt.state.viewport;
+        let editor = w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("editor"))
+            .unwrap()
+            .rect;
+        assert!(editor[0] >= x && editor[0] + editor[2] <= x + width);
+        assert!(editor[1] >= y && editor[1] + editor[3] <= y + height);
+        width
+    };
+    let initial = visible(&w);
+    w.cmd('+');
+    w.cmd('+');
+    w.frames(10);
+    let zoomed = visible(&w);
+    assert!(zoomed < initial);
+    w.click("chart");
+    w.frames(30);
+    assert!(visible(&w) < zoomed);
+    w.keys(" two\n");
+    assert_eq!(w.input("H22"), "part two");
+    assert_eq!(w.rt.state.doc().undo.len(), 1);
+}
+
+#[test]
 fn workspace_zoom_scales_the_grid_without_committing_a_draft() {
     let mut w = Window::blank();
     w.keys("draft");

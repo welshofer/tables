@@ -8,11 +8,11 @@ It takes real care to fit that much into an app that still feels as inviting as 
 
 ## Why we forked Tables
 
-We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on. Here's what we'd like to add:
+We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on.
 
-- Create charts from a selection of cells, alongside the in-cell trend lines Tables already draws with `SPARK`.
-- Make small quality-of-life improvements to everyday editing and keyboard navigation.
-- Read data from Google Sheets and write changes back.
+**Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. The bar chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
+
+We also plan to improve everyday editing and keyboard navigation, and to read data from Google Sheets and write changes back.
 
 ## Features in the original project
 

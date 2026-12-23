@@ -73,6 +73,7 @@ impl App {
             let id = match (c, shift) {
                 ('n', false) => "new",
                 ('\\', _) => "sidebar",
+                ('k', true) => "chart",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -111,6 +112,7 @@ impl App {
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
+            Key::Escape if self.chart_open => self.chart_open = false,
             Key::Escape => self.clip = None,
             _ => return false,
         }
@@ -124,6 +126,10 @@ impl App {
         match id {
             "sidebar" => {
                 self.sidebar = !self.sidebar;
+                return true;
+            }
+            "chart" => {
+                self.chart_open = !self.chart_open;
                 return true;
             }
             "deleted" => {

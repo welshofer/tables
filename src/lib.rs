@@ -6,6 +6,7 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+mod chart;
 #[cfg(unix)]
 mod connect;
 mod edit;
@@ -110,6 +111,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Sort Descending", "sort-down"),
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
+        item!("Table", "Show or Hide Chart", "chart", "cmd+shift+k"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]

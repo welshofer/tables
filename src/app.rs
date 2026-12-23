@@ -66,6 +66,7 @@ pub struct App {
     pub title: TextEdit,
     pub search: TextEdit,
     pub sidebar: bool,
+    pub chart_open: bool,
     pub popover: Option<Popover>,
     /// Whether the colour popover also shows Tailwind's colours.
     pub more_colors: bool,
@@ -144,6 +145,7 @@ impl App {
             title: TextEdit::new(""),
             search: TextEdit::new(""),
             sidebar: true,
+            chart_open: false,
             popover: None,
             more_colors: false,
             over_color: None,

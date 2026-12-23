@@ -1,6 +1,20 @@
-## Tables
+# Tables (personal fork)
 
-Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for Excel.
+This is an independent fork of [Tables](https://github.com/taylorotwell/tables), a beautifully simple, native spreadsheet for macOS by [Taylor Otwell](https://github.com/taylorotwell).
+
+Taylor calls Tables "Apple Notes for Excel." What we love is how well he delivers on that promise. Select a few numbers and their sum and average are right there. Start a formula and click the cells you want to use. Even an agent's edits can be undone one step at a time with Command-Z.
+
+It takes real care to fit that much into an app that still feels as inviting as a blank note. **Thank you, Taylor, for building Tables and sharing the source.** We want to keep that simplicity in everything we add.
+
+## Why we forked Tables
+
+We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on. Here's what we'd like to add:
+
+- Create charts from a selection of cells, alongside the in-cell trend lines Tables already draws with `SPARK`.
+- Make small quality-of-life improvements to everyday editing and keyboard navigation.
+- Read data from Google Sheets and write changes back.
+
+## Features in the original project
 
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Currency, percent and date formats, text styles, and cell colors.
@@ -18,11 +32,13 @@ Tables is written in Rust with [Rune](https://github.com/anomalyco/rune).
 </picture>
 </p>
 
-## Installing Tables
+## Getting Tables
 
-[Download Tables](https://github.com/taylorotwell/tables/releases/latest/download/Tables.zip), unzip it, and move it to your Applications folder. It requires a Mac with Apple silicon.
+For the original app, [download Tables from Taylor's releases](https://github.com/taylorotwell/tables/releases/latest/download/Tables.zip), unzip it, and move it to your Applications folder. It requires a Mac with Apple silicon.
 
-## Connecting Your Agents
+This fork is available as source. To run it on a Mac with Rust installed, use `cargo run --locked` from the repository root. It uses the same local storage as the original app.
+
+## Connecting agents to the original app
 
 Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table.
 

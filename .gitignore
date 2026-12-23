@@ -1,3 +1,14 @@
 /target
 /dist
 .amp/
+
+# Local environment, Google OAuth credentials, and Apple signing keys
+.env
+.env.*
+!.env.example
+client_secret*.json
+credentials.json
+token.json
+service-account*.json
+*.p8
+*.p12

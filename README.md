@@ -40,6 +40,8 @@ In narrow windows, use **More → Alignment** to align cells. The wider toolbar 
 
 **Zoom.** Use Command-Plus and Command-Minus to scale the workspace from 80% to 120%. Command-0 or a click on the zoom percentage restores actual size.
 
+On macOS, the sidebar uses native vibrancy and the selection footer uses Liquid Glass. In short windows, totals float on a solid background to leave space for the grid. **Reduce Transparency** or **Increase Contrast** switches both surfaces to solid backgrounds.
+
 **Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, including date and percent display hints, but not other styles, other tabs or Google-only calculations. Opening never writes to Google.
 
 This optional feature uses [Google Cloud CLI application default credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). Install `gcloud` in `/opt/homebrew/bin` or `/usr/local/bin`, enable the Sheets API in your Google Cloud project, and create a Desktop OAuth client. Keep its downloaded file outside this repository. Sign in once in Terminal:

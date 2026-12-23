@@ -50,6 +50,7 @@ fn spec(init: fn() -> App) -> AppSpec<App> {
 
 fn build(init: fn() -> App) -> rune::App<App> {
     let app = rune::App::new(spec(init))
+        .transparent(cfg!(target_os = "macos"))
         .titlebar(Titlebar::new(ui::BAR_H))
         .on_popup_menu(|s: &mut App, request, _| s.menu = Some(request))
         .on_close(leave)

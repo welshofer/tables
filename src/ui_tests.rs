@@ -231,6 +231,44 @@ fn shrinking_the_grid_keeps_a_distant_draft_on_screen() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn mac_materials_follow_selection_visibility_and_transparency_preferences() {
+    use rune::SystemMaterial::{Glass, Sidebar};
+    let mut w = Window::open();
+    let materials = |w: &Window| {
+        w.rt.system_materials().iter().map(|m| m.material).collect::<Vec<_>>()
+    };
+    w.rt.set_system_reduced_transparency(false);
+    w.rt.set_system_increased_contrast(false);
+    w.frames(4);
+    assert_eq!(materials(&w), [Sidebar]);
+    w.drag(w.at("B2"), w.at("B5"));
+    assert_eq!(materials(&w), [Sidebar, Glass]);
+    let summary = w.rt.elements().into_iter().find(|e| e.key.as_deref() == Some("summary")).unwrap();
+    let [_, y, _, height] = w.rt.state.viewport;
+    assert!(summary.rect[1] >= y + height, "native glass must not overlap opaque cells");
+    w.cmd('\\');
+    w.frames(30);
+    assert_eq!(materials(&w), [Glass]);
+    w.rt.set_system_reduced_transparency(true);
+    w.frames(4);
+    assert!(materials(&w).is_empty());
+    assert!(w.rt.find("summary").is_some());
+    let pixels = w.rt.capture_subtree_pixels("summary").unwrap();
+    let (width, height) = pixels.size();
+    assert_eq!(pixels.rgba()[((height / 2 * width + 8) * 4 + 3) as usize], 255);
+    w.rt.set_system_reduced_transparency(false);
+    w.rt.set_system_increased_contrast(true);
+    w.frames(4);
+    assert!(materials(&w).is_empty());
+    w.rt.set_system_increased_contrast(false);
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    w.frames(15);
+    assert!(w.rt.find("summary").is_some());
+    assert!(materials(&w).is_empty(), "compact overlay stays solid");
+}
+
+#[test]
 fn workspace_zoom_scales_the_grid_without_committing_a_draft() {
     let mut w = Window::blank();
     w.keys("draft");

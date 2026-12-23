@@ -30,6 +30,19 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
     let dark = cx.system_dark();
     let t = theme(dark);
+    let effects = cfg!(target_os = "macos")
+        && !cx.system_reduced_transparency()
+        && !cx.system_increased_contrast();
+    let material = |surface: El, kind| {
+        if effects {
+            surface.system_material(kind)
+        } else {
+            surface
+        }
+    };
+    // AppKit's material views are behind Rune's drawing layer. Only paint opaque
+    // backgrounds on siblings, never on a parent of a material.
+    let backing = if effects { Color::TRANSPARENT } else { t.bg };
     let mut kit = Kit::neutral(dark);
     kit.c.bg_accent = t.accent;
     kit.metrics.menu = Some(MenuMetrics {
@@ -95,27 +108,36 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(t.bg)
-        .child(toolbar(app, &t, lights, width));
+        .fill(backing)
+        .child(toolbar(app, &t, lights, width).fill(t.bg));
     #[cfg(target_os = "macos")]
     let main = main.children(crate::google::bar(app, &t));
-    let main = main
+    let mut main = main
         .children(crate::find::bar(app, &t))
-        .child(formula_bar(app, &t, hair))
+        .child(formula_bar(app, &t, hair).fill(t.bg))
         .child(body)
         .children(below);
+    let dock = height >= 540.0;
+    let mut overlay = None;
+    if let Some(totals) = summary(app, &t, dock) {
+        if dock {
+            main = main.child(material(totals, rune::SystemMaterial::Glass));
+        } else {
+            overlay = Some(totals);
+        }
+    }
     let mut root = row()
         .w_full()
         .h_full()
-        .fill(t.bg)
+        .fill(backing)
         .on_paste(|s: &mut App, text: &str, tx: &mut Tx| s.paste(text, tx));
     if app.sidebar {
-        root = root.child(sidebar(app, &t, &kit, hair, lights));
+        root = root.child(material(
+            sidebar(app, &t, &kit, hair, lights),
+            rune::SystemMaterial::Sidebar,
+        ));
     }
-    root = root.child(main);
-    if let Some(pill) = summary(app, &t) {
-        root = root.child(pill);
-    }
+    root = root.child(main).children(overlay);
     if app.editing.is_some() {
         root = root.children(assist(app, &t));
     }
@@ -1155,7 +1177,7 @@ fn panel(t: &Theme) -> El {
 }
 
 /// What the selected numbers come to.
-fn summary(app: &App, t: &Theme) -> Option<El> {
+fn summary(app: &App, t: &Theme, dock: bool) -> Option<El> {
     let r = app.sel().rect();
     if r.is_single() || app.editing.is_some() {
         return None;
@@ -1170,18 +1192,27 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
             .child(text(name).font(font(12.0, 400.0)).color(t.muted))
             .child(text(v).font(font(12.0, 600.0)).color(t.text))
     });
-    Some(
+    let surface = if dock {
+        row()
+            .w_full()
+            .h(36.0)
+            .fill(t.panel)
+            .child(el().grow(1.0))
+    } else {
         panel(t)
-            .key("summary")
-            .role("status")
-            .label("Selection totals")
             .anchored(grid::SCROLLER, Side::Bottom, Align::End, -46.0)
             .mr(18.0)
             .h(32.0)
+            .radius(16.0)
+    };
+    Some(
+        surface
+            .key("summary")
+            .role("status")
+            .label("Selection totals")
             .px(14.0)
             .gap(16.0)
             .items_center()
-            .radius(16.0)
             .inert()
             .children(pairs),
     )

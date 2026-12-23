@@ -372,6 +372,34 @@ impl App {
         self.save();
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn can_leave(&mut self, tx: &mut Tx) -> bool {
+        self.settle(tx);
+        if !self.save_failed {
+            return true;
+        }
+        let answer = rune::MessageDialog::new("Tables couldn’t save your changes.")
+            .detail("Keep editing to check your storage or export a copy. Quitting now will lose unsaved changes.")
+            .button(rune::MessageButton::default_action("Retry Save"))
+            .button(rune::MessageButton::cancel("Keep Editing"))
+            .button(rune::MessageButton::destructive("Quit Without Saving"))
+            .try_show();
+        match answer.clicked() {
+            Some(0) => {
+                self.save();
+                !self.save_failed
+            }
+            Some(2) => {
+                // Closing the last window also passes through the quit and final save hooks.
+                self.unsaved.clear();
+                self.save_at = None;
+                self.save_failed = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn select_doc(&mut self, id: &str, tx: &mut Tx) {
         self.swipe.close();
         if self.doc().id == id {

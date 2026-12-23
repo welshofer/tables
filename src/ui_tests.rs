@@ -169,6 +169,52 @@ impl Window {
 }
 
 #[test]
+fn templates_make_fresh_tables_without_replacing_customized_examples() {
+    let mut w = Window::open();
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    w.frames(4);
+    w.click_cell("B2");
+    w.keys("42");
+    w.press(
+        Key::Command('n'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(10);
+    for template in &crate::samples::TEMPLATES {
+        let (x, y) = w.rt.find(&format!("template-{}", template.id)).unwrap();
+        assert!(x < 720.0 && (52.0..420.0).contains(&y));
+    }
+    w.click("template-budget");
+    assert_ne!(w.rt.state.doc().id, "budget");
+    assert_eq!(w.shown("B2"), "$2,400.00");
+    assert_eq!(w.input("D2"), "=B2-C2");
+    w.click("table-budget");
+    assert_eq!(w.shown("B2"), "$42.00");
+    let count = w.rt.state.docs.len();
+    w.rt.update(|s, tx| {
+        s.command("templates", tx);
+    });
+    w.frames(3);
+    w.press(Key::Escape, Mods::NONE);
+    assert!(w.rt.state.popover.is_none());
+    assert_eq!(w.rt.state.docs.len(), count);
+    w.rt.update(|s, tx| {
+        s.command("templates", tx);
+    });
+    w.frames(4);
+    w.press(Key::Delete, Mods::NONE);
+    assert_eq!(w.shown("B2"), "$42.00");
+    w.press(Key::Right, Mods::NONE);
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.rt.state.doc().title, "Lisbon in April");
+    w.cmd('n');
+    assert!(w.rt.state.sheet().cells().is_empty());
+}
+
+#[test]
 fn a_table_fills_in_from_the_keyboard_alone() {
     let mut w = Window::blank();
     w.keys("Item\tCost\nTea\t$4.50\nCake\t$6\nTotal\t=sum(b2:b3\n");

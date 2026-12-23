@@ -10,6 +10,8 @@ It takes real care to fit that much into an app that still feels as inviting as 
 
 We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on.
 
+**Start from a template.** Shift-Command-N opens a chooser for Taylor's four original examples. Each choice makes a fresh table, even if you’ve edited or deleted the original. Command-N still opens a blank table.
+
 **Go to a cell.** Press Command-L or click the address beside the formula bar. Type an address in the current table, such as `G40`, `B2:D20` or `B:C`, and press Return.
 
 Tables remembers where you scrolled in each table while the app stays open. On your Mac, reopening the app restores the last table, zoom and sidebar setting.

@@ -31,28 +31,50 @@ fn head(s: &mut Sheet, cols: u32) {
     });
 }
 
+pub struct Template {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub tint: Tint,
+    pub make: fn() -> Sheet,
+    age: i64,
+}
+
+pub static TEMPLATES: [Template; 4] = [
+    Template {
+        id: "budget",
+        title: "Monthly Budget",
+        tint: Tint::Green,
+        make: budget,
+        age: 4 * MINUTE,
+    },
+    Template {
+        id: "trip",
+        title: "Lisbon in April",
+        tint: Tint::Blue,
+        make: trip,
+        age: DAY,
+    },
+    Template {
+        id: "mortgage",
+        title: "Mortgage Calculator",
+        tint: Tint::Purple,
+        make: mortgage,
+        age: 3 * DAY,
+    },
+    Template {
+        id: "books",
+        title: "Reading List",
+        tint: Tint::Orange,
+        make: books,
+        age: 12 * DAY,
+    },
+];
+
 pub fn all(now: i64) -> Vec<Doc> {
-    vec![
-        Doc::new(
-            "budget".into(),
-            "Monthly Budget".into(),
-            now - 4 * MINUTE,
-            budget(),
-        ),
-        Doc::new("trip".into(), "Lisbon in April".into(), now - DAY, trip()),
-        Doc::new(
-            "mortgage".into(),
-            "Mortgage Calculator".into(),
-            now - 3 * DAY,
-            mortgage(),
-        ),
-        Doc::new(
-            "books".into(),
-            "Reading List".into(),
-            now - 12 * DAY,
-            books(),
-        ),
-    ]
+    TEMPLATES
+        .iter()
+        .map(|t| Doc::new(t.id.into(), t.title.into(), now - t.age, (t.make)()))
+        .collect()
 }
 
 fn budget() -> Sheet {

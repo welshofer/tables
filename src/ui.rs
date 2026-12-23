@@ -171,6 +171,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         root = root.child(match p {
             #[cfg(unix)]
             Popover::Agents => agents(app, &t, hair),
+            Popover::Templates => templates(&t),
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
         });
         if app.more_colors && matches!(p, Popover::TextColor | Popover::Fill) {
@@ -1192,6 +1193,66 @@ fn panel(t: &Theme) -> El {
             },
         )
         .shadow(8.0, 28.0, t.shadow)
+}
+
+fn templates(t: &Theme) -> El {
+    let card = |sample: &'static crate::samples::Template| {
+        let ink = t.ink(sample.tint);
+        let thumbnail = col()
+            .size(94.0, 54.0)
+            .padding(6.0)
+            .gap(4.0)
+            .radius(5.0)
+            .fill(t.bg)
+            .border(0.5, t.edge)
+            .shadow(1.0, 4.0, t.shadow)
+            .child(el().w_full().h(6.0).radius(2.0).fill(ink))
+            .children([34.0, 22.0, 38.0, 28.0].map(|width| {
+                row().items_center().gap(4.0)
+                    .child(el().size(width, 5.0).radius(1.5).fill(t.field))
+                    .child(el().grow(1.0))
+                    .child(el().size(16.0, 5.0).radius(1.5).fill(ink.alpha(0.22)))
+                    .child(el().size(14.0, 5.0).radius(1.5).fill(ink.alpha(0.45)))
+            }))
+            .a11y_hidden();
+        col()
+            .key(format!("template-{}", sample.id))
+            .role("button")
+            .label(sample.title)
+            .focusable(true)
+            .press_on_return()
+            .size(166.0, 100.0)
+            .center()
+            .gap(9.0)
+            .radius(10.0)
+            .fill(ink.alpha(0.08))
+            .hover(ink.alpha(0.15))
+            .press_scale(0.97)
+            .child(thumbnail)
+            .child(text(sample.title).font(font(12.0, 600.0)).color(t.text))
+            .on_press(move |s: &mut App, tx: &mut Tx| s.new_doc(sample.title, (sample.make)(), tx))
+    };
+    let choices = crate::samples::TEMPLATES.chunks(2).map(|pair| {
+        row().gap(8.0).children(pair.iter().map(card))
+    });
+    panel(t)
+        .key("templates")
+        .role("dialog")
+        .label("New from Template")
+        .directional_focus()
+        .modal(true, |s: &mut App| s.popover = None)
+        .anchored("more", Side::Bottom, Align::End, 6.0)
+        .on_escape(|s: &mut App, tx| {
+            s.popover = None;
+            tx.blur();
+        })
+        .child(
+            col()
+                .padding(12.0)
+                .gap(8.0)
+                .child(text("New from Template").font(font(14.0, 600.0)).color(t.text))
+                .children(choices),
+        )
 }
 
 /// What the selected numbers come to.

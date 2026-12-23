@@ -22,6 +22,7 @@ const UNDO_LIMIT: usize = 200;
 pub enum Popover {
     TextColor,
     Fill,
+    Templates,
     /// The apps whose agents can work in the tables.
     #[cfg(unix)]
     Agents,

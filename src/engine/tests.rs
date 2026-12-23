@@ -529,6 +529,20 @@ fn filling_continues_sequences() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn csv_separator_honors_directives_and_quoted_punctuation() {
+    let csv = |s: &str| delimited::file(s.as_bytes(), ',').unwrap();
+    let rows = csv("Item;Cost\r\n\"Tea; hot\";1,50");
+    assert_eq!(rows[1], ["Tea; hot", "1,50"]);
+    assert_eq!(csv("\u{feff}sep=;\r\nOne;Two")[0], ["One", "Two"]);
+    assert_eq!(csv("SEP=,\nOne;Two\nThree;Four")[1], ["Three;Four"]);
+    assert_eq!(csv("\"One;Two\"\n\"Three;Four\"")[0], ["One;Two"]);
+    assert_eq!(csv("One;Two\nThree")[0], ["One;Two"]);
+    assert_eq!(csv("Item,Note\nTea,\"a;b\"")[1], ["Tea", "a;b"]);
+    assert_eq!(delimited::file(b"sep=;\n1;2", '\t').unwrap()[0], ["sep=;"]);
+}
+
+#[test]
 fn delimited_text_round_trips() {
     let rows = vec![
         vec!["a".to_string(), "b,\"c\"".into()],

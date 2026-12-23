@@ -68,6 +68,11 @@ pub fn file(bytes: &[u8], sep: char) -> Result<Vec<Vec<String>>, &'static str> {
     use super::refs::{MAX_COLS, MAX_ROWS};
 
     let text = std::str::from_utf8(bytes).map_err(|_| "Save the file as UTF-8 and try again.")?;
+    let (text, sep) = if sep == ',' {
+        csv_separator(text.strip_prefix('\u{feff}').unwrap_or(text))
+    } else {
+        (text, sep)
+    };
     let (rows, quoted) = parse(text, sep);
     if quoted {
         return Err("A quoted field is missing its closing quote.");
@@ -76,6 +81,33 @@ pub fn file(bytes: &[u8], sep: char) -> Result<Vec<Vec<String>>, &'static str> {
         return Err("The file is larger than 702 columns or 100,000 rows.");
     }
     Ok(rows)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn csv_separator(text: &str) -> (&str, char) {
+    let Some(end) = text.find(['\r', '\n']) else {
+        return (text, ',');
+    };
+    let header = &text[..end];
+    let rest = text[end..].strip_prefix("\r\n").unwrap_or(&text[end + 1..]);
+    if let [s, e, p, b'=', delimiter @ (b';' | b',' | b'\t' | b'|')] = *header.as_bytes()
+        && [s, e, p].eq_ignore_ascii_case(b"sep")
+    {
+        return (rest, delimiter as char);
+    }
+    // Don't infer a delimiter from punctuation in just one field or a multiline quote.
+    if header.contains(';') && !header.contains(',') {
+        let second = rest.split(['\r', '\n']).next().unwrap_or_default();
+        let columns = |line: &str| {
+            let (rows, quoted) = parse(line, ';');
+            if quoted { 0 } else { rows[0].len() }
+        };
+        let n = columns(header);
+        if n > 1 && columns(second) == n {
+            return (text, ';');
+        }
+    }
+    (text, ',')
 }
 
 fn parse(text: &str, sep: char) -> (Vec<Vec<String>>, bool) {

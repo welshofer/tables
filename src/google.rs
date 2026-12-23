@@ -85,7 +85,7 @@ impl Tab {
             .and_then(|s| s["properties"]["title"].as_str())
             .ok_or("Couldn’t find this tab. Copy its address again.")?;
         let range = format!("'{}'", title.replace('\'', "''"));
-        let fields = "spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue))))";
+        let fields = "spreadsheetId,sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveFormat(numberFormat(type))))))";
         self.decode(get(&format!("{url}?fields={fields}"), Some(&range))?)
     }
 
@@ -108,6 +108,7 @@ impl Tab {
             return Err(INVALID.into());
         }
         let mut cells = BTreeMap::new();
+        let mut formats = BTreeMap::new();
         for (r, row) in grid.row_data.into_iter().enumerate() {
             for (c, cell) in row.values.into_iter().enumerate() {
                 let Some(input) = cell.user_entered_value else {
@@ -121,12 +122,24 @@ impl Tab {
                             .into(),
                     );
                 }
-                cells.insert(Pos::new(col as u32, row as u32), input);
+                let pos = Pos::new(col as u32, row as u32);
+                if matches!(input, Input::Number(_) | Input::Formula(_)) {
+                    let hint = match cell.effective_format["numberFormat"]["type"].as_str() {
+                        Some("DATE" | "DATE_TIME") => Some(Format::Date),
+                        Some("PERCENT") => Some(Format::Percent),
+                        _ => None,
+                    };
+                    if let Some(format) = hint {
+                        formats.insert(pos, format);
+                    }
+                }
+                cells.insert(pos, input);
             }
         }
         Ok(Remote {
             title: title.into(),
             cells,
+            formats,
         })
     }
 }
@@ -152,6 +165,8 @@ struct Row {
 #[serde(rename_all = "camelCase")]
 struct Entry {
     user_entered_value: Option<Input>,
+    #[serde(default)]
+    effective_format: Json,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -207,6 +222,7 @@ impl Input {
 struct Remote {
     title: String,
     cells: BTreeMap<Pos, Input>,
+    formats: BTreeMap<Pos, Format>,
 }
 
 // Use the user's existing ADC setup. Never put the token on the command line or in a table.
@@ -469,6 +485,11 @@ impl App {
                     cell.style.format = Format::Auto;
                 }
             }
+            if cell.style.format == Format::Auto
+                && let Some(&format) = remote.formats.get(&p)
+            {
+                cell.style.format = format;
+            }
             updates.push((p, cell));
         }
         // An edit may have reordered records. Sheets identifies cells by address, not row identity.
@@ -538,7 +559,11 @@ impl App {
             Ok(remote) => {
                 let mut sheet = Sheet::default();
                 for (&p, input) in &remote.cells {
-                    sheet.put(p, input.cell());
+                    let mut cell = input.cell();
+                    if let Some(&format) = remote.formats.get(&p) {
+                        cell.style.format = format;
+                    }
+                    sheet.put(p, cell);
                 }
                 self.google = Google::default();
                 self.new_doc(&remote.title, sheet, tx);
@@ -740,7 +765,9 @@ mod tests {
                 {"userEnteredValue":{"stringValue":"=2+2"}},
                 {"userEnteredValue":{"numberValue":3}},
                 {"userEnteredValue":{"formulaValue":"=B2*2"}},
-                {"userEnteredValue":{"boolValue":true}}
+                {"userEnteredValue":{"boolValue":true}},
+                {"userEnteredValue":{"numberValue":25569},"effectiveFormat":{"numberFormat":{"type":"DATE"}}},
+                {"userEnteredValue":{"numberValue":0.25},"effectiveFormat":{"numberFormat":{"type":"PERCENT"}}}
             ]}]}]
         }]});
         let mut rt = crate::build(|| App::with(rune::prefs::Prefs::memory()))
@@ -762,6 +789,7 @@ mod tests {
                 ]}))
             } else {
                 assert_eq!(range, Some("'Amy''s A&B'"));
+                assert!(url.contains("effectiveFormat(numberFormat(type))"));
                 Ok(reply.clone())
             }
         });
@@ -773,6 +801,10 @@ mod tests {
         assert_eq!(rt.state.calc.value(Pos::new(0, 1)), Value::text("=2+2"));
         assert_eq!(rt.state.calc.value(Pos::new(2, 1)), Value::Num(6.0));
         assert_eq!(rt.state.calc.value(Pos::new(3, 1)), Value::Bool(true));
+        let s = &rt.state;
+        assert_eq!(s.calc.display(s.sheet(), Pos::new(4, 1)), "Jan 1, 1970");
+        assert_eq!(s.calc.display(s.sheet(), Pos::new(5, 1)), "25%");
+        assert!(inputs(s.sheet()) == s.doc().google.as_ref().unwrap().base);
         reply["sheets"][0]["data"][0]["startRow"] = json!(MAX_ROWS);
         assert!(tab.decode(reply.clone()).is_err());
         reply["sheets"][0]["data"][0]["startRow"] = json!(0);
@@ -790,6 +822,7 @@ mod tests {
             .headless_runtime((900.0, 600.0), rune::Env::new(false, 2.0));
         let (a, b, c) = (Pos::new(0, 0), Pos::new(1, 0), Pos::new(2, 0));
         let remote = |n| Remote {
+            formats: BTreeMap::new(),
             title: "Sheet".into(),
             cells: BTreeMap::from([(a, Input::Number(n)), (b, Input::Number(8.0))]),
         };
@@ -816,6 +849,7 @@ mod tests {
         };
         let mut incoming = remote(6.0);
         incoming.cells.insert(c, Input::Formula("=A1+B1".into()));
+        incoming.formats.insert(c, Format::Percent);
         refresh(&mut rt.state, incoming);
         rt.frame(0.1);
         assert_eq!(rt.state.sheet().input(a), "5");
@@ -823,6 +857,7 @@ mod tests {
         rt.click("google-apply");
         rt.frame(0.1);
         assert_eq!(rt.state.calc.value(c), Value::Num(15.0));
+        assert_eq!(rt.state.calc.display(rt.state.sheet(), c), "1500%");
         assert!(rt.state.sheet().style(a).bold);
         let mut conflict = remote(7.0);
         conflict.cells.remove(&b);

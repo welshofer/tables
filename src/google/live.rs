@@ -206,6 +206,7 @@ mod tests {
             recv,
         ));
         send.send(Ok(Remote {
+            formats: BTreeMap::new(),
             title: "Test".into(),
             cells: BTreeMap::new(),
         }))

@@ -172,6 +172,7 @@ mod tests {
 
     fn remote(cells: BTreeMap<Pos, Input>) -> Remote {
         Remote {
+            formats: BTreeMap::new(),
             title: "Budget".into(),
             cells,
         }

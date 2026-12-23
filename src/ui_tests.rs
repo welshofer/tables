@@ -440,6 +440,38 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
 }
 
 #[test]
+fn oversized_paste_is_atomic_and_preserves_a_cut_for_retry() {
+    let mut w = Window::blank();
+    w.keys("one\ttwo\n");
+    w.rt.update(|s, tx| {
+        s.change(tx, |sheet| sheet.enter(pos("ZZ100000"), "edge"));
+        s.select(pos("A1"), pos("B1"));
+    });
+    w.cmd('x');
+    let history = w.rt.state.doc().undo.len();
+    w.rt.update(|s, tx| {
+        s.select(pos("ZZ100000"), pos("ZZ100000"));
+        s.paste("one\ttwo", tx);
+    });
+    w.frames(2);
+    assert!(w.rt.find("error").is_some());
+    assert_eq!(w.input("A1"), "one");
+    assert_eq!(w.input("ZZ100000"), "edge");
+    assert_eq!(w.rt.state.doc().undo.len(), history);
+    w.rt.update(|s, tx| {
+        s.select(pos("A3"), pos("A3"));
+        s.paste("one\ttwo", tx);
+    });
+    assert_eq!((w.input("A1"), w.input("B3")), ("", "two"));
+    w.rt.update(|s, tx| {
+        s.select(pos("ZZ100000"), pos("ZZ100000"));
+        s.paste("part\nlost", tx);
+    });
+    assert_eq!(w.input("ZZ100000"), "edge");
+    assert_eq!(w.rt.state.doc().undo.len(), history + 1);
+}
+
+#[test]
 fn rows_from_another_app_paste_as_cells() {
     let mut w = Window::blank();
     w.click_cell("B2");

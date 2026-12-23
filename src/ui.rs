@@ -1045,10 +1045,10 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 }
             })
     };
-    let error = match app.calc.values().get(&sel.active).map(|c| &c.value) {
+    let error = app.paste_error.or(match app.calc.values().get(&sel.active).map(|c| &c.value) {
         Some(Value::Err(e)) if app.editing.is_none() => Some(e.explain()),
         _ => None,
-    };
+    });
     let address = if app.locating {
         let invalid = !app.address.text.is_empty() && app.destination().is_none();
         text_input(&app.address, font(12.0, 500.0))

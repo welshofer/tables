@@ -45,6 +45,7 @@ impl App {
     }
 
     pub fn select(&mut self, active: Pos, far: Pos) {
+        self.paste_error = None;
         self.doc_mut().select(Selection { active, far });
         self.popover = None;
     }
@@ -148,6 +149,7 @@ impl App {
             Key::PageUp => self.go((0, -page), shift, tx),
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
+            Key::Escape if self.paste_error.is_some() => self.paste_error = None,
             Key::Escape if self.find.visible => self.hide_find(tx),
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
             Key::Escape if self.chart_open => self.close_chart(),
@@ -453,6 +455,18 @@ impl App {
         });
     }
 
+    fn paste_fits(&mut self, at: Pos, width: usize, height: usize, tx: &mut Tx) -> bool {
+        use crate::engine::refs::{MAX_COLS, MAX_ROWS};
+
+        if width <= (MAX_COLS - at.col) as usize && height <= (MAX_ROWS - at.row) as usize {
+            return true;
+        }
+        let message = "Not enough room. Paste farther from the table’s edge.";
+        self.paste_error = Some(message);
+        tx.announce(message, rune::LiveRegion::Assertive);
+        false
+    }
+
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
         self.commit(tx);
         let at = self.sel().rect();
@@ -461,10 +475,12 @@ impl App {
             a.replace("\r\n", "\n").trim_end_matches('\n') == b.trim_end_matches('\n')
         };
         let clip = self.clip.take().filter(|c| same(text, &c.text));
-        // A copy pastes again and again; a cut moves its cells once.
-        self.clip = clip.clone().filter(|c| !c.cut);
         let landed = if let Some(c) = clip {
             let (w, h) = (c.rect.cols(), c.rect.rows());
+            if !self.paste_fits(at.min, w as usize, h as usize, tx) {
+                self.clip = Some(c);
+                return;
+            }
             // A copy repeats to fill a selection that is a multiple of its size.
             let dst = self.sheet().trim(at);
             let tiles = !c.cut && dst.cols().is_multiple_of(w) && dst.rows().is_multiple_of(h);
@@ -474,7 +490,7 @@ impl App {
                 Pos::new(at.min.col + w - 1, at.min.row + h - 1)
             };
             let dst = Rect::new(at.min, max);
-            let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
+            let (cells, cut, src) = (&c.cells, c.cut && c.doc == self.doc().id, c.rect);
             self.change(tx, |s| {
                 if cut {
                     for p in src.iter() {
@@ -495,10 +511,17 @@ impl App {
                     s.put(p, cell);
                 }
             });
+            if !c.cut {
+                self.clip = Some(c);
+            }
             dst
         } else {
             let rows = delimited::read(text, '\t');
-            let w = rows.iter().map(Vec::len).max().unwrap_or(1) as u32;
+            let w = rows.iter().map(Vec::len).max().unwrap_or(1);
+            if !self.paste_fits(at.min, w, rows.len(), tx) {
+                return;
+            }
+            let w = w as u32;
             // One copied value fills the whole selection.
             let single = rows.len() == 1 && w == 1;
             let dst = if single {

@@ -726,6 +726,25 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
 }
 
 #[test]
+fn fit_columns_uses_displayed_values_in_one_undo_step() {
+    let mut w = Window::blank();
+    w.keys("1\t=REPT(\"W\",24)\tleave me\n");
+    w.drag(w.at("A1"), w.at("B1"));
+    let before = w.rt.state.sheet().clone();
+    w.rt.update(|s, tx| {
+        assert!(s.command("fit-columns", tx));
+    });
+    w.frames(2);
+    let sheet = w.rt.state.sheet();
+    assert!(sheet.width(0) < before.width(0));
+    assert!(sheet.width(1) > 240.0);
+    assert_eq!(sheet.width(2), before.width(2));
+    assert_eq!(w.selected(), "A1:B1");
+    w.cmd('z');
+    assert_eq!(w.rt.state.sheet(), &before);
+}
+
+#[test]
 fn a_column_drags_wider_and_undoes_in_one_step() {
     let mut w = Window::blank();
     let before = w.rt.state.sheet().width(0);

@@ -281,6 +281,7 @@ impl App {
             }
             "sort-up" | "sort-down" => self.sort(self.sel().active.col, id == "sort-down", tx),
             "header" => self.change(tx, |s| s.header = !s.header),
+            "fit-columns" => grid::fit_columns(self, r.min.col..=r.max.col, tx),
             _ if id.starts_with("bands-") => {
                 let Some((_, _, tint)) = BANDS.iter().find(|b| b.0 == id) else {
                     return false;
@@ -803,6 +804,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("row-below", "Insert Row Below"),
             ("col-left", "Insert Column Before"),
             ("col-right", "Insert Column After"),
+            ("fit-columns", "Fit Selected Columns"),
             ("", ""),
         ],
     );

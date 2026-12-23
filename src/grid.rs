@@ -312,8 +312,7 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
 fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
     match d.phase {
         Phase::Down if d.clicks == 2 => {
-            let w = fitted_width(app, col);
-            app.change(tx, |s| s.set_width(col, w));
+            fit_columns(app, col..=col, tx);
         }
         Phase::Down => {
             app.hold = Some(Hold::Resize {
@@ -342,13 +341,23 @@ fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
     }
 }
 
+pub fn fit_columns(app: &mut App, columns: std::ops::RangeInclusive<u32>, tx: &mut Tx) {
+    let widths: Vec<_> = columns.map(|c| (c, fitted_width(app, c))).collect();
+    app.change(tx, |sheet| {
+        for (col, width) in widths {
+            if width != sheet.width(col) {
+                sheet.set_width(col, width);
+            }
+        }
+    });
+}
+
 fn fitted_width(app: &App, col: u32) -> f32 {
     let sheet = app.sheet();
-    let all = Rect::new(Pos::new(col, 0), Pos::new(col, sheet.rows()));
     let widest = sheet
-        .filled(all)
-        .into_iter()
-        .map(|p| text_width(&app.calc.display(sheet, p), sheet.style(p).bold))
+        .cells()
+        .range(Pos::new(col, 0)..Pos::new(col, sheet.rows()))
+        .map(|(&p, cell)| text_width(&app.calc.display(sheet, p), cell.style.bold))
         .fold(0.0, f32::max);
     if widest == 0.0 {
         crate::engine::sheet::DEFAULT_COL_WIDTH

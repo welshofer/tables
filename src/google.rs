@@ -1,5 +1,6 @@
 //! A session link to one Google tab. Only typed cell inputs cross the worker boundary.
 
+mod live;
 mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -338,6 +339,7 @@ pub struct Link {
     outgoing: Option<write::Preview>,
     writing: bool,
     notice: Option<&'static str>,
+    live: live::Mode,
     error: Option<String>,
 }
 
@@ -489,6 +491,7 @@ impl App {
         // A background response waits on its own document until that document is visible.
         let mut changed = false;
         if let Some(link) = &self.doc().google
+            && !(link.live.active() && self.editing.is_some() && !link.writing)
             && let Some(recv) = &link.pending
             && let Some(result) = receive(recv, clock, tx)
         {
@@ -509,9 +512,13 @@ impl App {
                     .and_then(|remote| self.apply_google(&mut link, remote, false, tx))
                     .err();
             }
+            if link.error.is_some() || link.preview.is_some() {
+                link.live = live::Mode::Off;
+            }
             self.doc_mut().google = Some(link);
             changed = true;
         }
+        changed |= self.poll_live(clock, tx);
         let Some((_, recv)) = &self.google.pending else {
             return changed;
         };
@@ -536,6 +543,7 @@ impl App {
                     outgoing: None,
                     writing: false,
                     notice: None,
+                    live: live::Mode::Off,
                     error: None,
                 });
             }
@@ -549,6 +557,9 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
     let g = &app.google;
     if !g.visible {
         let link = app.doc().google.as_ref()?;
+        if let Some(panel) = live::panel(link, t) {
+            return Some(panel);
+        }
         if let Some(preview) = &link.outgoing {
             return Some(write::confirmation(t, preview));
         }
@@ -600,6 +611,12 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                             t.muted
                         }),
                 )
+                .children(link.pending.is_none().then(|| {
+                    button(t, "google-live", "Set Up Live Sync")
+                        .px(8.0)
+                        .child(text("Live Sync…").font(font(12.0, 600.0)).color(t.text))
+                        .on_press(App::offer_live)
+                }))
                 .children(link.pending.is_none().then(|| {
                     button(t, "google-refresh", "Refresh Google Sheet")
                         .px(8.0)

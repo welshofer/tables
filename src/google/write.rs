@@ -92,7 +92,7 @@ impl App {
         }
     }
 
-    fn confirm_send(&mut self, tx: &mut Tx) {
+    pub(super) fn confirm_send(&mut self, tx: &mut Tx) {
         let editing = self.editing.is_some();
         let doc = self.doc_mut();
         let Some(link) = &mut doc.google else { return };

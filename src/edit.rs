@@ -43,6 +43,7 @@ impl Place {
 impl App {
     /// Edits the active cell. `typed` replaces what it holds; `None` keeps it.
     pub fn begin_edit(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
+        self.paste_error = None;
         let pos = self.sel().active;
         self.popover = None;
         let text = typed.unwrap_or_else(|| self.sheet().input(pos)).to_string();

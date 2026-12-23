@@ -87,6 +87,7 @@ pub struct App {
     /// Tables deleted since the last edit, which Undo brings back, last one first.
     undeletes: Vec<String>,
     pub clip: Option<Clip>,
+    pub paste_error: Option<&'static str>,
     pub hold: Option<Hold>,
     /// Return goes back to the column a run of Tabs began in.
     pub tab_from: Option<u32>,
@@ -167,6 +168,7 @@ impl App {
             showing_deleted: false,
             undeletes: Vec::new(),
             clip: None,
+            paste_error: None,
             hold: None,
             tab_from: None,
             scroll: Rc::default(),
@@ -216,6 +218,7 @@ impl App {
         self.open = i;
         self.locating = false;
         self.find.last_run = None;
+        self.paste_error = None;
         self.chart_pin = None;
         self.title = TextEdit::new(self.doc().title.clone());
         self.editing = None;

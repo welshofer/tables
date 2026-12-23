@@ -440,6 +440,30 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
 }
 
 #[test]
+fn external_paste_values_keeps_identifiers_in_text_columns() {
+    let mut w = Window::blank();
+    w.drag(w.at("A1"), w.at("A3"));
+    w.rt.update(|s, tx| {
+        s.command("text", tx);
+        tx.copy("007\t007\n2026-12-23\t=1+1\n'code\t12%".to_string());
+    });
+    w.frames(2);
+    w.click_cell("A1");
+    w.rt.update(|s, tx| {
+        s.command("paste-values", tx);
+    });
+    w.frames(3);
+    assert_eq!(w.shown("A1"), "007");
+    assert_eq!(w.shown("A2"), "2026-12-23");
+    assert_eq!(w.shown("A3"), "'code");
+    assert_eq!(w.shown("B1"), "7");
+    assert_eq!(w.shown("B2"), "=1+1");
+    assert_eq!(w.shown("B3"), "0.12");
+    w.cmd('z');
+    assert_eq!((w.input("A1"), w.input("B3")), ("", ""));
+}
+
+#[test]
 fn paste_values_freezes_formula_results_and_keeps_destination_style() {
     let mut w = Window::blank();
     w.keys("3\t=1/A1\t=\"=A1\"\n");

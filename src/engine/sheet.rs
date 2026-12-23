@@ -820,6 +820,13 @@ impl Calc {
             {
                 match v.value {
                     Value::Num(n) => {
+                        if s.numbers == 0 {
+                            s.min = n;
+                            s.max = n;
+                        } else {
+                            s.min = s.min.min(n);
+                            s.max = s.max.max(n);
+                        }
                         s.sum += n;
                         s.numbers += 1;
                         if s.format == Format::Auto {
@@ -854,6 +861,8 @@ fn reads_in(
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Summary {
     pub sum: f64,
+    pub min: f64,
+    pub max: f64,
     pub numbers: usize,
     pub filled: usize,
     pub format: Format,

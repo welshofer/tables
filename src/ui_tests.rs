@@ -787,6 +787,33 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
 }
 
 #[test]
+fn copy_calculation_formats_extremes_without_adding_formulas() {
+    let mut w = Window::blank();
+    w.keys("-$4\t-$8\n2026-01-02\t2026-01-03\n");
+    let before = w.rt.state.doc().undo.len();
+    w.drag(w.at("A1"), w.at("B1"));
+    for (command, expected) in [
+        ("copy-stat-max", "-$4.00"),
+        ("copy-stat-min", "-$8.00"),
+        ("copy-stat-average", "-$6.00"),
+        ("copy-stat-sum", "-$12.00"),
+    ] {
+        w.rt.update(|s, tx| assert!(s.command(command, tx)));
+        w.frames(2);
+        assert_eq!(w.clipboard(), expected);
+        assert_eq!(w.selected(), "A1:B1");
+    }
+    w.drag(w.at("A2"), w.at("B2"));
+    w.rt.update(|s, tx| {
+        assert!(!s.command("copy-stat-sum", tx));
+        assert!(s.command("copy-stat-min", tx));
+    });
+    w.frames(2);
+    assert_eq!(w.clipboard(), "Jan 2, 2026");
+    assert_eq!(w.rt.state.doc().undo.len(), before);
+}
+
+#[test]
 fn insert_total_checks_every_target_before_writing() {
     let mut w = Window::blank();
     w.rt.update(|s, tx| {

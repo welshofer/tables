@@ -306,6 +306,16 @@ impl App {
                 self.clip = None;
                 tx.copy(self.csv(id == "copy-selection-csv"));
             }
+            _ if id.starts_with("copy-stat-") => {
+                let Some((_, _, result)) = calculations(self, true)
+                    .into_iter()
+                    .find(|(key, _, _)| *key == id)
+                else {
+                    return false;
+                };
+                self.clip = None;
+                tx.copy(result);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             "import" => self.import(tx),
             #[cfg(target_os = "macos")]
@@ -813,6 +823,31 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
     })
 }
 
+pub fn calculations(app: &App, extended: bool) -> Vec<(&'static str, &'static str, String)> {
+    let s = app.calc.summary(app.sel().rect());
+    let mut parts = Vec::new();
+    if s.filled < 2 {
+        return parts;
+    }
+    let shown = |n: f64| value::display(&Value::num(n), s.format, None);
+    if s.numbers > 1 && s.format != Format::Date {
+        parts.push(("copy-stat-sum", "Sum", shown(s.sum)));
+        let mean = s.sum / s.numbers as f64;
+        let mean = if s.format == Format::Auto && mean.is_finite() {
+            value::general(value::round_half_up(mean, 2), 12)
+        } else {
+            shown(mean)
+        };
+        parts.push(("copy-stat-average", "Average", mean));
+    }
+    if extended && s.numbers > 0 {
+        parts.push(("copy-stat-min", "Minimum", shown(s.min)));
+        parts.push(("copy-stat-max", "Maximum", shown(s.max)));
+    }
+    parts.push(("copy-stat-count", "Count", s.filled.to_string()));
+    parts
+}
+
 pub fn cell_menu(app: &App) -> PopupMenu {
     let r = app.sel().rect();
     let rows = if r.rows() == 1 {
@@ -842,6 +877,15 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("", ""),
         ],
     );
+    let parts = calculations(app, true);
+    let m = if parts.is_empty() {
+        m
+    } else {
+        let items = parts.into_iter().map(|(id, label, result)| {
+            PopupItem::new(id, format!("{label}: {result}"))
+        });
+        m.submenu("Copy Calculation", PopupMenu::new().items(items))
+    };
     add(
         add_sorts(m, app),
         &[

@@ -1,4 +1,6 @@
-//! An explicit Google Sheets import. Only typed cell inputs cross the worker boundary.
+//! A session link to one Google tab. Only typed cell inputs cross the worker boundary.
+
+mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -8,7 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Key, TextEdit, Tx, col, row, text, text_input};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::app::App;
@@ -54,7 +56,7 @@ impl Tab {
 
     fn fetch(&self) -> Result<Remote, String> {
         let token = access_token()?;
-        self.read_with(|url, range| request(&token, url, range))
+        self.read_with(|url, range| request(&token, url, Method::Get(range)))
     }
 
     // Unlike getByDataFilter, spreadsheets.get accepts a read-only sign-in. Resolve
@@ -151,7 +153,7 @@ struct Entry {
     user_entered_value: Option<Input>,
 }
 
-#[derive(Clone, Deserialize, PartialEq)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 enum Input {
     #[serde(rename = "stringValue")]
     Text(String),
@@ -248,7 +250,12 @@ fn access_token() -> Result<String, String> {
     Ok(token.into())
 }
 
-fn request(token: &str, url: &str, range: Option<&str>) -> Result<Json, String> {
+enum Method<'a> {
+    Get(Option<&'a str>),
+    Post(&'a str),
+}
+
+fn request(token: &str, url: &str, method: Method<'_>) -> Result<Json, String> {
     let mut child = Command::new("/usr/bin/curl")
         .args([
             "-q",
@@ -269,9 +276,18 @@ fn request(token: &str, url: &str, range: Option<&str>) -> Result<Json, String> 
         .spawn()
         .map_err(|_| "Couldn’t start the Google Sheets request.")?;
     let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
-    if let Some(range) = range {
-        let query = Json::String(format!("ranges={range}"));
-        config.push_str(&format!("url-query = {query}\n"));
+    match method {
+        Method::Get(None) => {}
+        Method::Get(Some(range)) => {
+            let query = Json::String(format!("ranges={range}"));
+            config.push_str(&format!("url-query = {query}\n"));
+        }
+        Method::Post(body) => {
+            let data = Json::String(body.to_string());
+            config.push_str(&format!(
+                "header = \"Content-Type: application/json\"\ndata-binary = {data}\n"
+            ));
+        }
     }
     let sent = child
         .stdin
@@ -315,9 +331,13 @@ type Reply = Receiver<Result<Remote, String>>;
 /// Session-only, never copied into a duplicated or synchronized document.
 pub struct Link {
     tab: Tab,
+    title: String,
     base: BTreeMap<Pos, Input>,
     pending: Option<Reply>,
     preview: Option<(Sheet, Remote)>,
+    outgoing: Option<write::Preview>,
+    writing: bool,
+    notice: Option<&'static str>,
     error: Option<String>,
 }
 
@@ -389,6 +409,7 @@ impl App {
             && link.pending.is_none()
         {
             link.preview = None;
+            link.notice = None;
             link.error = None;
             link.pending = Some(fetch(link.tab.clone(), tx));
         }
@@ -459,6 +480,8 @@ impl App {
             }
         });
         link.base = remote.cells;
+        link.title = remote.title;
+        link.notice = Some("Refreshed from Google");
         Ok(())
     }
 
@@ -471,9 +494,21 @@ impl App {
         {
             let mut link = self.doc_mut().google.take().unwrap();
             link.pending = None;
-            link.error = result
-                .and_then(|remote| self.apply_google(&mut link, remote, false, tx))
-                .err();
+            if link.writing {
+                link.writing = false;
+                match result {
+                    Ok(remote) => {
+                        link.base = remote.cells;
+                        link.title = remote.title;
+                        link.notice = Some("Sent to Google");
+                    }
+                    Err(e) => link.error = Some(e),
+                }
+            } else {
+                link.error = result
+                    .and_then(|remote| self.apply_google(&mut link, remote, false, tx))
+                    .err();
+            }
             self.doc_mut().google = Some(link);
             changed = true;
         }
@@ -494,9 +529,13 @@ impl App {
                 self.new_doc(&remote.title, sheet, tx);
                 self.doc_mut().google = Some(Link {
                     tab,
+                    title: remote.title,
                     base: remote.cells,
                     pending: None,
                     preview: None,
+                    outgoing: None,
+                    writing: false,
+                    notice: None,
                     error: None,
                 });
             }
@@ -510,6 +549,9 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
     let g = &app.google;
     if !g.visible {
         let link = app.doc().google.as_ref()?;
+        if let Some(preview) = &link.outgoing {
+            return Some(write::confirmation(t, preview));
+        }
         if link.preview.is_some() {
             return Some(col().w_full().px(12.0).py(6.0).fill(t.sidebar)
                 .child(text("Both copies changed. Match by cell address only if rows and columns still line up.")
@@ -524,10 +566,15 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                             if let Some(link)=&mut s.doc_mut().google {link.preview=None;}
                         }))));
         }
-        let message = if link.pending.is_some() {
+        let message = if link.writing {
+            "Sending changes to Google…"
+        } else if link.pending.is_some() {
             "Refreshing Google Sheet…"
         } else {
-            link.error.as_deref().unwrap_or("Google Sheets · Read only")
+            link.error
+                .as_deref()
+                .or(link.notice)
+                .unwrap_or("Google Sheets")
         };
         return Some(
             row()
@@ -563,13 +610,19 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                         )
                         .on_press(App::refresh_google)
                 }))
-                .child(
+                .children(link.pending.is_none().then(|| {
+                    button(t, "google-review", "Review Changes for Google Sheets")
+                        .px(8.0)
+                        .child(text("Send Changes…").font(font(12.0, 600.0)).color(t.text))
+                        .on_press(App::review_send)
+                }))
+                .children((!link.writing).then(|| {
                     button(t, "google-unlink", "Unlink Google Sheet")
                         .preserve_focus_on_press(true)
                         .px(8.0)
                         .child(text("Unlink").font(font(12.0, 500.0)).color(t.text))
-                        .on_press(|s: &mut App| s.doc_mut().google = None),
-                ),
+                        .on_press(|s: &mut App| s.doc_mut().google = None)
+                })),
         );
     }
     let cancel = |s: &mut App, tx: &mut Tx| {

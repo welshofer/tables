@@ -108,6 +108,9 @@ impl App {
                 ('\\', _) => "sidebar",
                 ('k', true) => "chart",
                 ('l', false) => "go-to",
+                ('f', false) => "find",
+                ('g', false) => "find-next",
+                ('g', true) => "find-previous",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -145,6 +148,7 @@ impl App {
             Key::PageUp => self.go((0, -page), shift, tx),
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
+            Key::Escape if self.find.visible => self.hide_find(tx),
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
             Key::Escape if self.chart_open => self.close_chart(),
             Key::Escape => self.clip = None,
@@ -204,6 +208,8 @@ impl App {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
             "new" => self.new_doc("", Default::default(), tx),
+            "find" => self.show_find(tx),
+            "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "go-to" => {
                 self.address.clear();
                 self.locating = true;
@@ -697,6 +703,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         PopupItem::new(id, label).checked(tint == app.sheet().bands)
     });
     let m = PopupMenu::new()
+        .item(PopupItem::new("find", "Find in Table…"))
         .submenu("Alternating Rows", PopupMenu::new().items(bands))
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();

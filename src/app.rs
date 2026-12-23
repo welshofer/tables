@@ -65,6 +65,7 @@ pub struct App {
     pub input: TextEdit,
     pub title: TextEdit,
     pub search: TextEdit,
+    pub find: crate::find::Find,
     pub address: TextEdit,
     pub locating: bool,
     pub sidebar: bool,
@@ -150,6 +151,7 @@ impl App {
             input: TextEdit::new(""),
             title: TextEdit::new(""),
             search: TextEdit::new(""),
+            find: Default::default(),
             address: TextEdit::new(""),
             locating: false,
             sidebar: true,
@@ -213,6 +215,7 @@ impl App {
     fn show(&mut self, i: usize) {
         self.open = i;
         self.locating = false;
+        self.find.last_run = None;
         self.chart_pin = None;
         self.title = TextEdit::new(self.doc().title.clone());
         self.editing = None;
@@ -225,6 +228,7 @@ impl App {
     }
 
     pub fn recalc(&mut self) {
+        self.find.matches = None;
         let sheet = self.doc().sheet.clone();
         self.calc.run(&sheet, now_serial());
     }

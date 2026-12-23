@@ -12,6 +12,8 @@ We're keeping a separate fork so we can try ideas for our own workflows without 
 
 **Go to a cell.** Press Command-L or click the address beside the formula bar. Type an address in the current table, such as `G40`, `B2:D20` or `B:C`, and press Return.
 
+**Find in Table.** Press Command-F, type part of a value or formula, and press Return. Command-G advances to the next match, and Shift-Command-G goes back. Escape returns to the grid.
+
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. Switch between bars and a line to compare amounts or see a trend. The chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
 Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Click its range to jump back to the source cells. Unpin it, close the chart or switch tables to follow the selection again.

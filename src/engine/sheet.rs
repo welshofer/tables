@@ -310,6 +310,35 @@ impl Sheet {
             .collect()
     }
 
+    /// Column-major storage lets a jump cross a gap without visiting its empty rows.
+    pub fn jump_row(&self, at: Pos, down: bool) -> Pos {
+        let edge = Pos::new(at.col, if down { self.rows - 1 } else { 0 });
+        if at == edge {
+            return at;
+        }
+        let (lo, hi) = if down {
+            (Pos::new(at.col, at.row + 1), edge)
+        } else {
+            (edge, Pos::new(at.col, at.row - 1))
+        };
+        let mut cells = self.cells.range(lo..=hi).filter(|(_, c)| !c.input.is_empty());
+        let mut next = || {
+            let item = if down { cells.next() } else { cells.next_back() };
+            item.map(|(&p, _)| p)
+        };
+        let Some(mut p) = next() else { return edge };
+        if self.input(at).is_empty() || p.row.abs_diff(at.row) != 1 {
+            return p;
+        }
+        while let Some(q) = next() {
+            if q.row.abs_diff(p.row) != 1 {
+                break;
+            }
+            p = q;
+        }
+        p
+    }
+
     /// Changes the style of every cell in a rect. A rect running to the sheet's edge stops at the
     /// part in use, so colouring a column doesn't create a cell in every row.
     pub fn restyle(&mut self, r: Rect, f: impl Fn(&mut Style)) {

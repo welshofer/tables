@@ -32,7 +32,7 @@ pub fn instructions() -> String {
          A:A. Use formulas for anything computed, so the table stays live. Right after \
          create_table, call open_table, so the person watches it take shape. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
-         inside its cell. People can preview a selection as a bar chart, but charts aren’t \
+         inside its cell. People can preview a selection as a bar or line chart, but charts aren’t \
          stored in the table. There are no merged cells or cross-table formulas. Functions: {}.",
         names.join(", ")
     )

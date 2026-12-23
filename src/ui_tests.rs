@@ -205,6 +205,29 @@ fn sheet_canvas_keeps_hits_aligned_at_both_window_sizes() {
 }
 
 #[test]
+fn chart_line_keeps_the_order_and_shape_of_the_series() {
+    let mut w = Window::blank();
+    w.keys("-10\t10\t0\n5\t5\t5\n");
+    w.drag(w.at("A1"), w.at("C1"));
+    w.click("chart");
+    w.click("chart-line");
+    w.frames(10);
+    let [a, b, c] = [0, 1, 2].map(|i| w.rt.find(&format!("chart-dot-{i}")).unwrap());
+    assert!(a.0 < b.0 && b.0 < c.0 && b.1 < c.1 && c.1 < a.1);
+    assert!(w.rt.find("chart-bar-A1").is_none());
+    let plot = w.rt.capture_subtree_pixels("chart-line-plot").unwrap().rgba();
+    let (pixels, _) = plot.as_chunks::<4>();
+    let green = pixels.iter().filter(|p| p[1] > p[0] && p[1] > p[2]);
+    assert!(green.count() > 400, "the connecting stroke is visible");
+    w.drag(w.at("A2"), w.at("C2"));
+    let ys = [0, 1, 2].map(|i| w.rt.find(&format!("chart-dot-{i}")).unwrap().1);
+    assert!(ys[0].is_finite() && ys[0] == ys[1] && ys[1] == ys[2]);
+    w.click("chart-bars");
+    assert!(w.rt.find("chart-bar-B2").is_some());
+    assert_eq!(w.selected(), "A2:C2");
+}
+
+#[test]
 fn chart_follows_the_selection_and_uses_displayed_values() {
     let mut w = Window::blank();
     w.keys("Item\tCost\nSales\t$12\nReturns\t=-B2/2\n");

@@ -109,6 +109,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Insert Row Below", "row-below"),
         item!("Table", "Insert Column Before", "col-left"),
         item!("Table", "Insert Column After", "col-right"),
+        item!("Table", "Fit Selected Columns", "fit-columns"),
         MenuItem::separator().menu("Table"),
         item!("Table", "Delete Rows", "delete-rows"),
         item!("Table", "Delete Columns", "delete-cols"),

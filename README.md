@@ -88,7 +88,9 @@ Tables is written in Rust with [Rune](https://github.com/anomalyco/rune).
 
 For the original app, [download Tables from Taylor's releases](https://github.com/taylorotwell/tables/releases/latest/download/Tables.zip), unzip it, and move it to your Applications folder. It requires a Mac with Apple silicon.
 
-This fork is available as source. To run it on a Mac with Rust installed, use `cargo run --locked` from the repository root. It uses the same local storage as the original app.
+**Run this fork alongside the original.** With Rust and Xcode installed on macOS 27, run `scripts/mac-app.sh --personal` to build `dist/Tables Local.app`. For development, use `cargo run --locked --features personal`. This variant has separate local storage, a separate `tables-local` agent connection and no upstream updater. It does not copy your existing tables. Pick a different sync folder to keep the two libraries independent.
+
+The original build mode (`cargo run --locked` without `personal`) still uses the original app's local storage. Do not run both against the same library at once.
 
 ## Connecting agents to the original app
 

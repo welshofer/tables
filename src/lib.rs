@@ -44,7 +44,7 @@ fn spec(init: fn() -> App) -> AppSpec<App> {
         },
         poll: Some(App::poll),
         on_key: Some(App::key),
-        ..AppSpec::new("Tables", (1180.0, 760.0), init, ui::view)
+        ..AppSpec::new(app::APP_NAME, (1180.0, 760.0), init, ui::view)
     }
 }
 
@@ -159,7 +159,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("View", "Actual Size", "zoom-reset", "cmd+0"),
     ];
     #[cfg(unix)]
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && !app::PERSONAL {
         // Without a menu named, it goes under About in the app's own.
         let updates = MenuItem::new("Check for Updates…", |s: &mut App, _| s.updates.check());
         return std::iter::once(updates).chain(items).collect();
@@ -179,7 +179,7 @@ pub fn start() {
             {
                 mcp::listen(handle.clone());
                 connect::start(handle.clone());
-                if cfg!(target_os = "macos") {
+                if cfg!(target_os = "macos") && !app::PERSONAL {
                     update::start(handle.clone());
                 }
             }

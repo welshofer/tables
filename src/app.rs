@@ -13,7 +13,9 @@ use crate::samples;
 use crate::store::{self, Deleted, Doc, Selection};
 use crate::swipe::Swipe;
 
-pub const APP_ID: &str = "app.tables";
+pub const PERSONAL: bool = cfg!(all(target_os = "macos", feature = "personal"));
+pub const APP_NAME: &str = if PERSONAL { "Tables Local" } else { "Tables" };
+pub const APP_ID: &str = if PERSONAL { "com.github.welshofer.tables" } else { "app.tables" };
 /// Seconds of quiet after an edit before it's written.
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 5.0;

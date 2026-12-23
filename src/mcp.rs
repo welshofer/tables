@@ -113,7 +113,11 @@ fn respond(request: &Value) -> Option<Value> {
         reply["error"]["data"] = json!({"supported": [MODERN], "requested": asked});
         return Some(reply);
     }
-    let info = json!({"name": "tables", "title": "Tables", "version": env!("CARGO_PKG_VERSION")});
+    let info = json!({
+        "name": crate::connect::NAME,
+        "title": crate::app::APP_NAME,
+        "version": env!("CARGO_PKG_VERSION")
+    });
     let mut result = match request["method"].as_str().unwrap_or_default() {
         "server/discover" => json!({
             "supportedVersions": [MODERN],

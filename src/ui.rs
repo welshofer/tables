@@ -1048,20 +1048,54 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
         Some(Value::Err(e)) if app.editing.is_none() => Some(e.explain()),
         _ => None,
     };
+    let address = if app.locating {
+        let invalid = !app.address.text.is_empty() && app.destination().is_none();
+        text_input(&app.address, font(12.0, 500.0))
+            .key("address")
+            .label("Go to Cell")
+            .placeholder("A1 or A1:C5", t.muted)
+            .single_line()
+            .w(124.0)
+            .h(24.0)
+            .mx(6.0)
+            .px(6.0)
+            .radius(6.0)
+            .fill(t.field)
+            .color(if invalid { t.danger } else { t.text })
+            .align_y(Align::Center)
+            .on_edit(|s: &mut App| &mut s.address)
+            .on_submit(App::locate)
+            .on_input_key(|s: &mut App, ev, tx| {
+                if ev.key == rune::Key::Escape {
+                    s.locating = false;
+                    tx.blur();
+                    return true;
+                }
+                false
+            })
+            .on_focus_change(|s: &mut App, on, _| s.locating = on)
+    } else {
+        text(name.clone())
+            .key("cell-name")
+            .label(format!("Go to Cell, {name}"))
+            .help("Go to Cell")
+            .role("button")
+            .focusable(true)
+            .font(font(12.0, 500.0))
+            .color(t.muted)
+            .align(Align::Center)
+            .align_y(Align::Center)
+            .size(76.0, 26.0)
+            .truncate()
+            .radius(6.0)
+            .hover(t.hover)
+            .on_press(command("go-to"))
+    };
     let mut bar = row()
         .w_full()
         .h(32.0)
         .items_center()
-        .child(
-            text(name)
-                .key("cell-name")
-                .font(font(12.0, 500.0))
-                .color(t.muted)
-                .align(Align::Center)
-                .align_y(Align::Center)
-                .w(76.0)
-                .truncate(),
-        )
+        .child(address)
         .child(el().w(hair).h(16.0).fill(t.edge))
         .child(input.grow(1.0).min_w(0.0).h_full().px(10.0));
     if let Some(e) = error {

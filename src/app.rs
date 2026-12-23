@@ -65,6 +65,8 @@ pub struct App {
     pub input: TextEdit,
     pub title: TextEdit,
     pub search: TextEdit,
+    pub address: TextEdit,
+    pub locating: bool,
     pub sidebar: bool,
     pub chart_open: bool,
     pub chart_line: bool,
@@ -148,6 +150,8 @@ impl App {
             input: TextEdit::new(""),
             title: TextEdit::new(""),
             search: TextEdit::new(""),
+            address: TextEdit::new(""),
+            locating: false,
             sidebar: true,
             chart_open: false,
             chart_line: false,
@@ -208,6 +212,7 @@ impl App {
 
     fn show(&mut self, i: usize) {
         self.open = i;
+        self.locating = false;
         self.chart_pin = None;
         self.title = TextEdit::new(self.doc().title.clone());
         self.editing = None;

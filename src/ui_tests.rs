@@ -617,6 +617,31 @@ fn selected_columns_sort_by_any_one_of_them() {
 }
 
 #[test]
+fn go_to_cell_reveals_a_range_and_rejects_partial_addresses() {
+    let mut w = Window::blank();
+    w.keys("keep");
+    w.cmd('l');
+    w.keys("t150:V153\n");
+    assert_eq!(w.input("A1"), "keep");
+    assert_eq!(w.selected(), "T150:V153");
+    let (x, y) = w.at("T150");
+    let [left, top, width, height] = w.rt.state.viewport;
+    assert!(x > left && x < left + width && y > top && y < top + height);
+    w.click("cell-name");
+    w.keys("A1+1\n");
+    assert_eq!(w.selected(), "T150:V153");
+    w.press(Key::Escape, Mods::NONE);
+    w.cmd('l');
+    w.keys("A500\n");
+    assert_eq!(w.selected(), "T150:V153");
+    w.press(Key::Escape, Mods::NONE);
+    w.click("cell-name");
+    w.keys("B:C\n");
+    assert_eq!(w.selected(), "B1:C200");
+    assert_eq!(w.rt.state.sheet().cells().len(), 1);
+}
+
+#[test]
 fn a_far_cell_is_scrolled_to_and_drawn() {
     let mut w = Window::blank();
     for _ in 0..3 {

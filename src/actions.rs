@@ -19,6 +19,31 @@ const BANDS: [(&str, &str, Option<Tint>); 5] = [
 ];
 
 impl App {
+    pub fn destination(&self) -> Option<Rect> {
+        let reference = crate::engine::parse::address(&self.address.text)?;
+        let mut r = reference.rect();
+        let sheet = self.sheet();
+        if reference.start.col.is_none() {
+            r.max.col = sheet.cols() - 1;
+        }
+        if reference.start.row.is_none() {
+            r.max.row = sheet.rows() - 1;
+        }
+        (r.max.col < sheet.cols() && r.max.row < sheet.rows()).then_some(r)
+    }
+
+    pub fn locate(&mut self, tx: &mut Tx) {
+        let Some(r) = self.destination() else {
+            tx.announce("Enter a cell or range in this table.", rune::LiveRegion::Assertive);
+            return;
+        };
+        self.locating = false;
+        self.tab_from = None;
+        self.select(r.min, r.max);
+        tx.blur();
+        grid::reveal(self, r.min, tx);
+    }
+
     pub fn select(&mut self, active: Pos, far: Pos) {
         self.doc_mut().select(Selection { active, far });
         self.popover = None;
@@ -82,6 +107,7 @@ impl App {
                 ('n', false) => "new",
                 ('\\', _) => "sidebar",
                 ('k', true) => "chart",
+                ('l', false) => "go-to",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -178,6 +204,11 @@ impl App {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
             "new" => self.new_doc("", Default::default(), tx),
+            "go-to" => {
+                self.address.clear();
+                self.locating = true;
+                tx.focus("address", false);
+            }
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
             "paste" => tx.request_paste(),

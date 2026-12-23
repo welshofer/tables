@@ -220,6 +220,20 @@ struct Remote {
     formats: BTreeMap<Pos, Format>,
 }
 
+impl Remote {
+    fn sheet(&self) -> Sheet {
+        let mut sheet = Sheet::default();
+        for (&p, input) in &self.cells {
+            let mut cell = input.cell();
+            if let Some(&format) = self.formats.get(&p) {
+                cell.style.format = format;
+            }
+            sheet.put(p, cell);
+        }
+        sheet
+    }
+}
+
 // Use the user's existing ADC setup. Never put the token on the command line or in a table.
 fn access_token() -> Result<String, String> {
     let path = ["/opt/homebrew/bin/gcloud", "/usr/local/bin/gcloud"]
@@ -347,6 +361,7 @@ pub struct Link {
     base: BTreeMap<Pos, Input>,
     pending: Option<Reply>,
     preview: Option<(Sheet, Remote)>,
+    conflict: Option<Remote>,
     outgoing: Option<write::Preview>,
     writing: bool,
     notice: Option<&'static str>,
@@ -442,6 +457,22 @@ impl App {
         self.doc_mut().google = Some(link);
     }
 
+    fn keep_google_copy(&mut self, tx: &mut Tx) {
+        let Some(link) = &mut self.doc_mut().google else {
+            return;
+        };
+        let Some(remote) = link.conflict.take() else {
+            return;
+        };
+        link.error = None;
+        link.notice = Some("Google copy saved separately");
+        self.new_doc(
+            &format!("{} (Google copy)", remote.title),
+            remote.sheet(),
+            tx,
+        );
+    }
+
     fn apply_google(
         &mut self,
         link: &mut Link,
@@ -469,6 +500,7 @@ impl App {
                 continue;
             }
             if local.as_ref() != old {
+                link.conflict = Some(remote);
                 return Err(format!("Both copies changed {p}. Nothing was replaced."));
             }
             let mut cell = new.map(Input::cell).unwrap_or_default();
@@ -552,22 +584,15 @@ impl App {
         let (tab, _) = self.google.pending.take().unwrap();
         match result {
             Ok(remote) => {
-                let mut sheet = Sheet::default();
-                for (&p, input) in &remote.cells {
-                    let mut cell = input.cell();
-                    if let Some(&format) = remote.formats.get(&p) {
-                        cell.style.format = format;
-                    }
-                    sheet.put(p, cell);
-                }
                 self.google = Google::default();
-                self.new_doc(&remote.title, sheet, tx);
+                self.new_doc(&remote.title, remote.sheet(), tx);
                 self.doc_mut().google = Some(Link {
                     tab,
                     title: remote.title,
                     base: remote.cells,
                     pending: None,
                     preview: None,
+                    conflict: None,
                     outgoing: None,
                     writing: false,
                     notice: None,
@@ -590,6 +615,45 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
         }
         if let Some(preview) = &link.outgoing {
             return Some(write::confirmation(t, preview));
+        }
+        if link.conflict.is_some()
+            && let Some(message) = &link.error
+        {
+            let keep = button(t, "google-keep-copy", "Keep Google Copy")
+                .px(10.0)
+                .fill(t.accent)
+                .child(
+                    text("Keep Google Copy")
+                        .font(font(12.0, 600.0))
+                        .color(t.on_accent),
+                )
+                .on_press(App::keep_google_copy);
+            let dismiss = button(t, "google-dismiss", "Dismiss")
+                .preserve_focus_on_press(true)
+                .child(text("Dismiss").font(font(12.0, 500.0)).color(t.text))
+                .on_press(|s: &mut App| {
+                    if let Some(link) = &mut s.doc_mut().google {
+                        link.conflict = None;
+                        link.error = None;
+                        link.notice = Some("Refresh conflict dismissed");
+                    }
+                });
+            return Some(
+                col()
+                    .w_full()
+                    .padding(10.0)
+                    .gap(6.0)
+                    .fill(t.sidebar)
+                    .child(
+                        text(message.clone())
+                            .role("alert")
+                            .label(message.clone())
+                            .font(font(12.0, 500.0))
+                            .color(t.danger)
+                            .wrap(),
+                    )
+                    .child(row().gap(12.0).child(keep).child(dismiss)),
+            );
         }
         if link.preview.is_some() {
             return Some(col().w_full().px(12.0).py(6.0).fill(t.sidebar)
@@ -870,6 +934,27 @@ mod tests {
                 .unwrap()
                 .contains("B1")
         );
+        let original = rt.state.doc().id.clone();
+        let history = rt.state.doc().undo.len();
+        rt.click("google-keep-copy");
+        rt.frame(0.1);
+        assert_eq!(rt.state.doc().title, "Sheet (Google copy)");
+        assert!(rt.state.doc().google.is_none());
+        assert_eq!(rt.state.sheet().input(a), "7");
+        assert_eq!(rt.state.sheet().input(b), "");
+        rt.update(|s, tx| s.select_doc(&original, tx));
+        assert_eq!(rt.state.doc().undo.len(), history);
+        assert_eq!(rt.state.sheet().input(b), "9");
+        assert!(rt.state.doc().google.as_ref().unwrap().base.get(&a) == Some(&Input::Number(6.0)));
+        let count = rt.state.docs.len();
+        let mut incoming = remote(8.0);
+        incoming.cells.insert(b, Input::Bool(true));
+        refresh(&mut rt.state, incoming);
+        rt.frame(0.1);
+        rt.click("google-dismiss");
+        rt.frame(0.1);
+        assert_eq!(rt.state.docs.len(), count);
+        assert!(rt.state.doc().google.as_ref().unwrap().conflict.is_none());
         rt.update(|s, tx| s.undo(tx, false));
         assert_eq!(rt.state.sheet().input(a), "5");
         assert_eq!(rt.state.sheet().input(c), "");

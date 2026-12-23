@@ -1065,6 +1065,29 @@ fn go_to_cell_reveals_a_range_and_rejects_partial_addresses() {
 }
 
 #[test]
+fn select_data_and_expand_ranges_without_selecting_extra_blanks() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.command("select-data", tx);
+        assert!(s.sel().rect().is_single());
+        s.change(tx, |sheet| sheet.enter(pos("G77"), "end"));
+        s.select(pos("D5"), pos("B3"));
+        s.command("select-rows", tx);
+    });
+    assert_eq!(w.selected(), "A3:Z5");
+    w.rt.update(|s, tx| {
+        s.select(pos("D5"), pos("B3"));
+        s.command("select-cols", tx);
+    });
+    assert_eq!(w.selected(), "B1:D200");
+    w.press(Key::Command('a'), Mods { shift: true, ..Mods::CMD });
+    assert_eq!(w.selected(), "A1:G77");
+    w.cmd('a');
+    assert_eq!(w.selected(), "A1:Z200");
+    assert_eq!(w.rt.state.doc().undo.len(), 1);
+}
+
+#[test]
 fn command_arrow_skips_empty_styled_rows_and_ends_a_tab_run() {
     let mut w = Window::blank();
     w.rt.update(|s, tx| {

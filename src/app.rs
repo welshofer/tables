@@ -1,8 +1,6 @@
 //! What the window shows, and the table-level things a person does: open, make, rename, undo.
 
-use std::cell::Cell as StdCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use rune::prefs::Prefs;
 use rune::time::{SystemTime, UNIX_EPOCH};
@@ -94,8 +92,6 @@ pub struct App {
     pub hold: Option<Hold>,
     /// Return goes back to the column a run of Tabs began in.
     pub tab_from: Option<u32>,
-    /// The grid's scroll offset, updated as it scrolls without redrawing the view.
-    pub scroll: Rc<StdCell<[f32; 2]>>,
     /// The grid viewport's rect in the window.
     pub viewport: [f32; 4],
     /// The rows and columns currently drawn.
@@ -175,7 +171,6 @@ impl App {
             grid_error: None,
             hold: None,
             tab_from: None,
-            scroll: Rc::default(),
             viewport: [0.0, 0.0, 900.0, 700.0],
             band: Band::default(),
             prefs,
@@ -230,9 +225,14 @@ impl App {
         self.popover = None;
         self.hold = None;
         self.tab_from = None;
-        self.scroll.set([0.0, 0.0]);
         self.recalc();
         self.band = grid::band(self);
+    }
+
+    fn show_in_window(&mut self, i: usize, tx: &mut Tx) {
+        self.show(i);
+        let [x, y] = self.doc().scroll.get();
+        tx.scroll_to_instant(grid::SCROLLER, x, y);
     }
 
     pub fn recalc(&mut self) {
@@ -358,8 +358,7 @@ impl App {
         }
         self.settle(tx);
         if let Some(i) = self.docs.iter().position(|d| d.id == id) {
-            self.show(i);
-            tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
+            self.show_in_window(i, tx);
             tx.blur();
             tx.instant();
         }
@@ -371,9 +370,8 @@ impl App {
         self.search.clear();
         self.showing_deleted = false;
         self.add_doc(title, sheet);
-        self.show(0);
+        self.show_in_window(0, tx);
         self.touched(tx);
-        tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
         tx.blur();
         tx.instant();
     }
@@ -430,8 +428,7 @@ impl App {
         }
         store::save_ids(&mut self.prefs, &self.docs);
         if was_open {
-            self.show(i.min(self.docs.len() - 1));
-            tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
+            self.show_in_window(i.min(self.docs.len() - 1), tx);
         } else if i < self.open {
             self.open -= 1;
         }
@@ -457,8 +454,7 @@ impl App {
         store::save_ids(&mut self.prefs, &self.docs);
         #[cfg(not(target_arch = "wasm32"))]
         self.tables_saved();
-        self.show(i);
-        tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
+        self.show_in_window(i, tx);
         tx.blur();
         tx.instant();
     }

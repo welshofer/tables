@@ -14,7 +14,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use crate::app::App;
 
 /// What Tables is called in their lists of servers.
-const NAME: &str = "tables";
+pub const NAME: &str = if crate::app::PERSONAL { "tables-local" } else { "tables" };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -130,7 +130,7 @@ impl Kind {
             Ok(())
         } else {
             Err(format!(
-                "{} already has another server named “tables”",
+                "{} already has another server named “{NAME}”",
                 self.name()
             ))
         }
@@ -320,16 +320,16 @@ mod tests {
 
     #[test]
     fn a_moved_or_switched_off_tables_is_put_right() {
-        let old = "[mcp_servers.tables]\ncommand = \"/old/Tables\"\nargs = [\"mcp\"]\nenabled = false\nstartup_timeout_sec = 9\n";
-        let new = Kind::ChatGpt.edit(old, Some(EXE)).unwrap();
+        let old = format!("[mcp_servers.{NAME}]\ncommand = \"/old/Tables\"\nargs = [\"mcp\"]\nenabled = false\nstartup_timeout_sec = 9\n");
+        let new = Kind::ChatGpt.edit(&old, Some(EXE)).unwrap();
         assert_eq!(Kind::ChatGpt.is_connected(&new, EXE), Ok(true));
         assert!(new.contains("startup_timeout_sec = 9"));
     }
 
     #[test]
     fn settings_it_cannot_follow_are_refused() {
-        let other = r#"{"mcpServers": {"tables": {"command": "/bin/sql"}}}"#;
-        assert!(Kind::Claude.edit(other, Some(EXE)).is_err());
+        let other = json!({"mcpServers": {(NAME): {"command": "/bin/sql"}}});
+        assert!(Kind::Claude.edit(&other.to_string(), Some(EXE)).is_err());
         assert!(Kind::Claude.edit("{oops", Some(EXE)).is_err());
         assert!(
             Kind::Claude
@@ -338,5 +338,20 @@ mod tests {
         );
         assert!(Kind::ChatGpt.edit("mcp_servers = 3", Some(EXE)).is_err());
         assert!(Kind::ChatGpt.edit("a = = 1", Some(EXE)).is_err());
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", feature = "personal"))]
+    fn personal_connections_leave_the_original_tables_registered() {
+        let local = "/Applications/Tables Local.app/Contents/MacOS/Tables";
+        let original = json!({"mcpServers":{"tables":{"command":EXE,"args":["mcp"]}}});
+        let both = Kind::Claude.edit(&original.to_string(), Some(local)).unwrap();
+        assert_eq!(json_settings(&both).unwrap()["mcpServers"]["tables-local"]["command"], local);
+        let back = Kind::Claude.edit(&both, None).unwrap();
+        assert_eq!(json_settings(&back).unwrap(), original);
+        let old = format!("[mcp_servers.tables]\ncommand = '{EXE}'\nargs = ['mcp']\n");
+        let both = Kind::ChatGpt.edit(&old, Some(local)).unwrap();
+        assert!(both.contains("[mcp_servers.tables-local]"));
+        assert_eq!(Kind::ChatGpt.edit(&both, None).unwrap(), old);
     }
 }

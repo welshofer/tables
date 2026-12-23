@@ -505,6 +505,28 @@ fn paste_values_freezes_formula_results_and_keeps_destination_style() {
 }
 
 #[test]
+fn stale_cut_cannot_clear_newer_inputs() {
+    let mut w = Window::blank();
+    w.keys("tea\tcoffee\tmilk\n");
+    w.drag(w.at("A1"), w.at("B1"));
+    w.cmd('x');
+    w.rt.update(|s, tx| s.change(tx, |sheet| sheet.enter(pos("B1"), "water")));
+    let history = w.rt.state.doc().undo.len();
+    w.click_cell("B1");
+    w.cmd('v');
+    w.frames(3);
+    assert_eq!((w.input("A1"), w.input("B1"), w.input("C1")), ("tea", "water", "milk"));
+    assert_eq!(w.rt.state.doc().undo.len(), history);
+    assert!(w.rt.find("error").is_some());
+    w.drag(w.at("A1"), w.at("B1"));
+    w.cmd('x');
+    w.click_cell("B1");
+    w.cmd('v');
+    w.frames(3);
+    assert_eq!((w.input("A1"), w.input("B1"), w.input("C1")), ("", "tea", "water"));
+}
+
+#[test]
 fn oversized_paste_is_atomic_and_preserves_a_cut_for_retry() {
     let mut w = Window::blank();
     w.keys("one\ttwo\n");

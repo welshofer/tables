@@ -519,6 +519,17 @@ impl App {
             let dst = Rect::new(at.min, max);
             let cut = !values_only && c.cut && c.doc == self.doc().id;
             let src = c.rect;
+            if cut {
+                let blank = Cell::default();
+                let current = src.iter().map(|p| self.sheet().cell(p).unwrap_or(&blank));
+                if !current.eq(&c.cells) {
+                    let message = "The cut cells changed. Cut them again to move them.";
+                    self.paste_error = Some(message);
+                    tx.announce(message, rune::LiveRegion::Assertive);
+                    self.clip = Some(c);
+                    return;
+                }
+            }
             self.change(tx, |s| {
                 if cut {
                     for p in src.iter() {

@@ -1271,6 +1271,31 @@ fn a_far_cell_is_scrolled_to_and_drawn() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn close_and_quit_defer_when_a_draft_cannot_reach_disk() {
+    let dir = std::env::temp_dir().join(format!("tables-close-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let blocked = dir.join("not-a-folder");
+    std::fs::write(&blocked, "blocked").unwrap();
+    let path = blocked.join("prefs.json");
+    let mut w = Window::blank();
+    w.rt.state.prefs = Prefs::at(&path);
+    w.keys("stay open");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    w.frames(2);
+    assert_eq!(w.input("A1"), "stay open");
+    assert!(w.rt.find("save-warning").is_some());
+    assert_eq!(w.rt.request_quit(rune::QuitReason::User), rune::QuitResponse::Defer);
+    let id = w.rt.state.doc().id.clone();
+    assert!(w.rt.state.is_unsaved(&id));
+    std::fs::remove_file(&blocked).unwrap();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    let docs = store::load(&Prefs::at(path)).unwrap();
+    assert_eq!(docs.iter().find(|d| d.id == id).unwrap().sheet.input(pos("A1")), "stay open");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn failed_autosave_keeps_edits_pending_until_a_real_disk_retry() {
     let dir = std::env::temp_dir().join(format!("tables-retry-{}", std::process::id()));

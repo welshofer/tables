@@ -55,6 +55,22 @@ fn build(init: fn() -> App) -> rune::App<App> {
         .on_popup_menu(|s: &mut App, request, _| s.menu = Some(request))
         .on_close(leave)
         .on_quit(leave);
+    #[cfg(target_os = "macos")]
+    let app = app
+        .on_close_request(|s, tx| {
+            if s.can_leave(tx) {
+                rune::CloseResponse::Close
+            } else {
+                rune::CloseResponse::Defer
+            }
+        })
+        .on_quit_request(|s, tx| {
+            if s.can_leave(tx) {
+                rune::QuitResponse::Quit
+            } else {
+                rune::QuitResponse::Defer
+            }
+        });
     #[cfg(not(target_arch = "wasm32"))]
     let app = menus().into_iter().fold(app, rune::App::menu_item);
     app

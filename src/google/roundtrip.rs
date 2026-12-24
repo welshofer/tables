@@ -99,8 +99,8 @@ fn google_native_transport_round_trip() {
     rt.update(|s, tx| s.change(tx, |sheet| sheet.enter(a, "Q1 \"report\"\nNotes")));
     let local = inputs(rt.state.sheet());
     let link = rt.state.doc().google.as_ref().unwrap();
-    let (body, count, _) = write::batch(link, &local).unwrap();
-    assert_eq!(count, 1);
+    let (body, positions, _) = write::batch(link, &local).unwrap();
+    assert_eq!(positions, [a]);
     let verified = write::send_with(&tab, &link.base, &local, &body, send).unwrap();
     assert!(verified.cells == local);
     let (tx, rx) = channel();

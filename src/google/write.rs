@@ -125,7 +125,7 @@ impl App {
 
     pub(super) fn confirm_send(&mut self, tx: &mut Tx) {
         let editing = self.editing.is_some();
-        let doc = self.doc_mut();
+        let doc = &mut self.docs[self.open];
         let Some(link) = &mut doc.google else { return };
         let Some(preview) = link.outgoing.take() else {
             return;
@@ -135,18 +135,10 @@ impl App {
             return;
         }
         let (tab, base, local) = (link.tab.clone(), link.base.clone(), inputs(&doc.sheet));
-        let (send, recv) = channel();
-        link.pending = Some(recv);
         link.writing = true;
-        std::thread::spawn(move || {
-            let result = access_token().and_then(|token| {
-                send_with(&tab, &base, &local, &preview.body, |url, method| {
-                    request(&token, url, method)
-                })
-            });
-            let _ = send.send(result);
-        });
-        tx.wake_at(tx.clock() + 0.1);
+        link.pending = Some(self.google.worker(tx, move |send| {
+            send_with(&tab, &base, &local, &preview.body, send)
+        }));
     }
 }
 

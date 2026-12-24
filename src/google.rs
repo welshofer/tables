@@ -7,9 +7,11 @@ mod write;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+#[cfg(not(test))]
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+#[cfg(not(test))]
 use std::time::{Duration, Instant};
 
 use rune::{Align, El, Key, TextEdit, Tx, col, row, text, text_input};
@@ -55,11 +57,6 @@ impl Tab {
             book: book.into(),
             gid,
         })
-    }
-
-    fn fetch(&self) -> Result<Remote, String> {
-        let token = access_token()?;
-        self.read_with(|url, range| request(&token, url, Method::Get(range)))
     }
 
     // Unlike getByDataFilter, spreadsheets.get accepts a read-only sign-in. Resolve
@@ -237,6 +234,7 @@ impl Remote {
 }
 
 // Use the user's existing ADC setup. Never put the token on the command line or in a table.
+#[cfg(not(test))]
 fn access_token() -> Result<String, String> {
     let path = ["/opt/homebrew/bin/gcloud", "/usr/local/bin/gcloud"]
         .into_iter()
@@ -360,9 +358,12 @@ pub struct Google {
     address: TextEdit,
     error: Option<String>,
     pending: Option<(Tab, Reply)>,
+    #[cfg(test)]
+    fixture: Option<std::net::SocketAddr>,
 }
 
 type Reply = Receiver<Result<Remote, String>>;
+type Request<'a> = dyn Fn(&str, Method<'_>) -> Result<Json, String> + 'a;
 
 /// Session-only, never copied into a duplicated or synchronized document.
 pub struct Link {
@@ -396,14 +397,40 @@ fn inputs(sheet: &Sheet) -> BTreeMap<Pos, Input> {
         .collect()
 }
 
-fn fetch(tab: Tab, tx: &mut Tx) -> Reply {
-    let (send, recv) = channel();
-    std::thread::spawn(move || {
-        // Cancel or unlink drops the receiver.
-        let _ = send.send(tab.fetch());
-    });
-    tx.wake_at(tx.clock() + 0.1);
-    recv
+impl Google {
+    fn worker(
+        &self,
+        tx: &mut Tx,
+        job: impl FnOnce(&Request<'_>) -> Result<Remote, String> + Send + 'static,
+    ) -> Reply {
+        let (send, recv) = channel();
+        #[cfg(test)]
+        let fixture = self.fixture;
+        std::thread::spawn(move || {
+            #[cfg(not(test))]
+            let result =
+                access_token().and_then(|token| job(&|url, method| request(&token, url, method)));
+            #[cfg(test)]
+            let result = roundtrip::local_only(fixture, job);
+            // Cancel or unlink drops the receiver.
+            let _ = send.send(result);
+        });
+        tx.wake_at(tx.clock() + 0.1);
+        recv
+    }
+
+    fn fetch(&self, tab: Tab, tx: &mut Tx) -> Reply {
+        self.worker(tx, move |send| {
+            tab.read_with(|url, range| send(url, Method::Get(range)))
+        })
+    }
+
+    fn close(&mut self) {
+        self.visible = false;
+        self.address.clear();
+        self.pending = None;
+        self.error = None;
+    }
 }
 
 fn receive(recv: &Reply, clock: f64, tx: &mut Tx) -> Option<Result<Remote, String>> {
@@ -424,6 +451,8 @@ impl Default for Google {
             address: TextEdit::new(""),
             error: None,
             pending: None,
+            #[cfg(test)]
+            fixture: None,
         }
     }
 }
@@ -447,18 +476,18 @@ impl App {
         };
         tx.blur();
         self.google.error = None;
-        self.google.pending = Some((tab.clone(), fetch(tab, tx)));
+        self.google.pending = Some((tab.clone(), self.google.fetch(tab, tx)));
     }
 
     fn refresh_google(&mut self, tx: &mut Tx) {
         self.settle(tx);
-        if let Some(link) = &mut self.doc_mut().google
+        if let Some(link) = &mut self.docs[self.open].google
             && link.pending.is_none()
         {
             link.preview = None;
             link.notice = None;
             link.error = None;
-            link.pending = Some(fetch(link.tab.clone(), tx));
+            link.pending = Some(self.google.fetch(link.tab.clone(), tx));
         }
     }
 
@@ -603,7 +632,7 @@ impl App {
         let (tab, _) = self.google.pending.take().unwrap();
         match result {
             Ok(remote) => {
-                self.google = Google::default();
+                self.google.close();
                 self.new_doc(&remote.title, remote.sheet(), tx);
                 self.doc_mut().google = Some(Link {
                     tab,
@@ -755,7 +784,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
         );
     }
     let cancel = |s: &mut App, tx: &mut Tx| {
-        s.google = Google::default();
+        s.google.close();
         tx.blur();
     };
     let mut controls = row().w_full().items_center().gap(8.0);

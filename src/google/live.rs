@@ -59,6 +59,26 @@ impl App {
         tx.wake_at(tx.clock());
     }
 
+    fn sync_now(&mut self, tx: &mut Tx) {
+        if !self
+            .doc()
+            .google
+            .as_ref()
+            .is_some_and(|l| l.live.active() && l.pending.is_none())
+        {
+            return;
+        }
+        self.settle(tx);
+        if let Some(Link {
+            live: Mode::On { due, .. },
+            ..
+        }) = &mut self.doc_mut().google
+        {
+            *due = tx.clock();
+            self.poll_live(tx.clock(), tx);
+        }
+    }
+
     pub(super) fn poll_live(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let Some(link) = &self.doc().google else {
             return false;
@@ -86,14 +106,19 @@ impl App {
         if dirty {
             self.review_send(tx);
             self.confirm_send(tx);
-            if let Some(link) = &mut self.doc_mut().google
-                && link.error.is_some()
-            {
+            let Some(link) = &mut self.doc_mut().google else {
+                return true;
+            };
+            if link.error.is_some() {
                 link.live = Mode::Off;
+                return true;
             }
-        } else {
-            self.refresh_google(tx);
+            if link.pending.is_some() {
+                return true;
+            }
         }
+        // A formatting-only change needs no upload, but should not skip a requested read.
+        self.refresh_google(tx);
         true
     }
 }
@@ -177,6 +202,13 @@ pub(super) fn panel(link: &Link, t: &Theme) -> Option<El> {
                             .color(t.text)
                             .grow(1.0),
                     )
+                    .children(link.pending.is_none().then(|| {
+                        button(t, "google-sync-now", "Sync Now")
+                            .preserve_focus_on_press(true)
+                            .px(8.0)
+                            .child(text("Sync Now").font(font(12.0, 600.0)).color(t.text))
+                            .on_press(App::sync_now)
+                    }))
                     .child(
                         button(t, "google-pause", "Pause Live Sync")
                             .px(8.0)
@@ -237,11 +269,15 @@ mod tests {
         rt.update(|s, tx| s.change(tx, |sheet| sheet.enter(Pos::new(0, 0), "2")));
         assert!(due(&rt.state) > first);
         rt.update(|s, tx| assert!(!s.poll_live(first + 10.0, tx), "overlapping job"));
+        rt.update(App::sync_now);
         rt.frame(0.1);
+        assert!(rt.find("google-sync-now").is_none());
         rt.click("google-pause");
         rt.frame(0.1);
         assert!(worker.send(Err("late".into())).is_err());
         rt.update(|s, tx| assert!(!s.poll_live(first + 60.0, tx)));
+        rt.update(App::sync_now);
+        assert!(rt.state.doc().google.as_ref().unwrap().pending.is_none());
         rt.click("google-live");
         rt.frame(0.1);
         rt.click("google-enable");

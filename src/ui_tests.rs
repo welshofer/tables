@@ -169,6 +169,42 @@ impl Window {
 }
 
 #[test]
+fn quick_actions_filter_and_dispatch_without_editing_the_grid_on_a_miss() {
+    let mut w = Window::blank();
+    w.rt.set_viewport((720.0, 420.0), 2.0);
+    w.frames(5);
+    w.keys("keep this");
+    w.cmd('k');
+    w.keys("nothing here\n");
+    assert!(w.rt.find("quick-empty").is_some());
+    assert_eq!(w.input("A1"), "keep this");
+    w.press(Key::Escape, Mods::NONE);
+    assert!(w.rt.state.popover.is_none());
+    w.cmd('k');
+    w.keys("select");
+    w.press(Key::Down, Mods::NONE);
+    w.keys("\n");
+    assert_eq!(w.selected(), "A1:Z1");
+    w.cmd('k');
+    w.keys("sky rows");
+    w.click("quick-bands-blue");
+    assert_eq!(w.rt.state.sheet().bands, Some(crate::engine::Tint::Blue));
+    w.cmd('z');
+    assert!(w.rt.state.sheet().bands.is_none());
+    w.cmd('k');
+    w.keys("go cell\nB12\n");
+    assert_eq!(w.selected(), "B12");
+    w.press(
+        Key::Command('k'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    assert!(w.rt.state.chart_open);
+}
+
+#[test]
 fn templates_make_fresh_tables_without_replacing_customized_examples() {
     let mut w = Window::open();
     w.rt.set_viewport((720.0, 420.0), 2.0);

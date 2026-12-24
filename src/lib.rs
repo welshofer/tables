@@ -17,6 +17,7 @@ mod google;
 mod grid;
 #[cfg(unix)]
 mod mcp;
+mod quick;
 mod samples;
 mod store;
 mod swipe;
@@ -154,6 +155,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
         item!("Edit", "Paste Values", "paste-values", "cmd+shift+v"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
+        item!("View", "Quick Actions…", "quick", "cmd+k"),
         MenuItem::separator().menu("View"),
         item!("View", "Zoom In", "zoom-in", "cmd+="),
         item!("View", "Zoom Out", "zoom-out", "cmd+-"),

@@ -192,6 +192,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             #[cfg(unix)]
             Popover::Agents => agents(app, &t, hair),
             Popover::Templates => templates(&t),
+            Popover::Quick => crate::quick::view(app, &t),
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
         });
         if app.more_colors && matches!(p, Popover::TextColor | Popover::Fill) {
@@ -1201,7 +1202,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
 
 // Floating over the window
 
-fn panel(t: &Theme) -> El {
+pub(crate) fn panel(t: &Theme) -> El {
     el().fill(t.panel)
         .radius(10.0)
         .border(

@@ -1,5 +1,8 @@
 //! A live view of the selection. No chart data is stored in the sheet.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod svg;
+
 use rune::{Align, El, ScrollSpec, Shape, canvas, col, el, row, text};
 use rune_kit::{Kit, ScrollBar};
 
@@ -19,6 +22,10 @@ struct Bar {
 }
 
 impl App {
+    fn chart_range(&self) -> Rect {
+        self.chart_pin.unwrap_or_else(|| self.sel().rect())
+    }
+
     pub fn close_chart(&mut self) {
         self.chart_open = false;
         self.chart_pin = None;
@@ -72,10 +79,9 @@ fn bars(app: &App, r: Rect) -> Result<Vec<Bar>, &'static str> {
     Ok(bars)
 }
 
-fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
-    let height = if width > WIDTH { 88.0 } else { 148.0 };
+fn line_points(numbers: &[f64], width: f32, height: f32) -> Vec<[f32; 2]> {
     let step = (width - 12.0).max(0.0) / (numbers.len() - 1) as f32;
-    let points: Vec<_> = value::heights(numbers)
+    value::heights(numbers)
         .into_iter()
         .enumerate()
         .map(|(i, v)| {
@@ -84,7 +90,13 @@ fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
                 8.0 + (height - 16.0) * (1.0 - v as f32),
             ]
         })
-        .collect();
+        .collect()
+}
+
+fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
+    let height = if width > WIDTH { 88.0 } else { 148.0 };
+    let points = line_points(numbers, width, height);
+    let step = points[1][0] - points[0][0];
     let guides = [8.0, height / 2.0, height - 8.0]
         .map(|y| el().absolute(0.0, y).size(width, 1.0).fill(t.edge));
     let dots = points
@@ -108,7 +120,7 @@ fn trend(t: &Theme, numbers: &[f64], width: f32) -> El {
 }
 
 pub fn view(app: &App, t: &Theme, kit: &Kit, width: f32) -> El {
-    let range = app.chart_pin.unwrap_or_else(|| app.sel().rect());
+    let range = app.chart_range();
     let pinned = app.chart_pin.is_some();
     let source = bars(app, range);
     let kind = if app.chart_line { "Line" } else { "Bar" };

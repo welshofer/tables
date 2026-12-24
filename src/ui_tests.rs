@@ -392,6 +392,40 @@ fn sheet_canvas_keeps_hits_aligned_at_both_window_sizes() {
 }
 
 #[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn chart_export_is_complete_and_escapes_cell_text() {
+    let mut w = Window::blank();
+    w.rt.update(|s, tx| {
+        s.command("export-chart", tx);
+        assert!(s.grid_error.is_some());
+        s.change(tx, |sheet| {
+            sheet.enter(pos("A1"), "Cat & <tag>");
+            sheet.enter(pos("B1"), "-$10");
+            for row in 1..20 {
+                sheet.enter(Pos::new(1, row), "$20");
+            }
+            sheet.enter(pos("A20"), "Last");
+        });
+        s.select(pos("A1"), pos("B20"));
+    });
+    w.frames(4);
+    w.click("chart");
+    w.click("chart-pin");
+    w.click_cell("C2");
+    let svg = w.rt.state.chart_svg().unwrap();
+    assert!(svg.contains("Cat &amp; &lt;tag&gt;: -$10.00"));
+    assert!(!svg.contains("<tag>"));
+    assert!(svg.contains("Last: $20.00"));
+    assert!(svg.contains("x=\"268.00\" y=\"14\" width=\"110.00\""));
+    assert!(svg.contains("x=\"378.00\" y=\"14\" width=\"220.00\""));
+    w.click("chart-line");
+    let line = w.rt.state.chart_svg().unwrap();
+    assert_eq!(line.matches("<circle ").count(), 20);
+    assert!(line.contains("<polyline ") && line.contains("Last: $20.00"));
+    assert_eq!(w.selected(), "C2");
+}
+
+#[test]
 fn chart_pin_tracks_recalculation_not_the_next_selection() {
     let mut w = Window::blank();
     w.keys("5\n=A1*2\n");

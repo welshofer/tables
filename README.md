@@ -6,9 +6,13 @@ Taylor calls Tables "Apple Notes for Excel." What we love is how well he deliver
 
 It takes real care to fit that much into an app that still feels as inviting as a blank note. **Thank you, Taylor, for building Tables and sharing the source.** We want to keep that simplicity in everything we add.
 
-## Why we forked Tables
+## What's in this fork
 
 We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on.
+
+For a separate Mac app, [build Tables Local](#getting-tables). To connect a spreadsheet, see [Google Sheets](#google-sheets). No Google account is needed to work locally.
+
+### Everyday editing
 
 **Quick Actions.** Press Command-K and type a few words like `fit columns` or `rows mint`. Use the arrow keys and Return, or click a result. Escape closes the panel.
 
@@ -26,9 +30,13 @@ Tables saves as you work. If local storage is unavailable, keep the app open and
 
 **Paste Values.** Shift-Command-V pastes the results captured at copy time, without shifting formulas or replacing the destination’s formatting. Regular paste still carries formulas and styles.
 
+### Import and export
+
 **Import files.** Open a UTF-8 CSV or tab-separated file with Command-O. Tables recognizes consistent semicolon-separated CSV rows and accepts a first line such as `sep=;` or `sep=,` to choose the delimiter explicitly. It reports incomplete quoted fields or files beyond 702 columns or 100,000 rows instead of importing a partial table.
 
 To share just part of a table, select the cells and choose **File → Export Selection as CSV** or right-click and choose **Copy Selection as CSV**. Both use displayed values, not formula source.
+
+### Charts and table styling
 
 **Chart a selection.** Select a row or column of 2–64 numbers and click the chart icon next to the formula bar, or press Command-Shift-K. For category labels, include the column to the left. Switch between bars and a line to compare amounts or see a trend. The chart follows your selection without changing the table. For a trend line that stays in a cell, use Taylor's `SPARK` function.
 
@@ -42,7 +50,9 @@ Click **Pin Chart Range** to keep plotting the same cell addresses while you edi
 
 **Insert Total** needs empty, formula-ready cells below the numeric columns. If any destination is occupied, the whole selection is left alone.
 
-To use a result elsewhere without inserting a formula, click a total in the footer or right-click a selection and choose **Copy Calculation**. The menu shows the results before you copy.
+To use a result elsewhere without inserting a formula, click a total in the footer in taller windows or right-click a selection and choose **Copy Calculation**. The menu shows the results before you copy.
+
+### Mac workspace
 
 In narrow windows, use **More → Alignment** to align cells. The wider toolbar also offers one-click alignment and Find.
 
@@ -50,7 +60,11 @@ In narrow windows, use **More → Alignment** to align cells. The wider toolbar 
 
 On macOS, the sidebar uses native vibrancy and the selection footer uses Liquid Glass. In short windows, totals float on a solid background to leave space for the grid. **Reduce Transparency** or **Increase Contrast** switches both surfaces to solid backgrounds. Increase Contrast also strengthens grid lines and labels without changing your cell colors.
 
+## Google Sheets
+
 **Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, including date and percent display hints, but not other styles, other tabs or Google-only calculations. Opening never writes to Google.
+
+### Set up access
 
 This optional feature uses [Google Cloud CLI application default credentials](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment). Install `gcloud` in `/opt/homebrew/bin` or `/usr/local/bin`, enable the Sheets API in your Google Cloud project, and create a Desktop OAuth client. Keep its downloaded file outside this repository. Sign in once in Terminal:
 
@@ -60,17 +74,23 @@ gcloud auth application-default login --client-id-file=/path/to/client.json --sc
 
 This sets the Google Cloud CLI's local application default credentials, which other apps may also use. Imports are limited to 50,000 entries, 8 MB and the range A1:ZZ100000.
 
+### Refresh and resolve conflicts
+
 **Refresh** brings changes from that tab into the imported table in one undoable step. If both copies changed, Tables asks before combining edits by cell address. Cancel if either copy has been sorted or rows or columns have moved. If both copies changed the same cell differently, refresh stops before changing anything. The link lasts until you choose **Unlink**, quit, delete the table or replace it through folder sync. Your local copy stays in Tables.
 
 On a linked table, **More → Open in Google Sheets** takes you back to that tab. **Copy Google Sheets Link** copies its address without changing anyone’s access.
 
 After a conflict, **Keep Google Copy** saves the incoming version as a separate, unlinked table for comparison. The original keeps your edits and undo history. **Dismiss** discards only the incoming preview.
 
+### Send changes or enable two-way sync
+
 **Send Changes** is optional. To enable writes, sign in using the same command with `https://www.googleapis.com/auth/spreadsheets` instead of the read-only scope. Check the tab name and ID, then use **Previous** and **Next** to review each proposed change before you confirm. Quotation marks distinguish text from a formula. **Cancel** leaves both copies alone.
 
 Tables sends only changed cell inputs by address (up to 500 changes or 512 KB). It does not add rows or columns, copy styles, or preserve rich text runs on edited cells. Avoid concurrent edits: Tables checks Google before sending and reads back afterward, but Google doesn't lock the tab between those requests. Refresh if the result is uncertain.
 
-**Live Sync** is off by default. With write access and no unsent changes, choose **Live Sync → Enable Live Sync** on an imported tab. While that table is open, Tables checks Google every 30 seconds and sends cell changes after two quiet seconds. This includes clears, undo and changes by connected agents. Avoid sorting or moving rows in either app during live sync. Conflicts and errors pause automation. **Pause** stops future requests, not a send already underway. Wait for changes to finish before quitting: links and unsent requests do not resume on launch.
+**Live Sync** is off by default. With write access and no unsent changes, choose **Live Sync → Enable Live Sync** on an imported tab. While that table is open, Tables checks Google every 30 seconds and sends cell changes after two quiet seconds. This includes clears, undo and changes by connected agents. Avoid sorting or moving rows in either app during live sync.
+
+Choose **Sync Now** to send pending changes or check Google immediately. Conflicts and errors pause automation. **Pause** stops future requests, not a send already underway. Wait for changes to finish before quitting: links and unsent requests do not resume on launch.
 
 ## Features in the original project
 

@@ -633,7 +633,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
             return Some(panel);
         }
         if let Some(preview) = &link.outgoing {
-            return Some(write::confirmation(t, preview));
+            return Some(write::confirmation(t, link, preview));
         }
         if link.conflict.is_some()
             && let Some(message) = &link.error

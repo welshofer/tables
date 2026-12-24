@@ -62,7 +62,9 @@ On a linked table, **More → Open in Google Sheets** takes you back to that tab
 
 After a conflict, **Keep Google Copy** saves the incoming version as a separate, unlinked table for comparison. The original keeps your edits and undo history. **Dismiss** discards only the incoming preview.
 
-**Send Changes** is optional. To enable writes, sign in using the same command with `https://www.googleapis.com/auth/spreadsheets` instead of the read-only scope. Review the tab and the number of edits and clears, then confirm. Tables sends only changed cell inputs by address (up to 500 changes or 512 KB). It does not add rows or columns, copy styles, or preserve rich text runs on edited cells. Avoid concurrent edits: Tables checks Google before sending and reads back afterward, but Google doesn't lock the tab between those requests. Refresh if the result is uncertain.
+**Send Changes** is optional. To enable writes, sign in using the same command with `https://www.googleapis.com/auth/spreadsheets` instead of the read-only scope. Check the tab name and ID, then use **Previous** and **Next** to review each proposed change before you confirm. Quotation marks distinguish text from a formula. **Cancel** leaves both copies alone.
+
+Tables sends only changed cell inputs by address (up to 500 changes or 512 KB). It does not add rows or columns, copy styles, or preserve rich text runs on edited cells. Avoid concurrent edits: Tables checks Google before sending and reads back afterward, but Google doesn't lock the tab between those requests. Refresh if the result is uncertain.
 
 **Live Sync** is off by default. With write access and no unsent changes, choose **Live Sync → Enable Live Sync** on an imported tab. While that table is open, Tables checks Google every 30 seconds and sends cell changes after two quiet seconds. This includes clears, undo and changes by connected agents. Avoid sorting or moving rows in either app during live sync. Conflicts and errors pause automation. **Pause** stops future requests, not a send already underway. Wait for changes to finish before quitting: links and unsent requests do not resume on launch.
 

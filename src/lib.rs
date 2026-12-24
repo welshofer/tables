@@ -118,6 +118,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "Open Google Sheet…", "google"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         item!("File", "Export Selection as CSV…", "export-selection"),
+        item!("File", "Export Chart as SVG…", "export-chart"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
         item!("File", "Connect Claude or ChatGPT…", "agents"),

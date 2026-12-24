@@ -378,7 +378,7 @@ impl App {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            "export" | "export-selection" => self.export(id == "export-selection", tx),
+            "export" | "export-selection" | "export-chart" => self.export(id, tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "duplicate" => {
@@ -793,31 +793,33 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn export(&mut self, selection: bool, tx: &mut Tx) {
+    fn export(&mut self, id: &str, tx: &mut Tx) {
+        let (title, suffix, contents) = match id {
+            "export-chart" => match self.chart_svg() {
+                Ok(svg) => ("Export Chart as SVG", " - Chart.svg", svg),
+                Err(message) => return self.report_error(message, tx),
+            },
+            "export-selection" => ("Export Selection as CSV", " - Selection.csv", self.csv(true)),
+            _ => ("Export CSV", ".csv", self.csv(false)),
+        };
         let name = if self.doc().title.is_empty() {
             "Untitled"
         } else {
             &self.doc().title
         };
-        let (title, suffix) = if selection {
-            ("Export Selection as CSV", " - Selection")
-        } else {
-            ("Export CSV", "")
-        };
         let options = rune::FileDialogOptions {
             title: title.into(),
-            file_name: Some(format!("{}{suffix}.csv", name.replace(['/', ':'], "-"))),
+            file_name: Some(format!("{}{suffix}", name.replace(['/', ':'], "-"))),
             ..Default::default()
         };
-        let csv = self.csv(selection);
         tx.save_file(options, move |s: &mut Self, picked, tx| {
             let path = match picked {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
                 Err(_) => return s.report_error("Couldn’t open the save dialog.", tx),
             };
-            if let Err(e) = std::fs::write(&path, csv) {
-                s.grid_error = Some("Couldn’t save the CSV file. Check the destination.");
+            if let Err(e) = std::fs::write(&path, contents) {
+                s.grid_error = Some("Couldn’t save the file. Check the destination.");
                 tx.announce(format!("Couldn’t export: {e}"), rune::LiveRegion::Assertive);
             }
         });
@@ -1018,6 +1020,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
         .item(PopupItem::new("export-selection", "Export Selection as CSV…"))
+        .item(PopupItem::new("export-chart", "Export Chart as SVG…"))
         .item(PopupItem::new("export", "Export CSV…"));
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()

@@ -32,6 +32,8 @@ To share just part of a table, select the cells and choose **File → Export Sel
 
 Click **Pin Chart Range** to keep plotting the same cell addresses while you edit. The chart still recalculates. Click its range to jump back to the source cells. Unpin it, close the chart or switch tables to follow the selection again.
 
+**File → Export Chart as SVG** saves the whole series, including labels below the visible part of the inspector, in a scalable image. It uses the pinned range if there is one.
+
 **Alternate row colors.** Choose **More → Alternating Rows** to give the table a subtle stripe in Graphite, Mint, Sky or Lavender. Bands grow with the data and sit underneath your own cell colors. Choose **Plain** to remove them.
 
 **Fit columns.** Select several columns and choose **Table → Fit Selected Columns**. Double-click a divider to fit a single column.

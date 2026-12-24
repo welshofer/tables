@@ -26,6 +26,7 @@ pub enum Popover {
     TextColor,
     Fill,
     Templates,
+    Quick,
     /// The apps whose agents can work in the tables.
     #[cfg(unix)]
     Agents,
@@ -70,6 +71,7 @@ pub struct App {
     pub title: TextEdit,
     pub search: TextEdit,
     pub find: crate::find::Find,
+    pub quick: crate::quick::Quick,
     pub address: TextEdit,
     pub locating: bool,
     pub sidebar: bool,
@@ -157,6 +159,7 @@ impl App {
             title: TextEdit::new(""),
             search: TextEdit::new(""),
             find: Default::default(),
+            quick: Default::default(),
             address: TextEdit::new(""),
             locating: false,
             sidebar: true,

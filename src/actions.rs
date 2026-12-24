@@ -107,7 +107,7 @@ impl App {
     /// Keys no text field took.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         self.swipe.close();
-        if self.popover == Some(Popover::Templates) {
+        if matches!(self.popover, Some(Popover::Templates | Popover::Quick)) {
             if ev.key == Key::Escape {
                 self.popover = None;
                 tx.blur();
@@ -122,6 +122,7 @@ impl App {
                 ('n', true) => "templates",
                 ('\\', _) => "sidebar",
                 ('k', true) => "chart",
+                ('k', false) => "quick",
                 ('+' | '=', _) => "zoom-in",
                 ('-', _) => "zoom-out",
                 ('0', _) => "zoom-reset",
@@ -239,6 +240,11 @@ impl App {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
             "new" => self.new_doc("", Default::default(), tx),
+            "quick" => {
+                self.quick = Default::default();
+                self.popover = Some(Popover::Quick);
+                tx.focus("quick-query", false);
+            }
             "save" => self.settle(tx),
             "templates" => {
                 self.settle(tx);
@@ -596,7 +602,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
-        if self.popover == Some(Popover::Templates) {
+        if matches!(self.popover, Some(Popover::Templates | Popover::Quick)) {
             return;
         }
         self.commit(tx);
@@ -999,6 +1005,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
     ]
     .map(|(id, label, align)| PopupItem::new(id, label).checked(app.shown_alignment() == Some(align)));
     let m = PopupMenu::new()
+        .item(PopupItem::new("quick", "Quick Actions…"))
         .item(PopupItem::new("find", "Find in Table…"))
         .item(PopupItem::new("templates", "New from Template…"))
         .submenu("Alignment", PopupMenu::new().items(alignment))

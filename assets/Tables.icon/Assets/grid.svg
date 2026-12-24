@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="letter" gradientUnits="userSpaceOnUse" x1="414" y1="204" x2="589" y2="820">
+      <stop offset="0%" stop-color="#FFFFFE"/>
+      <stop offset="100%" stop-color="#EAFFF6"/>
+    </linearGradient>
+    <linearGradient id="cells" gradientUnits="userSpaceOnUse" x1="0" y1="420" x2="0" y2="820">
+      <stop offset="0%" stop-color="#D7FFE7" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#BDF9E2" stop-opacity="0.36"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cells)" stroke="#FFF" stroke-width="3" stroke-opacity="0.42" d="
+    M180 420 H348 q24 0 24 24 V576 q0 24 -24 24 H180 q-24 0 -24 -24 V444 q0 -24 24 -24Z
+    M676 420 H844 q24 0 24 24 V576 q0 24 -24 24 H676 q-24 0 -24 -24 V444 q0 -24 24 -24Z
+    M180 640 H348 q24 0 24 24 V796 q0 24 -24 24 H240 q-84 0 -84 -84 V664 q0 -24 24 -24Z
+    M676 640 H844 q24 0 24 24 V736 q0 84 -84 84 H676 q-24 0 -24 -24 V664 q0 -24 24 -24Z"/>
+  <path fill="url(#letter)" stroke="#FFF" stroke-width="3" stroke-opacity="0.42" d="
+    M240 204 H784 q84 0 84 84 V356 q0 24 -24 24 H636 q-24 0 -24 24 V796 q0 24 -24 24 H436 q-24 0 -24 -24 V404 q0 -24 -24 -24 H180 q-24 0 -24 -24 V288 q0 -84 84 -84Z"/>
+</svg>

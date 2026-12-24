@@ -3,7 +3,7 @@
 use rune::{Align, El, Key, TextEdit, Tx, row, text, text_input};
 
 use crate::app::App;
-use crate::engine::Pos;
+use crate::engine::{Cell, Pos};
 use crate::grid;
 use crate::theme::{Theme, font, icons};
 use crate::ui::{button, icon_button};
@@ -30,71 +30,90 @@ fn order(p: &Pos) -> (u32, u32) {
     (p.row, p.col)
 }
 
-impl App {
-    pub fn show_find(&mut self, tx: &mut Tx) {
-        self.find.visible = true;
-        self.find.last_run = None;
-        self.find.matches = None;
+impl Find {
+    pub fn show(&mut self, tx: &mut Tx) {
+        self.visible = true;
+        self.last_run = None;
+        self.matches = None;
         tx.focus("find-query", false);
     }
 
-    pub fn hide_find(&mut self, tx: &mut Tx) {
-        if self.find.query.focused {
+    pub fn hide(&mut self, tx: &mut Tx) {
+        if self.query.focused {
             tx.blur();
         }
-        self.find.visible = false;
-        self.find.matches = None;
+        self.visible = false;
+        self.matches = None;
     }
 
-    pub fn find_next(&mut self, back: bool, tx: &mut Tx) {
-        self.commit(tx);
-        let query = &self.find.query.text;
+    pub fn next<'a>(
+        &mut self,
+        active: Pos,
+        back: bool,
+        tx: &mut Tx,
+        cells: impl Iterator<Item = (&'a Pos, &'a Cell)>,
+        display: impl Fn(Pos) -> String,
+    ) -> Option<Pos> {
+        let query = &self.query.text;
         if query.is_empty() {
-            return self.show_find(tx);
+            self.show(tx);
+            return None;
         }
-        let repeat = self.find.last_run.as_ref() == Some(query);
+        let repeat = self.last_run.as_ref() == Some(query);
         if !repeat {
-            self.find.last_run = Some(query.clone());
+            self.last_run = Some(query.clone());
         }
-        if self.find.matches.as_ref().is_none_or(|(q, _)| q != query) {
+        if self.matches.as_ref().is_none_or(|(q, _)| q != query) {
             let needle = query.to_lowercase();
-            let mut hits: Vec<_> = self
-                .sheet()
-                .cells()
-                .iter()
+            let mut hits: Vec<_> = cells
                 .filter(|(p, cell)| {
                     cell.input.to_lowercase().contains(&needle)
-                        || self
-                            .calc
-                            .display(self.sheet(), **p)
-                            .to_lowercase()
-                            .contains(&needle)
+                        || display(**p).to_lowercase().contains(&needle)
                 })
                 .map(|(&p, _)| p)
                 .collect();
             hits.sort_unstable_by_key(order);
-            self.find.matches = Some((query.clone(), hits));
+            self.matches = Some((query.clone(), hits));
         }
-        let (_, hits) = self.find.matches.as_ref().unwrap();
+        let (_, hits) = self.matches.as_ref().unwrap();
         if hits.is_empty() {
-            return;
+            return None;
         }
-        let at = order(&self.sel().active);
-        let i = match hits.binary_search_by_key(&at, order) {
+        let i = match hits.binary_search_by_key(&order(&active), order) {
             Ok(i) if !repeat => i,
             Ok(i) | Err(i) if back => (i + hits.len() - 1) % hits.len(),
             Ok(i) => (i + 1) % hits.len(),
             Err(i) => i % hits.len(),
         };
-        let p = hits[i];
+        Some(hits[i])
+    }
+}
+
+impl App {
+    pub fn find_next(&mut self, back: bool, tx: &mut Tx) {
+        self.commit(tx);
+        let doc = &self.docs[self.open];
+        let Some(p) = self
+            .find
+            .next(doc.sel.active, back, tx, doc.sheet.cells().iter(), |p| {
+                self.calc.display(&doc.sheet, p)
+            })
+        else {
+            return;
+        };
         self.select(p, p);
         self.tab_from = None;
         grid::reveal(self, p, tx);
     }
 }
 
-pub fn bar(app: &App, t: &Theme) -> Option<El> {
-    let f = &app.find;
+pub fn bar<S: 'static>(
+    f: &Find,
+    active: Pos,
+    t: &Theme,
+    state: fn(&mut S) -> &mut Find,
+    next: fn(&mut S, bool, &mut Tx),
+) -> Option<El> {
     if !f.visible {
         return None;
     }
@@ -106,7 +125,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
             let count = hits.len();
             let label = if count == 0 {
                 "No matches".into()
-            } else if let Ok(i) = hits.binary_search_by_key(&order(&app.sel().active), order) {
+            } else if let Ok(i) = hits.binary_search_by_key(&order(&active), order) {
                 format!("{} of {count}", i + 1)
             } else {
                 format!("{count} found")
@@ -127,7 +146,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                     .font(font(12.0, 500.0))
                     .color(t.text),
             )
-            .on_press(move |s: &mut App, tx: &mut Tx| s.find_next(back, tx))
+            .on_press(move |s: &mut S, tx: &mut Tx| next(s, back, tx))
     };
     Some(
         row()
@@ -153,11 +172,11 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
                     .radius(7.0)
                     .fill(t.bg)
                     .color(t.text)
-                    .on_edit(|s: &mut App| &mut s.find.query)
-                    .on_input_key(|s: &mut App, ev, tx| {
+                    .on_edit(move |s: &mut S| &mut state(s).query)
+                    .on_input_key(move |s: &mut S, ev, tx| {
                         match ev.key {
-                            Key::Enter => s.find_next(ev.mods.shift, tx),
-                            Key::Escape => s.hide_find(tx),
+                            Key::Enter | Key::Command('g') => next(s, ev.mods.shift, tx),
+                            Key::Escape => state(s).hide(tx),
                             _ => return false,
                         }
                         true
@@ -169,7 +188,7 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
             .child(
                 icon_button(t, "close-find", "Close Find", &icons::CLOSE, false)
                     .preserve_focus_on_press(true)
-                    .on_press(App::hide_find),
+                    .on_press(move |s: &mut S, tx: &mut Tx| state(s).hide(tx)),
             ),
     )
 }

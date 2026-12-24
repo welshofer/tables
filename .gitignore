@@ -7,8 +7,14 @@
 .env.*
 !.env.example
 client_secret*.json
+Tables-Google-Desktop.json
 credentials.json
 token.json
 service-account*.json
 *.p8
 *.p12
+
+# Local Canvas workspaces and their migration backups
+canvases.json
+canvases.v*.json
+canvases.lock

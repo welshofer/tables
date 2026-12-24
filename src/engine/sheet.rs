@@ -160,6 +160,11 @@ impl Cell {
 }
 
 pub const DEFAULT_COL_WIDTH: f32 = 104.0;
+
+pub(crate) fn column_width(width: f32) -> f32 {
+    width.clamp(32.0, 800.0).round()
+}
+
 const START_COLS: u32 = 26;
 const START_ROWS: u32 = 200;
 
@@ -223,7 +228,7 @@ impl Sheet {
     }
 
     pub fn set_width(&mut self, col: u32, width: f32) {
-        Rc::make_mut(&mut self.widths).insert(col, width.clamp(32.0, 800.0).round());
+        Rc::make_mut(&mut self.widths).insert(col, column_width(width));
     }
 
     /// One past the last column and row that hold anything.
@@ -409,6 +414,9 @@ impl Sheet {
         let mut r = self.trim(r);
         if self.header && r.min.row == 0 {
             r.min.row = 1;
+        }
+        if r.min.row >= r.max.row {
+            return None;
         }
         let filled = self.filled(r);
         r.max.row = (filled.iter().filter(|p| !self.input(**p).is_empty()))
@@ -848,12 +856,22 @@ impl Calc {
         {
             return summary;
         }
+        let summary = self.summary_where(r, |_| true);
+        self.last_summary.set(Some((r, summary)));
+        summary
+    }
+
+    // A filter can change without a recalculation, so only unfiltered totals are cached.
+    pub(crate) fn summary_where(&self, r: Rect, include_row: impl Fn(u32) -> bool) -> Summary {
         let mut s = Summary::default();
         for c in r.min.col..=r.max.col {
-            for (_, v) in self
+            for (pos, v) in self
                 .values
                 .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
             {
+                if !include_row(pos.row) {
+                    continue;
+                }
                 match v.value {
                     Value::Num(n) => {
                         if s.numbers == 0 {
@@ -875,7 +893,6 @@ impl Calc {
                 s.filled += 1;
             }
         }
-        self.last_summary.set(Some((r, s)));
         s
     }
 }

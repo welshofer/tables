@@ -7,7 +7,8 @@ use crate::theme::{Theme, font, icons};
 use crate::ui::panel;
 
 const ROWS: usize = 6;
-const ACTIONS: &[(&str, &str, &str)] = &[
+pub(crate) type Action = (&'static str, &'static str, &'static str);
+const ACTIONS: &[Action] = &[
     ("find", "Find in Table", "⌘F"),
     ("go-to", "Go to Cell", "⌘L"),
     ("chart", "Show or Hide Chart", "⇧⌘K"),
@@ -36,18 +37,24 @@ const ACTIONS: &[(&str, &str, &str)] = &[
 pub struct Quick {
     query: TextEdit,
     cursor: Option<(String, usize)>,
+    actions: &'static [Action],
 }
 
 impl Default for Quick {
     fn default() -> Self {
-        Self {
-            query: TextEdit::new(""),
-            cursor: None,
-        }
+        Self::new(ACTIONS)
     }
 }
 
 impl Quick {
+    pub(crate) fn new(actions: &'static [Action]) -> Self {
+        Self {
+            query: TextEdit::new(""),
+            cursor: None,
+            actions,
+        }
+    }
+
     fn pick(&self) -> usize {
         self.cursor
             .as_ref()
@@ -55,9 +62,10 @@ impl Quick {
             .map_or(0, |(_, index)| *index)
     }
 
-    fn matches(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+    fn matches(&self) -> Vec<Action> {
         let query = self.query.text.to_lowercase();
-        let mut matches: Vec<_> = ACTIONS
+        let mut matches: Vec<_> = self
+            .actions
             .iter()
             .copied()
             .filter(|(_, title, _)| {
@@ -72,40 +80,54 @@ impl Quick {
     }
 }
 
-fn run(app: &mut App, tx: &mut Tx, id: &str) {
-    tx.blur();
-    if !app.command(id, tx) {
-        tx.announce("This action isn’t available.", rune::LiveRegion::Assertive);
-    }
-}
-
-fn key(app: &mut App, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let matches = app.quick.matches();
-    let count = matches.len();
-    match event.key {
-        Key::Escape => {
-            app.popover = None;
-            tx.blur();
-        }
-        Key::Enter => {
-            if let Some(&(id, _, _)) = matches.get(app.quick.pick()) {
-                run(app, tx, id);
-            }
-        }
-        Key::Up | Key::Down | Key::Tab if count > 0 => {
-            let back = event.key == Key::Up || (event.key == Key::Tab && event.mods.shift);
-            let step = if back { count - 1 } else { 1 };
-            let index = (app.quick.pick() + step) % count;
-            app.quick.cursor = Some((app.quick.query.text.clone(), index));
-            tx.announce(matches[index].1, rune::LiveRegion::Polite);
-        }
-        _ => return false,
-    }
-    true
-}
-
 pub fn view(app: &App, t: &Theme) -> El {
-    let quick = &app.quick;
+    palette(
+        &app.quick,
+        t,
+        |s: &mut App| Some(&mut s.quick),
+        |s, id, tx| {
+            s.popover = None;
+            if let Some(id) = id
+                && !s.command(id, tx)
+            {
+                tx.announce("This action isn’t available.", rune::LiveRegion::Assertive);
+            }
+        },
+    )
+}
+
+pub(crate) fn palette<S: 'static>(
+    quick: &Quick,
+    t: &Theme,
+    state: fn(&mut S) -> Option<&mut Quick>,
+    finish: fn(&mut S, Option<&str>, &mut Tx),
+) -> El {
+    let run = move |s: &mut S, id: Option<&str>, tx: &mut Tx| {
+        tx.blur();
+        finish(s, id, tx);
+    };
+    let key = move |s: &mut S, event: &KeyEvent, tx: &mut Tx| {
+        let Some(quick) = state(s) else { return false };
+        let matches = quick.matches();
+        let count = matches.len();
+        match event.key {
+            Key::Escape => run(s, None, tx),
+            Key::Enter => {
+                if let Some(&(id, _, _)) = matches.get(quick.pick()) {
+                    run(s, Some(id), tx);
+                }
+            }
+            Key::Up | Key::Down | Key::Tab if count > 0 => {
+                let back = event.key == Key::Up || (event.key == Key::Tab && event.mods.shift);
+                let step = if back { count - 1 } else { 1 };
+                let index = (quick.pick() + step) % count;
+                quick.cursor = Some((quick.query.text.clone(), index));
+                tx.announce(matches[index].1, rune::LiveRegion::Polite);
+            }
+            _ => return false,
+        }
+        true
+    };
     let matches = quick.matches();
     let count = matches.len();
     let pick = quick.pick();
@@ -149,7 +171,7 @@ pub fn view(app: &App, t: &Theme) -> El {
                     } else {
                         t.muted
                     }))
-                    .on_press(move |s: &mut App, tx: &mut Tx| run(s, tx, id))
+                    .on_press(move |s: &mut S, tx: &mut Tx| run(s, Some(id), tx))
             });
     let search = row()
         .w_full()
@@ -171,7 +193,7 @@ pub fn view(app: &App, t: &Theme) -> El {
                 .no_focus_ring()
                 .color(t.text)
                 .caret(t.accent, t.accent.alpha(0.25))
-                .on_edit(|s: &mut App| &mut s.quick.query)
+                .on_edit_opt(move |s: &mut S| Some(&mut state(s)?.query))
                 .on_input_key(key),
         )
         .children((count > 0).then(|| {
@@ -184,7 +206,7 @@ pub fn view(app: &App, t: &Theme) -> El {
         .role("dialog")
         .label("Quick Actions")
         .anchored("toolbar", Side::Bottom, Align::Center, 5.0)
-        .modal(true, |s: &mut App| s.popover = None)
+        .modal_tx(true, move |s: &mut S, tx| run(s, None, tx))
         .child(
             col()
                 .w(368.0)

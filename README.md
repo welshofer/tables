@@ -6,11 +6,37 @@ Taylor calls Tables "Apple Notes for Excel." What we love is how well he deliver
 
 It takes real care to fit that much into an app that still feels as inviting as a blank note. **Thank you, Taylor, for building Tables and sharing the source.** We want to keep that simplicity in everything we add.
 
-## What's in this fork
+## Tables Canvas for Mac
 
-We're keeping a separate fork so we can try ideas for our own workflows without asking Taylor to take them on.
+**Canvas is the default Mac window in this fork.** Put several tables and charts on one canvas, drag them into place, and use formulas that refer to other tables. The right inspector follows the selected cells, tables or chart. See [Using Canvas](#using-canvas) for examples.
 
-For a separate Mac app, [build Tables Local](#getting-tables). To connect a spreadsheet, see [Google Sheets](#google-sheets). No Google account is needed to work locally.
+With Rust and Xcode installed on macOS 27, build and open the fork from the repository root:
+
+```sh
+scripts/mac-app.sh --personal
+open "dist/Tables Canvas.app"
+```
+
+`cargo run --locked` opens the same editor in development. Both forms of `scripts/mac-app.sh` build Canvas; `--personal` always signs just for this Mac. Neither checks for upstream updates. For Taylor's original app, use [his releases](https://github.com/taylorotwell/tables/releases/latest).
+
+| Window | Storage | Google Sheets |
+| --- | --- | --- |
+| **Canvas** (default) | The Tables Canvas v4 workspace, including table layouts, charts and Google links | Import a spreadsheet as one canvas with a table per tab. Edits stay local. |
+| **Classic** (`--classic`) | The independent Tables Local library and its optional sync folder | [Open, refresh or send changes to a single tab](#google-sheets-in-classic). The session link ends at quit. |
+
+## Google Sheets
+
+Click **Google Sheets** at the bottom of the Canvas sidebar, or choose **File → Google Sheets** if the sidebar is hidden. Choose **Sign in with Google** if prompted. No account is needed to work locally.
+
+Search files you’ve already shared with the app, or choose a file from Drive. **Import** creates a canvas, marked with a cloud in the sidebar. **Open Canvas** returns to the existing local copy without overwriting edits. **Refresh** refreshes the file list, not the cells. A saved link identifies the spreadsheet and tabs; it does **not** enable two-way sync.
+
+Canvas imports values, supported formulas, cross-tab references and basic formatting. Unsupported formulas use Google's calculated values. Merged regions, Google charts and advanced formatting aren't recreated.
+
+For a new Google client, enable the Drive, Sheets and Picker APIs, configure the `https://www.googleapis.com/auth/drive.file` scope and create a Desktop OAuth client. Keep the client JSON outside this repository. Use **Choose Client JSON** in the Google Sheets panel. The client, account and refresh token are stored in macOS Keychain. **Disconnect** leaves local canvases and client setup intact.
+
+## Classic tables
+
+For the single-table editor, run `cargo run --locked -- --classic` or `open -n "dist/Tables Canvas.app" --args --classic`. This opens Tables Local, not a different view of your canvases. Its `tables-local` agent connection only serves classic documents.
 
 ### Everyday editing
 
@@ -60,7 +86,7 @@ In narrow windows, use **More → Alignment** to align cells. The wider toolbar 
 
 On macOS, the sidebar uses native vibrancy and the selection footer uses Liquid Glass. In short windows, totals float on a solid background to leave space for the grid. **Reduce Transparency** or **Increase Contrast** switches both surfaces to solid backgrounds. Increase Contrast also strengthens grid lines and labels without changing your cell colors.
 
-## Google Sheets
+## Google Sheets in Classic
 
 **Open a Google Sheet (Mac).** Choose **File → Open Google Sheet**, paste the address of a tab from your browser (including `gid=`), and click **Open**. This makes a new local copy in your usual Tables storage, including any folder you sync. It imports entered values and formulas, including date and percent display hints, but not other styles, other tabs or Google-only calculations. Opening never writes to Google.
 
@@ -110,14 +136,6 @@ Tables is written in Rust with [Rune](https://github.com/anomalyco/rune).
 </picture>
 </p>
 
-## Getting Tables
-
-For the original app, [download Tables from Taylor's releases](https://github.com/taylorotwell/tables/releases/latest/download/Tables.zip), unzip it, and move it to your Applications folder. It requires a Mac with Apple silicon.
-
-**Run this fork alongside the original.** With Rust and Xcode installed on macOS 27, run `scripts/mac-app.sh --personal` to build `dist/Tables Local.app`. For development, use `cargo run --locked --features personal`. This variant has separate local storage, a separate `tables-local` agent connection and no upstream updater. It does not copy your existing tables. Pick a different sync folder to keep the two libraries independent.
-
-The original build mode (`cargo run --locked` without `personal`) still uses the original app's local storage. Do not run both against the same library at once.
-
 ## Connecting agents to the original app
 
 Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table.
@@ -135,3 +153,48 @@ codex mcp add tables -- /Applications/Tables.app/Contents/MacOS/Tables mcp
 ```
 
 Then ask for something like "Make a table comparing these three quotes". Tables opens by itself if it is closed.
+
+## Using Canvas
+
+Canvas reopens your last project, including zoom, table positions and sizes, formatting, formulas, filters, frozen headers, charts and sidebars. Only a missing workspace starts the **Sales overview** example. A locked, unreadable or newer-format workspace produces an error instead.
+
+The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a change. Closing or quitting commits the current cell or valid rename and saves immediately. Only one instance can open the workspace. The app never merges other libraries on its own. When upgrading a version 1–3 file in this folder, it retains the original alongside the new version. Scripted and headless previews use temporary data.
+
+### Canvases and tables
+
+- Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Use the pencil to rename it. Search matches canvas and table names.
+- Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
+- Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
+- Shift-click or Command-click titles to select multiple tables. Drag one to move the group. Open **Arrange** to align two or more tables or distribute three or more with equal gaps. Press Escape to deselect.
+- Drag empty canvas space or scroll to pan. Pinch to zoom. **Fit** shows everything without moving it. **Gather** arranges and fits the tables and charts. **Reset layout** arranges them at the current zoom.
+
+### Selection and formatting
+
+- Press Command-K for **Quick Actions**, including Add Chart, Fit Selected Columns and Google Sheets. Command-F searches visible cells in the active table by input, formula or displayed result. Return and Shift-Return move between hits.
+- Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table. Click a footer total to copy it.
+- Drag the divider between column letters to resize a column. Double-click the divider to fit its contents, or right-click a selection and choose **Fit Selected Columns**.
+- Use the top toolbar for number format, bold, italic and alignment. Open **Format** for decimals, text color and fill. Selecting a table title switches the inspector to arrangement and table styles.
+- Right-click a selection to copy it as CSV or paste just the values (Shift-Command-V). Regular paste carries formulas and styles. A cut pasted into another canvas leaves the original cells intact.
+- Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single displayed value, blanks or nonblanks. Each table supports one filter. Click **Clear filter** in its title to restore all rows. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
+
+### Linked charts
+
+Select Revenue A1 through D5 and click **Add Chart** to compare sales, costs and profit by channel. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Add Chart** uses the table and skips a recognized closing total.
+
+Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge** to change one dimension or a **corner** to change both. The opposite side stays fixed. The plot, labels and legend adapt while you drag, and the footer shows the size in points. Press Escape during the drag to undo it.
+
+Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar** and **Line** show all numeric series. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+
+Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.
+
+Chart size, position, type and series selection autosave with the canvas. Charts saved before resizing was available open at 424 × 260 points. Builds predating the chart type picker cannot open the current workspace format.
+
+### Linked formulas
+
+Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
+
+Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
+
+Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
+
+Canvas supports up to 100 columns and 2,000 rows per table, with a combined limit of 702 columns. Imports trim trailing unused rows and columns and reject grid responses over 32 MiB. `COLUMN()` is unavailable because the temporary calculation sheet uses different column numbers. Run `cargo test --locked canvas` for the interaction and calculation tests.

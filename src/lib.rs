@@ -6,6 +6,8 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+#[cfg(not(target_arch = "wasm32"))]
+mod canvas;
 mod chart;
 #[cfg(unix)]
 mod connect;
@@ -170,8 +172,46 @@ fn menus() -> Vec<MenuItem<App>> {
     items
 }
 
+#[cfg(unix)]
+fn app_bundle(exe: &std::path::Path) -> Option<&std::path::Path> {
+    exe.ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn opens_canvas(first: Option<&str>) -> bool {
+    match first {
+        Some("--canvas") => true,
+        Some("--classic" | "mcp") => false,
+        #[cfg(unix)]
+        Some(mcp::BEHIND) => false,
+        _ => app::PERSONAL,
+    }
+}
+
+#[cfg(all(test, target_os = "macos", feature = "personal"))]
+#[test]
+fn finder_and_previews_open_canvas_but_background_agents_open_classic() {
+    assert!(opens_canvas(None));
+    assert!(opens_canvas(Some("--tree")));
+    assert!(opens_canvas(Some("--canvas")));
+    assert!(!opens_canvas(Some("--classic")));
+    assert!(!opens_canvas(Some(mcp::BEHIND)));
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
+    #[cfg(not(target_arch = "wasm32"))]
+    if opens_canvas(std::env::args().nth(1).as_deref()) {
+        #[cfg(target_os = "macos")]
+        if !rune::is_headless()
+            && std::env::current_exe().is_ok_and(|exe| app_bundle(&exe).is_none())
+            && let Err(error) = rune::set_app_icon(include_bytes!("../assets/icon.png").as_slice())
+        {
+            eprintln!("Couldn’t set the Canvas Dock icon: {error}");
+        }
+        return canvas::run();
+    }
     let app = build(App::launch);
     #[cfg(not(target_arch = "wasm32"))]
     let app = {

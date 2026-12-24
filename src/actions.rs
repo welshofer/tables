@@ -4,8 +4,9 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
+use crate::engine::sheet::Summary;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited, value,
+    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, delimited, value,
 };
 use crate::grid;
 use crate::store::Selection;
@@ -17,6 +18,47 @@ const BANDS: [(&str, &str, Option<Tint>); 5] = [
     ("bands-blue", "Sky", Some(Tint::Blue)),
     ("bands-purple", "Lavender", Some(Tint::Purple)),
 ];
+
+type StyleChange = Box<dyn Fn(&mut Style)>;
+
+/// Decide once from the active cell, then apply the same change to the whole selection.
+pub(crate) fn style_change(
+    id: &str,
+    active: Style,
+    shown: impl FnOnce() -> String,
+) -> Option<StyleChange> {
+    let align = |a| move |st: &mut Style| st.align = (active.align != Some(a)).then_some(a);
+    let format = |f| {
+        move |st: &mut Style| {
+            st.format = f;
+            st.decimals = None;
+        }
+    };
+    Some(match id {
+        "clear-style" => Box::new(|st| *st = Style::default()),
+        "bold" => Box::new(move |st| st.bold = !active.bold),
+        "italic" => Box::new(move |st| st.italic = !active.italic),
+        "left" => Box::new(align(HAlign::Left)),
+        "center" => Box::new(align(HAlign::Center)),
+        "right" => Box::new(align(HAlign::Right)),
+        "auto" => Box::new(format(Format::Auto)),
+        "number" => Box::new(format(Format::Number)),
+        "currency" => Box::new(format(Format::Currency)),
+        "percent" => Box::new(format(Format::Percent)),
+        "date" => Box::new(format(Format::Date)),
+        "text" => Box::new(format(Format::Text)),
+        "more-decimals" | "fewer-decimals" => {
+            // Step from what the active cell shows now, including any inferred format.
+            let places = shown()
+                .split_once('.')
+                .map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count());
+            let by = if id == "more-decimals" { 1 } else { -1 };
+            let next = places.saturating_add_signed(by).min(10) as u8;
+            Box::new(move |st| st.decimals = Some(next))
+        }
+        _ => return None,
+    })
+}
 
 impl App {
     pub fn destination(&self) -> Option<Rect> {
@@ -171,7 +213,7 @@ impl App {
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
             Key::Escape if self.grid_error.is_some() => self.grid_error = None,
-            Key::Escape if self.find.visible => self.hide_find(tx),
+            Key::Escape if self.find.visible => self.find.hide(tx),
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
             Key::Escape if self.chart_open => self.close_chart(),
             Key::Escape => self.clip = None,
@@ -226,6 +268,11 @@ impl App {
             }
             _ => self.commit(tx),
         }
+        let shown = || self.calc.display(self.sheet(), self.sel().active);
+        if let Some(change) = style_change(id, self.style(), shown) {
+            self.restyle(tx, change);
+            return true;
+        }
         let r = self.sel().rect();
         let rows = |at, count| Splice {
             cols: false,
@@ -251,7 +298,7 @@ impl App {
                 self.popover = Some(Popover::Templates);
                 tx.focus("template-budget", true);
             }
-            "find" => self.show_find(tx),
+            "find" => self.find.show(tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "go-to" => {
                 self.address.clear();
@@ -275,7 +322,6 @@ impl App {
                 });
             }
             "clear" => self.change(tx, |s| s.clear(r)),
-            "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
             "select-all" | "select-data" | "select-rows" | "select-cols" => {
                 let last = Pos::new(self.sheet().cols() - 1, self.sheet().rows() - 1);
                 let first = Pos::new(0, 0);
@@ -294,25 +340,6 @@ impl App {
                     grid::reveal(self, start, tx);
                 }
             }
-            "bold" => {
-                let on = !self.style().bold;
-                self.restyle(tx, move |st| st.bold = on);
-            }
-            "italic" => {
-                let on = !self.style().italic;
-                self.restyle(tx, move |st| st.italic = on);
-            }
-            "left" => self.align(HAlign::Left, tx),
-            "center" => self.align(HAlign::Center, tx),
-            "right" => self.align(HAlign::Right, tx),
-            "auto" => self.format(Format::Auto, tx),
-            "number" => self.format(Format::Number, tx),
-            "currency" => self.format(Format::Currency, tx),
-            "percent" => self.format(Format::Percent, tx),
-            "date" => self.format(Format::Date, tx),
-            "text" => self.format(Format::Text, tx),
-            "more-decimals" => self.decimals(1, tx),
-            "fewer-decimals" => self.decimals(-1, tx),
             "row-above" => self.change(tx, |s| s.splice(rows(r.min.row, h))),
             "row-below" => self.change(tx, |s| s.splice(rows(r.max.row + 1, h))),
             "col-left" => self.change(tx, |s| s.splice(cols(r.min.col, w))),
@@ -349,15 +376,10 @@ impl App {
                 tx.copy(self.csv(id == "copy-selection-csv"));
             }
             _ if id.starts_with("copy-stat-") => {
-                let Some((_, name, result)) = calculations(self, true)
-                    .into_iter()
-                    .find(|(key, _, _)| *key == id)
-                else {
+                if !copy_calculation(self.calc.summary(r), id, tx) {
                     return false;
-                };
+                }
                 self.clip = None;
-                tx.copy(result);
-                tx.announce(format!("Copied {name}"), rune::LiveRegion::Polite);
             }
             #[cfg(not(target_arch = "wasm32"))]
             "import" => self.import(tx),
@@ -433,18 +455,6 @@ impl App {
         self.change(tx, |s| s.restyle(r, f));
     }
 
-    fn align(&mut self, a: HAlign, tx: &mut Tx) {
-        let next = (self.style().align != Some(a)).then_some(a);
-        self.restyle(tx, move |st| st.align = next);
-    }
-
-    fn format(&mut self, format: Format, tx: &mut Tx) {
-        self.restyle(tx, move |st| {
-            st.format = format;
-            st.decimals = None;
-        });
-    }
-
     pub fn tint(&mut self, fill: bool, tint: Option<Tint>, tx: &mut Tx) {
         self.commit(tx);
         self.restyle(tx, move |st| {
@@ -455,16 +465,6 @@ impl App {
             }
         });
         self.popover = None;
-    }
-
-    fn decimals(&mut self, by: i8, tx: &mut Tx) {
-        // Step from what the active cell shows now.
-        let shown = self.calc.display(self.sheet(), self.sel().active);
-        let places = shown
-            .split_once('.')
-            .map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count());
-        let next = (places as i8 + by).clamp(0, 10) as u8;
-        self.restyle(tx, move |st| st.decimals = Some(next));
     }
 
     /// Sorts the selected rows by one of their columns, or the rows around a single cell.
@@ -711,13 +711,7 @@ impl App {
                 )
             };
             self.change(tx, |s| {
-                let mut enter = |p, input: &str| {
-                    if values_only && s.style(p).format != Format::Text {
-                        s.put(p, constant(value::parse_literal(input).0, s.style(p)));
-                    } else {
-                        s.enter(p, input);
-                    }
-                };
+                let mut enter = |p, input: &str| paste_input(s, p, input, values_only);
                 if single {
                     dst.iter().for_each(|p| enter(p, &rows[0][0]));
                     return;
@@ -847,7 +841,15 @@ impl Clip {
     }
 }
 
-fn constant(v: Value, style: Style) -> Cell {
+pub(crate) fn paste_input(sheet: &mut Sheet, p: Pos, input: &str, values_only: bool) {
+    if values_only && sheet.style(p).format != Format::Text {
+        sheet.put(p, constant(value::parse_literal(input).0, sheet.style(p)));
+    } else {
+        sheet.enter(p, input);
+    }
+}
+
+pub(crate) fn constant(v: Value, style: Style) -> Cell {
     let input = match v {
         Value::Text(s) if style.format != Format::Text => value::literal_text(&s),
         Value::Num(n) => n.to_string(),
@@ -871,6 +873,15 @@ fn add(menu: PopupMenu, items: &[(&str, &str)]) -> PopupMenu {
 fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
     let sheet = app.sheet();
     let r = sheet.trim(app.sel().rect());
+    sort_items(menu, r, sheet, |p| app.calc.display(sheet, p))
+}
+
+fn sort_items(
+    menu: PopupMenu,
+    r: Rect,
+    sheet: &Sheet,
+    display: impl Fn(Pos) -> String,
+) -> PopupMenu {
     let ways = [
         ("sort-up", "Sort Ascending"),
         ("sort-down", "Sort Descending"),
@@ -883,7 +894,7 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
             let heading = Pos::new(c, 0);
             let mut name = format!("Column {}", col_name(c));
             if sheet.header && !sheet.input(heading).is_empty() {
-                name = format!("{name} ({})", app.calc.display(sheet, heading));
+                name = format!("{name} ({})", display(heading));
             }
             PopupItem::new(format!("{id}:{c}"), name)
         });
@@ -891,12 +902,8 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
     })
 }
 
-pub fn calculations(app: &App, extended: bool) -> Vec<(&'static str, &'static str, String)> {
-    let s = app.calc.summary(app.sel().rect());
+pub(crate) fn calculations(s: Summary, extended: bool) -> Vec<(&'static str, &'static str, String)> {
     let mut parts = Vec::new();
-    if s.filled < 2 {
-        return parts;
-    }
     let shown = |n: f64| value::display(&Value::num(n), s.format, None);
     if s.numbers > 1 && s.format != Format::Date {
         parts.push(("copy-stat-sum", "Sum", shown(s.sum)));
@@ -916,8 +923,33 @@ pub fn calculations(app: &App, extended: bool) -> Vec<(&'static str, &'static st
     parts
 }
 
+pub(crate) fn copy_calculation(summary: Summary, id: &str, tx: &mut Tx) -> bool {
+    let Some((_, name, result)) = calculations(summary, true)
+        .into_iter()
+        .find(|(key, _, _)| *key == id)
+    else {
+        return false;
+    };
+    tx.copy(result);
+    tx.announce(format!("Copied {name}"), rune::LiveRegion::Polite);
+    true
+}
+
 pub fn cell_menu(app: &App) -> PopupMenu {
+    let sheet = app.sheet();
     let r = app.sel().rect();
+    selection_menu(r, sheet.trim(r), sheet, app.calc.summary(r), |p| {
+        app.calc.display(sheet, p)
+    })
+}
+
+pub(crate) fn selection_menu(
+    r: Rect,
+    sort_range: Rect,
+    sheet: &Sheet,
+    summary: Summary,
+    display: impl Fn(Pos) -> String,
+) -> PopupMenu {
     let rows = if r.rows() == 1 {
         "Delete Row".into()
     } else {
@@ -945,17 +977,16 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("", ""),
         ],
     );
-    let parts = calculations(app, true);
-    let m = if parts.is_empty() {
+    let m = if summary.filled < 2 {
         m
     } else {
-        let items = parts.into_iter().map(|(id, label, result)| {
+        let items = calculations(summary, true).into_iter().map(|(id, label, result)| {
             PopupItem::new(id, format!("{label}: {result}"))
         });
         m.submenu("Copy Calculation", PopupMenu::new().items(items))
     };
     add(
-        add_sorts(m, app),
+        sort_items(m, sort_range, sheet, display),
         &[
             ("", ""),
             ("clear", "Clear Contents"),
@@ -966,8 +997,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
     )
 }
 
-pub fn format_menu(app: &App) -> PopupMenu {
-    let now = app.shown_format();
+pub(crate) fn format_menu(now: Format) -> PopupMenu {
     let item = |id: &str, title: &str, f: Format| PopupItem::new(id, title).checked(now == f);
     PopupMenu::new()
         .item(item("auto", "Automatic", Format::Auto))

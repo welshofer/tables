@@ -189,12 +189,13 @@ fn forward(name: &str, args: &Value) -> Result<Value, String> {
 /// Opens the app behind the window in use, and waits until it takes calls.
 fn launch(socket: &Path) -> io::Result<UnixStream> {
     let exe = std::env::current_exe()?.canonicalize()?;
-    let bundle = exe
-        .ancestors()
-        .find(|p| p.extension().is_some_and(|e| e == "app"));
-    let mut command = match bundle {
+    let mut command = match crate::app_bundle(&exe) {
         Some(bundle) => {
             let mut open = Command::new("open");
+            // A running Canvas window doesn't serve the classic document socket.
+            if crate::app::PERSONAL {
+                open.arg("-n");
+            }
             open.arg("-g").arg(bundle).args(["--args", BEHIND]);
             open
         }

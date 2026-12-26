@@ -28,6 +28,8 @@ mod identity_tests;
 mod keys_tests;
 #[path = "menus_tests.rs"]
 mod menus_tests;
+#[path = "notes_tests.rs"]
+mod notes_tests;
 #[path = "objects_tests.rs"]
 mod objects_tests;
 #[path = "persistence_tests.rs"]

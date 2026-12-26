@@ -460,6 +460,7 @@ impl Canvas {
         }
         self.let_go();
         if !d.cancelled() && !moved {
+            self.end_note();
             self.deselect_chart();
             if table.is_some() {
                 self.finish(true, tx);

@@ -177,7 +177,7 @@ impl Canvas {
         let input = replaced(&cell.input, old, new).filter(|_| !cell.is_formula())?;
         Some(Cell {
             input: input.into(),
-            style: cell.style,
+            ..cell.clone()
         })
     }
 

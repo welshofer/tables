@@ -24,7 +24,7 @@ const GRID_FIELDS: &str = concat!(
     "rowCount,columnCount,frozenRowCount,frozenColumnCount)),",
     "conditionalFormats(ranges,booleanRule),",
     "data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(",
-    "userEnteredValue,effectiveValue,formattedValue,dataValidation(condition,inputMessage,strict,showCustomUi),",
+    "note,userEnteredValue,effectiveValue,formattedValue,dataValidation(condition,inputMessage,strict,showCustomUi),",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,underline,strikethrough,fontSize,foregroundColorStyle,foregroundColor),",
     "horizontalAlignment,verticalAlignment,wrapStrategy,backgroundColorStyle,backgroundColor)))))"
 );

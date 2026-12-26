@@ -60,7 +60,7 @@ impl Clipboard {
                 let col = (p.col - dst.min.col) % w;
                 let (cell, value) = &self.cells[source * w as usize + col as usize];
                 if values_only {
-                    sheet.put(p, actions::constant(value.clone(), sheet.style(p)));
+                    sheet.put(p, actions::constant(value.clone(), sheet, p));
                     continue;
                 }
                 let mut cell = cell.clone();
@@ -79,6 +79,10 @@ impl Clipboard {
                         }
                     }
                     cell.input = input.into();
+                }
+                if cell.note.is_none() {
+                    // What someone wrote about this place isn't pasted over by nothing.
+                    cell.note = sheet.cell(p).and_then(|cell| cell.note.clone());
                 }
                 sheet.put(p, cell);
             }

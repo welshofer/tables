@@ -83,6 +83,7 @@ const BAR: &[(&str, &[Row])] = &[
             ),
             Line,
             Do("Function…", "function", ""),
+            Do("Note…", "note", "cmd+alt+m"),
         ],
     ),
     (
@@ -586,6 +587,7 @@ impl Canvas {
             "highlight" => self.show_rules(tx),
             "filter-more" => self.show_filter(None, tx),
             "sort-more" => self.show_sort(tx),
+            "note" => self.begin_note(tx),
             "quick" => self.show_quick(tx),
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),

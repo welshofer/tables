@@ -230,12 +230,12 @@ pub(super) fn rename_in(sheet: &mut Sheet, names: &[(String, String)]) {
     let formulas = sheet.cells().iter().filter(|(_, cell)| cell.is_formula());
     let edits: Vec<_> = formulas
         .filter_map(|(&p, cell)| {
-            let (input, style) = (renamed(&cell.input, names), cell.style);
-            (input != *cell.input).then(|| (p, input.into(), style))
+            let input = renamed(&cell.input, names);
+            (input != *cell.input).then(|| (p, input.into(), cell.clone()))
         })
         .collect();
-    for (p, input, style) in edits {
-        sheet.put(p, Cell { input, style });
+    for (p, input, cell) in edits {
+        sheet.put(p, Cell { input, ..cell });
     }
 }
 

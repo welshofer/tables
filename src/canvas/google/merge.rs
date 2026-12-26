@@ -80,6 +80,17 @@ impl Outcome {
 }
 
 /// Takes Google's version unless this side has moved on too. They clash if both did, apart.
+fn note(tab: &Tab, at: Pos) -> Option<&str> {
+    let found = (tab.notes).binary_search_by_key(&(at.col, at.row), |note| (note.0, note.1));
+    Some(&tab.notes[found.ok()?].2)
+}
+
+/// The cells with a note in any of these.
+fn noted(tabs: &[&Tab]) -> BTreeSet<Pos> {
+    let notes = tabs.iter().flat_map(|tab| &tab.notes);
+    notes.map(|note| Pos::new(note.0, note.1)).collect()
+}
+
 fn either<T: PartialEq>(base: T, here: T, google: T, clash: &mut bool) -> T {
     either_by(base, here, google, T::eq, clash)
 }
@@ -560,7 +571,15 @@ impl Project {
             out.clashes.extend(m.clashes.iter().map(|at| (t.id, *at)));
             for (at, (input, style)) in m.changes {
                 let input = renamed(&input, style, &called.local).0.into();
-                t.sheet.put(at, Cell { input, style });
+                let note = t.sheet.cell(at).and_then(|cell| cell.note.clone());
+                t.sheet.put(at, Cell { input, style, note });
+            }
+            for at in noted(&[old, ours, new]) {
+                let [before, mine, theirs] = [old, ours, new].map(|tab| note(tab, at));
+                if mine == before && theirs != mine {
+                    t.sheet.set_note(at, theirs);
+                    out.cells += 1;
+                }
             }
             // Rows and columns go when the contents end sooner in Google, unless they were added or
             // edited here.
@@ -604,6 +623,7 @@ impl Project {
                 widths: new.widths.clone(),
                 cells: m.agreed,
                 rules: new.rules.clone(),
+                notes: new.notes.clone(),
                 ..*new
             });
         }

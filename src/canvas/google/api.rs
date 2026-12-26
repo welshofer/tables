@@ -23,7 +23,7 @@ const GRID_FIELDS: &str = concat!(
     "properties(sheetId,title,sheetType,gridProperties(",
     "rowCount,columnCount,frozenRowCount,frozenColumnCount)),",
     "data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(",
-    "userEnteredValue,effectiveValue,formattedValue,",
+    "userEnteredValue,effectiveValue,formattedValue,dataValidation(condition,inputMessage,strict,showCustomUi),",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,foregroundColorStyle,foregroundColor),",
     "horizontalAlignment,verticalAlignment,wrapStrategy,backgroundColorStyle,backgroundColor)))))"
 );

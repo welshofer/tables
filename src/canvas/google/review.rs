@@ -46,6 +46,7 @@ impl Project {
                 continue;
             };
             let ours = cells(&here.tables[ours], &called.here);
+            let (cols, rows) = (known[theirs].cols, known[theirs].rows);
             let theirs = cells(&known[theirs], &Renames::new());
             let places = ours.keys().chain(theirs.keys());
             // Read across, then down.
@@ -71,7 +72,11 @@ impl Project {
                     google: Cell { input, style },
                     clash: clashes.contains(&(t.id, at)),
                     calculated: false,
-                    change: change.filter(Change::possible),
+                    // Google doesn't say what empty cells beyond its last value accept.
+                    change: change.filter(|change| {
+                        let empty = change.from.0.is_empty() && change.to.0.is_empty();
+                        change.possible() && (!empty || (c < cols && r < rows))
+                    }),
                 });
             }
         }

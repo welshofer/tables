@@ -56,6 +56,35 @@ fn a_row_follows_its_wrapped_text_until_someone_gives_it_a_height() {
 }
 
 #[test]
+fn larger_text_makes_room_for_itself_and_lines_under_and_through_it_are_saved() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-A3");
+    w.shortcut('u');
+    let mut strike = rune::KeyEvent::from(Key::Command('x'));
+    (strike.mods.cmd, strike.mods.shift) = (true, true);
+    w.rt.key(strike);
+    w.rt.update(|s, tx| s.act("size:28", tx));
+    w.rt.frame(FRAME);
+    let style = |w: &Window| w.rt.state.project().tables[0].sheet.style(Pos::new(0, 2));
+    let now = style(&w);
+    assert!(now.underline && now.strike && now.points() == 28);
+    let high = w.rows()[2];
+    assert!(high > 50.0 && w.rows()[1] == 34.0, "{high}");
+    w.rt.update(|s, tx| s.act("size:13", tx));
+    w.rt.frame(FRAME);
+    assert_eq!((w.rows()[2], style(&w).size), (34.0, None));
+    w.rt.update(|s, tx| s.act("bigger", tx));
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let saved = w.rt.state.project().tables[0].sheet.style(Pos::new(0, 2));
+    assert_eq!((saved.size, saved.strike), (Some(14), true));
+    w.rt.update(|s, tx| s.act("clear-style", tx));
+    assert_eq!(style(&w), Style::default());
+}
+
+#[test]
 fn heights_are_saved_and_escape_puts_one_back() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

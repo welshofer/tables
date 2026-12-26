@@ -3,7 +3,7 @@ use super::{Canvas, charts, controls, formats, rules, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
-use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::ScrollBar;
 
 pub(super) const WIDTH: f32 = 237.0;
@@ -296,6 +296,29 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(swatches(true))
         .child(rule())
         .child(button("clear-style", "Clear formatting", 204.0, false))
+        .child(rule())
+        .child(
+            row()
+                .items_center()
+                .gap(6.0)
+                .child(section("Text size").grow(1.0))
+                .child(button("smaller", "−", 34.0, false).help("Smaller"))
+                .child(
+                    text(style.points().to_string())
+                        .key("text-size")
+                        .w(26.0)
+                        .align(Align::Center)
+                        .font(font(12.0, 500.0))
+                        .color(t.text),
+                )
+                .child(button("bigger", "+", 34.0, false).help("Bigger")),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .child(button("underline", "Underline", 88.0, style.underline))
+                .child(button("strike", "Strikethrough", 110.0, style.strike)),
+        )
         .child(rule())
         .child(section("Highlight cells"))
         .child(rules::section(s, t))

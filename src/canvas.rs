@@ -811,6 +811,9 @@ impl Canvas {
             match c {
                 'z' => self.undo(ev.mods.shift, tx),
                 'a' => self.select_all(tx),
+                'x' if ev.mods.shift && self.project().cells_selected() => {
+                    self.format("strike", tx)
+                }
                 'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
                 'c' | 'x' if !self.project().selected.is_empty() => self.copy_tables(c == 'x', tx),
                 'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
@@ -818,6 +821,7 @@ impl Canvas {
                 'v' if !ev.mods.shift => tx.request_paste(),
                 'b' if self.project().cells_selected() => self.format("bold", tx),
                 'i' if self.project().cells_selected() => self.format("italic", tx),
+                'u' if self.project().cells_selected() => self.format("underline", tx),
                 'n' => self.new_project(tx),
                 '-' | '_' => self.zoom(Zoom::Out, tx),
                 '=' | '+' => self.zoom(Zoom::In, tx),

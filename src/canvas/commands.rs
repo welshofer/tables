@@ -31,6 +31,8 @@ const ACTIONS: &[crate::quick::Action] = &[
     ("reset", "Reset Layout", ""),
     ("bold", "Bold", "⌘B"),
     ("italic", "Italic", "⌘I"),
+    ("underline", "Underline", "⌘U"),
+    ("strike", "Strikethrough", "⇧⌘X"),
     ("currency", "Format as Currency", ""),
     ("percent", "Format as Percent", ""),
     ("date", "Format as Date", ""),

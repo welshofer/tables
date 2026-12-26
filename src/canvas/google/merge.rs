@@ -262,6 +262,9 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
             Style {
                 bold: either(b.1.bold, h.1.bold, g.1.bold, &mut clash),
                 italic: either(b.1.italic, h.1.italic, g.1.italic, &mut clash),
+                underline: either(b.1.underline, h.1.underline, g.1.underline, &mut clash),
+                strike: either(b.1.strike, h.1.strike, g.1.strike, &mut clash),
+                size: either(b.1.size, h.1.size, g.1.size, &mut clash),
                 align: either(b.1.align, h.1.align, g.1.align, &mut clash),
                 color: either(b.1.color, h.1.color, g.1.color, &mut clash),
                 fill: either(b.1.fill, h.1.fill, g.1.fill, &mut clash),

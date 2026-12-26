@@ -115,6 +115,22 @@ const BAR: &[(&str, &[Row])] = &[
         &[
             Do("Bold", "bold", "cmd+b"),
             Do("Italic", "italic", "cmd+i"),
+            Do("Underline", "underline", "cmd+u"),
+            Do("Strikethrough", "strike", "cmd+shift+x"),
+            More(
+                "Text Size",
+                &[
+                    Do("Bigger", "bigger", ""),
+                    Do("Smaller", "smaller", ""),
+                    Line,
+                    Do("10", "size:10", ""),
+                    Do("13", "size:13", ""),
+                    Do("16", "size:16", ""),
+                    Do("20", "size:20", ""),
+                    Do("28", "size:28", ""),
+                    Do("36", "size:36", ""),
+                ],
+            ),
             More(
                 "Align Text",
                 &[
@@ -348,6 +364,8 @@ impl Canvas {
         match id {
             "bold" => Some(cells && style.bold),
             "italic" => Some(cells && style.italic),
+            "underline" => Some(cells && style.underline),
+            "strike" => Some(cells && style.strike),
             "left" => align(HAlign::Left),
             "center" => align(HAlign::Center),
             "right" => align(HAlign::Right),
@@ -367,6 +385,9 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             _ if live(id).is_some() => {
                 Some(p.google.is_some() && live(id).is_some_and(|live| self.live_is(live)))
+            }
+            _ if let Some(size) = id.strip_prefix("size:") => {
+                Some(cells && size.parse() == Ok(style.points()))
             }
             _ if id.starts_with("pattern:") => {
                 Some(cells && formats::is(p.results.format(i, pos), id))
@@ -489,14 +510,13 @@ impl Canvas {
             "wrap" | "top" | "middle" | "bottom" | "rating" => self.format(id, tx),
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),
-            "bold" | "italic" | "left" | "center" | "right" | "auto" | "number" | "currency"
-            | "percent" | "date" | "text" | "more-decimals" | "fewer-decimals" | "clear-style" => {
-                self.format(id, tx)
-            }
+            "bold" | "italic" | "underline" | "strike" | "bigger" | "smaller" | "left"
+            | "center" | "right" | "auto" | "number" | "currency" | "percent" | "date" | "text"
+            | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),
             "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
             | "delete-cols" | "fit-columns" | "fit-rows" | "sort-up" | "sort-down"
             | "filter-clear" | "paste-values" => self.command(id, tx),
-            _ if id.starts_with("pattern:") => self.format(id, tx),
+            _ if id.starts_with("pattern:") || id.starts_with("size:") => self.format(id, tx),
             _ => {
                 if let Some(action) = Arrange::named(id) {
                     self.project_mut().arrange_selected(action);

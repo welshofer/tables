@@ -3,7 +3,7 @@
 use super::{Canvas, Table};
 use crate::engine::Pos;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
-use crate::theme::text_width;
+use crate::theme::styled_width;
 use rune::{Drag, Phase, Tx};
 
 impl Table {
@@ -44,7 +44,7 @@ impl Canvas {
         let widest = (0..table.rows)
             .map(|row| {
                 let p = Pos::new(c, row);
-                text_width(&project.results.display(i, p), table.sheet.style(p).bold)
+                styled_width(&project.results.display(i, p), &table.sheet.style(p))
             })
             .fold(0.0, f32::max);
         if widest == 0.0 {

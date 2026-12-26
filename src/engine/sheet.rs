@@ -126,6 +126,13 @@ pub struct Style {
     #[serde(skip_serializing_if = "is_default")]
     pub italic: bool,
     #[serde(skip_serializing_if = "is_default")]
+    pub underline: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub strike: bool,
+    /// In points, unless it is the usual one.
+    #[serde(skip_serializing_if = "is_default")]
+    pub size: Option<u8>,
+    #[serde(skip_serializing_if = "is_default")]
     pub align: Option<HAlign>,
     #[serde(skip_serializing_if = "is_default")]
     pub color: Option<Tint>,
@@ -139,6 +146,15 @@ pub struct Style {
     pub wrap: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub valign: Option<VAlign>,
+}
+
+/// The size of text without one of its own.
+pub const TEXT_SIZE: u8 = 13;
+
+impl Style {
+    pub fn points(&self) -> u8 {
+        self.size.unwrap_or(TEXT_SIZE).clamp(6, 96)
+    }
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

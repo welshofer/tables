@@ -3,25 +3,35 @@
 
 use super::view::CELL_H;
 use super::{Canvas, Project, Table};
-use crate::theme::text_width;
+use crate::engine::{Style, TEXT_SIZE};
+use crate::theme::styled_width;
 use rune::{Drag, Phase, Tx};
 use std::collections::BTreeMap;
 
-/// How much one more line of text adds.
-pub(super) const LINE: f32 = 17.0;
+/// How much one more line of text of the usual size adds.
+const LINE: f32 = 17.0;
 const LOWEST: f32 = 20.0;
 const HIGHEST: f32 = 1_000.0;
 
+pub(super) fn line(style: &Style) -> f32 {
+    LINE * f32::from(style.points()) / f32::from(TEXT_SIZE)
+}
+
+/// How many lines fit into a row, at least one.
+pub(super) fn room(height: f32, style: &Style) -> usize {
+    ((height - CELL_H + LINE) / line(style)).round().max(1.0) as usize
+}
+
 /// How many lines text takes at this width, broken between words where it can be.
-fn lines(text: &str, bold: bool, width: f32) -> usize {
+fn lines(text: &str, style: &Style, width: f32) -> usize {
     let mut lines = 0;
     for paragraph in text.split('\n') {
         lines += 1;
         let mut used = 0.0;
         for word in paragraph.split_inclusive(' ') {
-            let long = text_width(word, bold);
+            let long = styled_width(word, style);
             // A space at the end of a line may hang over.
-            if used > 0.0 && used + text_width(word.trim_end(), bold) > width {
+            if used > 0.0 && used + styled_width(word.trim_end(), style) > width {
                 lines += 1;
                 used = 0.0;
             }
@@ -85,20 +95,25 @@ impl Table {
 }
 
 impl Project {
-    /// Makes rows as high as their wrapped text needs.
+    /// Makes rows as high as their wrapped or larger text needs.
     pub(super) fn fit_rows(&mut self) {
         for i in 0..self.tables.len() {
             let table = &self.tables[i];
             let mut fitted = BTreeMap::new();
             for (&at, cell) in table.sheet.cells() {
                 let wraps = cell.style.wrap || cell.input.contains('\n');
-                if !wraps || at.col >= table.cols || at.row >= table.rows {
+                let large = cell.style.points() > TEXT_SIZE && !cell.input.is_empty();
+                if !(wraps || large) || at.col >= table.cols || at.row >= table.rows {
                     continue;
                 }
                 let width = table.sheet.width(at.col) - 2.0 * 9.0 - 1.0;
-                let lines = lines(&self.results.display(i, at), cell.style.bold, width);
-                if lines > 1 {
-                    let needs = (CELL_H + (lines - 1) as f32 * LINE).min(HIGHEST);
+                let lines = match wraps {
+                    true => lines(&self.results.display(i, at), &cell.style, width),
+                    false => 1,
+                };
+                let needs = CELL_H - LINE + lines as f32 * line(&cell.style);
+                if needs > CELL_H {
+                    let needs = needs.ceil().min(HIGHEST);
                     let height = fitted.entry(at.row).or_insert(needs);
                     *height = height.max(needs);
                 }
@@ -179,7 +194,7 @@ mod tests {
 
     #[test]
     fn text_breaks_between_words_and_inside_long_ones() {
-        let width = text_width("aaaa aaaa", false) + 1.0;
+        let width = styled_width("aaaa aaaa", &Style::default()) + 1.0;
         for (text, expected) in [
             ("", 1),
             ("aaaa aaaa", 1),
@@ -190,8 +205,8 @@ mod tests {
             ("aaaaaaaaaaaaaaaaaaaaaaaa a", 3),
             ("aaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaa", 5),
         ] {
-            assert_eq!(lines(text, false, width), expected, "{text:?}");
+            assert_eq!(lines(text, &Style::default(), width), expected, "{text:?}");
         }
-        assert!(lines("wide", false, 0.0) > 0);
+        assert!(lines("wide", &Style::default(), 0.0) > 0);
     }
 }

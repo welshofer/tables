@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use super::functions;
 use super::refs::{Axis, Corner, MAX_ROWS, Reference, Splice, col_index};
 use super::value::ErrorKind;
 
@@ -71,6 +72,21 @@ impl Expr {
             _ => {}
         }
     }
+}
+
+/// Signs people type or copy from Numbers, and what other spreadsheets write for them.
+const SIGNS: [(&str, &str, Op); 6] = [
+    ("×", "*", Op::Mul),
+    ("÷", "/", Op::Div),
+    ("−", "-", Op::Sub),
+    ("≥", ">=", Op::Ge),
+    ("≤", "<=", Op::Le),
+    ("≠", "<>", Op::Ne),
+];
+
+/// An operator as every spreadsheet reads it.
+pub fn plain(op: &str) -> &str {
+    SIGNS.iter().find(|s| s.0 == op).map_or(op, |s| s.1)
 }
 
 /// Tokenizes as much of `src` as is well formed. The flag is false when it stopped early, as it
@@ -164,7 +180,14 @@ pub fn tokenize(src: &str) -> (Vec<Token>, bool) {
                     (b'(', _) => Tok::Open,
                     (b')', _) => Tok::Close,
                     (b',' | b';', _) => Tok::Comma,
-                    _ => return (out, false),
+                    _ => {
+                        let typed = SIGNS.iter().find(|s| src[start..].starts_with(s.0));
+                        let Some((sign, _, op)) = typed else {
+                            return (out, false);
+                        };
+                        i = start + sign.len();
+                        Tok::Op(*op)
+                    }
                 }
             }
         };
@@ -356,6 +379,7 @@ impl Parser<'_> {
                 }
             }
             Tok::Name(name) if self.eat(&Tok::Open) => {
+                let name = functions::find(&name).map_or(name, |f| f.name.into());
                 let mut args = Vec::new();
                 if self.eat(&Tok::Close) {
                     return Ok(Expr::Call(name, args));

@@ -7,6 +7,7 @@ pub mod eval;
 pub mod functions;
 mod maths;
 pub mod parse;
+mod pattern;
 pub mod refs;
 pub mod sheet;
 pub mod tailwind;

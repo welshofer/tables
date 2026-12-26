@@ -1,0 +1,423 @@
+//! The patterns `TEXT` writes numbers by: `0.00`, `#,##0`, `$`, `%`, `0.0E+00`, `(000) 000-0000`,
+//! `# ?/?`, up to three of them for positive, negative and zero, and those for dates and times.
+
+use super::date;
+use super::value::{Format, Value, display, grouped, round_half_up};
+
+/// A sign of the pattern, and whether it stands for itself.
+type Sign = (char, bool);
+
+/// The patterns between semicolons as they were written.
+fn sections(pat: &str) -> Vec<&str> {
+    let (mut out, mut from) = (Vec::new(), 0);
+    let (mut quoted, mut inside, mut skip) = (false, false, false);
+    for (i, c) in pat.char_indices() {
+        match c {
+            _ if skip => skip = false,
+            '"' if !inside => quoted = !quoted,
+            _ if quoted => {}
+            '[' | ']' => inside = c == '[',
+            _ if inside => {}
+            '\\' | '_' | '*' => skip = true,
+            ';' => {
+                out.push(&pat[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&pat[from..]);
+    out
+}
+
+/// One section without quotes, backslashes and brackets.
+fn signs(section: &str) -> Vec<Sign> {
+    let mut out = Vec::new();
+    let mut quoted = false;
+    let mut chars = section.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => out.push((c, true)),
+            '\\' => out.extend(chars.next().map(|c| (c, true))),
+            // `[$€-407]` is a currency with its country, `[Red]` a color.
+            '[' => {
+                let inside: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                let time = inside.chars().all(|c| "hmsHMS".contains(c));
+                let currency = inside
+                    .strip_prefix('$')
+                    .map(|s| s.split('-').next().unwrap_or(s));
+                match currency {
+                    Some(currency) => out.extend(currency.chars().map(|c| (c, true))),
+                    None if time => out.extend(inside.chars().map(|c| (c, false))),
+                    None => {}
+                }
+            }
+            // A space as wide as the next sign, or a sign that fills up the cell.
+            '_' => out.extend(chars.next().map(|_| (' ', true))),
+            '*' => _ = chars.next(),
+            _ => out.push((c, false)),
+        }
+    }
+    out
+}
+
+/// Whether a number meets the condition a section starts with, like `[<100]0.0`, if it has one.
+fn meets(n: f64, section: &str) -> Option<bool> {
+    let (inside, rest) = section.strip_prefix('[')?.split_once(']')?;
+    let digits = inside.trim_start_matches(['<', '>', '=']);
+    let Ok(than) = digits.trim().parse::<f64>() else {
+        return meets(n, rest);
+    };
+    Some(match inside.strip_suffix(digits)? {
+        "<" => n < than,
+        "<=" => n <= than,
+        ">" => n > than,
+        ">=" => n >= than,
+        "=" => n == than,
+        "<>" => n != than,
+        _ => return meets(n, rest),
+    })
+}
+
+/// The section for a number. Without conditions they are for positive, negative and zero, and the
+/// last one takes the rest.
+fn choose(n: f64, all: &[&str]) -> Option<usize> {
+    let last = all.len().min(3) - 1;
+    (0..=last).find(|&i| match meets(n, all[i]) {
+        Some(met) => met,
+        None if i == last => true,
+        None if i == 0 => n > 0.0 || (n == 0.0 && last == 1),
+        None => n < 0.0,
+    })
+}
+
+fn place(&(c, itself): &Sign) -> bool {
+    !itself && matches!(c, '0' | '#' | '?')
+}
+
+fn shown(signs: &[Sign]) -> String {
+    signs.iter().map(|s| s.0).collect()
+}
+
+pub fn text(n: f64, pat: &str) -> String {
+    let plain = |n| display(&Value::Num(n), Format::Auto, None);
+    let all = sections(pat);
+    let Some(i) = choose(n, &all) else {
+        return plain(n);
+    };
+    let section = all[i];
+    if section.is_empty() && all.len() > 1 {
+        return String::new();
+    }
+    // A section only negative numbers get says so by itself.
+    let others = [0.0, n.abs()].map(|n| choose(n, &all));
+    let n = if n < 0.0 && !others.contains(&Some(i)) {
+        -n
+    } else {
+        n
+    };
+    let signs = signs(section);
+    if signs.iter().any(place) {
+        return number(n, &signs);
+    }
+    let general = signs.windows(7).position(|word| {
+        let mut both = word.iter().zip("general".chars());
+        both.all(|(s, c)| !s.1 && s.0.eq_ignore_ascii_case(&c))
+    });
+    let itself = signs.iter().position(|s| *s == ('@', false));
+    let minus = if n < 0.0 { "-" } else { "" };
+    match general.map(|i| (i, i + 7)).or(itself.map(|i| (i, i + 1))) {
+        Some((from, to)) => {
+            let (before, after) = (shown(&signs[..from]), shown(&signs[to..]));
+            format!("{minus}{before}{}{after}", plain(n.abs()))
+        }
+        None if signs.iter().any(|s| !s.1 && "ymdhsYMDHS".contains(s.0)) => {
+            date::pattern(n, section).unwrap_or_else(|| plain(n))
+        }
+        // `[Red]` says nothing about the number, `""` hides it.
+        None if signs.is_empty() && !section.contains('"') && meets(n, section).is_none() => {
+            plain(n)
+        }
+        None => shown(&signs),
+    }
+}
+
+/// Fills the digits of a number into the places a pattern has for them. What stands between them
+/// stays.
+fn number(n: f64, signs: &[Sign]) -> String {
+    let slash = signs.iter().position(|s| *s == ('/', false));
+    if let Some(slash) = slash.filter(|i| *i > 0 && place(&signs[i - 1])) {
+        return fraction(n, signs, slash);
+    }
+    let power = signs
+        .windows(2)
+        .position(|w| matches!(w, [('E' | 'e', false), ('+' | '-', false)]));
+    let (main, rest) = signs.split_at(power.unwrap_or(signs.len()));
+    let point = main.iter().position(|s| *s == ('.', false));
+    let (whole, frac) = main.split_at(point.unwrap_or(main.len()));
+    let count = |part: &[Sign]| part.iter().filter(|s| place(s)).count();
+    let (wide, places) = (count(whole), count(frac));
+
+    let comma = |s: &Sign| *s == (',', false);
+    let ends = |part: &[Sign]| {
+        let first = part.iter().position(place)?;
+        Some((first, part.iter().rposition(place)?))
+    };
+    // Each comma behind the digits leaves out three of them, one between them groups them.
+    let behind = |part: &[Sign]| {
+        let rest = ends(part).map_or(&[][..], |(_, last)| &part[last + 1..]);
+        rest.iter().take_while(|s| comma(s)).count()
+    };
+    let grouping = ends(whole).is_some_and(|(first, last)| whole[first..last].iter().any(comma));
+    let hidden = |part: &[Sign], i: usize| {
+        let known = ends(part).is_some_and(|(first, last)| i > first && i <= last + behind(part));
+        known && comma(&part[i])
+    };
+    let percents = signs.iter().filter(|s| **s == ('%', false)).count();
+    let thousands = behind(whole) + behind(frac);
+    let mut size = n.abs() * 100f64.powi(percents as i32) / 1000f64.powi(thousands as i32);
+
+    let mut exponent = 0;
+    if power.is_some() {
+        // Several places before the point keep the exponent a multiple of their number.
+        let step = wide.max(1) as i32;
+        let scaled = |e: i32| match e {
+            1.. => size / 10f64.powi(e),
+            _ => size * 10f64.powi(-e / 2) * 10f64.powi(-e - -e / 2),
+        };
+        let written = format!("{size:e}");
+        let e = written.split_once('e').and_then(|(_, e)| e.parse().ok());
+        exponent = e.unwrap_or(0i32).div_euclid(step) * step;
+        if round_half_up(scaled(exponent), places as i32) >= 10f64.powi(step) {
+            exponent += step;
+        }
+        size = scaled(exponent);
+    }
+    let digits = grouped(size, places).replace(',', "");
+    let (before, after) = digits.split_once('.').unwrap_or((&digits, ""));
+    let before = before.trim_start_matches('0');
+    let zero = before.is_empty() && !after.contains(|c| c != '0');
+
+    let mut out = String::new();
+    // How many places are still to come.
+    let mut left = wide;
+    for (i, sign) in whole.iter().enumerate() {
+        if place(sign) {
+            // The first place takes all the digits that have no place of their own.
+            let from = if left == wide {
+                before.len().max(wide)
+            } else {
+                left
+            };
+            for at in (left..=from).rev() {
+                match before.len().checked_sub(at).map(|i| &before[i..=i]) {
+                    Some(digit) => out += digit,
+                    None if at > left || sign.0 == '#' => continue,
+                    None => out.push(if sign.0 == '0' { '0' } else { ' ' }),
+                }
+                if grouping && at > 1 && at % 3 == 1 {
+                    out.push(',');
+                }
+            }
+            left -= 1;
+        } else if !hidden(whole, i) {
+            out.push(sign.0);
+        }
+    }
+    if wide == 0 {
+        out += before;
+    }
+    // Zeros at the end are left out, unless a `0` behind them asks for its place.
+    let zeros = frac.iter().filter(|s| place(s)).enumerate();
+    let asked = zeros.filter(|(_, s)| s.0 == '0').last();
+    let kept = after
+        .trim_end_matches('0')
+        .len()
+        .max(asked.map_or(0, |(i, _)| i + 1));
+    let mut at = 0;
+    for (i, sign) in frac.iter().enumerate() {
+        if place(sign) {
+            match after.get(at..=at).filter(|_| at < kept) {
+                Some(digit) => out += digit,
+                None if sign.0 == '?' => out.push(' '),
+                None => {}
+            }
+            at += 1;
+        } else if !hidden(frac, i) {
+            out.push(sign.0);
+        }
+    }
+    if let [_, mark, rest @ ..] = rest {
+        let wide = rest.iter().take_while(|s| place(s)).count();
+        let zeros = rest[..wide].iter().filter(|s| s.0 == '0').count();
+        let mark = match exponent {
+            ..0 => "-",
+            _ if mark.0 == '+' => "+",
+            _ => "",
+        };
+        out += &format!("E{mark}{:0>zeros$}{}", exponent.abs(), shown(&rest[wide..]));
+    }
+    let minus = if n < 0.0 && !zero { "-" } else { "" };
+    format!("{minus}{out}")
+}
+
+/// `# ?/?` writes the nearest fraction with one digit below the line, `# ?/8` counts eighths.
+fn fraction(n: f64, signs: &[Sign], slash: usize) -> String {
+    let top = signs[..slash]
+        .iter()
+        .rposition(|s| !place(s))
+        .map_or(0, |i| i + 1);
+    let below = &signs[slash + 1..];
+    let wide = below
+        .iter()
+        .take_while(|s| place(s) || s.0.is_ascii_digit())
+        .count();
+    let mixed = signs[..top].iter().rposition(place);
+    let size = n.abs();
+    let (mut whole, part) = match mixed {
+        Some(_) => (size.trunc(), size.fract()),
+        None => (0.0, size),
+    };
+    let (mut over, mut under) = match shown(&below[..wide]).parse::<f64>() {
+        Ok(fixed) if fixed > 0.0 => ((part * fixed).round(), fixed),
+        _ => {
+            let off = |under: f64| ((part * under).round() / under - part).abs();
+            let mut best = 1.0;
+            for under in 1..10u32.pow(wide.clamp(1, 3) as u32) {
+                if off(under.into()) < off(best) - 1e-12 {
+                    best = under.into();
+                }
+            }
+            ((part * best).round(), best)
+        }
+    };
+    if mixed.is_some() && over == under {
+        (whole, over, under) = (whole + 1.0, 0.0, 1.0);
+    }
+    let minus = if n < 0.0 && whole + over > 0.0 {
+        "-"
+    } else {
+        ""
+    };
+    let after = shown(&below[wide..]);
+    let Some(last) = mixed else {
+        return format!("{minus}{}{over}/{under}{after}", shown(&signs[..top]));
+    };
+    let first = signs.iter().position(place).unwrap_or(last);
+    let before = shown(&signs[..first]);
+    if over == 0.0 {
+        return format!("{minus}{before}{whole}{after}");
+    }
+    let whole = match whole {
+        0.0 if signs[last].0 != '0' => String::new(),
+        _ => format!("{whole}{}", shown(&signs[last + 1..top])),
+    };
+    format!("{minus}{before}{whole}{over}/{under}{after}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text;
+    use crate::engine::date::serial;
+
+    #[test]
+    fn numbers_follow_the_pattern_for_their_sign() {
+        for (n, pat, expected) in [
+            (-5.0, "0.00", "-5.00"),
+            (-5.0, "0.00;(0.00)", "(5.00)"),
+            (5.0, "0.00;(0.00)", "5.00"),
+            (0.0, "0;-0;\"none\"", "none"),
+            (
+                -1234.5,
+                "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_)",
+                " $(1,234.50)",
+            ),
+            (5.0, "0 \"pcs\"", "5 pcs"),
+            (5.0, "0 days", "5 days"),
+            (5.0, "\\#0", "#5"),
+            (1_234_567.0, "0.0,,\"M\"", "1.2M"),
+            (0.256, "0.0%", "25.6%"),
+            (12_345.0, "0.00E+00", "1.23E+04"),
+            (-0.00012, "0.0E+0", "-1.2E-4"),
+            (7.0, "General", "7"),
+            (4.5, "[$€-407]#,##0.00", "€4.50"),
+            (-3.5, "[Red]0.0\\ [$€-407]", "-3.5 €"),
+            (0.0, "#", ""),
+            (0.5, "#.##", ".5"),
+            (10.0, "#,###", "10"),
+            (5.25, ".00", "5.25"),
+            (5.0, "0,000", "0,005"),
+            (1_234_567.891, "#,##0.0#", "1,234,567.89"),
+            (12.0, "??0.0?", " 12.0 "),
+            (-0.001, "0.00", "0.00"),
+            // An empty section hides the number, one without digits only shows its text.
+            (0.0, "0;-0;", ""),
+            (-5.0, "0;", ""),
+            (0.0, "0;-0;-", "-"),
+            (5.0, "General\" kg\"", "5 kg"),
+            (-2.5, "@", "-2.5"),
+            (-5.0, "[>=0]0;(0)", "(5)"),
+            (-5.0, "0;[<0](0)", "(5)"),
+            (5.0, "0;[<0](0)", "5"),
+            (-5.0, "[<100]0.0;0", "-5.0"),
+            (5.0, "0.00\" [>100]\"", "5.00 [>100]"),
+            (0.0, "[=0]\"\";0", ""),
+            (0.0, "[=0];0", ""),
+            (-7.5, "[Red]", "-7.5"),
+            // What stands between the digits stays there.
+            (123_456_789.0, "000\\-00\\-0000", "123-45-6789"),
+            (5_551_234_567.0, "(000) 000-0000", "(555) 123-4567"),
+            (
+                5_551_234.0,
+                "[<=9999999]000-0000;(000) 000-0000",
+                "555-1234",
+            ),
+            (
+                5_551_234_567.0,
+                "[<=9999999]000-0000;(000) 000-0000",
+                "(555) 123-4567",
+            ),
+            // Several places before the point keep the exponent a multiple of them.
+            (0.000_000_1, "##0.00#E+##", "100.00E-9"),
+            (12_345.0, "##0.0E+0", "12.3E+3"),
+            (999_999.0, "##0.0E+0", "1.0E+6"),
+            (9.99, "0.0E-00", "1.0E01"),
+            (5.25, "# ?/?", "5 1/4"),
+            (-0.333_333, "# ?/?", "-1/3"),
+            (2.99, "# ?/8", "3"),
+            (1.5, "?/?", "3/2"),
+            (3.141_592_65, "# ??/??", "3 14/99"),
+            (3.141_592_65, "# ???/???", "3 16/113"),
+        ] {
+            assert_eq!(text(n, pat), expected, "{n} {pat}");
+        }
+    }
+
+    #[test]
+    fn m_means_minutes_beside_hours_and_seconds() {
+        let at = |h: f64, m: f64, s: f64| (h * 3600.0 + m * 60.0 + s) / 86_400.0;
+        let day = serial(2026, 3, 9);
+        for (n, pat, expected) in [
+            (at(14.0, 30.0, 0.0), "h:mm AM/PM", "2:30 PM"),
+            (at(0.0, 5.0, 0.0), "h:mm a/p", "12:05 A"),
+            (at(14.0, 5.0, 9.0), "hh:mm:ss", "14:05:09"),
+            (at(14.0, 5.0, 9.0), "mm:ss", "05:09"),
+            (
+                day + at(8.0, 7.0, 0.0),
+                "yyyy-mm-dd hh:mm",
+                "2026-03-09 08:07",
+            ),
+            (day, "m", "3"),
+            (day, "d \"de\" mmmm yy", "9 de March 26"),
+            (day, "ddd, mmm d", "Mon, Mar 9"),
+            (day, "[$-409]m/d/yy;@", "3/9/26"),
+            (day, "d.m.yyyy;;\"never\"", "9.3.2026"),
+            (0.0, "d.m.yyyy;;\"never\"", "never"),
+            (1.5, "[h]:mm", "36:00"),
+            (1.5 + at(0.0, 0.0, 7.0), "[m]:ss", "2160:07"),
+        ] {
+            assert_eq!(text(n, pat), expected, "{n} {pat}");
+        }
+    }
+}

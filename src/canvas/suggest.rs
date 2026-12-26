@@ -2,7 +2,7 @@
 //! its arguments with the current one marked.
 
 use super::{Canvas, names};
-use crate::engine::functions::{COMMON, FUNCTIONS, Function};
+use crate::engine::functions::{self, COMMON, FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::{Format, refs::Reference};
 use crate::theme::{Theme, font};
@@ -40,7 +40,7 @@ impl Canvas {
             .next()?;
         let before = head[..head.len() - word.len()].trim_end();
         let fits = word.starts_with(char::is_alphabetic)
-            && before.ends_with(|c: char| "=+-*/^&(,;<>".contains(c))
+            && before.ends_with(|c: char| "=+-−*×/÷^&(,;<>≤≥≠".contains(c))
             && !tail.starts_with(|c: char| c.is_alphanumeric() || "_(:!'".contains(c));
         // A1 is a cell, whatever tables are called.
         let cell = |r: Reference| r.start.col.is_some() && r.start.row.is_some();
@@ -82,7 +82,7 @@ impl Canvas {
         }
         let mut calls = open.into_iter().rev();
         let (name, at) = calls.find_map(|(name, at)| Some((name?, at)))?;
-        Some((FUNCTIONS.iter().find(|f| f.name == name)?, at))
+        Some((functions::find(&name)?, at))
     }
 
     fn choose(&mut self, choice: Choice, tx: &mut Tx) {

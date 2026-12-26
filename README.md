@@ -207,7 +207,7 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
 
-While you type a formula, a list offers the functions and tables that can finish the word. Use the arrow keys and press Return or Tab, or click one. Escape puts the list away. Inside a function its arguments appear, with the current one marked.
+You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the signs that Google Sheets and Excel read too. While you type a formula, a list offers the functions and tables that can finish the word. Use the arrow keys and press Return or Tab, or click one. Escape puts the list away. Inside a function its arguments appear, with the current one marked.
 
 Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
 

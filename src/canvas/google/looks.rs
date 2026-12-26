@@ -72,6 +72,15 @@ pub(super) fn exact(format: &Value) -> [Option<u32>; 4] {
     ]
 }
 
+/// The same for a look that is sent.
+pub(super) fn sent(style: &Style) -> [Option<u32>; 4] {
+    let mut cell = json!({});
+    for look in changed(&Style::default(), style) {
+        look.write(style, &mut cell);
+    }
+    exact(&cell["userEnteredFormat"])
+}
+
 const FINER: [Look; 4] = [Fill, Color, Size, Wrap];
 
 fn finer(tab: &Tab, at: (u32, u32)) -> Option<[Option<u32>; 4]> {

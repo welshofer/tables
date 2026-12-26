@@ -6,7 +6,7 @@ use super::grid::Notes;
 use super::import::Import;
 use super::looks::{self, Look};
 use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
-use super::{Snapshot, Tab, formula, names};
+use super::{Snapshot, Tab, adding, formula, names};
 use crate::canvas::{controls, count};
 use crate::engine::{Format, Value as CellValue};
 use serde_json::{Value, json};
@@ -36,6 +36,8 @@ pub(super) struct Outgoing {
     // It no longer follows those, so what they hold doesn't matter.
     pub(super) seen: Snapshot,
     pub(super) deleted: HashSet<Uuid>,
+    /// A table that gets a tab of its own, and that all changes are about.
+    pub(super) new: Option<Tab>,
 }
 
 impl Outgoing {
@@ -187,15 +189,18 @@ pub(super) fn send(
     mut read: impl FnMut() -> Result<Import>,
     write: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<(Import, Sent)> {
-    let now = read()?;
+    let mut now = read()?;
     if !now.holds(out) {
         return Ok((now, Sent::Stale));
+    }
+    if let Some(new) = &out.new {
+        adding::with(&mut now, new)?;
     }
     // The look of a cell Google calculates is still its own.
     let left = |c: &&Change| c.content() && now.calculates(c);
     let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(left);
     let calculated = left.len();
-    if sent.is_empty() {
+    if sent.is_empty() && out.new.is_none() {
         let (sent, differ) = (0, 0);
         let done = Sent::Done {
             sent,
@@ -204,7 +209,9 @@ pub(super) fn send(
         };
         return Ok((now, done));
     }
-    write(&json!({ "requests": requests(&sent, &now)? }))?;
+    let mut all = out.new.as_ref().map_or_else(Vec::new, adding::requests);
+    all.extend(requests(&sent, &now)?);
+    write(&json!({ "requests": all }))?;
     // From here on Google has the changes, whatever happens next.
     let after = read().map_err(|_| UNSURE)?;
     let tab = |t: &Tab| (t.sheet_id, cells(t, &Vec::new()));

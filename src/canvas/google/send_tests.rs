@@ -1,9 +1,10 @@
 use super::*;
-use crate::canvas::google::{Auto, Link, live, live::Step};
+use crate::canvas::google::{Auto, Link, Tab, live, live::Step};
 use crate::canvas::names;
 use crate::engine::HAlign;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 /// A spreadsheet in memory that takes the same requests as Google.
 struct Google {
@@ -63,6 +64,35 @@ impl Google {
                 let sheet = self.sheet(more["sheetId"].as_i64().unwrap());
                 let size = &mut sheet["properties"]["gridProperties"][key];
                 *size = (size.as_u64().unwrap() + more["length"].as_u64().unwrap()).into();
+                continue;
+            }
+            if let Some(tab) = request.get("addSheet") {
+                let mut sheet = json!({"data": [{"rowData": []}]});
+                sheet["properties"] = tab["properties"].clone();
+                sheet["properties"]["sheetType"] = json!("GRID");
+                let title = &tab["properties"]["title"];
+                if self
+                    .sheets
+                    .iter()
+                    .any(|s| s["properties"]["title"] == *title)
+                {
+                    return Err("Google didn’t accept these changes, so nothing was sent.");
+                }
+                self.sheets.push(sheet);
+                continue;
+            }
+            if let Some(size) = request.get("updateDimensionProperties") {
+                let sheet = self.sheet(size["range"]["sheetId"].as_i64().unwrap());
+                let col = size["range"]["startIndex"].as_u64().unwrap() as usize;
+                let columns = &mut sheet["data"][0]["columnMetadata"];
+                if columns.is_null() {
+                    *columns = json!([]);
+                }
+                let columns = columns.as_array_mut().unwrap();
+                while columns.len() <= col {
+                    columns.push(json!({"pixelSize": 100}));
+                }
+                columns[col] = size["properties"].clone();
                 continue;
             }
             if let Some(repeat) = request.get("repeatCell") {
@@ -1105,4 +1135,245 @@ fn the_look_of_a_calculated_cell_is_never_changed_over_an_unseen_one() {
         json!({"formulaValue": "=GOOGLEFINANCE()"})
     );
     assert_eq!(s.listed(), 0);
+}
+
+/// Sends a table that is only here as a new tab. `answers` says whether Google's answer arrives.
+fn add_tab(s: &mut Canvas, i: usize, google: &mut Google, answers: bool) -> Result<Sent> {
+    let out = s.project_mut().google_new_tab(i, 4242).unwrap();
+    let google = std::cell::RefCell::new(google);
+    let mut reads = 0;
+    let read = || {
+        reads += 1;
+        let google = google.borrow();
+        match reads == 1 || answers {
+            true => Ok(book(google.version, &google.sheets)),
+            false => Err("No connection."),
+        }
+    };
+    let id = s.project().tables[i].id;
+    let result = send::send(&out, read, |body| google.borrow_mut().write(body));
+    // As the end of a request does.
+    let refused = result.as_ref().is_err_and(|error| *error != send::UNSURE);
+    let stale = result.as_ref().is_ok_and(|(_, sent)| *sent == Sent::Stale);
+    s.project_mut().google_tried(id, refused || stale);
+    let (import, sent) = result?;
+    s.google_merge(&import, Some(sent), &mut Tx::default())?;
+    Ok(sent)
+}
+
+#[test]
+fn a_table_that_is_only_here_becomes_a_tab_with_everything_in_it() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.add_table(&mut Tx::default());
+    let p = s.project_mut();
+    assert_eq!(p.google_addable(), Some(1));
+    p.tables[1].name = "Plan's".into();
+    p.tables[1].freeze_row = true;
+    let sheet = &mut p.tables[1].sheet;
+    sheet.set_width(1, 180.0);
+    for (at, input) in [
+        (A1, "Item"),
+        (Pos::new(1, 0), "$1,200"),
+        (A2, "=Sales::B2*2"),
+        (B2, "='Plan''s'::A2+1"),
+    ] {
+        sheet.enter(at, input);
+    }
+    sheet.restyle(Rect::cell(A1), |style| style.bold = true);
+    // Another table can't tell Google about it yet.
+    s.types(0, B3, "='Plan''s'::A2");
+    let first = Snapshot::capture(s.project());
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), done(4, 0));
+    assert_eq!(s.message(), "Added “Plan's” to Google Sheets.");
+    let props = &google.sheets[1]["properties"];
+    assert_eq!(
+        (&props["title"], &props["sheetId"]),
+        (&json!("Plan's"), &json!(4242))
+    );
+    assert_eq!(props["gridProperties"]["frozenRowCount"], 1);
+    assert_eq!(
+        google.value(4242, 0, 1),
+        json!({"formulaValue": "='Sales'!B2*2"})
+    );
+    assert_eq!(
+        google.value(4242, 1, 1),
+        json!({"formulaValue": "='Plan''s'!A2+1"})
+    );
+    assert_eq!(
+        google.cell(4242, 0, 0)["userEnteredFormat"]["textFormat"]["bold"],
+        true
+    );
+    // It is the same table, and nothing about it is left to send.
+    let p = s.project();
+    assert_eq!(
+        (p.tables.len(), p.tables[1].sheet_id, p.google_addable()),
+        (2, Some(4242), None)
+    );
+    assert_eq!(Snapshot::capture(p).tables.len(), first.tables.len());
+    let left = p.google_differences(&[]);
+    assert_eq!(
+        left.iter()
+            .map(|d| (d.at, d.change.is_some()))
+            .collect::<Vec<_>>(),
+        [(B3, true)]
+    );
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(
+        google.value(0, 1, 2),
+        json!({"formulaValue": "='Plan''s'!A2"})
+    );
+    // Later edits go both ways, and undo doesn't take the tab away from its table.
+    google.types(4242, 1, 0, 1300.0);
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert_eq!(s.cell(1, Pos::new(1, 0)), "1300");
+    s.types(1, A1, "Thing");
+    s.record();
+    s.undo(false, &mut Tx::default());
+    s.undo(false, &mut Tx::default());
+    assert_eq!(s.project().tables[1].sheet_id, Some(4242));
+}
+
+#[test]
+fn a_new_tab_is_never_made_twice_nor_under_a_name_that_is_taken() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.add_table(&mut Tx::default());
+    s.types(1, A1, "5");
+    // Someone else changed something first: nothing is made, and it works the next time.
+    google.types(0, 1, 2, 31.0);
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), STALE);
+    assert_eq!((google.sheets.len(), google.writes), (1, 0));
+    // Google made it, but its answer got lost. The next update finds the table's own tab.
+    assert_eq!(add_tab(&mut s, 1, &mut google, false), Err(send::UNSURE));
+    assert_eq!(
+        (google.sheets.len(), s.project().tables[1].sheet_id),
+        (2, None)
+    );
+    // Meanwhile someone else changed a value there, and another cell is typed here.
+    s.types(1, B2, "7");
+    google.types(4242, 0, 0, 9.0);
+    s.arrives(google.version, &google.sheets).unwrap();
+    let p = s.project();
+    assert_eq!((p.tables.len(), p.tables[1].sheet_id), (2, Some(4242)));
+    assert!(p.google.as_ref().unwrap().adding.is_empty());
+    assert_eq!((s.cell(1, A1), s.cell(1, B2)), ("9", "7"));
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(google.value(4242, 0, 0), json!({"numberValue": 9.0}));
+
+    s.add_table(&mut Tx::default());
+    s.project_mut().tables[2].name = "Budget".into();
+    google.sheets.push(tab(77, "Budget", &[&["1"]]));
+    let known = s.project_mut().google.as_mut().unwrap();
+    known.baseline.as_mut().unwrap().snapshot.tables.push(Tab {
+        id: Uuid::from_u128(u128::MAX),
+        ..book(1, &google.sheets[2..]).tabs.remove(0)
+    });
+    let writes = google.writes;
+    assert!(
+        add_tab(&mut s, 2, &mut google, true)
+            .unwrap_err()
+            .contains("already has a tab")
+    );
+    assert_eq!(google.writes, writes);
+}
+
+#[test]
+fn a_new_tab_leaves_the_others_and_the_canvas_as_they_are() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    google.sheets[0]["properties"]["gridProperties"] = json!({"rowCount": 3, "columnCount": 2});
+    // It counts as larger than it is while a formula somewhere reads beyond its end.
+    s.project_mut().tables[0].rows = 1500;
+    let link = s.project_mut().google.as_mut().unwrap();
+    link.baseline.as_mut().unwrap().snapshot.tables[0].rows = 1500;
+    s.add_table(&mut Tx::default());
+    s.types(1, A1, "=Sales::B1500");
+    s.types(1, B2, "=Sales::B3");
+    // The formula that reads cells the other tab doesn't have waits. It is still here, and listed.
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), done(1, 0));
+    let grid = json!({"rowCount": 3, "columnCount": 2});
+    assert_eq!(google.sheets[0]["properties"]["gridProperties"], grid);
+    assert_eq!(s.cell(1, A1), "=Sales::B1500");
+    let left = s.project().google_differences(&[]);
+    assert_eq!(
+        left.iter()
+            .map(|d| (d.at, d.change.is_some()))
+            .collect::<Vec<_>>(),
+        [(A1, true)]
+    );
+
+    // A canvas has to be able to read all tabs afterwards. Together these have 699 columns, and
+    // even an empty tab of one column is read as four.
+    s.add_table(&mut Tx::default());
+    s.project_mut().tables[2].cols = 1;
+    for id in 50..57 {
+        let wide = vec!["x"; if id == 50 { 95 } else { 100 }];
+        google.sheets.push(tab(id, &format!("Wide{id}"), &[&wide]));
+    }
+    let now = s.project_mut().google.as_mut().unwrap();
+    let seen = &mut now.baseline.as_mut().unwrap().snapshot.tables;
+    for (n, tab) in book(1, &google.sheets[2..]).tabs.into_iter().enumerate() {
+        seen.push(Tab {
+            id: Uuid::from_u128(u128::MAX - n as u128),
+            ..tab
+        });
+    }
+    let writes = google.writes;
+    let error = add_tab(&mut s, 2, &mut google, true).unwrap_err();
+    assert!(error.contains("more columns"), "{error}");
+    assert_eq!(google.writes, writes);
+    assert!(s.project().google.as_ref().unwrap().adding.is_empty());
+}
+
+#[test]
+fn a_new_tab_leaves_a_tab_alone_whose_table_was_deleted_here() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30"), summary("=1")]);
+    s.project_mut().chart = None;
+    s.project_mut().selected = vec![0];
+    s.delete_tables(&mut Tx::default());
+    s.add_table(&mut Tx::default());
+    // Nobody here looks at that tab any more. It has become smaller, and stays like that.
+    google.sheets[0]["properties"]["gridProperties"] = json!({"rowCount": 1, "columnCount": 2});
+    google.sheets[0]["data"][0]["rowData"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    google.version += 1;
+    s.types(1, A1, "=Sales::B3");
+    s.types(1, B2, "=Summary::A1");
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), done(1, 0));
+    let grid = json!({"rowCount": 1, "columnCount": 2});
+    assert_eq!(google.sheets[0]["properties"]["gridProperties"], grid);
+    assert_eq!(google.sheets.len(), 3);
+}
+
+#[test]
+fn a_tab_that_may_be_on_its_way_is_not_sent_again() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.add_table(&mut Tx::default());
+    s.types(1, A1, "5");
+    let id = s.project().tables[1].id;
+    let sent = s.project_mut().google_new_tab(1, 4242).unwrap();
+    assert_eq!(sent.changes.len(), 1);
+    let missed = |s: &Canvas| s.project().google.as_ref().unwrap().adding[0].missed_ms;
+    // Automatic sync was still reading when this began, and permission may take minutes to come.
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert_eq!(missed(&s), None);
+    // Then Google's answer got lost. It doesn't show the tab yet, but could still make it.
+    s.project_mut().google_tried(id, false);
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert!(s.message().contains("isn’t in Google Sheets yet") && missed(&s).is_some());
+    let link = s.project().google.clone().unwrap();
+    let saved = serde_json::to_string(&link).unwrap();
+    assert_eq!(serde_json::from_str::<Link>(&saved).unwrap(), link);
+    assert_eq!(link.adding[0].tab.sheet_id, Some(4242));
+    // After some minutes it never came, and the table can be sent again. What was read before
+    // that and only arrives now doesn't say so.
+    let long_ago = missed(&s).map(|at| at - 300_000);
+    s.project_mut().google.as_mut().unwrap().adding[0].missed_ms = long_ago;
+    let mut late = book(google.version, &google.sheets);
+    late.read_ms -= 200_000;
+    s.google_merge(&late, None, &mut Tx::default()).unwrap();
+    assert_eq!(missed(&s), long_ago);
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert!(s.project().google.as_ref().unwrap().adding.is_empty());
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), done(1, 0));
 }

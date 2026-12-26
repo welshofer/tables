@@ -357,7 +357,15 @@ impl Canvas {
             .item(PopupItem::new("cut", "Cut"))
             .item(PopupItem::new("copy", "Copy"))
             .item(PopupItem::new("paste", "Paste"))
-            .item(PopupItem::new("duplicate", "Duplicate"))
+            .item(PopupItem::new("duplicate", "Duplicate"));
+        #[cfg(target_os = "macos")]
+        let menu = match self.project().google_addable() {
+            Some(_) => menu
+                .separator()
+                .item(PopupItem::new("google-add", "Add to Google Sheets…")),
+            None => menu,
+        };
+        let menu = menu
             .separator()
             .item(PopupItem::new("delete-tables", delete).destructive(true));
         tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| match id {
@@ -367,6 +375,7 @@ impl Canvas {
             Some("paste") => tx.request_paste(),
             Some("duplicate") => s.duplicate_objects(tx),
             Some("delete-tables") => s.delete_tables(tx),
+            Some(id @ "google-add") => s.act(id, tx),
             _ => {}
         });
         tx.instant();

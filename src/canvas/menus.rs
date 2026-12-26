@@ -37,6 +37,8 @@ const BAR: &[(&str, &[Row])] = &[
             #[cfg(target_os = "macos")]
             Do("Compare with Google Sheets…", "google-compare", ""),
             #[cfg(target_os = "macos")]
+            Do("Add Table to Google Sheets…", "google-add", ""),
+            #[cfg(target_os = "macos")]
             Do("Open in Google Sheets", "google-visit", ""),
             #[cfg(target_os = "macos")]
             More(
@@ -497,6 +499,8 @@ impl Canvas {
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
+            #[cfg(target_os = "macos")]
+            "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
@@ -552,6 +556,8 @@ impl Canvas {
             "google-update" => self.google_update(tx),
             #[cfg(target_os = "macos")]
             "google-compare" => self.google_compare(&[], tx),
+            #[cfg(target_os = "macos")]
+            "google-add" => self.google_add(tx),
             #[cfg(target_os = "macos")]
             "google-live-off" | "google-live-updates" | "google-live-both" => {
                 self.choose_live(live(id).unwrap_or_default(), tx);

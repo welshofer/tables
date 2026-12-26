@@ -457,6 +457,13 @@ fn formulas_follow_inserted_and_deleted_rows() {
 }
 
 #[test]
+fn header_alone_has_no_sortable_data() {
+    let mut s = sheet(&[("A1", "Item")]);
+    s.header = true;
+    assert_eq!(s.sort_within(rect("A1:C1")), None);
+}
+
+#[test]
 fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
     let mut s = sheet(&[
         ("A1", "Item"),

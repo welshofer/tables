@@ -1,0 +1,156 @@
+use super::persistence_tests::Workspace;
+use super::*;
+use serde_json::Value;
+use std::{collections::HashSet, fs};
+use uuid::Uuid;
+
+fn read(file: &Workspace) -> Value {
+    serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap()
+}
+
+fn with_deleted_copy(file: &Workspace) -> Value {
+    let mut w = file.open();
+    w.menu("project-0", "duplicate");
+    w.menu("project-1", "delete");
+    w.rt.frame(1.0);
+    read(file)
+}
+
+// In storage order, each canvas followed by its tables, then Recently Deleted.
+fn identities(data: &Value) -> Vec<Uuid> {
+    let mut ids = Vec::new();
+    for key in ["projects", "deleted"] {
+        for p in data[key].as_array().unwrap() {
+            assert!(p["google"].is_null());
+            for entry in std::iter::once(p).chain(p["tables"].as_array().unwrap()) {
+                let id = Uuid::parse_str(entry["id"].as_str().unwrap()).unwrap();
+                assert!(!id.is_nil());
+                ids.push(id);
+            }
+        }
+    }
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
+    ids
+}
+
+#[test]
+fn legacy_workspaces_get_permanent_ids_even_without_an_edit() {
+    let file = Workspace::new();
+    let mut legacy = with_deleted_copy(&file);
+    for key in ["projects", "deleted"] {
+        let p = &mut legacy[key][0];
+        p.as_object_mut().unwrap().remove("id");
+        for table in p["tables"].as_array_mut().unwrap() {
+            table.as_object_mut().unwrap().remove("id");
+        }
+    }
+    for version in 1..=3 {
+        legacy["version"] = version.into();
+        let before = legacy.to_string();
+        fs::write(file.path(), &before).unwrap();
+        file.open().rt.frame(1.0);
+        let migrated = read(&file);
+        assert_eq!(migrated["version"], 4);
+        let backup = file.path().with_extension(format!("v{version}.json"));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), before);
+        let ids = identities(&migrated);
+        assert_eq!(ids.len(), 6);
+
+        let mut w = file.open();
+        w.menu("deleted-project-0", "recover");
+        assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+        w.rt.frame(1.0);
+        let restored = read(&file);
+        assert_eq!(restored["projects"].as_array().unwrap().len(), 2);
+        assert_eq!(identities(&restored), ids);
+        assert_eq!(fs::read_to_string(backup).unwrap(), before);
+    }
+}
+
+#[test]
+fn migration_preserves_an_existing_backup_and_retries_a_failed_write() {
+    let file = Workspace::new();
+    let mut legacy = with_deleted_copy(&file);
+    legacy["version"] = 3.into();
+    let before = legacy.to_string();
+    fs::write(file.path(), &before).unwrap();
+    let backup = file.path().with_extension("v3.json");
+    fs::write(&backup, "previous backup").unwrap();
+    let temp = file
+        .path()
+        .with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    let mut w = file.open();
+    let id = w.rt.state.project().id;
+    w.rt.frame(1.0);
+    assert!(w.rt.state.save_status().2);
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), before);
+    fs::remove_dir(temp).unwrap();
+    w.rt.frame(4.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().id, id);
+    assert_eq!(fs::read_to_string(backup).unwrap(), "previous backup");
+    assert!(
+        fs::read_dir(file.path().parent().unwrap())
+            .unwrap()
+            .any(|entry| {
+                let path = entry.unwrap().path();
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("canvases.v3-")
+                    && fs::read_to_string(path).unwrap() == before
+            })
+    );
+}
+
+#[test]
+fn renaming_and_raising_keep_ids_while_new_tables_and_copies_get_fresh_ones() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.frame(1.0);
+    let original = identities(&read(&file));
+    w.rt.click("rename-canvas");
+    w.keys("Forecast\n");
+    w.rt.click("table-0-rename");
+    w.keys("Sales\n");
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    w.menu("project-0", "duplicate");
+    w.rt.frame(1.0);
+    let data = read(&file);
+    let p = &data["projects"][0];
+    assert_eq!(p["name"], "Forecast");
+    assert_eq!(p["tables"][0]["name"], "Sales");
+    assert_eq!(p["order"], serde_json::json!([1, 0, 2]));
+    let ids = identities(&data);
+    assert_eq!(ids.len(), 8);
+    assert_eq!(ids[..3], original);
+}
+
+#[test]
+fn invalid_or_reused_ids_never_replace_the_workspace() {
+    let file = Workspace::new();
+    let good = with_deleted_copy(&file);
+    let reject = |data: Value| {
+        let bytes = serde_json::to_vec(&data).unwrap();
+        fs::write(file.path(), &bytes).unwrap();
+        assert!(Canvas::open(file.path()).is_err());
+        assert_eq!(fs::read(file.path()).unwrap(), bytes);
+    };
+    for path in ["/projects/0", "/deleted/0/tables/0"] {
+        let mut data = good.clone();
+        let obj = data.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        obj.remove("id");
+        reject(data.clone());
+        for id in [
+            Value::from("bad-id"),
+            Value::from(Uuid::nil().to_string()),
+            good["deleted"][0]["id"].clone(),
+            good["projects"][0]["tables"][1]["id"].clone(),
+        ] {
+            data.pointer_mut(path).unwrap()["id"] = id;
+            reject(data.clone());
+        }
+    }
+}

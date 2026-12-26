@@ -1,0 +1,259 @@
+//! Shared formatting commands in a compact toolbar and a contextual inspector.
+use super::{Canvas, charts, table_controls, view};
+use crate::engine::{Format, HAlign, Tint};
+use crate::theme::{Theme, font, icons};
+use crate::{actions, ui};
+use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::ScrollBar;
+
+pub(super) const WIDTH: f32 = 237.0;
+static RIGHT_PANE: Icon = Icon::svg(
+    "inspector",
+    r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M12.25 4v12"/></svg>"#,
+);
+
+pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
+    let name = if s.project().chart.is_some() {
+        "Chart"
+    } else if s.project().selected.is_empty() {
+        "Format"
+    } else {
+        "Arrange"
+    };
+    let ink = if s.inspector { t.accent } else { t.text };
+    let mut button = row()
+        .key("inspector-toggle")
+        .role("button")
+        .label(name)
+        .checked(s.inspector)
+        .help(if s.inspector {
+            "Hide inspector"
+        } else {
+            "Show inspector"
+        })
+        .h(30.0)
+        .px(7.0)
+        .items_center()
+        .gap(5.0)
+        .radius(7.0)
+        .hover(t.hover)
+        .press(t.press)
+        .preserve_focus_on_press(s.editing.is_some())
+        .child(icon(&RIGHT_PANE, 19.0).color(ink))
+        .on_press(|s: &mut Canvas, tx: &mut Tx| {
+            s.inspector = !s.inspector;
+            s.changed();
+            tx.instant();
+        });
+    if s.inspector {
+        button = button.fill(t.accent.alpha(0.12));
+    }
+    if !compact {
+        button = button.child(text(name).font(font(13.0, 550.0)).color(ink));
+    }
+    button
+}
+
+pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
+    let p = s.project();
+    let (i, pos) = p.active;
+    let style = p.style();
+    let align = view::alignment(style.align, &p.results.value(i, pos));
+    let cmd = |id: &'static str, label, glyph, on| {
+        ui::icon_button(t, id, label, glyph, on)
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(id, tx))
+    };
+    let format = ui::format_button(t, p.results.format(i, pos), compact).on_press(
+        |s: &mut Canvas, tx: &mut Tx| {
+            s.finish(true, tx);
+            let p = s.project();
+            let now = p.results.format(p.active.0, p.active.1);
+            tx.popup_menu(
+                actions::format_menu(now),
+                "format",
+                |s: &mut Canvas, id, tx| {
+                    if let Some(id) = id {
+                        s.format(id, tx);
+                    }
+                },
+            );
+        },
+    );
+    let type_tools = ui::tool_group(t)
+        .child(cmd("bold", "Bold", &icons::BOLD, style.bold))
+        .child(cmd("italic", "Italic", &icons::ITALIC, style.italic));
+    let alignment = ui::tool_group(t)
+        .child(cmd(
+            "left",
+            "Align Left",
+            &icons::LEFT,
+            align == HAlign::Left,
+        ))
+        .child(cmd(
+            "center",
+            "Align Center",
+            &icons::CENTER,
+            align == HAlign::Center,
+        ))
+        .child(cmd(
+            "right",
+            "Align Right",
+            &icons::RIGHT,
+            align == HAlign::Right,
+        ));
+    row()
+        .items_center()
+        .gap(8.0)
+        .child(ui::tool_group(t).child(format))
+        .child(type_tools)
+        .child(alignment)
+}
+
+pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
+    let p = s.project();
+    let (key, title, description, controls) = if let Some(j) = p.chart {
+        (
+            "chart-inspector",
+            "Chart",
+            charts::source(s, j).map_or_else(
+                || "Choose a data range".to_owned(),
+                |(i, range)| format!("{}  ·  {range}", p.tables[i].name),
+            ),
+            charts::controls(s, t),
+        )
+    } else if p.selected.is_empty() {
+        (
+            "cell-inspector",
+            "Cell format",
+            format!("{}  ·  {}", p.tables[p.active.0].name, p.range()),
+            cells(s, t),
+        )
+    } else {
+        let name = match p.selected.as_slice() {
+            [i] => p.tables[*i].name.clone(),
+            indices => format!("{} tables selected", indices.len()),
+        };
+        (
+            "table-inspector",
+            "Arrange",
+            name,
+            table_controls::controls(s, t),
+        )
+    };
+    row()
+        .w(WIDTH)
+        .h_full()
+        .fill(t.bg)
+        .child(el().w(1.0).h_full().fill(t.edge))
+        .child(
+            col()
+                .key(key)
+                .w(WIDTH - 1.0)
+                .h_full()
+                .px(16.0)
+                .py(18.0)
+                .child(text(title).font(font(16.0, 650.0)).color(t.text))
+                .child(
+                    text(description)
+                        .w_full()
+                        .truncate_fade()
+                        .font(font(12.0, 450.0))
+                        .color(t.muted)
+                        .mt(4.0)
+                        .mb(20.0),
+                )
+                .child(controls)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_bar(&ui::kit(t)),
+        )
+}
+
+fn cells(s: &Canvas, t: &Theme) -> El {
+    let p = s.project();
+    let (i, pos) = p.active;
+    let style = p.style();
+    let current = p.results.format(i, pos);
+    let section = |label| text(label).font(font(12.0, 550.0)).color(t.muted);
+    let rule = || el().w_full().h(1.0).my(8.0).fill(t.edge);
+    let button = |key: &'static str, label: &str, w, on| {
+        el().key(key)
+            .role("button")
+            .label(label)
+            .checked(on)
+            .size(w, 30.0)
+            .center()
+            .radius(6.0)
+            .fill(if on { t.accent.alpha(0.13) } else { t.field })
+            .hover(t.hover)
+            .press(t.press)
+            .child(
+                text(label)
+                    .font(font(12.0, 500.0))
+                    .color(if on { t.accent } else { t.text }),
+            )
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(key, tx))
+    };
+    let formats = [
+        ("auto", "Auto", Format::Auto),
+        ("number", "Number", Format::Number),
+        ("currency", "Currency", Format::Currency),
+        ("percent", "Percent", Format::Percent),
+        ("date", "Date", Format::Date),
+        ("text", "Text", Format::Text),
+    ];
+    let options = formats.chunks(3).map(|group| {
+        row().gap(6.0).children(
+            group
+                .iter()
+                .map(|&(id, name, f)| button(id, name, 64.0, f == current)),
+        )
+    });
+    let swatches = |fill| {
+        let now = if fill { style.fill } else { style.color };
+        let prefix = if fill { "fill" } else { "text" };
+        let colors: Vec<_> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();
+        col().gap(9.0).children(colors.chunks(5).map(|group| {
+            row().gap(16.0).children(group.iter().map(|&tint| {
+                let name = tint.map_or_else(|| "default".to_owned(), Tint::name);
+                ui::tint_button(t, fill, now, tint)
+                    .key(format!("{prefix}-{name}"))
+                    .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                        s.restyle(
+                            |st| {
+                                if fill {
+                                    st.fill = tint;
+                                } else {
+                                    st.color = tint;
+                                }
+                            },
+                            tx,
+                        )
+                    })
+            }))
+        }))
+    };
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(section("Data format"))
+        .children(options)
+        .child(
+            row()
+                .items_center()
+                .mt(4.0)
+                .gap(6.0)
+                .child(section("Decimals").grow(1.0))
+                .child(button("fewer-decimals", "−", 34.0, false).help("Fewer Decimals"))
+                .child(button("more-decimals", "+", 34.0, false).help("More Decimals")),
+        )
+        .child(rule())
+        .child(section("Text color"))
+        .child(swatches(false))
+        .child(rule())
+        .child(section("Cell fill"))
+        .child(swatches(true))
+        .child(rule())
+        .child(button("clear-style", "Clear formatting", 204.0, false))
+}

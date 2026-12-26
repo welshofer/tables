@@ -24,25 +24,8 @@ const LIST_PAD: f32 = 10.0;
 /// How wide a table's row in the list is.
 pub const ENTRY_W: f32 = SIDEBAR_W - 2.0 * LIST_PAD;
 
-pub fn view(app: &App, cx: &mut Cx<App>) -> El {
-    cx.zoom(f32::from(app.zoom) / 100.0);
-    // Presses in the toolbar leave the keyboard with the grid.
-    cx.keyboard_focus_only();
-    let dark = cx.system_dark();
-    let contrast = cx.system_increased_contrast();
-    let t = theme(dark, contrast);
-    let effects = cfg!(target_os = "macos") && !cx.system_reduced_transparency() && !contrast;
-    let material = |surface: El, kind| {
-        if effects {
-            surface.system_material(kind)
-        } else {
-            surface
-        }
-    };
-    // AppKit's material views are behind Rune's drawing layer. Only paint opaque
-    // backgrounds on siblings, never on a parent of a material.
-    let backing = if effects { Color::TRANSPARENT } else { t.bg };
-    let mut kit = Kit::neutral(dark);
+pub(crate) fn kit(t: &Theme) -> Kit {
+    let mut kit = Kit::neutral(t.dark);
     kit.c.bg_accent = t.accent;
     kit.metrics.menu = Some(MenuMetrics {
         padding: 4.0,
@@ -51,6 +34,29 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         fill: Some(t.panel),
         ..MenuMetrics::kit(&kit)
     });
+    kit
+}
+
+pub(crate) fn use_materials<S: 'static>(cx: &mut Cx<S>) -> bool {
+    cfg!(target_os = "macos") && !cx.system_reduced_transparency() && !cx.system_increased_contrast()
+}
+
+pub(crate) fn material(surface: El, kind: rune::SystemMaterial, enabled: bool) -> El {
+    if enabled { surface.system_material(kind) } else { surface }
+}
+
+pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    cx.zoom(f32::from(app.zoom) / 100.0);
+    // Presses in the toolbar leave the keyboard with the grid.
+    cx.keyboard_focus_only();
+    let dark = cx.system_dark();
+    let contrast = cx.system_increased_contrast();
+    let t = theme(dark, contrast);
+    let kit = kit(&t);
+    let effects = use_materials(cx);
+    // AppKit's material views are behind Rune's drawing layer. Only paint opaque
+    // backgrounds on siblings, never on a parent of a material.
+    let backing = if effects { Color::TRANSPARENT } else { t.bg };
     let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
     let rule = if contrast { 1.0 } else { hair };
     let lights = cx.titlebar_inset();
@@ -133,7 +139,13 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     #[cfg(target_os = "macos")]
     let main = main.children(crate::google::bar(app, &t));
     let mut main = main
-        .children(crate::find::bar(app, &t))
+        .children(crate::find::bar(
+            &app.find,
+            app.sel().active,
+            &t,
+            |s| &mut s.find,
+            App::find_next,
+        ))
         .child(formula_bar(app, &t, hair).fill(t.bg))
         .child(body)
         .children(below);
@@ -141,7 +153,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let mut overlay = None;
     if let Some(totals) = summary(app, &t, dock) {
         if dock {
-            main = main.child(material(totals, rune::SystemMaterial::Glass));
+            main = main.child(material(totals, rune::SystemMaterial::Glass, effects));
         } else {
             overlay = Some(totals);
         }
@@ -173,6 +185,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         root = root.child(material(
             sidebar(app, &t, &kit, hair, lights),
             rune::SystemMaterial::Sidebar,
+            effects,
         ));
     }
     root = root.child(main).children(overlay);
@@ -518,7 +531,7 @@ fn storage(app: &App, t: &Theme) -> El {
 }
 
 /// The fill of the open table's row in the list.
-fn selected_fill(t: &Theme) -> Color {
+pub(crate) fn selected_fill(t: &Theme) -> Color {
     t.accent.alpha(if t.dark { 0.28 } else { 0.18 })
 }
 
@@ -587,7 +600,7 @@ fn entry(app: &App, t: &Theme, d: &Doc, open: bool, today: f64) -> El {
 }
 
 /// What can be done to a deleted table, from its menu or its swipe.
-fn deleted_menu() -> PopupMenu {
+pub(crate) fn deleted_menu() -> PopupMenu {
     PopupMenu::new()
         .item(PopupItem::new("recover", "Recover"))
         .separator()
@@ -866,6 +879,32 @@ fn when(ms: i64, today: f64) -> String {
 
 // The toolbar
 
+pub(crate) fn format_button(t: &Theme, format: Format, compact: bool) -> El {
+    let format_name = match format {
+        Format::Auto => "Automatic",
+        Format::Number => "Number",
+        Format::Currency => "Currency",
+        Format::Percent => "Percent",
+        Format::Date => "Date",
+        Format::Text => "Plain Text",
+    };
+    button(t, "format", "Number Format")
+        .pl(10.0)
+        .pr(5.0)
+        .gap(2.0)
+        .help(format!("Number Format: {format_name}"))
+        .child(
+            text(if compact { "123" } else { format_name })
+                .font(font(13.0, 500.0))
+                .color(t.muted),
+        )
+        .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
+}
+
+pub(crate) fn tool_group(t: &Theme) -> El {
+    row().items_center().gap(2.0).padding(3.0).radius(11.0).fill(t.field)
+}
+
 fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
     let available = width - if app.sidebar { SIDEBAR_W } else { lights + 36.0 };
     let lights = if app.sidebar { 0.0 } else { lights };
@@ -945,26 +984,10 @@ fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
             }),
     ).children(cut_title));
 
-    let format_name = match app.shown_format() {
-        Format::Auto => "Automatic",
-        Format::Number => "Number",
-        Format::Currency => "Currency",
-        Format::Percent => "Percent",
-        Format::Date => "Date",
-        Format::Text => "Plain Text",
-    };
-    let format = button(t, "format", "Number Format")
-        .pl(10.0)
-        .pr(5.0)
-        .gap(2.0)
-        .help(format!("Number Format: {format_name}"))
-        .child(
-            text(if available < 430.0 { "123" } else { format_name })
-                .font(font(13.0, 500.0))
-                .color(t.muted),
-        )
-        .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
-        .on_press(|s: &mut App, tx: &mut Tx| open_menu(tx, actions::format_menu(s), "format"));
+    let format = format_button(t, app.shown_format(), available < 430.0)
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            open_menu(tx, actions::format_menu(s.shown_format()), "format");
+        });
     let align_button = |key: &'static str, label: &str, glyph, a| {
         icon_button(t, key, label, glyph, align == Some(a)).on_press(command(key))
     };
@@ -982,15 +1005,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
                 (s.more_colors, s.over_color) = (false, None);
             })
     };
-    let group = || {
-        row()
-            .items_center()
-            .gap(2.0)
-            .padding(3.0)
-            .radius(11.0)
-            .fill(t.field)
-    };
-    let type_tools = group()
+    let type_tools = tool_group(t)
         .child(icon_button(t, "bold", "Bold", &icons::BOLD, style.bold).on_press(command("bold")))
         .child(
             icon_button(t, "italic", "Italic", &icons::ITALIC, style.italic)
@@ -1005,7 +1020,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
             style.fill.map_or(t.press, |c| t.fill(c).mix(t.ink(c), 0.35)),
         ));
     let alignment = (available >= 560.0).then(|| {
-        group()
+        tool_group(t)
             .child(align_button("left", "Align Left", &icons::LEFT, HAlign::Left))
             .child(align_button("center", "Align Center", &icons::CENTER, HAlign::Center))
             .child(align_button("right", "Align Right", &icons::RIGHT, HAlign::Right))
@@ -1029,7 +1044,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32, width: f32) -> El {
                 .motion(Spring::NONE)
                 .items_center()
                 .gap(8.0)
-                .child(group().child(format))
+                .child(tool_group(t).child(format))
                 .child(type_tools)
                 .children(alignment)
                 .child(
@@ -1282,24 +1297,12 @@ fn summary(app: &App, t: &Theme, dock: bool) -> Option<El> {
     if r.is_single() || app.editing.is_some() {
         return None;
     }
-    let parts = actions::calculations(app, false);
-    if parts.is_empty() {
+    let summary = app.calc.summary(r);
+    if summary.filled < 2 {
         return None;
     }
-    let pairs = parts.into_iter().map(|(id, name, v)| {
-        let pair = if dock {
-            button(t, id, &format!("Copy {name}: {v}"))
-                .preserve_focus_on_press(true)
-                .px(8.0)
-                .shrink()
-                .min_w(0.0)
-                .on_press(command(id))
-        } else {
-            row()
-        };
-        pair.gap(5.0)
-            .child(text(name).font(font(12.0, 400.0)).color(t.muted))
-            .child(text(v).font(font(12.0, 600.0)).color(t.text).shrink().truncate())
+    let pairs = summary_pairs(summary, t, dock, |s: &mut App, id, tx| {
+        s.command(id, tx);
     });
     let surface = if dock {
         row()
@@ -1325,6 +1328,29 @@ fn summary(app: &App, t: &Theme, dock: bool) -> Option<El> {
             .items_center()
             .children(pairs),
     )
+}
+
+pub(crate) fn summary_pairs<S: 'static>(
+    s: crate::engine::sheet::Summary,
+    t: &Theme,
+    clickable: bool,
+    copy: fn(&mut S, &str, &mut Tx),
+) -> impl Iterator<Item = El> {
+    actions::calculations(s, false).into_iter().map(move |(id, name, v)| {
+        let pair = if clickable {
+            button(t, id, &format!("Copy {name}: {v}"))
+                .preserve_focus_on_press(true)
+                .px(8.0)
+                .shrink()
+                .min_w(0.0)
+                .on_press(move |state: &mut S, tx: &mut Tx| copy(state, id, tx))
+        } else {
+            row()
+        };
+        pair.gap(5.0)
+            .child(text(name).font(font(12.0, 400.0)).color(t.muted))
+            .child(text(v).font(font(12.0, 600.0)).color(t.text).shrink().truncate())
+    })
 }
 
 /// Function names that finish the word being typed, or the arguments of the one being filled in.
@@ -1496,41 +1522,45 @@ fn chosen(app: &App, p: Popover) -> Option<Tint> {
     }
 }
 
+pub(crate) fn tint_button(t: &Theme, fill: bool, now: Option<Tint>, tint: Option<Tint>) -> El {
+    let (name, face, ink) = match tint {
+        None => {
+            let name = if fill { "No Fill" } else { "Default" };
+            (name.to_string(), t.bg, t.text)
+        }
+        Some(c) => (c.name(), if fill { t.fill(c) } else { t.bg }, t.ink(c)),
+    };
+    let mark = match (now == tint, fill) {
+        (true, true) => icon(&icons::CHECK, 14.0).color(ink),
+        (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(t.faint),
+        (_, true) => el(),
+        (_, false) => text("A").font(font(14.0, 600.0)).color(ink),
+    };
+    let ring = if now == tint {
+        t.accent
+    } else {
+        ink.alpha(0.18)
+    };
+    el().key(format!("tint-{name}"))
+        .role("button")
+        .label(name.clone())
+        .help(name)
+        .checked(now == tint)
+        .focusable(true)
+        .size(28.0, 28.0)
+        .center()
+        .radius(14.0)
+        .fill(face)
+        .border(if now == tint { 2.0 } else { 1.0 }, ring)
+        .press_scale(0.92)
+        .child(mark)
+}
+
 fn palette(app: &App, t: &Theme, p: Popover) -> El {
     let fill = p == Popover::Fill;
     let now = chosen(app, p);
     let dot = |tint: Option<Tint>| {
-        let (name, face, ink) = match tint {
-            None => {
-                let name = if fill { "No Fill" } else { "Default" };
-                (name.to_string(), t.bg, t.text)
-            }
-            Some(c) => (c.name(), if fill { t.fill(c) } else { t.bg }, t.ink(c)),
-        };
-        let mark = match (now == tint, fill) {
-            (true, true) => icon(&icons::CHECK, 14.0).color(ink),
-            (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(t.faint),
-            (_, true) => el(),
-            (_, false) => text("A").font(font(14.0, 600.0)).color(ink),
-        };
-        let ring = if now == tint {
-            t.accent
-        } else {
-            ink.alpha(0.18)
-        };
-        el().key(format!("tint-{name}"))
-            .role("button")
-            .label(name.clone())
-            .help(name)
-            .checked(now == tint)
-            .focusable(true)
-            .size(28.0, 28.0)
-            .center()
-            .radius(14.0)
-            .fill(face)
-            .border(if now == tint { 2.0 } else { 1.0 }, ring)
-            .press_scale(0.92)
-            .child(mark)
+        tint_button(t, fill, now, tint)
             .on_press(move |s: &mut App, tx: &mut Tx| s.tint(fill, tint, tx))
     };
     let all: Vec<Option<Tint>> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();

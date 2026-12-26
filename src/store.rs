@@ -80,11 +80,18 @@ impl Doc {
 pub struct Saved {
     pub title: String,
     pub modified: i64,
+    #[serde(flatten)]
+    data: SheetData,
+}
+
+/// The same sparse sheet format is used by standalone documents and canvas tables.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct SheetData {
     header: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bands: Option<Tint>,
-    widths: Vec<(u32, f32)>,
-    cells: Vec<(u32, u32, String, Style)>,
+    pub(crate) widths: Vec<(u32, f32)>,
+    pub(crate) cells: Vec<(u32, u32, String, Style)>,
 }
 
 impl Saved {
@@ -92,15 +99,7 @@ impl Saved {
         Self {
             title: doc.title.clone(),
             modified: doc.modified,
-            header: doc.sheet.header,
-            bands: doc.sheet.bands,
-            widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
-            cells: doc
-                .sheet
-                .cells()
-                .iter()
-                .map(|(p, c)| (p.col, p.row, c.input.to_string(), c.style))
-                .collect(),
+            data: SheetData::of(&doc.sheet),
         }
     }
 
@@ -113,6 +112,25 @@ impl Saved {
     }
 
     pub fn sheet(self) -> Sheet {
+        self.data.sheet()
+    }
+}
+
+impl SheetData {
+    pub(crate) fn of(sheet: &Sheet) -> Self {
+        Self {
+            header: sheet.header,
+            bands: sheet.bands,
+            widths: sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
+            cells: sheet
+                .cells()
+                .iter()
+                .map(|(p, c)| (p.col, p.row, c.input.to_string(), c.style))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn sheet(self) -> Sheet {
         let mut sheet = Sheet::default();
         sheet.header = self.header;
         sheet.bands = self.bands;
@@ -159,6 +177,22 @@ impl Workspace {
             eprintln!("Tables couldn’t save the window settings: {e}");
         }
     }
+}
+
+#[test]
+fn standalone_documents_keep_their_original_json_format() {
+    let json = r#"{"title":"Sales","modified":42,"header":true,"widths":[[1,148.0]],"cells":[[0,0,"Hello",{"italic":true}],[1,0,"=B2",{}]]}"#;
+    let saved = Saved::parse(json).unwrap();
+    let doc = Doc::new(
+        "id".into(),
+        saved.title.clone(),
+        saved.modified,
+        saved.sheet(),
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(json).unwrap(),
+        serde_json::to_value(Saved::of(&doc)).unwrap()
+    );
 }
 
 fn key(id: &str) -> String {

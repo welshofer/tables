@@ -1,0 +1,772 @@
+#[path = "arrange_tests.rs"]
+mod arrange_tests;
+#[path = "chart_tests.rs"]
+mod chart_tests;
+#[path = "filter_tests.rs"]
+mod filter_tests;
+#[path = "formula_tests.rs"]
+mod formula_tests;
+#[path = "gather_tests.rs"]
+mod gather_tests;
+#[path = "google_tests.rs"]
+mod google_tests;
+#[path = "identity_tests.rs"]
+mod identity_tests;
+#[path = "persistence_tests.rs"]
+mod persistence_tests;
+#[path = "project_tests.rs"]
+mod project_tests;
+#[path = "zoom_tests.rs"]
+mod zoom_tests;
+
+use super::*;
+use rune::{Env, Key, Runtime, WheelEvent};
+
+const B2: Pos = Pos::new(1, 1);
+const D5: Pos = Pos::new(3, 4);
+const TOTAL: &str = "=SUM(Revenue::B2:B5)";
+const FRAME: f64 = 1.0 / 60.0;
+
+struct Window {
+    rt: Runtime<Canvas>,
+}
+
+impl Window {
+    fn open() -> Self {
+        let mut rt = build().headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
+        rt.use_clipboard(&rune::clipboard::memory());
+        rt.frame(FRAME);
+        Self { rt }
+    }
+
+    fn at(&self, key: &str) -> (f32, f32) {
+        self.rt.find(key).unwrap_or_else(|| panic!("missing {key}"))
+    }
+
+    fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let rt = &mut self.rt;
+        rt.pointer_move(from.0, from.1);
+        rt.pointer_down(from.0, from.1);
+        rt.frame(FRAME);
+        for i in 1..=4 {
+            let t = i as f32 / 4.0;
+            rt.pointer_move(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            rt.frame(FRAME);
+        }
+        rt.pointer_up(to.0, to.1);
+        rt.frame(FRAME);
+    }
+
+    fn keys(&mut self, text: &str) {
+        for c in text.chars() {
+            let key = match c {
+                '\n' => Key::Enter,
+                '\x1b' => Key::Escape,
+                _ => Key::Text(c.to_string()),
+            };
+            self.rt.key(key.into());
+            self.rt.frame(FRAME);
+        }
+    }
+}
+
+#[test]
+fn moving_a_table_and_panning_keep_cell_hits_in_step() {
+    let mut w = Window::open();
+    let (x, y) = w.at("table-0-title");
+    let (a, b) = w.at("table-0-B2");
+    let (c, d) = w.at("table-1-B2");
+    w.drag((x, y), (x + 24.0, y + 40.0));
+    assert_eq!(w.at("table-0-B2"), (a + 24.0, b + 40.0));
+    assert_eq!(w.at("table-1-B2"), (c, d));
+
+    w.drag((240.0, 520.0), (260.0, 552.0));
+    assert_eq!(w.at("table-0-B2"), (a + 44.0, b + 72.0));
+    assert_eq!(w.at("table-1-B2"), (c + 20.0, d + 32.0));
+
+    let mut wheel = WheelEvent::new(-12.0, -16.0).precise(true);
+    (wheel.x, wheel.y) = w.at("table-0-B2");
+    w.rt.pointer_move(wheel.x, wheel.y);
+    w.rt.wheel_event(wheel);
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("table-0-B2"), (a + 32.0, b + 56.0));
+    assert_eq!(w.at("table-1-B2"), (c + 8.0, d + 16.0));
+
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "5000");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,200.00");
+}
+
+#[test]
+fn large_tables_render_the_viewport_and_keep_offscreen_edits() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let p = w.rt.state.project_mut();
+    let t = &mut p.tables[0];
+    t.cols = layout::MAX_TABLE_COLS;
+    t.rows = layout::MAX_TABLE_ROWS;
+    t.sheet.set_width(25, 240.0);
+    let last = Pos::new(t.cols - 1, t.rows - 1);
+    let dx = t.x(last.col) - t.x(1);
+    let dy = (last.row - 1) as f32 * view::CELL_H;
+    p.recalculate();
+    w.rt.click("reset");
+    w.rt.frame(FRAME);
+    let key = format!("table-0-{last}");
+    let center = w.at("table-0-B2");
+    assert!(w.rt.find(&key).is_none());
+    let pan = |w: &mut Window, dx, dy| {
+        let mut ev = WheelEvent::new(dx, dy).precise(true);
+        (ev.x, ev.y) = center;
+        w.rt.pointer_move(ev.x, ev.y);
+        w.rt.wheel_event(ev);
+        w.rt.frame(FRAME);
+    };
+    pan(&mut w, -dx, -dy);
+    assert_eq!(w.at(&key), center);
+    assert!(w.rt.find("table-0-B2").is_none());
+    assert!(w.rt.find("table-0-empty-filter").is_none());
+    w.rt.click(&key);
+    w.keys("4");
+    pan(&mut w, dx, dy);
+    w.keys("2\n");
+    w.rt.frame(1.0);
+    drop(w);
+
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(last), "42");
+    assert!(w.rt.find(&key).is_none());
+}
+
+#[test]
+fn windowed_grid_keeps_frozen_headers_and_filtered_row_addresses() {
+    let mut w = Window::open();
+    let p = w.rt.state.project_mut();
+    p.active = (0, B2);
+    let t = &mut p.tables[0];
+    t.rows = 500;
+    t.cols = 50;
+    t.freeze_row = true;
+    t.freeze_col = true;
+    p.recalculate();
+    p.filter_command("filter:0:blank");
+    w.rt.click("reset");
+    w.rt.frame(FRAME);
+    let center = w.at("table-0-D10");
+    let t = &w.rt.state.project().tables[0];
+    let mut ev = WheelEvent::new(
+        t.x(3) - t.x(32),
+        (t.row_slot(9) as f32 - t.row_slot(400) as f32) * view::CELL_H,
+    )
+    .precise(true);
+    (ev.x, ev.y) = center;
+    w.rt.pointer_move(ev.x, ev.y);
+    w.rt.wheel_event(ev);
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("table-0-AG401"), center);
+    assert_eq!(w.at("table-0-A401").1, center.1);
+    assert_eq!(w.at("table-0-AG1").0, center.0);
+    w.rt.click("table-0-AG401");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(32, 400)));
+}
+
+#[test]
+fn dragging_a_large_table_draws_newly_visible_cells_before_release() {
+    let mut w = Window::open();
+    let p = w.rt.state.project_mut();
+    p.tables[0].rows = 500;
+    p.recalculate();
+    w.rt.click("reset");
+    w.rt.frame(FRAME);
+    let before = w.at("table-0-B2");
+    let (x, y) = w.at("table-0-title");
+    assert!(w.rt.find("table-0-B102").is_none());
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    let target = y - 100.0 * view::CELL_H;
+    w.rt.pointer_move(x, target);
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("table-0-B102"), before);
+    w.rt.pointer_up(x, target);
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B102");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(1, 101)));
+}
+
+#[test]
+fn picking_a_range_in_another_table_keeps_the_formula_in_its_original_cell() {
+    let mut w = Window::open();
+    let revenue = w.rt.state.project().tables[0].sheet.clone();
+    w.rt.click("table-1-D5");
+    w.keys("=SUM(");
+    w.drag(w.at("table-0-B2"), w.at("table-0-B5"));
+    w.keys(")\n");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(D5), TOTAL);
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    assert_eq!(w.rt.state.project().tables[0].sheet, revenue);
+}
+
+#[test]
+fn escape_preserves_the_formula_and_its_source() {
+    let mut w = Window::open();
+    w.rt.click("table-1-B2");
+    w.keys("42\x1b");
+    w.rt.click("table-0-B2");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn panning_during_a_formula_keeps_the_editor_and_reset_preserves_edits() {
+    let mut w = Window::open();
+    let original = w.at("table-0-B2");
+    w.rt.click("table-1-D5");
+    w.keys("=");
+    w.drag((240.0, 520.0), (330.0, 490.0));
+    w.rt.click("table-0-B2");
+    w.keys("*2\n");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(D5),
+        "=Revenue::B2*2"
+    );
+    w.rt.click("reset");
+    w.rt.frame(FRAME);
+    assert_eq!(w.at("table-0-B2"), original);
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$9,600.00");
+}
+
+#[test]
+fn overlapping_tables_route_clicks_to_the_front_table() {
+    let mut w = Window::open();
+    let from = w.at("table-0-title");
+    let (x, y) = w.at("table-1-title");
+    w.drag(from, (x - 220.0, y));
+    let overlap = w.at("table-1-B2");
+    w.drag(overlap, overlap);
+    w.keys("test\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(3, 1)),
+        "test"
+    );
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn inline_and_bar_editors_keep_the_same_draft() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.click("table-0-B2");
+    w.keys("0");
+    w.rt.click("formula");
+    w.keys(".50\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$48000.50");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$55,200.50");
+}
+
+#[test]
+fn a_new_table_accepts_input_and_grows_to_fit_another_row_and_column() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(0, 0)));
+    let table = &w.rt.state.project().tables[2];
+    assert_eq!(table.name, "Table1");
+    assert_eq!((table.cols, table.rows), (4, 6));
+    w.keys("200\n");
+
+    let (x, y) = w.at("table-2-resize");
+    w.drag(
+        (x, y),
+        (
+            x + crate::engine::sheet::DEFAULT_COL_WIDTH,
+            y + view::CELL_H,
+        ),
+    );
+    let table = &w.rt.state.project().tables[2];
+    assert_eq!((table.cols, table.rows), (5, 7));
+    w.rt.click("table-2-E7");
+    w.keys("=Revenue::B2+A1\n");
+    assert_eq!(
+        w.rt.state.project().results.display(2, Pos::new(4, 6)),
+        "$5,000.00"
+    );
+    w.rt.click("add-table");
+    assert_eq!(w.rt.state.project().tables[3].name, "Table2");
+}
+
+#[test]
+fn renaming_a_table_updates_existing_references_and_new_picks() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("table-0-title");
+    w.keys("Net sales\n");
+    assert_eq!(w.rt.state.project().tables[0].name, "Net sales");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM('Net sales'::B2:B5)"
+    );
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.rt.click("table-0-B2");
+    w.keys("5100\n");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,300.00");
+
+    w.rt.click("table-1-D5");
+    w.keys("=");
+    w.rt.click("table-0-B2");
+    w.keys("\n");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(D5),
+        "='Net sales'::B2"
+    );
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$5,100.00");
+}
+
+#[test]
+fn cancelled_and_duplicate_names_leave_references_intact() {
+    let mut w = Window::open();
+    w.rt.click("table-0-rename");
+    w.keys("Other\x1b");
+    assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+
+    w.rt.click("table-0-rename");
+    w.keys("sUMMary\n");
+    assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.keys("  \n");
+    assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+    w.keys("Sales\n");
+    assert_eq!(w.rt.state.project().tables[0].name, "Sales");
+}
+
+#[test]
+fn repeated_renames_update_every_table_and_keep_recalculating() {
+    let mut w = Window::open();
+    let a1 = Pos::new(0, 0);
+    w.rt.click("add-table");
+    w.keys("=Revenue::B2+Summary::B2\n");
+    w.rt.click("table-0-rename");
+    w.keys("Bob's sales\n");
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(a1),
+        "='Bob''s sales'::B2+Summary::B2"
+    );
+    assert_eq!(w.rt.state.project().results.display(2, a1), "$16,800.00");
+    w.rt.click("table-0-rename");
+    w.keys("A1\n");
+    w.rt.click("table-0-B2");
+    w.keys("5300\n");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM(A1::B2:B5)"
+    );
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(a1),
+        "=A1::B2+Summary::B2"
+    );
+    assert_eq!(w.rt.state.project().results.display(2, a1), "$17,800.00");
+}
+
+#[test]
+fn escape_restores_the_grid_and_formulas_after_a_resize() {
+    let mut w = Window::open();
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(
+        x + crate::engine::sheet::DEFAULT_COL_WIDTH,
+        y + view::CELL_H,
+    );
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].cols, 5);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.keys("\x1b");
+    w.rt.pointer_up(
+        x + crate::engine::sheet::DEFAULT_COL_WIDTH,
+        y + view::CELL_H,
+    );
+    w.rt.frame(FRAME);
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.cols, t.rows), (4, 6));
+    assert_eq!(w.rt.state.resizing, None);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
+#[test]
+fn shrinking_keeps_occupied_and_referenced_cells_and_clamps_selection() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-B2");
+    w.keys("$100\n");
+    w.rt.click("table-1-D5");
+    w.keys("=Table1::C4+Table1::B2\n");
+    w.rt.click("table-2-D6");
+    let shrink = |w: &mut Window| {
+        let (x, y) = w.at("table-2-resize");
+        w.drag((x, y), (x - 330.0, y - 170.0));
+        let t = &w.rt.state.project().tables[2];
+        (t.cols, t.rows)
+    };
+    assert_eq!(shrink(&mut w), (3, 4));
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(2, 3)));
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$100.00");
+    w.rt.click("table-1-D5");
+    w.rt.key(Key::Backspace.into());
+    w.rt.frame(FRAME);
+    assert_eq!(shrink(&mut w), (2, 2));
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "$100");
+    w.rt.click("table-2-B2");
+    w.rt.key(Key::Backspace.into());
+    w.rt.frame(FRAME);
+    assert_eq!(shrink(&mut w), (1, 1));
+}
+
+impl Window {
+    fn menu(&mut self, key: &str, action: &str) {
+        let (x, y) = self.at(key);
+        self.rt.secondary_down(x, y);
+        self.rt.secondary_up(x, y);
+        self.rt.frame(FRAME);
+        self.pick(action);
+    }
+
+    fn pick(&mut self, action: &str) {
+        if rune::popup_menu_supported() {
+            self.rt.resolve_popup(Some(action)).unwrap();
+        } else {
+            // Rune's fallback only mounts children once their parent is open.
+            let popup = self.rt.state.menu.clone().unwrap();
+            let mut level = popup.menu();
+            let mut key = String::from("menu-sub");
+            while let Some((i, child)) =
+                level
+                    .entries()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, e)| match e {
+                        rune::PopupEntry::Submenu { menu, .. } if menu.find(action).is_some() => {
+                            Some((i, menu))
+                        }
+                        _ => None,
+                    })
+            {
+                key.push_str(&format!("-{i}"));
+                self.rt.click(&key);
+                self.rt.frame(FRAME);
+                level = child;
+            }
+            self.rt.click(&format!("menu-item-{action}"));
+        }
+        self.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn window_chrome_drags_only_on_the_title_and_free_space() {
+    let mut w = Window::open();
+    for key in [
+        "window-title",
+        "window-drag",
+        "bold",
+        "add-table",
+        "table-0-title",
+    ] {
+        let (x, y) = w.at(key);
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x + 10.0, y);
+        assert_eq!(
+            w.rt.take_titlebar_action().is_some(),
+            key.starts_with("window-"),
+            "{key}"
+        );
+        w.rt.pointer_up(x + 10.0, y);
+        w.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn row_column_and_range_selection_format_only_their_cells() {
+    let mut w = Window::open();
+    w.drag(w.at("table-0-col-1"), w.at("table-0-col-2"));
+    assert_eq!(w.rt.state.project().range().to_string(), "B1:C6");
+    w.rt.click("italic");
+    w.rt.click("inspector-toggle");
+    w.rt.click("fill-Purple");
+    let sheet = &w.rt.state.project().tables[0].sheet;
+    assert!(sheet.style(B2).italic);
+    assert_eq!(sheet.style(Pos::new(2, 5)).fill, Some(Tint::Purple));
+    assert_eq!(sheet.style(Pos::new(3, 5)).fill, None);
+
+    w.rt.click("inspector-toggle");
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+    assert_eq!(w.rt.state.project().range().to_string(), "A2:D4");
+    w.rt.click("center");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.style(B2).align,
+        Some(HAlign::Center)
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.style(D5).align, None);
+
+    w.drag(w.at("table-1-B2"), w.at("table-1-B3"));
+    w.rt.click("format");
+    w.pick("fewer-decimals");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.0");
+    assert_eq!(
+        w.rt.state.project().results.display(1, Pos::new(1, 2)),
+        "$5,200.0"
+    );
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    w.rt.click("table-0-corner");
+    assert_eq!(w.rt.state.project().range().to_string(), "A1:D6");
+}
+
+#[test]
+fn resized_columns_keep_selection_and_formula_picks_in_step() {
+    let mut w = Window::open();
+    let (x, y) = w.at("table-0-resize-col-0");
+    let before = w.at("table-0-B2");
+    w.drag((x, y), (x + 60.0, y));
+    assert_eq!(w.at("table-0-B2").0, before.0 + 60.0);
+    w.rt.click("table-1-D5");
+    w.keys("=SUM(");
+    w.drag(w.at("table-0-A2"), w.at("table-0-B5"));
+    w.keys(")\n");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(D5),
+        "=SUM(Revenue::A2:B5)"
+    );
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    w.rt.click("table-0-resize-col-0");
+    w.rt.click("table-0-resize-col-0");
+    assert!(w.at("table-0-B2").0 < before.0 + 60.0);
+}
+
+#[test]
+fn grid_menu_honors_the_existing_range_and_targets_the_clicked_header() {
+    let mut w = Window::open();
+    w.drag(w.at("table-0-B2"), w.at("table-0-B3"));
+    w.menu("table-0-B2", "copy");
+    w.menu("table-1-A4", "paste");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().results.display(1, Pos::new(0, 4)),
+        "$3,200.00"
+    );
+    w.menu("table-1-A4", "clear-style");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.style(Pos::new(0, 4)),
+        Style::default()
+    );
+    w.menu("table-1-A4", "clear");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(Pos::new(0, 4)),
+        ""
+    );
+    w.menu("table-0-col-1", "col-left");
+    assert_eq!(w.rt.state.project().tables[0].cols, 5);
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM(Revenue::C2:C5)"
+    );
+    w.menu("table-0-col-1", "delete-cols");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    w.menu("table-0-row-1", "row-above");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM(Revenue::B3:B6)"
+    );
+    w.menu("table-0-row-1", "delete-rows");
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    w.menu("table-0-col-1", "sort-up");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$1,600.00");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
+#[test]
+fn quick_actions_find_a_cross_table_formula_and_add_a_linked_chart() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.rt.key(Key::Command('k').into());
+    w.rt.frame(FRAME);
+    w.keys("find\nsum(revenue::\n");
+    assert_eq!(w.rt.state.project().active, (1, B2));
+    assert_eq!(w.rt.state.raw(), TOTAL);
+    assert!(w.rt.find("find-count").is_some());
+    w.keys("\x1b");
+    w.rt.click("quick");
+    w.rt.frame(FRAME);
+    w.keys("add chart\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.chart, Some(0));
+    assert_eq!(p.charts[0].table, 1);
+    assert!(w.rt.find("chart-inspector").is_some());
+}
+
+#[test]
+fn find_reveals_an_offscreen_result_and_does_not_reuse_it_in_another_table() {
+    let mut w = Window::open();
+    let p = w.rt.state.project_mut();
+    p.tables[0].cols = 5;
+    p.tables[0].rows = 220;
+    p.tables[0].sheet.enter(Pos::new(0, 219), "Needle");
+    p.recalculate();
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B2");
+    assert!(w.rt.find("table-0-A220").is_none());
+    w.rt.key(Key::Command('f').into());
+    w.rt.frame(FRAME);
+    w.keys("needle\n");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 219)));
+    let (_, y) = w.at("table-0-A220");
+    assert!((90.0..705.0).contains(&y));
+    w.keys("\x1b");
+    w.rt.click("reset");
+    w.rt.frame(FRAME);
+    w.rt.click("table-1-D5");
+    w.rt.key(Key::Command('g').into());
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().active, (1, D5));
+}
+
+#[test]
+fn paste_values_freezes_a_cross_table_formula_and_keeps_the_destination_style() {
+    let mut w = Window::open();
+    w.menu("table-1-B2", "cut");
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.rt.click("table-1-D5");
+    w.rt.click("bold");
+    let mut event = KeyEvent::from(Key::Command('v'));
+    event.mods = rune::Mods {
+        shift: true,
+        ..rune::Mods::CMD
+    };
+    w.rt.key(event);
+    w.rt.frame(FRAME);
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[1].sheet.input(B2), TOTAL);
+    assert_eq!(p.results.display(1, B2), "$12,200.00");
+    assert_eq!(p.tables[1].sheet.input(D5), "12000");
+    assert!(p.tables[1].sheet.style(D5).bold);
+}
+
+#[test]
+fn fit_selected_columns_only_changes_the_selected_table_and_columns() {
+    let mut w = Window::open();
+    let other = w.rt.state.project().tables[1].sheet.clone();
+    w.drag(w.at("table-0-B2"), w.at("table-0-C4"));
+    w.menu("table-0-B2", "fit-columns");
+    let tables = &w.rt.state.project().tables;
+    assert_eq!(tables[1].sheet, other);
+    let widths = tables[0].sheet.widths();
+    assert_eq!(widths.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(tables[0].sheet.input(B2), "$4800");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_canvas_keeps_sheets_accessible_with_native_or_opaque_surfaces() {
+    use rune::SystemMaterial::{Glass, Sidebar};
+    let mut w = Window::open();
+    w.rt.set_system_reduced_transparency(false);
+    w.rt.set_system_increased_contrast(false);
+    w.rt.frame(FRAME);
+    let materials: Vec<_> = w.rt.system_materials().iter().map(|m| m.material).collect();
+    assert_eq!(materials, [Sidebar, Glass]);
+    w.rt.set_system_reduced_transparency(true);
+    w.rt.frame(FRAME);
+    assert!(w.rt.system_materials().is_empty());
+    w.rt.set_system_increased_contrast(true);
+    w.rt.set_system_reduced_transparency(false);
+    w.rt.frame(FRAME);
+    assert!(w.rt.system_materials().is_empty());
+    w.rt.click("google-settings");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("google-panel").is_some());
+    assert!(w.rt.state.google.busy.is_none());
+}
+
+#[test]
+fn table_styles_follow_whole_table_selection_and_the_panels_collapse_independently() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("select-tables");
+    w.rt.click("inspector-toggle");
+    w.rt.click("table-banded");
+    w.rt.click("table-tint-Teal");
+    assert!(
+        w.rt.state
+            .project()
+            .tables
+            .iter()
+            .all(|t| t.banded && t.tint == Tint::Teal)
+    );
+    w.rt.click("sidebar-toggle");
+    assert!(w.rt.find("new-canvas").is_none());
+    assert!(w.rt.find("table-banded").is_some());
+    w.rt.click("inspector-toggle");
+    w.rt.click("sidebar-toggle");
+    assert!(w.rt.find("table-banded").is_none());
+    assert!(w.rt.find("new-canvas").is_some());
+}
+
+#[test]
+fn narrow_window_keeps_the_toolbar_and_both_sidebars_usable() {
+    let mut rt = build().headless_runtime((740.0, 440.0), Env::new(true, 2.0));
+    rt.frame(FRAME);
+    rt.click("inspector-toggle");
+    rt.frame(FRAME);
+    for key in [
+        "new-canvas",
+        "format",
+        "bold",
+        "right",
+        "add-table",
+        "gather",
+        "reset",
+        "inspector-toggle",
+        "currency",
+    ] {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        assert!(
+            (0.0..740.0).contains(&x) && (0.0..440.0).contains(&y),
+            "{key} at {x} {y}"
+        );
+    }
+    rt.click("sidebar-toggle");
+    rt.frame(FRAME);
+    assert!(rt.state.inspector && !rt.state.sidebar);
+    rt.click("inspector-toggle");
+    rt.frame(FRAME);
+    assert!(!rt.state.inspector);
+    rt.click("add-table");
+    assert_eq!(rt.state.project().tables.len(), 3);
+}
+
+#[test]
+fn range_totals_include_live_formulas_and_only_visible_rows() {
+    let mut w = Window::open();
+    w.drag(w.at("table-1-B2"), w.at("table-1-B3"));
+    assert!(w.rt.find("selection-totals").is_some());
+    let p = w.rt.state.project();
+    let totals = p.results.summary(1, &p.tables[1], p.range());
+    assert_eq!((totals.filled, totals.numbers, totals.sum), (2, 2, 17200.0));
+    assert_eq!(totals.format, crate::engine::Format::Currency);
+    w.rt.click("table-0-A1");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("selection-totals").is_none());
+    let p = w.rt.state.project_mut();
+    p.filter_command("filter:0:2");
+    let totals = p
+        .results
+        .summary(0, &p.tables[0], Rect::new(B2, Pos::new(2, 4)));
+    assert_eq!((totals.filled, totals.sum), (2, 4850.0));
+    assert_eq!(p.results.display(1, B2), "$12,000.00");
+}

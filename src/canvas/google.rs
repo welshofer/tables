@@ -1,0 +1,190 @@
+//! Local state for one spreadsheet per canvas. Only a verified exchange can
+//! advance the baseline. Ordinary saves must keep it intact, even offline.
+
+use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::{Project, names};
+use crate::engine::{
+    Style,
+    refs::MAX_COLS,
+    sheet::{DEFAULT_COL_WIDTH, column_width},
+};
+use crate::store::SheetData;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+#[cfg(target_os = "macos")]
+mod account;
+#[cfg(target_os = "macos")]
+mod api;
+#[cfg(target_os = "macos")]
+mod formula;
+#[cfg(target_os = "macos")]
+mod grid;
+#[cfg(target_os = "macos")]
+mod import;
+#[cfg(target_os = "macos")]
+mod oauth;
+#[cfg(target_os = "macos")]
+pub(super) mod panel;
+
+#[cfg(target_os = "macos")]
+pub(super) use account::{Action, Client, File, Spreadsheet, State};
+#[cfg(target_os = "macos")]
+const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+#[cfg(target_os = "macos")]
+const MIME: &str = "application/vnd.google-apps.spreadsheet";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Link {
+    pub spreadsheet_id: String,
+    // A reference to the account, never an OAuth credential.
+    pub account_id: String,
+    pub last_seen_version: Option<u64>,
+    pub baseline: Option<Baseline>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Baseline {
+    pub version: u64,
+    pub synced_at_ms: u64,
+    pub snapshot: Snapshot,
+}
+
+/// A comparable, owned copy of the shared content. Keep the original formula
+/// and literal inputs with their styles, independent of recalculation and UI.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Snapshot {
+    pub id: Uuid,
+    pub name: String,
+    pub tables: Vec<Tab>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Tab {
+    pub id: Uuid,
+    pub sheet_id: Option<i32>,
+    pub name: String,
+    pub cols: u32,
+    pub rows: u32,
+    pub freeze_row: bool,
+    pub freeze_col: bool,
+    pub widths: Vec<(u32, f32)>,
+    pub cells: Vec<(u32, u32, String, Style)>,
+}
+
+impl Snapshot {
+    pub(super) fn capture(project: &Project) -> Self {
+        let mut tables = Vec::with_capacity(project.tables.len());
+        for t in &project.tables {
+            let mut sheet = SheetData::of(&t.sheet);
+            // A shrink can leave remembered widths and preview-only styles.
+            sheet
+                .widths
+                .retain(|&(c, w)| c < t.cols && w != DEFAULT_COL_WIDTH);
+            sheet
+                .cells
+                .retain(|(c, r, _, _)| *c < t.cols && *r < t.rows);
+            tables.push(Tab {
+                id: t.id,
+                sheet_id: t.sheet_id,
+                name: t.name.clone(),
+                cols: t.cols,
+                rows: t.rows,
+                freeze_row: t.freeze_row,
+                freeze_col: t.freeze_col,
+                widths: sheet.widths,
+                cells: sheet.cells,
+            });
+        }
+        // Tab order and canvas stacking are independent of content.
+        tables.sort_unstable_by_key(|t| t.id);
+        Self {
+            id: project.id,
+            name: project.name.clone(),
+            tables,
+        }
+    }
+}
+
+impl Tab {
+    // Snapshots are sparse and ordered by (column, row), like SheetData.
+    // A styled blank matters, but a blank with the default style vanishes.
+    fn valid_grid(&self, free: u32) -> bool {
+        (1..=MAX_TABLE_COLS.min(free)).contains(&self.cols)
+            && (1..=MAX_TABLE_ROWS).contains(&self.rows)
+            && self.widths.is_sorted_by(|a, b| a.0 < b.0)
+            && self
+                .widths
+                .iter()
+                .all(|&(c, w)| c < self.cols && w != DEFAULT_COL_WIDTH && w == column_width(w))
+            && self.cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1))
+            && self.cells.iter().all(|(c, r, input, style)| {
+                *c < self.cols
+                    && *r < self.rows
+                    && (!input.is_empty() || *style != Style::default())
+            })
+    }
+}
+
+impl Link {
+    pub(super) fn has_local_changes(&self, project: &Project) -> bool {
+        self.baseline
+            .as_ref()
+            .is_none_or(|b| b.snapshot != Snapshot::capture(project))
+    }
+
+    // A table or tab may be new or deleted. Neither half of an agreed pair
+    // can silently become bound to a different partner.
+    pub(super) fn matches_table(&self, id: Uuid, sheet_id: Option<i32>) -> bool {
+        self.baseline.as_ref().is_none_or(|b| {
+            b.snapshot.tables.iter().all(|tab| {
+                if tab.id == id {
+                    tab.sheet_id == sheet_id
+                } else {
+                    tab.sheet_id != sheet_id
+                }
+            })
+        })
+    }
+
+    /// Check the historical grid against its own bounds. A local rename,
+    /// resize or new table can legitimately differ from the last agreement.
+    pub(super) fn valid_for(&self, project_id: Uuid) -> bool {
+        if [&self.spreadsheet_id, &self.account_id]
+            .iter()
+            .any(|id| id.is_empty() || id.trim() != id.as_str())
+        {
+            return false;
+        }
+        let Some(base) = &self.baseline else {
+            return true;
+        };
+        let s = &base.snapshot;
+        if s.id != project_id
+            || s.name.trim().is_empty()
+            || s.tables.is_empty()
+            || self.last_seen_version.is_some_and(|v| v < base.version)
+            || !s.tables.is_sorted_by(|a, b| a.id < b.id)
+        {
+            return false;
+        }
+        let mut sheets = HashSet::new();
+        let mut free = MAX_COLS;
+        for (i, t) in s.tables.iter().enumerate() {
+            if t.id.is_nil()
+                || t.id == project_id
+                || !t.sheet_id.is_some_and(|id| id >= 0 && sheets.insert(id))
+                || t.name.trim().is_empty()
+                || s.tables[..i]
+                    .iter()
+                    .any(|other| names::same(&other.name, &t.name))
+                || !t.valid_grid(free)
+            {
+                return false;
+            }
+            free -= t.cols;
+        }
+        true
+    }
+}

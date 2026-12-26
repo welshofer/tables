@@ -1,0 +1,10 @@
+fn main() {
+    println!("cargo:rerun-if-changed=src/session.m");
+    cc::Build::new()
+        .file("src/session.m")
+        .flag("-fobjc-arc")
+        .flag("-fblocks")
+        .compile("tables_web_auth");
+    println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=AuthenticationServices");
+}

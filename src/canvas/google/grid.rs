@@ -1,0 +1,397 @@
+//! Read the used portion of a Sheets grid. Keep coordinates relative to A1
+//! even when Google returns several blocks with different offsets.
+
+use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
+use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
+use crate::engine::{Format, HAlign, Style, Tint, Value as CellValue, value::parse_literal};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "A tab has invalid grid data. No canvas was created.";
+const INVALID_CELL: &str = "A cell has an unsupported value type. No canvas was created.";
+static TOO_LARGE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "A tab exceeds the limit of {MAX_TABLE_ROWS} rows or {MAX_TABLE_COLS} columns. Nothing was imported."
+    )
+});
+
+fn list(v: &Value) -> Result<&[Value]> {
+    match v {
+        Value::Null => Ok(&[]),
+        Value::Array(items) => Ok(items),
+        _ => Err(INVALID),
+    }
+}
+
+// Sheets can omit zero-valued properties, including the first tab's ID.
+fn index(v: &Value) -> Result<u32> {
+    if v.is_null() {
+        return Ok(0);
+    }
+    u32::try_from(v.as_u64().ok_or(INVALID)?).map_err(|_| INVALID)
+}
+
+// An ExtendedValue with no field set represents a blank. It must not
+// overshadow an effective value (e.g. the output of a pivot or array).
+fn has_value(value: &Value) -> bool {
+    !value.is_null() && !value.as_object().is_some_and(|v| v.is_empty())
+}
+
+pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
+    let props = &sheet["properties"];
+    if !props["sheetType"].is_null() && props["sheetType"] != "GRID" {
+        return Err("Only spreadsheets with grid tabs can be imported.");
+    }
+    let id = i32::try_from(index(&props["sheetId"])?).map_err(|_| INVALID)?;
+    let title = props["title"].as_str().ok_or(INVALID)?;
+    let (_, name) = names
+        .iter()
+        .find(|(from, _)| from == title)
+        .ok_or(INVALID)?;
+    let grid = &props["gridProperties"];
+    let mut widths = BTreeMap::new();
+    let mut cells = Vec::new();
+    let mut colors = HashMap::new();
+    let (mut cols, mut rows) = (0, 0);
+
+    for block in list(&sheet["data"])? {
+        if !block.is_object() {
+            return Err(INVALID);
+        }
+        let x = index(&block["startColumn"])?;
+        let y = index(&block["startRow"])?;
+        for (col, meta) in (x..MAX_TABLE_COLS).zip(list(&block["columnMetadata"])?) {
+            if let Some(px) = meta["pixelSize"].as_u64() {
+                let width = column_width(px as f32);
+                if width != DEFAULT_COL_WIDTH {
+                    widths.insert(col, width);
+                }
+            }
+        }
+        for (dy, line) in list(&block["rowData"])?.iter().enumerate() {
+            if line.is_null() {
+                continue;
+            }
+            if !line.is_object() {
+                return Err(INVALID);
+            }
+            let row = y.saturating_add(dy as u32);
+            for (dx, cell) in list(&line["values"])?.iter().enumerate() {
+                if cell.is_null() {
+                    continue;
+                }
+                if !cell.is_object() {
+                    return Err(INVALID);
+                }
+                let col = x.saturating_add(dx as u32);
+                let populated = has_value(&cell["userEnteredValue"])
+                    || has_value(&cell["effectiveValue"])
+                    || cell["formattedValue"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty());
+                if col >= MAX_TABLE_COLS || row >= MAX_TABLE_ROWS {
+                    if populated {
+                        return Err(&TOO_LARGE);
+                    }
+                    continue;
+                }
+                let mut style = style(&cell["userEnteredFormat"], &mut colors);
+                let input = if populated {
+                    cols = cols.max(col + 1);
+                    rows = rows.max(row + 1);
+                    input(cell, names, &mut style)?
+                } else {
+                    String::new()
+                };
+                if !input.is_empty() || style != Style::default() {
+                    cells.push((col, row, input, style));
+                }
+            }
+        }
+    }
+
+    // A format applied to an entire column can span thousands of empty rows.
+    // Keep styled blanks inside the table without extending its used range.
+    if rows == 0 {
+        (cols, rows) = (INITIAL_COLS, INITIAL_ROWS);
+    }
+    cells.retain(|(c, r, _, _)| *c < cols && *r < rows);
+    cells.sort_unstable_by_key(|&(c, r, _, _)| (c, r));
+    if !cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1)) {
+        return Err(INVALID);
+    }
+    Ok(Tab {
+        id: Uuid::new_v4(),
+        sheet_id: Some(id),
+        name: name.clone(),
+        cols,
+        rows,
+        freeze_row: index(&grid["frozenRowCount"])? > 0,
+        freeze_col: index(&grid["frozenColumnCount"])? > 0,
+        widths: widths.into_iter().filter(|(c, _)| *c < cols).collect(),
+        cells,
+    })
+}
+
+fn input(cell: &Value, names: &[(String, String)], style: &mut Style) -> Result<String> {
+    let entered = &cell["userEnteredValue"];
+    let effective = &cell["effectiveValue"];
+    let mut typed = |input| {
+        // The engine's Text format would turn a typed value into a string.
+        if style.format == Format::Text {
+            style.format = Format::Auto;
+        }
+        Ok(input)
+    };
+    // Unsupported formulas and cells spilled from arrays use Google's result.
+    let mut value = entered;
+    if let Some(raw) = entered.get("formulaValue") {
+        if let Some(local) = formula::translate(raw.as_str().ok_or(INVALID)?, names) {
+            return typed(local);
+        }
+        value = effective;
+    } else if !has_value(entered) {
+        value = effective;
+    }
+    if let Some(number) = value["numberValue"].as_f64() {
+        return typed(number.to_string());
+    }
+    if let Some(flag) = value["boolValue"].as_bool() {
+        return typed(if flag { "TRUE" } else { "FALSE" }.into());
+    }
+    // For a blank formula result (notably IFERROR with no fallback), Sheets
+    // can omit both effectiveValue and formattedValue. Keep its position in
+    // the used range, just as we do for an explicit empty string.
+    if !has_value(value) && cell["formattedValue"].is_null() {
+        return Ok(String::new());
+    }
+    let text = value["stringValue"]
+        .as_str()
+        .or_else(|| cell["formattedValue"].as_str())
+        .or_else(|| value["errorValue"]["type"].as_str().map(error_text))
+        .ok_or(INVALID_CELL)?;
+    // Sheets strips the escaping apostrophe. Keep literal inputs (including
+    // formula-looking strings and leading zeros) intact in the editor too.
+    if text.starts_with(['=', '\''])
+        || matches!(
+            parse_literal(text).0,
+            CellValue::Num(_) | CellValue::Bool(_)
+        )
+    {
+        style.format = Format::Text;
+    }
+    Ok(text.to_owned())
+}
+
+fn error_text(kind: &str) -> &'static str {
+    match kind {
+        "NULL_VALUE" => "#NULL!",
+        "DIVIDE_BY_ZERO" => "#DIV/0!",
+        "VALUE" => "#VALUE!",
+        "REF" => "#REF!",
+        "NAME" => "#NAME?",
+        "NUM" => "#NUM!",
+        "N_A" => "#N/A",
+        "LOADING" => "Loading…",
+        _ => "#ERROR!",
+    }
+}
+
+fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
+    if v.is_null() {
+        return Style::default();
+    }
+    let number = &v["numberFormat"];
+    let format = match number["type"].as_str() {
+        Some("NUMBER") => Format::Number,
+        Some("CURRENCY") => Format::Currency,
+        Some("PERCENT") => Format::Percent,
+        Some("DATE" | "DATE_TIME") => Format::Date,
+        Some("TEXT") => Format::Text,
+        _ => Format::Auto,
+    };
+    let decimals = match format {
+        Format::Number | Format::Currency | Format::Percent => {
+            number["pattern"].as_str().and_then(|p| {
+                let positive = p.split(';').next()?;
+                let fraction = positive.split_once('.').map_or("", |(_, s)| s);
+                let digits = fraction.bytes().take_while(|&b| b == b'0').count();
+                (positive.contains('0') && !fraction[digits..].starts_with(['#', '?']))
+                    .then_some(digits.min(10) as u8)
+            })
+        }
+        _ => None,
+    };
+    let text = &v["textFormat"];
+    let fill = tint(&v["backgroundColorStyle"], &v["backgroundColor"], colors);
+    let color = tint(
+        &text["foregroundColorStyle"],
+        &text["foregroundColor"],
+        colors,
+    );
+    Style {
+        format,
+        decimals,
+        bold: text["bold"] == true,
+        italic: text["italic"] == true,
+        align: match v["horizontalAlignment"].as_str() {
+            Some("LEFT") => Some(HAlign::Left),
+            Some("CENTER") => Some(HAlign::Center),
+            Some("RIGHT") => Some(HAlign::Right),
+            _ => None,
+        },
+        color,
+        fill,
+    }
+}
+
+// Resolve repeated RGB colors to the nearest Tables palette entry once per tab.
+fn tint(style: &Value, legacy: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Option<Tint> {
+    let rgb = style.get("rgbColor").unwrap_or(legacy);
+    if !rgb.is_object() || rgb["alpha"].as_f64() == Some(0.0) {
+        return None;
+    }
+    let key =
+        ["red", "green", "blue"].map(|c| (rgb[c].as_f64().unwrap_or(0.0) * 255.0).round() as u8);
+    Some(*colors.entry(key).or_insert_with(|| {
+        [Tint::Black, Tint::White]
+            .into_iter()
+            .chain(Tint::shades())
+            .min_by_key(|tint| {
+                let [_, red, green, blue] = tint.fixed().unwrap().to_be_bytes();
+                key.into_iter()
+                    .zip([red, green, blue])
+                    .map(|(a, b)| u32::from(a.abs_diff(b)).pow(2))
+                    .sum::<u32>()
+            })
+            .unwrap()
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tab(data: Value) -> Result<Tab> {
+        let sheet = json!({
+            "properties":{"title":" East ","sheetId":46,"gridProperties":{"frozenRowCount":2}},
+            "data":data
+        });
+        read(&sheet, &[(" East ".into(), "East".into())])
+    }
+
+    #[test]
+    fn offsets_keep_sparse_coordinates_and_order_without_padding_to_the_grid_size() {
+        let t = tab(json!([
+            {"startRow":7,"startColumn":2,"columnMetadata":[{"pixelSize":155},{"pixelSize":90}],
+             "rowData":[{"values":[{"userEnteredValue":{"numberValue":0.15},
+                "userEnteredFormat":{"numberFormat":{"type":"PERCENT","pattern":"0.00%"},
+                    "textFormat":{"bold":true,"italic":true,"foregroundColorStyle":{"rgbColor":{}}},
+                    "horizontalAlignment":"RIGHT","backgroundColor":{"red":1,"green":1,"blue":1}}
+             }]}]},
+            {"rowData":[{"values":[{"userEnteredFormat":{"textFormat":{"bold":true}}},
+                                    {"effectiveValue":{"boolValue":false}}]}]},
+            {"startRow":99,"rowData":[{"values":[{"userEnteredFormat":{"textFormat":{"bold":true}}}]}]}
+        ])).unwrap();
+        assert_eq!(t.sheet_id, Some(46));
+        assert_eq!(t.name, "East");
+        assert!(t.freeze_row && !t.freeze_col);
+        assert_eq!((t.cols, t.rows), (3, 8));
+        assert_eq!(t.widths, [(2, 155.0)]);
+        assert_eq!(t.cells.len(), 3);
+        assert!(t.cells[0].2.is_empty() && t.cells[0].3.bold);
+        assert_eq!(t.cells[1], (1, 0, "FALSE".into(), Style::default()));
+        let expected = Style {
+            bold: true,
+            italic: true,
+            format: Format::Percent,
+            decimals: Some(2),
+            align: Some(HAlign::Right),
+            color: Some(Tint::Black),
+            fill: Some(Tint::White),
+        };
+        assert_eq!(t.cells[2], (2, 7, "0.15".into(), expected));
+    }
+
+    #[test]
+    fn formulas_and_literals_keep_distinct_meanings() {
+        let t = tab(json!([{"rowData":[{"values":[
+            {"userEnteredValue":{"formulaValue":"=1+1"},"effectiveValue":{"numberValue":2}},
+            {"userEnteredValue":{"formulaValue":"=UNKNOWNFUNC()"},"effectiveValue":{"numberValue":123.5},"formattedValue":"$123.50"},
+            {"userEnteredValue":{"stringValue":"=1+1"}},
+            {"userEnteredValue":{"stringValue":"0012"}},
+            {"userEnteredValue":{"stringValue":"TRUE"}},
+            {"userEnteredValue":{"stringValue":"'hello"}},
+            {"effectiveValue":{"errorValue":{"type":"REF"}},"formattedValue":"#REF!"}
+        ]}]}])).unwrap();
+        assert_eq!(t.cells[0].2, "=1+1");
+        assert_ne!(t.cells[0].3.format, Format::Text);
+        assert_eq!(t.cells[1].2, "123.5");
+        for (cell, value) in t.cells[2..6].iter().zip(["=1+1", "0012", "TRUE", "'hello"]) {
+            assert_eq!(cell.2, value);
+            assert_eq!(cell.3.format, Format::Text);
+        }
+        assert_eq!(t.cells[6].2, "#REF!");
+    }
+
+    #[test]
+    fn empty_tabs_are_editable_but_populated_overflow_is_never_truncated() {
+        let sheet = json!({"properties":{"title":"Empty"}});
+        let names = [("Empty".into(), "Empty".into())];
+        let t = read(&sheet, &names).unwrap();
+        assert_eq!(t.sheet_id, Some(0));
+        assert_eq!((t.cols, t.rows), (INITIAL_COLS, INITIAL_ROWS));
+        assert_ne!(t.id, read(&sheet, &names).unwrap().id);
+        let at = |x, y| {
+            tab(json!([{"startColumn":x, "startRow":y,
+                "rowData":[{"values":[{"effectiveValue":{"numberValue":0}}]}]
+            }]))
+        };
+        assert_eq!(at(MAX_TABLE_COLS, 0), Err(TOO_LARGE.as_str()));
+        assert_eq!(at(0, MAX_TABLE_ROWS), Err(TOO_LARGE.as_str()));
+        assert!(at(MAX_TABLE_COLS - 1, MAX_TABLE_ROWS - 1).is_ok());
+        assert_eq!(tab(json!([{"startRow":-1}])), Err(INVALID));
+        assert_eq!(tab(json!([{"rowData":{}}])), Err(INVALID));
+    }
+
+    #[test]
+    fn blank_formula_results_and_sparse_grids_preserve_neighbor_coordinates() {
+        let t = tab(json!([
+            {"rowData":[null,{"values":[
+                null,
+                {"userEnteredValue":{},"effectiveValue":{"numberValue":7}},
+                {"userEnteredValue":{"formulaValue":"=IFERROR(GOOGLEFINANCE(A1))"}},
+                {"effectiveValue":{"errorValue":{"type":"N_A"}}},
+                {"userEnteredValue":{"formulaValue":"=UNKNOWN()"},"effectiveValue":{}},
+                {"userEnteredValue":{},"effectiveValue":{}}
+            ]}]},
+            {"startRow":MAX_TABLE_ROWS, "rowData":[{"values":[{"effectiveValue":{}}]}]}
+        ]))
+        .unwrap();
+        assert_eq!((t.cols, t.rows), (5, 2));
+        assert_eq!(
+            t.cells,
+            [
+                (1, 1, "7".into(), Style::default()),
+                (3, 1, "#N/A".into(), Style::default()),
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_values_and_overlapping_blocks_are_rejected() {
+        let block = json!({"rowData":[{"values":[{"userEnteredValue":{"numberValue":1}}]}]});
+        assert_eq!(tab(json!([block, block])), Err(INVALID));
+        let malformed = json!({"userEnteredValue":{"numberValue":"bad"}});
+        assert_eq!(
+            tab(json!([{"rowData":[{"values":[malformed]}]}])),
+            Err(INVALID_CELL)
+        );
+        let chart = json!({"properties":{"title":"Chart","sheetType":"OBJECT"}});
+        assert!(read(&chart, &[("Chart".into(), "Chart".into())]).is_err());
+    }
+}

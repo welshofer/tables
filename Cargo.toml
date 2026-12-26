@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["personal"]
 personal = []
 
 [dependencies]
@@ -19,6 +20,18 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "22b484a2f18bfcabee83166f44f3e084381db019", features = ["native-file-dialog"] }
 toml_edit = "0.25"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tables-macos-auth = { path = "macos-auth" }
+base64 = "0.23"
+form_urlencoded = "1"
+getrandom = "0.4"
+security-framework = "3"
+security-framework-sys = "2"
+sha2 = "0.10"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+zeroize = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

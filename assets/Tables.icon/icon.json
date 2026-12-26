@@ -7,6 +7,32 @@
           "glass" : false,
           "image-name-specializations" : [
             {
+              "value" : "grid.svg"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "grid-dark.svg"
+            }
+          ],
+          "name" : "Grid"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.56
+      },
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name-specializations" : [
+            {
               "value" : "light.svg"
             },
             {
@@ -14,7 +40,7 @@
               "value" : "dark.svg"
             }
           ],
-          "name" : "Sheet"
+          "name" : "Background"
         }
       ],
       "shadow" : {

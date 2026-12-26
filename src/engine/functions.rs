@@ -8,8 +8,9 @@ use super::date;
 use super::eval::{Arg, Env, Res};
 use super::maths;
 use super::parse::Expr;
-use super::refs::{Pos, Rect};
+use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::value::{ErrorKind, Format, Value, display, grouped, round_half_up};
+use super::words;
 
 pub struct Function {
     pub name: &'static str,
@@ -42,7 +43,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "AVERAGEIF" "range, criterion, [average_range]" "Mean of the cells that match";
     "AVERAGEIFS" "average_range, range, criterion, …" "Mean of the cells that match every criterion";
     "CEILING" "number, [multiple]" "Rounds up to a multiple";
+    "CHAR" "code" "The character with a number";
     "CHOOSE" "index, value1, …" "Picks a value by position";
+    "CLEAN" "text" "Removes characters that can’t be shown";
+    "CODE" "text" "Number of the first character";
     "COLUMN" "[cell]" "Column number of a cell";
     "COLUMNS" "range" "Number of columns in a range";
     "COMBIN" "number, chosen" "Ways to choose some of a number of things";
@@ -56,12 +60,14 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COUNTBLANK" "range" "How many cells are empty";
     "COUNTIF" "range, criterion" "How many cells match";
     "COUNTIFS" "range, criterion, …" "How many rows match every criterion";
+    "COUNTUNIQUE" "range, …" "How many different values";
     "DATE" "year, month, day" "Makes a date";
     "DATEDIF" "start, end, unit" "Days (D), months (M) or years (Y) between dates";
     "DATEVALUE" "text" "Turns text into a date";
     "DAY" "date" "Day of the month";
     "DAYS" "end, start" "Days between two dates";
     "DEGREES" "angle" "Turns radians into degrees";
+    "DOLLAR" "number, [places]" "Writes a number as dollars";
     "EDATE" "date, months" "The same day some months away";
     "EOMONTH" "date, months" "Last day of a month";
     "EVEN" "number" "Rounds away from zero to an even number";
@@ -69,6 +75,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "EXP" "power" "e raised to a power";
     "FACT" "number" "Factorial of a number";
     "FIND" "search, text, [start]" "Position of text, matching case";
+    "FIXED" "number, [places], [no_commas]" "Writes a number with this many decimals";
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FV" "rate, periods, payment, [present_value]" "Future value of an investment";
@@ -85,10 +92,17 @@ pub const FUNCTIONS: &[Function] = functions! {
     "INT" "number" "Rounds down to a whole number";
     "INTERCEPT" "y_range, x_range" "Where the closest straight line crosses zero";
     "ISBLANK" "cell" "True for an empty cell";
+    "ISERR" "value" "True for an error other than #N/A";
     "ISERROR" "value" "True for an error";
+    "ISEVEN" "number" "True for an even number";
+    "ISLOGICAL" "value" "True for TRUE and FALSE";
+    "ISNA" "value" "True for #N/A";
+    "ISNONTEXT" "value" "True for anything but text";
     "ISNUMBER" "value" "True for a number";
+    "ISODD" "number" "True for an odd number";
     "ISOWEEKNUM" "date" "Week of the year, counted from Monday";
     "ISTEXT" "value" "True for text";
+    "JOIN" "separator, text, …" "Joins text with a separator, empty cells too";
     "LARGE" "range, n" "The nth largest number";
     "LCM" "number, …" "Smallest number they all divide";
     "LEFT" "text, [count]" "The first characters";
@@ -96,6 +110,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "LN" "number" "Natural logarithm";
     "LOG" "number, [base]" "Logarithm, base 10 by default";
     "LOG10" "number" "Base 10 logarithm";
+    "LOOKUP" "value, lookup_range, [result_range]" "Finds a value in sorted cells";
     "LOWER" "text" "Makes text lowercase";
     "MATCH" "value, range, [type]" "Position of a value in a range";
     "MAX" "range, …" "Largest number";
@@ -109,6 +124,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "MODE" "range, …" "Most common number";
     "MONTH" "date" "Month number";
     "MROUND" "number, multiple" "Rounds to the nearest multiple";
+    "N" "value" "A number, or 0 for text";
+    "NA" "" "The error #N/A";
     "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
     "NOT" "condition" "Reverses true and false";
     "NOW" "" "Current date and time";
@@ -129,6 +146,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "RAND" "" "Random number from 0 to 1";
     "RANDBETWEEN" "low, high" "Random whole number";
     "RANK" "number, range, [ascending]" "Position when sorted";
+    "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";
     "ROUND" "number, [places]" "Rounds to a number of places";
@@ -147,13 +165,14 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SQRT" "number" "Square root";
     "STDEV" "range, …" "Standard deviation of a sample";
     "STDEVP" "range, …" "Standard deviation of everything there is";
-    "SUBSTITUTE" "text, search, replacement" "Replaces text";
+    "SUBSTITUTE" "text, search, replacement, [occurrence]" "Replaces text";
     "SUM" "range, …" "Adds the numbers";
     "SUMIF" "range, criterion, [sum_range]" "Adds the cells that match";
     "SUMIFS" "sum_range, range, criterion, …" "Adds the cells that match every criterion";
     "SUMPRODUCT" "range1, range2, …" "Multiplies ranges together, then adds";
     "SUMSQ" "range, …" "Adds the squares of the numbers";
     "SWITCH" "value, case, result, …, [default]" "Matches a value against cases";
+    "T" "value" "Text, or nothing for a number";
     "TAN" "angle" "Tangent of an angle in radians";
     "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
@@ -171,7 +190,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
     "WEEKNUM" "date, [type]" "Week of the year";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";
-    "XLOOKUP" "value, lookup_range, result_range, [if_missing]" "Finds a value and returns its match";
+    "XLOOKUP" "value, lookup_range, result_range, [if_missing], [match], [search]" "Finds a value and returns its match";
+    "XMATCH" "value, range, [match], [search]" "Position of a value, from either end";
+    "XOR" "condition, …" "True when an odd number of conditions is true";
     "YEAR" "date" "Year of a date";
     "YEARFRAC" "start, end, [basis]" "Share of a year between two dates";
 };
@@ -192,18 +213,18 @@ impl Args<'_, '_> {
         self.args.len()
     }
 
-    fn has(&self, i: usize) -> bool {
+    pub(super) fn has(&self, i: usize) -> bool {
         self.args
             .get(i)
             .is_some_and(|a| !matches!(a, Expr::Missing))
     }
 
     /// The scalar argument, errors included.
-    fn raw(&self, i: usize) -> Res<Value> {
+    pub(super) fn raw(&self, i: usize) -> Res<Value> {
         self.args.get(i).map(|e| self.env.eval(e)).ok_or(BAD)
     }
 
-    fn val(&self, i: usize) -> Res<Value> {
+    pub(super) fn val(&self, i: usize) -> Res<Value> {
         match self.raw(i)? {
             Value::Err(e) => Err(e),
             v => Ok(v),
@@ -223,7 +244,7 @@ impl Args<'_, '_> {
     }
 
     /// A whole number that fits a count or a position.
-    fn int(&self, i: usize) -> Res<i64> {
+    pub(super) fn int(&self, i: usize) -> Res<i64> {
         let n = self.num(i)?.floor();
         if n.abs() < 1e9 {
             Ok(n as i64)
@@ -236,7 +257,7 @@ impl Args<'_, '_> {
         Ok(self.raw(i)?.as_text()?.to_string())
     }
 
-    fn range(&self, i: usize) -> Res<Rect> {
+    pub(super) fn range(&self, i: usize) -> Res<Rect> {
         match self.args.get(i).map(|e| self.env.arg(e)) {
             Some(Arg::Range(r)) => Ok(r),
             Some(Arg::Val(Value::Err(e))) => Err(e),
@@ -302,7 +323,7 @@ impl Args<'_, '_> {
     }
 
     /// Every value from arguments `from..`, row by row, skipping empty cells.
-    fn values(&self, from: usize) -> Vec<Value> {
+    pub(super) fn values(&self, from: usize) -> Vec<Value> {
         let mut out = Vec::new();
         for e in self.args.iter().skip(from) {
             match self.env.arg(e) {
@@ -318,7 +339,7 @@ impl Args<'_, '_> {
         out
     }
 
-    fn bools(&self) -> Res<Vec<bool>> {
+    pub(super) fn bools(&self) -> Res<Vec<bool>> {
         let vals = self.values(0);
         let out: Vec<bool> = vals
             .iter()
@@ -388,9 +409,102 @@ impl Args<'_, '_> {
         Ok(out)
     }
 
+    /// The text of arguments `from..`, row by row, with `between` in between.
+    pub(super) fn joined(&self, from: usize, between: &str, skip_empty: bool) -> Res<String> {
+        let mut out = String::new();
+        let mut first = true;
+        let mut add = |v: &Value| {
+            let text = v.as_text()?;
+            if !(skip_empty && text.is_empty()) {
+                out.push_str(if first { "" } else { between });
+                out.push_str(&text);
+                first = false;
+            }
+            check_len(out.len())
+        };
+        for e in self.args.iter().skip(from) {
+            match self.env.arg(e) {
+                Arg::Missing => add(&Value::Empty)?,
+                Arg::Val(v) => add(&v)?,
+                // `A:A` ends with the last cell in use.
+                // Blanks leave nothing without a separator. There can be millions of them.
+                Arg::Range(r) if skip_empty || between.is_empty() => {
+                    let mut cells: Vec<_> = self.env.filled(r).collect();
+                    cells.sort_by_key(|(p, _)| (p.row, p.col));
+                    cells.into_iter().try_for_each(|(_, v)| add(v))?;
+                }
+                Arg::Range(r) => {
+                    let open = r.rows() >= MAX_ROWS || r.cols() >= MAX_COLS;
+                    let r = if open { self.env.clip(r) } else { Some(r) };
+                    for p in r.iter().flat_map(|r| r.iter()) {
+                        add(&self.env.get(p))?;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The cell some way along a row or a column.
+    pub(super) fn along(&self, r: Rect, at: u32) -> Value {
+        let (dc, dr) = if r.cols() == 1 { (0, at) } else { (at, 0) };
+        match self.env.get(Pos::new(r.min.col + dc, r.min.row + dr)) {
+            Value::Empty => Value::Num(0.0),
+            v => v,
+        }
+    }
+
+    /// The index of a value along a row or a column.
+    pub(super) fn seek(&self, want: &Value, r: Rect, how: Seek) -> Res<u32> {
+        if r.cols() != 1 && r.rows() != 1 {
+            return Err(BAD);
+        }
+        let index = |p: Pos| p.row - r.min.row + p.col - r.min.col;
+        let blank = |v: &Value| match v {
+            Value::Empty => true,
+            Value::Text(text) => text.is_empty(),
+            _ => false,
+        };
+        if blank(want) {
+            let mut blanks = r.iter().filter(|p| blank(&self.env.get(*p)));
+            let found = if how.from_end {
+                blanks.last()
+            } else {
+                blanks.next()
+            };
+            return found.map(index).ok_or(ErrorKind::NA);
+        }
+        let kind = std::mem::discriminant(want);
+        let pattern = Criterion::equals(want);
+        let cells = self
+            .env
+            .filled(r)
+            .filter(|(_, v)| std::mem::discriminant(*v) == kind);
+        let mut best: Option<(Pos, &Value)> = None;
+        for (p, v) in cells {
+            let order = v.compare(want);
+            let fits = match how.kind {
+                2 => pattern.matches(v),
+                0 => order.is_eq(),
+                1 => order.is_ge(),
+                _ => order.is_le(),
+            };
+            // Nearer to the value wins, and then whichever comes first.
+            let nearer = best.is_none_or(|(_, b)| match (how.kind, v.compare(b)) {
+                (1, Ordering::Less) | (-1, Ordering::Greater) => true,
+                (1 | -1, Ordering::Equal) | (0 | 2, _) => how.from_end,
+                _ => false,
+            });
+            if fits && nearer {
+                best = Some((p, v));
+            }
+        }
+        best.map(|(p, _)| index(p)).ok_or(ErrorKind::NA)
+    }
+
     /// The index of a value along a one-dimensional range. `approx` finds the last value not
     /// greater than it, in ascending data.
-    fn position(&self, want: &Value, r: Rect, approx: bool) -> Res<u32> {
+    pub(super) fn position(&self, want: &Value, r: Rect, approx: bool) -> Res<u32> {
         let vertical = r.cols() == 1;
         if !vertical && r.rows() != 1 {
             return Err(ErrorKind::NA);
@@ -417,11 +531,33 @@ impl Args<'_, '_> {
     }
 }
 
+/// How `XLOOKUP` and `XMATCH` look for a value.
+#[derive(Clone, Copy)]
+pub(super) struct Seek {
+    /// The next smaller value will do (-1), or the next larger (1), or a pattern (2).
+    kind: i8,
+    from_end: bool,
+}
+
+impl Seek {
+    pub(super) fn new(kind: f64, search: f64) -> Res<Self> {
+        let known =
+            [-1.0, 0.0, 1.0, 2.0].contains(&kind) && [-2.0, -1.0, 1.0, 2.0].contains(&search);
+        // 2 and -2 only promise that the cells are sorted.
+        let seek = Self {
+            kind: kind as i8,
+            from_end: search == -1.0,
+        };
+        known.then_some(seek).ok_or(BAD)
+    }
+}
+
 /// A `COUNTIF`-style test: `">=10"`, `"<>done"`, `"a*"`, or a plain value to equal.
 struct Criterion {
     op: Ordering3,
     want: Value,
-    pattern: Option<Vec<char>>,
+    /// Its characters, and whether each stands for itself.
+    pattern: Option<Vec<(char, bool)>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -459,7 +595,7 @@ impl Criterion {
 
     fn equals(want: &Value) -> Self {
         let pattern = match want {
-            Value::Text(s) if s.contains(['*', '?']) => Some(s.to_lowercase().chars().collect()),
+            Value::Text(s) if s.contains(['*', '?', '~']) => Some(pattern(&s.to_lowercase())),
             _ => None,
         };
         Self {
@@ -497,15 +633,28 @@ impl Criterion {
     }
 }
 
+/// `~*`, `~?` and `~~` stand for the second character itself.
+fn pattern(text: &str) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match chars.next_if(|next| c == '~' && "*?~".contains(*next)) {
+            Some(next) => out.push((next, true)),
+            None => out.push((c, !"*?".contains(c))),
+        }
+    }
+    out
+}
+
 /// `*` matches any run and `?` any one character.
-fn wildcard(p: &[char], s: &[char]) -> bool {
+fn wildcard(p: &[(char, bool)], s: &[char]) -> bool {
     let (mut i, mut j) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while j < s.len() {
-        if i < p.len() && p[i] == '*' {
+        if i < p.len() && p[i] == ('*', false) {
             star = Some((i, j));
             i += 1;
-        } else if i < p.len() && (p[i] == '?' || p[i] == s[j]) {
+        } else if i < p.len() && (p[i] == ('?', false) || p[i] == (s[j], true)) {
             i += 1;
             j += 1;
         } else if let Some((si, sj)) = star {
@@ -516,7 +665,7 @@ fn wildcard(p: &[char], s: &[char]) -> bool {
             return false;
         }
     }
-    p[i..].iter().all(|c| *c == '*')
+    p[i..].iter().all(|c| *c == ('*', false))
 }
 
 pub(super) fn mean(ns: &[f64]) -> Res<f64> {
@@ -586,7 +735,7 @@ pub(super) fn add_months(serial: f64, months: i64) -> Res<f64> {
     Ok(date::serial(y, m, d.min(date::days_in_month(y, m))))
 }
 
-fn check_len(n: usize) -> Res<()> {
+pub(super) fn check_len(n: usize) -> Res<()> {
     if n > MAX_TEXT { Err(BAD) } else { Ok(()) }
 }
 
@@ -848,6 +997,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             Value::Err(ErrorKind::NA) => a.raw(1),
             v => zero_if_empty(v),
         },
+        "NA" => Err(ErrorKind::NA),
         "ISBLANK" => Ok(Value::Bool(a.raw(0)? == Value::Empty)),
         "ISNUMBER" => Ok(Value::Bool(matches!(a.raw(0)?, Value::Num(_)))),
         "ISTEXT" => Ok(Value::Bool(matches!(a.raw(0)?, Value::Text(_)))),
@@ -879,20 +1029,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             };
             let i = a.position(&want, keys, approx)?;
             zero_if_empty(env.get(at(r, i, k)))
-        }
-        "XLOOKUP" => {
-            let (keys, results) = (a.range(1)?, a.range(2)?);
-            if (keys.cols(), keys.rows()) != (results.cols(), results.rows()) {
-                return Err(BAD);
-            }
-            match a.position(&a.val(0)?, keys, false) {
-                Ok(i) => {
-                    let (dc, dr) = if keys.cols() == 1 { (0, i) } else { (i, 0) };
-                    zero_if_empty(env.get(Pos::new(results.min.col + dc, results.min.row + dr)))
-                }
-                Err(_) if a.has(3) => a.raw(3),
-                Err(e) => Err(e),
-            }
         }
         "MATCH" => {
             let (want, r) = (a.val(0)?, a.range(1)?);
@@ -953,21 +1089,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             }
             text(out)
         }
-        "TEXTJOIN" => {
-            let (sep, skip) = (a.text(0)?, a.val(1)?.as_bool()?);
-            let parts: Vec<String> = a
-                .values(2)
-                .iter()
-                .map(|v| v.as_text().map(|s| s.to_string()))
-                .collect::<Res<_>>()?;
-            text(
-                parts
-                    .into_iter()
-                    .filter(|p| !skip || !p.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(&sep),
-            )
-        }
         "LEFT" | "RIGHT" => {
             let s: Vec<char> = a.text(0)?.chars().collect();
             let n = if a.has(1) { a.int(1)? } else { 1 };
@@ -1012,14 +1133,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             text(out)
         }
         "TRIM" => text(a.text(0)?.split_whitespace().collect::<Vec<_>>().join(" ")),
-        "SUBSTITUTE" => {
-            let (s, from, to) = (a.text(0)?, a.text(1)?, a.text(2)?);
-            if from.is_empty() {
-                return text(s);
-            }
-            check_len(s.len() + s.matches(&from).count().saturating_mul(to.len()))?;
-            text(s.replace(&from, &to))
-        }
         "REPT" => {
             let (s, n) = (a.text(0)?, usize::try_from(a.int(1)?).map_err(|_| BAD)?);
             check_len(s.len().saturating_mul(n))?;
@@ -1129,6 +1242,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
             .or_else(|| calendar::call(&a, name))
+            .or_else(|| words::call(&a, name))
             .unwrap_or(Err(ErrorKind::Name)),
     }
 }

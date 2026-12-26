@@ -24,6 +24,8 @@ mod grid;
 #[cfg(target_os = "macos")]
 mod import;
 #[cfg(target_os = "macos")]
+mod merge;
+#[cfg(target_os = "macos")]
 mod oauth;
 #[cfg(target_os = "macos")]
 pub(super) mod panel;

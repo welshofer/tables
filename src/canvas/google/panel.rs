@@ -1,6 +1,6 @@
 //! Browse the spreadsheets shared with Tables, without opening the Google Picker again.
 
-use super::{Action, api};
+use super::{Action, account::OTHER_ACCOUNT, api};
 use crate::canvas::Canvas;
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -34,6 +34,7 @@ pub(in crate::canvas) fn sidebar(s: &Canvas, t: &Theme) -> El {
     let account = s.google.account.as_deref();
     let status = match s.google.busy {
         Some(Action::Import) => Some("Importing…"),
+        Some(Action::Update) => Some("Updating…"),
         _ if s.google.error == Some(api::SIGN_IN) => Some("Sign in again"),
         _ if s.google.error.is_some() => Some("Needs attention"),
         _ if account.is_some() => Some("Browse spreadsheets"),
@@ -383,7 +384,8 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
     if !g.open {
         return None;
     }
-    let account = g.account.as_ref().filter(|_| g.busy.is_none());
+    let account = g.account.as_ref();
+    let account = account.filter(|_| g.busy.is_none() && !g.updating);
     let mut header = row()
         .key("google-header")
         .w_full()
@@ -422,7 +424,6 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
         .role("dialog")
         .label("Google Sheets")
         .modal_tx(true, Canvas::google_close)
-        .focus_return("google-settings")
         .w(if account.is_some() { 520.0 } else { 448.0 })
         .padding(18.0)
         .gap(12.0)
@@ -436,6 +437,9 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
                     .on_press(Canvas::google_close),
             ),
         );
+    if !g.updating {
+        panel = panel.focus_return("google-settings");
+    }
     let line = |message: &str| {
         text(message)
             .w_full()
@@ -457,16 +461,24 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
             Action::SignIn => "Finish signing in with Google.",
             Action::Pick => "Choose a spreadsheet in Google Picker.",
             Action::Import => "Importing all tabs onto one canvas, one table per tab…",
+            Action::Update => "Checking Google Sheets for changes…",
             Action::Disconnect => "Disconnecting your account…",
         };
         panel = panel.child(line(message).key("google-status").role("status"));
-        if matches!(
-            busy,
-            Action::Load | Action::SignIn | Action::Pick | Action::Import | Action::Resume
-        ) {
+        if !matches!(busy, Action::Configure | Action::Disconnect) {
             actions = actions
                 .child(button(t, "google-cancel", "Cancel", false).on_press(Canvas::google_cancel));
         }
+    } else if g.updating {
+        let account = button(t, "google-manage", "Google Account…", false);
+        let next = match g.error {
+            Some(api::SIGN_IN | OTHER_ACCOUNT) => sign_in(t),
+            _ => button(t, "google-try-again", "Try Again", true).on_press(Canvas::google_update),
+        };
+        actions = actions
+            .child(account.on_press(Canvas::google_open))
+            .child(el().grow(1.0))
+            .child(next.autofocus());
     } else if account.is_some() {
         let rows = g.files.len().clamp(2, 7) as f32;
         let extra = if g.error.is_some() { 56.0 } else { 0.0 };

@@ -145,7 +145,8 @@ impl Canvas {
         };
         let used = match p.readers(&p.selected) {
             (0, 0) => String::new(),
-            (n, 0) => format!(" {} still read {them}.", count(n, "formula")),
+            (1, 0) => format!(" One formula still reads {them}."),
+            (n, 0) => format!(" {n} formulas still read {them}."),
             (0, n) => format!(" {} still used {them}.", count(n, "chart")),
             (n, m) => {
                 let (formulas, charts) = (count(n, "formula"), count(m, "chart"));

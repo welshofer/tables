@@ -26,6 +26,8 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             #[cfg(target_os = "macos")]
             Do("Google Sheets…", "google", ""),
+            #[cfg(target_os = "macos")]
+            Do("Update from Google Sheets", "google-update", ""),
         ],
     ),
     (
@@ -339,6 +341,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google"
             | "gather" | "reset" | "sidebar" | "inspector" | "quick" | "zoom-reset" | "fit"
             | "help" => true,
+            "google-update" => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
@@ -387,6 +390,8 @@ impl Canvas {
             }
             #[cfg(target_os = "macos")]
             "google" => self.google_open(tx),
+            #[cfg(target_os = "macos")]
+            "google-update" => self.google_update(tx),
             "find" => self.show_find(tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "add-table" => self.add_table(tx),

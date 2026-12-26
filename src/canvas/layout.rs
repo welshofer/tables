@@ -210,7 +210,7 @@ impl Project {
 
     // Keep explicitly referenced blank cells, too. Whole columns and rows
     // follow the table edge, so only constrain their named axis.
-    fn minimum_size(&self, i: usize) -> (u32, u32) {
+    pub(super) fn minimum_size(&self, i: usize) -> (u32, u32) {
         let target = &self.tables[i];
         let (mut cols, mut rows) = (1, 1);
         if let Some(filter) = &target.filter {

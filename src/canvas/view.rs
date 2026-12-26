@@ -456,8 +456,10 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
 }
 
 fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
-    let compact = width - lights < 860.0;
     let p = s.project();
+    let formatting = p.cells_selected() && p.active_visible();
+    // The buttons lose their labels before the canvas loses its name.
+    let compact = width - lights < if formatting { 1000.0 } else { 760.0 };
     let mut bar = row()
         .key("toolbar")
         .role("toolbar")
@@ -475,7 +477,6 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
                 .on_press(Canvas::toggle_sidebar),
         );
     }
-    let formatting = p.cells_selected() && p.active_visible();
     // The sidebar already shows the title when the tools need the whole bar.
     if !s.sidebar || !formatting || width >= 600.0 {
         bar = bar.child(
@@ -664,7 +665,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
             .center()
             .hover(t.hover)
             .cursor(Cursor::Pointer)
-            .child(icon(&icons::COMPOSE, 15.0).color(t.muted))
+            .child(icon(&icons::PENCIL, 15.0).color(t.muted))
             .on_press(move |s: &mut Canvas, tx: &mut Tx| s.begin_rename(i, tx)),
     )
 }
@@ -738,17 +739,14 @@ fn table(
         .fill(t.edge)
         .clip_rounded(10.0)
         .child(title(s, i, t, width));
+    let marked = t.heading(tint);
     let heading = |key: String, label: String, on: bool, target: Target| {
         let heading = text(label)
             .key(key)
             .font(font(11.0, if on { 650.0 } else { 500.0 }))
             .align(Align::Center)
             .align_y(Align::Center)
-            .fill(if on {
-                t.header.mix(color, if t.dark { 0.26 } else { 0.14 })
-            } else {
-                t.header
-            })
+            .fill(if on { marked } else { t.header })
             .color(if on { color } else { t.muted })
             .cursor(Cursor::Default);
         selectable(heading, i, target)

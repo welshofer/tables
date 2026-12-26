@@ -327,6 +327,6 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
         actions = actions.child(send.on_press(Canvas::google_send));
     }
     // Return keeps everything as it is. Sending takes a click.
-    let done = button(t, "google-keep", "Done", true).default_button();
+    let done = button(t, "google-keep", "Done", true);
     panel.child(actions.child(done.autofocus().on_press(Canvas::google_close)))
 }

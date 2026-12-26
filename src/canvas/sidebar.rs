@@ -3,8 +3,8 @@ use crate::engine::{Pos, Sheet};
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
 use rune::{
-    Align, Cursor, El, GrowthSpec, Icon, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col,
-    el, icon, row, text, text_input,
+    Align, Current, Cursor, El, GrowthSpec, Icon, PointerPress, PopupItem, PopupMenu, ScrollSpec,
+    Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::ScrollBar;
 use std::rc::Rc;
@@ -336,6 +336,7 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
                 .py(8.0)
                 .gap(2.0)
                 .on_press(move |s: &mut Canvas, tx: &mut Tx| s.switch_project(i, tx))
+                .on_double_press(Canvas::rename_project)
                 .child(
                     text(&project.name)
                         .font(font(13.0, 600.0))
@@ -366,17 +367,31 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         return item;
     }
     item.pr(6.0).child(
-        icon_button(t, "rename-canvas", "Rename Canvas", &icons::COMPOSE, false)
+        icon_button(t, "rename-canvas", "Rename Canvas", &icons::PENCIL, false)
             .on_press(Canvas::rename_project),
     )
+}
+
+impl Project {
+    /// Whether a table is selected, or has the cell being edited when none is.
+    pub(super) fn marks_table(&self, i: usize) -> bool {
+        match self.selected.as_slice() {
+            [] => self.active.0 == i && self.chart.is_none(),
+            selected => selected.contains(&i),
+        }
+    }
 }
 
 fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
     let project = &s.projects[i];
     let table = &project.tables[j];
-    let active = i == s.current && project.active.0 == j && project.chart.is_none();
-    row()
-        .role("button")
+    let active = i == s.current && project.marks_table(j);
+    let item = row();
+    let item = match active {
+        true => item.current(Current::True),
+        false => item,
+    };
+    item.role("button")
         .label(format!("Go to {} in {}", table.name, project.name))
         .help(&table.name)
         .focusable(true)
@@ -537,7 +552,7 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
             let answer =
                 rune::MessageDialog::new("Are you sure you want to delete the canvas permanently?")
                     .detail("You cannot undo this action.")
-                    .button(rune::MessageButton::default_action("Delete"))
+                    .button(rune::MessageButton::destructive("Delete"))
                     .button(rune::MessageButton::cancel("Cancel"))
                     .try_show();
             if answer.is_supported() && answer.clicked() != Some(0) {

@@ -76,7 +76,13 @@ pub(in crate::canvas) fn sidebar(s: &Canvas, t: &Theme) -> El {
 }
 
 pub(super) fn button(t: &Theme, key: &str, label: &str, primary: bool) -> El {
-    el().key(key)
+    let button = el().key(key);
+    // Return presses the one that stands out.
+    let button = match primary {
+        true => button.default_button(),
+        false => button,
+    };
+    button
         .role("button")
         .label(label)
         .focusable(true)
@@ -104,6 +110,7 @@ fn sign_in(t: &Theme) -> El {
     el().key("google-sign-in")
         .role("button")
         .label("Sign in with Google")
+        .default_button()
         .focusable(true)
         .size(188.0, 44.0)
         .radius(7.0)
@@ -587,6 +594,11 @@ mod tests {
         assert!(rt.find("google-change-setup").is_some());
         assert!(rt.find("google-configure").is_none());
         assert!(rt.find("google-pick").is_none());
+        // Return signs in. A preview can only say why not.
+        rt.frame(FRAME);
+        rt.key(Key::Enter.into());
+        rt.frame(FRAME);
+        assert!(rt.state.google.error.take().unwrap().contains("preview"));
         rt.update(|s, _| s.google.account = Some("user@example.com".into()));
         rt.frame(FRAME);
         assert!(rt.find("google-sign-in").is_none());

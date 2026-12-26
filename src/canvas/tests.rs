@@ -513,6 +513,17 @@ fn window_chrome_drags_only_on_the_title_and_free_space() {
 }
 
 #[test]
+fn the_canvas_name_stays_readable_beside_the_formatting_tools() {
+    for width in [1000.0, 1100.0, 1207.0, 1330.0] {
+        let mut rt = build().headless_runtime((width, 740.0), Env::new(false, 2.0));
+        rt.frame(FRAME);
+        assert!(rt.find("bold").is_some());
+        let ([_, _, title, _], _) = rt.presented("window-title").unwrap();
+        assert!(title > 105.0, "{title} at {width}");
+    }
+}
+
+#[test]
 fn row_column_and_range_selection_format_only_their_cells() {
     let mut w = Window::open();
     w.drag(w.at("table-0-col-1"), w.at("table-0-col-2"));

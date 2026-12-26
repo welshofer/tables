@@ -6,7 +6,7 @@ use super::filters::Keep;
 use super::rules::{self, Draft, Test, finish, remove, small};
 use crate::theme::{Theme, font};
 use crate::ui;
-use rune::{Color, Cursor, El, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, PopupItem, PopupMenu, Tx, col, el, row, text};
 use rune_kit::Checkbox;
 use std::collections::BTreeSet;
 
@@ -71,6 +71,36 @@ impl Canvas {
         tx.instant();
     }
 
+    /// Opens the page at the columns to sort by, starting with the active one.
+    pub(super) fn show_sort(&mut self, tx: &mut Tx) {
+        self.finish(true, tx);
+        (self.inspector, self.organizing) = (true, true);
+        let p = self.project_mut();
+        let (i, at) = p.active;
+        if p.tables[i].sort_keys().next().is_none() {
+            p.tables[i].sort.push((at.col, false));
+        }
+        self.changed();
+        tx.scroll_into_view("sort-now");
+        tx.instant();
+    }
+
+    fn change_sort(&mut self, change: impl FnOnce(&mut Vec<(u32, bool)>), tx: &mut Tx) {
+        self.finish(true, tx);
+        self.notice = None;
+        let p = self.project_mut();
+        change(&mut p.tables[p.active.0].sort);
+        self.changed();
+        tx.instant();
+    }
+
+    fn sort_now(&mut self, tx: &mut Tx) {
+        self.finish(true, tx);
+        self.notice = self.project_mut().sort_table().err();
+        self.changed();
+        tx.instant();
+    }
+
     fn filter_rows(&mut self, i: usize, column: u32, keep: Option<Keep>, tx: &mut Tx) {
         self.finish(true, tx);
         self.notice = None;
@@ -100,10 +130,103 @@ pub(super) fn page(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(8.0)
+        .child(sort(s, t))
+        .child(rule())
         .child(filter(s, t))
         .child(rule())
         .child(section("Highlight cells"))
         .child(rules::section(s, t))
+}
+
+/// The columns a table is sorted by.
+fn sort(s: &Canvas, t: &Theme) -> El {
+    let p = s.project();
+    let i = p.active.0;
+    let columns = p.tables[i].sort_keys().map(|(n, (col, down))| {
+        let title = p.column_title(i, col);
+        let name = if n == 0 { "Sort by" } else { "then by" };
+        let way = if down { "Descending" } else { "Ascending" };
+        let turn = row()
+            .key(format!("sort-way-{n}"))
+            .role("button")
+            .label(format!("{title}: {way}"))
+            .help(if down {
+                "From Z to A, largest first"
+            } else {
+                "From A to Z, smallest first"
+            })
+            .h(20.0)
+            .px(5.0)
+            .items_center()
+            .radius(4.0)
+            .hover(t.hover)
+            .press(t.press)
+            .cursor(Cursor::Pointer)
+            .child(small(way.into(), t.accent))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                s.change_sort(|by| by[n].1 = !by[n].1, tx);
+            });
+        let remove = remove(
+            t,
+            format!("sort-remove-{n}"),
+            &format!("{title} from the sort"),
+            t.muted,
+        )
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.change_sort(|by| _ = by.remove(n), tx);
+        });
+        row()
+            .key(format!("sort-by-{n}"))
+            .help(format!("{name} {title}"))
+            .w_full()
+            .h(26.0)
+            .pl(8.0)
+            .pr(3.0)
+            .items_center()
+            .radius(6.0)
+            .fill(t.field)
+            .child(small(title, t.text).grow(1.0))
+            .child(turn)
+            .child(remove)
+    });
+    let add = el()
+        .key("sort-add")
+        .role("button")
+        .label("Add a column to sort by")
+        .cursor(Cursor::Pointer)
+        .child(text("Add Column").font(font(12.0, 500.0)).color(t.accent))
+        .on_press(|s: &mut Canvas, tx: &mut Tx| {
+            let p = s.project();
+            let t = &p.tables[p.active.0];
+            let free = (0..t.cols).filter(|c| !t.sort.iter().any(|(by, _)| by == c));
+            let menu = free.fold(PopupMenu::new(), |menu, c| {
+                menu.item(PopupItem::new(c.to_string(), p.column_title(p.active.0, c)))
+            });
+            tx.popup_menu(menu, "sort-add", |s: &mut Canvas, id, tx| {
+                if let Some(col) = id.and_then(|id| id.parse().ok()) {
+                    s.change_sort(|by| by.push((col, false)), tx);
+                }
+            });
+        });
+    let ready = p.tables[i].sort_keys().next().is_some() && p.all_rows().is_some();
+    let now = finish(t, "sort-now", "Sort Now");
+    let now = match ready {
+        true => now.on_press(Canvas::sort_now),
+        false => now.disabled(true).opacity(0.45),
+    };
+    let title = text("Sort rows").font(font(12.0, 550.0)).color(t.muted);
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(title.grow(1.0))
+                .child(add),
+        )
+        .children(columns)
+        .child(now)
 }
 
 /// The filters of a table, and the one for the active column.

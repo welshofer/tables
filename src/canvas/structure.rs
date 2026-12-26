@@ -3,6 +3,7 @@
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Rect, Splice, Value};
+use std::cmp::Ordering;
 
 impl Canvas {
     pub(super) fn structure(&mut self, id: &str) {
@@ -11,6 +12,12 @@ impl Canvas {
 }
 
 impl Table {
+    /// The columns to sort by with their place in the list, without those a smaller table lacks.
+    pub(super) fn sort_keys(&self) -> impl Iterator<Item = (usize, (u32, bool))> {
+        let keys = self.sort.iter().copied().enumerate();
+        keys.filter(|(_, (col, _))| *col < self.cols)
+    }
+
     fn sortable(&self, region: Rect) -> impl Iterator<Item = u32> {
         (region.min.row..=region.max.row).filter(|&r| self.row_visible(r) && !self.is_footer(r))
     }
@@ -142,6 +149,9 @@ impl Project {
         if edit.cols {
             let table = &mut self.tables[target];
             table.filter = (table.filter.take()).and_then(|filter| filter.moved(|c| edit.moved(c)));
+            let sort = std::mem::take(&mut table.sort).into_iter();
+            let moved = sort.filter_map(|(col, down)| Some((edit.moved(col)?, down)));
+            table.sort = moved.collect();
         }
         let name = self.tables[target].name.clone();
         for (i, table) in self.tables.iter_mut().enumerate() {
@@ -214,6 +224,32 @@ impl Project {
 
     fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
         let region = self.sorted_rows(col)?;
+        self.reorder(region, &[(col, descending)]);
+        Ok(())
+    }
+
+    /// The cells below the header that a sort of the whole table puts in order.
+    pub(super) fn all_rows(&self) -> Option<Rect> {
+        let table = &self.tables[self.active.0];
+        let last = Pos::new(table.cols - 1, table.rows - 1);
+        let region = table.sheet.sort_within(Rect::new(Pos::new(0, 0), last))?;
+        table.sortable(region).nth(1).map(|_| region)
+    }
+
+    /// Sorts the table by its list of columns.
+    pub(super) fn sort_table(&mut self) -> Result<(), &'static str> {
+        let by: Vec<_> = self.tables[self.active.0]
+            .sort_keys()
+            .map(|(_, key)| key)
+            .collect();
+        let region = self.all_rows();
+        let region = region.ok_or("There are no two rows of data to sort.")?;
+        self.reorder(region, &by);
+        Ok(())
+    }
+
+    /// Puts the visible rows of a region in order by its columns, the first one first.
+    fn reorder(&mut self, region: Rect, by: &[(u32, bool)]) {
         let i = self.active.0;
         let table = &self.tables[i];
         let sheet = &table.sheet;
@@ -222,17 +258,26 @@ impl Project {
         let visible: Vec<_> = table.sortable(region).collect();
         let mut order: Vec<_> = visible
             .iter()
-            .map(|&row| (row, self.results.value(i, Pos::new(col, row))))
+            .map(|&row| {
+                let values = by.iter().map(|(col, _)| Pos::new(*col, row));
+                (
+                    row,
+                    values
+                        .map(|at| self.results.value(i, at))
+                        .collect::<Vec<_>>(),
+                )
+            })
             .collect();
         order.sort_by(|(_, a), (_, b)| {
             let empty = |v: &Value| *v == Value::Empty;
-            empty(a).cmp(&empty(b)).then_with(|| {
-                if descending {
-                    b.compare(a)
-                } else {
-                    a.compare(b)
-                }
-            })
+            let each = by.iter().zip(a.iter().zip(b));
+            let each = each.map(|((_, descending), (a, b))| {
+                empty(a).cmp(&empty(b)).then_with(|| match descending {
+                    true => b.compare(a),
+                    false => a.compare(b),
+                })
+            });
+            each.fold(Ordering::Equal, Ordering::then)
         });
         let before = sheet.clone();
         // Nothing of these rows stays behind.
@@ -264,7 +309,6 @@ impl Project {
             }
         }
         self.recalculate();
-        Ok(())
     }
 }
 

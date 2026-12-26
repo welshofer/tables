@@ -70,6 +70,8 @@ struct Table {
     filter: Option<filters::Filter>,
     /// Cells that pass one of these get its colors, and the first one wins.
     rules: Vec<rules::Rule>,
+    /// The columns its rows are sorted by, the first one first, and whether from Z to A.
+    sort: Vec<(u32, bool)>,
     /// Rows that someone gave a height.
     heights: BTreeMap<u32, f32>,
     /// Rows that wrapped text makes higher, worked out again with every change.
@@ -107,6 +109,7 @@ impl Table {
             freeze_col: false,
             filter: None,
             rules: vec![],
+            sort: vec![],
             heights: BTreeMap::new(),
             fitted: BTreeMap::new(),
         }
@@ -139,6 +142,7 @@ impl Table {
             freeze_col,
             filter,
             rules,
+            sort,
             heights,
             fitted: _,
         } = self;
@@ -153,6 +157,7 @@ impl Table {
             && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
             && *filter == other.filter
             && *rules == other.rules
+            && *sort == other.sort
             && *heights == other.heights
     }
 }
@@ -177,6 +182,7 @@ impl Clone for Table {
             freeze_col: self.freeze_col,
             filter: self.filter.clone(),
             rules: self.rules.clone(),
+            sort: self.sort.clone(),
             heights: self.heights.clone(),
             fitted: self.fitted.clone(),
         }

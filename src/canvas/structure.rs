@@ -10,38 +10,38 @@ impl Canvas {
     }
 }
 
+impl Table {
+    fn sortable(&self, region: Rect) -> impl Iterator<Item = u32> {
+        (region.min.row..=region.max.row).filter(|&r| self.row_visible(r) && !self.is_footer(r))
+    }
+}
+
 impl Project {
-    fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
+    /// The rows or columns a command adds or deletes, or why it can't. None for other commands.
+    pub(super) fn restructuring(&self, id: &str) -> Result<Option<Splice>, &'static str> {
         let r = self.structure_range();
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
+        let table = &self.tables[self.active.0];
         let (cols, at, count) = match id {
             "row-above" => (false, r.min.row, h),
             // Nothing goes under a footer.
-            "row-below" if self.tables[self.active.0].is_footer(r.max.row) => (false, r.max.row, h),
+            "row-below" if table.is_footer(r.max.row) => (false, r.max.row, h),
             "row-below" => (false, r.max.row + 1, h),
             "col-left" => (true, r.min.col, w),
             "col-right" => (true, r.max.col + 1, w),
             "delete-rows" => (false, r.min.row, -h),
             "delete-cols" => (true, r.min.col, -w),
             _ => {
-                let (way, col) = match id.split_once(':') {
-                    Some((way, col)) => {
-                        (way, col.parse().map_err(|_| "Choose a column to sort by.")?)
-                    }
-                    None => (id, self.active.1.col),
-                };
-                if matches!(way, "sort-up" | "sort-down") {
-                    self.sort_rows(col, way == "sort-down")?;
+                if let Some((col, _)) = self.sorting(id)? {
+                    self.sorted_rows(col)?;
                 }
-                return Ok(());
+                return Ok(None);
             }
         };
-        let table = &self.tables[self.active.0];
         if !cols && count < 0 && (r.min.row..=r.max.row).any(|row| !table.row_visible(row)) {
             return Err("Clear the filter before deleting a range containing hidden rows.");
         }
-        let length = if cols { table.cols } else { table.rows };
-        let new_length = i64::from(length) + count;
+        let new_length = i64::from(if cols { table.cols } else { table.rows }) + count;
         if new_length < 1 {
             return Err("A table needs at least one row and one column.");
         }
@@ -54,11 +54,25 @@ impl Project {
         if !cols && new_length > i64::from(MAX_TABLE_ROWS) {
             return Err("This table would exceed the row limit.");
         }
+        Ok(Some(Splice { cols, at, count }))
+    }
+
+    fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
+        let Some(splice) = self.restructuring(id)? else {
+            if let Some((col, descending)) = self.sorting(id)? {
+                self.sort_rows(col, descending)?;
+            }
+            return Ok(());
+        };
+        let Splice { cols, at, count } = splice;
+        let (r, table) = (self.structure_range(), &self.tables[self.active.0]);
+        let length = if cols { table.cols } else { table.rows };
+        let new_length = i64::from(length) + count;
         let above_footer = !cols && count > 0 && table.is_footer(at);
         // The row or column that takes the place of a deleted one is an ordinary one.
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
-        self.splice(Splice { cols, at, count });
+        self.splice(splice);
         if above_footer {
             self.stretch_footer(self.active.0, at, count as u32);
         }
@@ -158,7 +172,20 @@ impl Project {
         }
     }
 
-    fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
+    /// The column a command sorts by, and whether it is from Z to A. None for other commands.
+    fn sorting(&self, id: &str) -> Result<Option<(u32, bool)>, &'static str> {
+        let (way, col) = match id.split_once(':') {
+            Some((way, col)) => (way, col.parse().map_err(|_| "Choose a column to sort by.")),
+            None => (id, Ok(self.active.1.col)),
+        };
+        match way {
+            "sort-up" | "sort-down" => Ok(Some((col?, way == "sort-down"))),
+            _ => Ok(None),
+        }
+    }
+
+    /// The cells a sort by this column puts in order, or why it can't.
+    fn sorted_rows(&self, col: u32) -> Result<Rect, &'static str> {
         let (i, active) = self.active;
         let table = &self.tables[i];
         let sheet = &table.sheet;
@@ -182,15 +209,20 @@ impl Project {
                 .and_then(|r| sheet.sort_within(r))
         }
         .ok_or("Select at least two rows of data to sort.")?;
+        match table.sortable(region).nth(1) {
+            Some(_) => Ok(region),
+            None => Err("Select at least two visible rows of data to sort."),
+        }
+    }
 
+    fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
+        let region = self.sorted_rows(col)?;
+        let i = self.active.0;
+        let table = &self.tables[i];
+        let sheet = &table.sheet;
         // Sort on the calculated values before moving any cells. Keep ties
         // stable and blanks last in either direction.
-        let visible: Vec<_> = (region.min.row..=region.max.row)
-            .filter(|&r| table.row_visible(r) && !table.is_footer(r))
-            .collect();
-        if visible.len() < 2 {
-            return Err("Select at least two visible rows of data to sort.");
-        }
+        let visible: Vec<_> = table.sortable(region).collect();
         let mut order: Vec<_> = visible
             .iter()
             .map(|&row| (row, self.results.value(i, Pos::new(col, row))))

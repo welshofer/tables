@@ -22,8 +22,13 @@ pub(super) fn room(height: f32, style: &Style) -> usize {
     ((height - CELL_H + LINE) / line(style)).round().max(1.0) as usize
 }
 
+/// How high a row with this many lines is.
+pub(super) fn height(lines: usize, style: &Style) -> f32 {
+    CELL_H - LINE + lines as f32 * line(style)
+}
+
 /// How many lines text takes at this width, broken between words where it can be.
-fn lines(text: &str, style: &Style, width: f32) -> usize {
+pub(super) fn lines(text: &str, style: &Style, width: f32) -> usize {
     let mut lines = 0;
     for paragraph in text.split('\n') {
         lines += 1;
@@ -111,7 +116,7 @@ impl Project {
                     true => lines(&self.results.display(i, at), &cell.style, width),
                     false => 1,
                 };
-                let needs = CELL_H - LINE + lines as f32 * line(&cell.style);
+                let needs = height(lines, &cell.style);
                 if needs > CELL_H {
                     let needs = needs.ceil().min(HIGHEST);
                     let height = fitted.entry(at.row).or_insert(needs);

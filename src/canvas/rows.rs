@@ -58,6 +58,9 @@ pub(super) fn sound(heights: BTreeMap<u32, f32>, rows: u32) -> BTreeMap<u32, f32
 
 impl Table {
     pub(super) fn height(&self, row: u32) -> f32 {
+        if self.hidden_rows.contains(&row) {
+            return 0.0;
+        }
         let height = self.heights.get(&row).or_else(|| self.fitted.get(&row));
         height.copied().unwrap_or(CELL_H)
     }
@@ -85,7 +88,7 @@ impl Table {
         last
     }
 
-    // The corner handle snaps to the nearest row line, hidden rows included.
+    // The corner handle snaps to the nearest row line, also of rows that a filter hides.
     pub(super) fn rows_for_height(&self, height: f32, limit: u32) -> u32 {
         let mut bottom = self.height(0);
         for row in 1..limit {
@@ -105,10 +108,10 @@ pub(super) fn fitted(table: &Table, shown: impl Fn(Pos) -> String) -> BTreeMap<u
     for (&at, cell) in table.sheet.cells() {
         let wraps = cell.style.wrap || cell.input.contains('\n');
         let large = cell.style.points() > TEXT_SIZE && !cell.input.is_empty();
-        if !(wraps || large) || at.col >= table.cols || at.row >= table.rows {
+        if !(wraps || large) || !table.col_visible(at.col) || at.row >= table.rows {
             continue;
         }
-        let width = table.sheet.width(at.col) - 2.0 * 9.0 - 1.0;
+        let width = table.width(at.col) - 2.0 * 9.0 - 1.0;
         let lines = match wraps {
             true => lines(&shown(at), &cell.style, width),
             false => 1,
@@ -138,8 +141,11 @@ impl Canvas {
     pub(super) fn fit_selected_rows(&mut self) {
         let p = self.project_mut();
         let range = p.range();
-        let heights = &mut p.tables[p.active.0].heights;
-        heights.retain(|row, _| !(range.min.row..=range.max.row).contains(row));
+        let t = &mut p.tables[p.active.0];
+        let rows = (range.min.row..=range.max.row).filter(|&row| t.row_visible(row));
+        for row in rows.collect::<Vec<_>>() {
+            t.heights.remove(&row);
+        }
     }
 
     pub(super) fn resize_row(&mut self, i: usize, row: u32, d: &mut Drag, tx: &mut Tx) {

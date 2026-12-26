@@ -49,7 +49,7 @@ impl Project {
         let front = *self.order.last().unwrap();
         self.active = match moved[self.active.0] {
             Some(i) => (i, self.active.1),
-            None => (front, Pos::new(0, self.tables[front].first_row())),
+            None => (front, self.tables[front].first_cell()),
         };
         self.far = None;
         self.selected.clear();
@@ -123,14 +123,14 @@ impl Project {
             names::rename_in(&mut self.tables[i].sheet, &names);
         }
         let i = self.tables.len() - 1;
-        self.active = (i, Pos::new(0, self.tables[i].first_row()));
+        self.active = (i, self.tables[i].first_cell());
         Ok(())
     }
 
     pub(super) fn table_text(&self, i: usize, separator: char) -> String {
         let t = &self.tables[i];
         let rows = t.visible_rows().map(|r| {
-            (0..t.cols)
+            t.visible_cols()
                 .map(|c| self.results.display(i, Pos::new(c, r)))
                 .collect()
         });

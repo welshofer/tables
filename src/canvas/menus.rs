@@ -104,6 +104,11 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Fit Selected Columns", "fit-columns", ""),
             Do("Fit Selected Rows", "fit-rows", ""),
             Line,
+            Do("Hide Rows", "hide-rows", ""),
+            Do("Hide Columns", "hide-cols", ""),
+            Do("Show All Rows", "show-rows", ""),
+            Do("Show All Columns", "show-cols", ""),
+            Line,
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
             Line,
@@ -360,7 +365,7 @@ impl Canvas {
         }
     }
 
-    fn menu_title(&self, id: &str) -> Option<String> {
+    pub(super) fn menu_title(&self, id: &str) -> Option<String> {
         let r = self.project().range();
         let count = |n: u32, one: &str, many: &str| match n {
             1 => format!("Delete {one}"),
@@ -371,6 +376,12 @@ impl Canvas {
             "inspector" if self.inspector => "Hide Inspector".into(),
             "delete-rows" => count(r.rows(), "Row", "Rows"),
             "delete-cols" => count(r.cols(), "Column", "Columns"),
+            "hide-rows" | "hide-cols" => {
+                let delete = self.menu_title(&id.replace("hide", "delete"))?;
+                delete.replace("Delete", "Hide")
+            }
+            "show-rows" => "Show All Rows".into(),
+            "show-cols" => "Show All Columns".into(),
             _ => return None,
         })
     }
@@ -509,6 +520,8 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
+            "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
+            "show-rows" | "show-cols" => p.has_hidden(id == "show-cols"),
             "copy-style" => self.can_copy_style(),
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
@@ -628,7 +641,8 @@ impl Canvas {
             | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),
             "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
             | "delete-cols" | "fit-columns" | "fit-rows" | "sort-up" | "sort-down"
-            | "filter-clear" | "paste-values" => self.command(id, tx),
+            | "hide-rows" | "hide-cols" | "show-rows" | "show-cols" | "filter-clear"
+            | "paste-values" => self.command(id, tx),
             _ if id.starts_with("pattern:") || id.starts_with("size:") => self.format(id, tx),
             _ => {
                 if let Some(action) = Arrange::named(id) {

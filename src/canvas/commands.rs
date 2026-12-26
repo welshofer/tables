@@ -12,11 +12,11 @@ use rune::{Drag, Phase, PointerPress, PopupItem, Tx};
 /// Where one can go to: the name of a table, its columns and which of its rows are shown.
 struct Spot {
     name: String,
-    cols: u32,
+    cols: Vec<u32>,
     shown: Vec<bool>,
 }
 
-/// The table and the cells `B12`, `B2:D5` or `Summary::C4` stands for, without rows a filter hides.
+/// The table and the cells `B12`, `B2:D5` or `Summary::C4` stands for, without hidden rows.
 fn located(address: &str, spots: &[Spot], here: usize) -> Option<(usize, Rect)> {
     let input = format!("={address}");
     let [found] = &names::references(&input)[..] else {
@@ -29,13 +29,15 @@ fn located(address: &str, spots: &[Spot], here: usize) -> Option<(usize, Rect)> 
     let (table, r) = (&spots[i], found.reference.rect());
     let mut rows = (r.min.row..=r.max.row.min(table.shown.len() as u32 - 1))
         .filter(|&row| table.shown[row as usize]);
-    let first = rows.next()?;
+    let cols = table.cols.iter().copied();
+    let mut cols = cols.filter(|c| (r.min.col..=r.max.col).contains(c));
+    let (first, left) = (rows.next()?, cols.next()?);
     let last = Pos::new(
-        r.max.col.min(table.cols - 1),
+        cols.next_back().unwrap_or(left),
         rows.next_back().unwrap_or(first),
     );
-    let there = r.min.col < table.cols && found.span == (1..input.len());
-    there.then(|| (i, Rect::new(Pos::new(r.min.col, first), last)))
+    let there = found.span == (1..input.len());
+    there.then(|| (i, Rect::new(Pos::new(left, first), last)))
 }
 
 #[derive(Clone, Copy)]
@@ -58,8 +60,9 @@ impl Target {
         let col = |c| {
             let Some([x, _]) = drag else { return c };
             let at = if c == 0 { dx } else { t.x(c) } + x;
-            if at < dx + t.sheet.width(0) {
-                0
+            // Only the very first column can be frozen, and it may be hidden.
+            if at < dx + if t.col_visible(0) { t.width(0) } else { 0.0 } {
+                t.first_col()
             } else {
                 t.column_at(at)
             }
@@ -67,9 +70,8 @@ impl Target {
         let row = |r: u32| {
             let Some([_, y]) = drag else { return r };
             let at = if r == 0 { dy } else { t.y(r) } + y;
-            let first = t.first_row();
-            if at < dy + t.height(first) {
-                first
+            if at < dy + if t.row_visible(0) { t.height(0) } else { 0.0 } {
+                t.first_row()
             } else {
                 t.row_at(at)
             }
@@ -77,8 +79,8 @@ impl Target {
         match self {
             Self::Cell(p) => (p, Pos::new(col(p.col), row(p.row))),
             Self::Column(c) => (Pos::new(c, t.first_row()), Pos::new(col(c), last.row)),
-            Self::Row(r) => (Pos::new(0, r), Pos::new(last.col, row(r))),
-            Self::All => (Pos::new(0, t.first_row()), last),
+            Self::Row(r) => (Pos::new(t.first_col(), r), Pos::new(last.col, row(r))),
+            Self::All => (t.first_cell(), last),
         }
     }
 }
@@ -115,7 +117,7 @@ impl Canvas {
     fn spots(&self) -> Vec<Spot> {
         let spot = |t: &Table| Spot {
             name: t.name.clone(),
-            cols: t.cols,
+            cols: t.visible_cols().collect(),
             shown: (0..t.rows).map(|row| t.row_visible(row)).collect(),
         };
         self.project().tables.iter().map(spot).collect()
@@ -159,7 +161,7 @@ impl Canvas {
                 p.selected.clear();
                 let at = if d.press_mods.shift && p.active.0 == i {
                     match target {
-                        Target::Row(_) => Pos::new(0, p.active.1.row),
+                        Target::Row(_) => Pos::new(start.col, p.active.1.row),
                         Target::Column(_) => Pos::new(p.active.1.col, start.row),
                         Target::Cell(_) => p.active.1,
                         Target::All => start,
@@ -229,6 +231,15 @@ impl Canvas {
             true => menu.item(PopupItem::new("delete-notes", "Delete Note")),
             false => menu,
         };
+        let hiding: &[&str] = match target {
+            Target::Row(_) => &["hide-rows", "show-rows"],
+            Target::Column(_) => &["hide-cols", "show-cols"],
+            _ => &[],
+        };
+        let hiding = hiding.iter().filter(|id| self.available(id));
+        let menu = hiding.fold(menu, |menu, &id| {
+            menu.item(PopupItem::new(id, self.menu_title(id).unwrap_or_default()))
+        });
         self.changed();
         tx.popup_menu(menu, at, |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
@@ -246,6 +257,8 @@ impl Canvas {
             "paste-values" => return self.paste_values(tx),
             "fit-columns" => self.fit_columns(),
             "fit-rows" => self.fit_selected_rows(),
+            "hide-rows" | "hide-cols" => self.project_mut().hide(id == "hide-cols"),
+            "show-rows" | "show-cols" => self.project_mut().unhide(id == "show-cols"),
             _ if id.starts_with("copy-stat-") => {
                 if actions::copy_calculation(self.project().summary(), id, tx) {
                     self.clip = None;
@@ -295,7 +308,7 @@ impl Canvas {
         let range = p.range();
         let table = &mut p.tables[p.active.0];
         for pos in range.iter() {
-            if !table.row_visible(pos.row) {
+            if !table.visible(pos) {
                 continue;
             }
             let mut cell = table.sheet.cell(pos).cloned().unwrap_or_default();

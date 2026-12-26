@@ -1,5 +1,5 @@
 use super::{Canvas, Project, Rename, Table, charts::ChartKind, names, view};
-use crate::engine::{Pos, Sheet};
+use crate::engine::Sheet;
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
 use rune::{
@@ -448,7 +448,7 @@ impl Canvas {
             ((w - width) / 2.0).max(16.0) - x,
             ((h - height) / 2.0).max(16.0) - y,
         ]);
-        p.active = (index, Pos::new(0, table.first_row()));
+        p.active = (index, table.first_cell());
         p.selected.clear();
         p.far = None;
         self.notice = None;

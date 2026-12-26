@@ -15,6 +15,7 @@ mod formats;
 mod formulas;
 mod google;
 mod guides;
+mod hidden;
 mod history;
 mod inspector;
 mod keys;
@@ -43,7 +44,7 @@ use crate::grid;
 use layout::Zoom;
 use rune::{AppSpec, Key, KeyEvent, Live, Mods, TextEdit, Titlebar, Tx};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const INITIAL_COLS: u32 = 4;
@@ -76,6 +77,9 @@ struct Table {
     sort: Vec<(u32, bool)>,
     /// Rows that someone gave a height.
     heights: BTreeMap<u32, f32>,
+    /// Rows and columns that someone hid.
+    hidden_rows: BTreeSet<u32>,
+    hidden_cols: BTreeSet<u32>,
     /// Rows that wrapped text makes higher, worked out again with every change.
     fitted: BTreeMap<u32, f32>,
 }
@@ -113,6 +117,8 @@ impl Table {
             rules: vec![],
             sort: vec![],
             heights: BTreeMap::new(),
+            hidden_rows: BTreeSet::new(),
+            hidden_cols: BTreeSet::new(),
             fitted: BTreeMap::new(),
         }
     }
@@ -146,6 +152,8 @@ impl Table {
             rules,
             sort,
             heights,
+            hidden_rows,
+            hidden_cols,
             fitted: _,
         } = self;
         *id == other.id
@@ -161,6 +169,7 @@ impl Table {
             && *rules == other.rules
             && *sort == other.sort
             && *heights == other.heights
+            && (hidden_rows, hidden_cols) == (&other.hidden_rows, &other.hidden_cols)
     }
 }
 
@@ -186,6 +195,8 @@ impl Clone for Table {
             rules: self.rules.clone(),
             sort: self.sort.clone(),
             heights: self.heights.clone(),
+            hidden_rows: self.hidden_rows.clone(),
+            hidden_cols: self.hidden_cols.clone(),
             fitted: self.fitted.clone(),
         }
     }
@@ -334,7 +345,7 @@ impl Project {
     }
 
     fn active_visible(&self) -> bool {
-        self.tables[self.active.0].row_visible(self.active.1.row)
+        self.tables[self.active.0].visible(self.active.1)
     }
 }
 
@@ -407,6 +418,8 @@ struct Canvas {
     snapped: [f32; 2],
     viewport: [f32; 2],
     resizing: Option<usize>,
+    /// The hidden rows and columns of the table being resized, as they were before.
+    put_away: [BTreeSet<u32>; 2],
     /// The cells the selection would cover if it were let go now.
     filling: Option<crate::engine::Rect>,
     renaming: Option<Rename>,
@@ -494,6 +507,7 @@ impl Canvas {
             snapped: [0.0; 2],
             viewport: [0.0; 2],
             resizing: None,
+            put_away: Default::default(),
             filling: None,
             renaming: None,
             title: TextEdit::new(""),
@@ -768,12 +782,9 @@ impl Canvas {
         let range = project.range();
         let table = &mut project.tables[i];
         if text.is_empty() {
-            for row in range.min.row..=range.max.row {
-                if table.row_visible(row) {
-                    table.sheet.clear(Rect::new(
-                        Pos::new(range.min.col, row),
-                        Pos::new(range.max.col, row),
-                    ));
+            for at in table.sheet.filled(range) {
+                if table.visible(at) {
+                    table.sheet.clear(Rect::cell(at));
                 }
             }
         } else if table.row_visible(p.row) {

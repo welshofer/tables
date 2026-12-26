@@ -989,14 +989,14 @@ impl Calc {
     }
 
     // A filter can change without a recalculation, so only unfiltered totals are cached.
-    pub(crate) fn summary_where(&self, r: Rect, include_row: impl Fn(u32) -> bool) -> Summary {
+    pub(crate) fn summary_where(&self, r: Rect, include: impl Fn(Pos) -> bool) -> Summary {
         let mut s = Summary::default();
         for c in r.min.col..=r.max.col {
             for (pos, v) in self
                 .values
                 .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
             {
-                if !include_row(pos.row) {
+                if !include(*pos) {
                     continue;
                 }
                 match v.value {

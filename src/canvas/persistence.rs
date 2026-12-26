@@ -8,7 +8,7 @@ use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -156,6 +156,10 @@ struct SavedTable {
     sort: Vec<(u32, bool)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     heights: BTreeMap<u32, f32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_rows: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    hidden_cols: BTreeSet<u32>,
 }
 
 impl From<&Project> for SavedProject {
@@ -182,6 +186,8 @@ impl From<&Project> for SavedProject {
                 rules: t.rules.clone(),
                 sort: t.sort.clone(),
                 heights: t.heights.clone(),
+                hidden_rows: t.hidden_rows.clone(),
+                hidden_cols: t.hidden_cols.clone(),
             })
             .collect();
         let (i, cell) = p.active;
@@ -287,6 +293,8 @@ impl SavedProject {
                 freeze_col: t.freeze_col,
                 filter: t.filter,
                 heights: rows::sound(t.heights, t.rows),
+                hidden_rows: t.hidden_rows,
+                hidden_cols: t.hidden_cols,
                 rules: t.rules,
                 sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),
                 fitted: BTreeMap::new(),

@@ -47,7 +47,11 @@ pub(super) fn fit(
             false => Fit::Short(short),
         };
     }
+    let table = &p.tables[i];
     let free = |c: u32| {
+        if !table.col_visible(c) {
+            return true;
+        }
         let at = Pos::new(c, at.row);
         let blank = sheet.input(at).is_empty() && p.results.value(i, at) == Value::Empty;
         blank && busy != Some(at) && !controls::known(sheet.style(at).format)
@@ -65,9 +69,9 @@ pub(super) fn fit(
         let Some(next) = next.filter(|c| cols.contains(c) && free(*c)) else {
             break;
         };
-        width += sheet.width(next);
+        width += table.width(next);
         if side == HAlign::Right {
-            left -= sheet.width(next);
+            left -= table.width(next);
         }
         c = next;
     }

@@ -45,6 +45,13 @@ impl Project {
                 return Ok(None);
             }
         };
+        let hidden = match cols {
+            true => table.hidden_cols.range(r.min.col..=r.max.col).next(),
+            false => table.hidden_rows.range(r.min.row..=r.max.row).next(),
+        };
+        if count < 0 && hidden.is_some() {
+            return Err("Show what is hidden before deleting a range that contains it.");
+        }
         if !cols && count < 0 && (r.min.row..=r.max.row).any(|row| !table.row_visible(row)) {
             return Err("Clear the filter before deleting a range containing hidden rows.");
         }
@@ -153,6 +160,13 @@ impl Project {
             let moved = sort.filter_map(|(col, down)| Some((edit.moved(col)?, down)));
             table.sort = moved.collect();
         }
+        let Table {
+            hidden_rows,
+            hidden_cols,
+            ..
+        } = &mut self.tables[target];
+        let hidden = if edit.cols { hidden_cols } else { hidden_rows };
+        *hidden = hidden.iter().filter_map(|&n| edit.moved(n)).collect();
         let name = self.tables[target].name.clone();
         for (i, table) in self.tables.iter_mut().enumerate() {
             let local = i == target;

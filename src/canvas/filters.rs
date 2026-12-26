@@ -144,6 +144,7 @@ impl Filter {
 impl Table {
     pub(super) fn row_visible(&self, row: u32) -> bool {
         row < self.rows
+            && !self.hidden_rows.contains(&row)
             && !self
                 .filter
                 .as_ref()
@@ -161,7 +162,7 @@ impl Table {
     }
 
     pub(super) fn row_slot(&self, row: u32) -> u32 {
-        if self.filter.is_none() {
+        if self.filter.is_none() && self.hidden_rows.is_empty() {
             return row;
         }
         self.visible_rows().take_while(|&r| r < row).count() as u32
@@ -186,7 +187,7 @@ impl Table {
     pub(super) fn pinned(&self, pan: [f32; 2]) -> [f32; 2] {
         let [x, y] = self.position.get();
         let dx = if self.freeze_col {
-            (-x - pan[0]).clamp(0.0, self.x(self.cols) - self.sheet.width(0))
+            (-x - pan[0]).clamp(0.0, self.x(self.cols) - self.width(0))
         } else {
             0.0
         };
@@ -221,15 +222,17 @@ impl Project {
     }
 
     pub(super) fn clear_filter(&mut self, i: usize) {
-        if self.active.0 == i && self.whole_columns() {
-            self.active.1.row = 0;
-        }
+        let columns = self.active.0 == i && self.whole_columns();
         self.tables[i].filter = None;
+        if columns {
+            self.active.1.row = self.tables[i].first_row();
+        }
     }
 
     pub(super) fn refresh_filters(&mut self) {
         let columns = self.whole_columns();
         for (i, t) in self.tables.iter_mut().enumerate() {
+            t.keep_some();
             let cols = t.cols;
             t.filter = (t.filter.take()).and_then(|f| f.moved(|c| (c < cols).then_some(c)));
             let Some(filter) = &mut t.filter else {
@@ -245,14 +248,22 @@ impl Project {
                 });
                 filter.hidden.push(!kept && !keep);
             }
+            if t.visible_rows().next().is_none() {
+                // The header is always there, unless it was all that someone hid.
+                t.hidden_rows.clear();
+            }
         }
         let t = &self.tables[self.active.0];
-        if t.filter.is_none() {
+        if t.hidden_cols.contains(&self.active.1.col) {
+            self.active.1.col = t.first_col();
+            self.far = None;
+        }
+        if t.filter.is_none() && t.hidden_rows.is_empty() {
             return;
         }
         if columns {
             self.active.1.row = t.first_row();
-        } else if !t.row_visible(self.active.1.row) {
+        } else if !t.row_visible(self.active.1.row.min(t.rows - 1)) {
             self.active.1.row = t.first_row();
             self.far = None;
         } else if self.far.is_some_and(|p| !t.row_visible(p.row)) {

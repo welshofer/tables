@@ -117,10 +117,7 @@ impl Canvas {
         for (i, t) in p.tables.iter().enumerate().filter(|_| !needle.is_empty()) {
             for (&at, cell) in t.sheet.cells() {
                 let has = |s: &str| s.to_lowercase().contains(&needle);
-                if t.row_visible(at.row)
-                    && at.col < t.cols
-                    && (has(&cell.input) || has(&p.results.display(i, at)))
-                {
+                if t.visible(at) && (has(&cell.input) || has(&p.results.display(i, at))) {
                     hits.push((i, at));
                 }
             }

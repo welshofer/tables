@@ -559,24 +559,29 @@ fn what_an_empty_cell_or_text_in_a_checkbox_holds_settles_after_sending() {
 impl Canvas {
     /// One round of automatic sync, as its worker does it, with whatever someone does meanwhile.
     /// False if there was nothing to do now.
-    fn round_with(&mut self, google: &Google, meanwhile: impl FnOnce(&mut Self)) -> bool {
+    fn round_with(&mut self, google: &mut Google, meanwhile: impl FnOnce(&mut Self)) -> bool {
         let Step::Go(request) = self.live_step(Instant::now(), &mut Tx::default()) else {
             return false;
         };
-        let read = || Ok(book(google.version, &google.sheets));
-        let news = live::round(&request, || Ok(google.version), read);
+        let google = std::cell::RefCell::new(google);
+        let read = || {
+            let google = google.borrow();
+            Ok(book(google.version, &google.sheets))
+        };
+        let write = |body: &Value| google.borrow_mut().write(body);
+        let news = live::round(&request, || Ok(google.borrow().version), read, write);
         let project = self.project().id;
         meanwhile(self);
         self.live_news(project, news, Instant::now(), &mut Tx::default());
         true
     }
 
-    fn round(&mut self, google: &Google) -> bool {
+    fn round(&mut self, google: &mut Google) -> bool {
         self.round_with(google, |_| {})
     }
 
     fn syncs(&mut self, live: Auto) {
-        self.choose_live(live, &mut Tx::default());
+        self.set_live(live, &mut Tx::default());
     }
 
     fn footer(&self) -> Option<&str> {
@@ -585,62 +590,145 @@ impl Canvas {
 }
 
 #[test]
-fn updates_arrive_by_themselves_only_where_wanted_and_interrupt_nobody() {
+fn automatic_sync_takes_updates_and_only_sends_when_asked_to() {
     let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
     s.types(0, B2, "15");
-    google.types(0, 1, 2, 31.0);
-    assert!(!s.round(&google));
-    assert_eq!((s.cell(0, B3), s.footer()), ("30", None));
+    assert!(!s.round(&mut google));
+    assert_eq!(s.footer(), None);
 
     s.syncs(Auto::Updates);
     assert_eq!(s.footer(), Some("Syncing…"));
-    assert!(s.round(&google));
+    google.types(0, 1, 2, 31.0);
+    assert!(s.round(&mut google));
     assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "31"));
     assert_eq!((google.writes, s.footer()), (0, Some("Synced")));
-    // The same version again brings nothing, and undo takes back only what came.
-    s.said = None;
-    assert!(s.round(&google));
-    assert!(s.said.is_none());
-    s.undo(false, &mut Tx::default());
-    assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "30"));
-    s.undo(true, &mut Tx::default());
 
-    let place = crate::edit::Place::Cell;
-    s.editing = Some(place);
+    s.syncs(Auto::Both);
+    assert!(s.round(&mut google));
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 15.0}));
+    assert_eq!(s.message(), "Sent 1 cell to Google Sheets.");
+    // Then both sides agree and nothing is read or written.
+    let agreed = s.agreed();
+    assert!(s.round(&mut google));
+    assert_eq!((google.writes, s.agreed()), (1, agreed));
+
+    // Nobody is interrupted.
+    s.editing = Some(crate::edit::Place::Cell);
     google.types(0, 1, 2, 32.0);
-    assert!(!s.round(&google));
+    assert!(!s.round(&mut google));
     s.editing = None;
     s.google.open = true;
-    assert!(!s.round(&google));
+    assert!(!s.round(&mut google));
+}
+
+#[test]
+fn a_cell_changed_on_both_sides_stops_sending_until_someone_chose() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    s.types(0, B2, "15");
+    google.types(0, 1, 1, 14.0);
+    // The first round finds Google's edit, and sends nothing over it.
+    s.round(&mut google);
+    assert_eq!((google.writes, s.footer()), (0, Some("Sync paused")));
+    assert_eq!(s.cell(0, B2), "15");
+    let said = "Sync paused: 1 cell changed here and in Google Sheets.";
+    assert!(s.message().starts_with(said));
+    assert!(!s.google.open);
+    s.types(0, B3, "40");
+    google.types(0, 0, 1, 7.0);
+    s.round(&mut google);
+    assert_eq!((google.writes, s.cell(0, A2)), (0, "7"));
+    // It asks again rather than sending this version when someone turns it on again.
+    s.choose_live(Auto::Both, &mut Tx::default());
+    assert!(s.google.open && s.live_is(Auto::Both));
     s.google.open = false;
-    // Someone starts typing or resizing while the answer is on its way: it waits.
-    s.round_with(&google, |s| s.editing = Some(place));
-    assert_eq!(s.cell(0, B3), "31");
+    s.round(&mut google);
+    assert_eq!(google.writes, 0);
+    // Google's version for both cells settles it.
+    s.types(0, B2, "14");
+    s.types(0, B3, "30");
+    s.round(&mut google);
+    assert_eq!(s.footer(), Some("Synced"));
+    s.types(0, B3, "41");
+    s.round(&mut google);
+    assert_eq!(google.value(0, 1, 2), json!({"numberValue": 41.0}));
+
+    // So does sending from the comparison.
+    s.types(0, B2, "20");
+    google.types(0, 1, 1, 21.0);
+    s.round(&mut google);
+    assert_eq!(s.footer(), Some("Sync paused"));
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(s.footer(), Some("Synced"));
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 20.0}));
+}
+
+#[test]
+fn what_someone_types_while_a_round_runs_is_the_next_edit() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    s.types(0, B2, "15");
+    // Still typing when the answer arrives, and then the same cell again.
+    let place = crate::edit::Place::Cell;
+    s.round_with(&mut google, |s| s.editing = Some(place));
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 15.0}));
     s.editing = None;
-    s.live_step(Instant::now(), &mut Tx::default());
-    assert_eq!(s.cell(0, B3), "32");
-    google.types(0, 1, 2, 33.0);
-    s.round_with(&google, |s| s.resizing = Some(0));
-    assert_eq!(s.cell(0, B3), "32");
-    s.project_mut().tables[0].rows += 1;
-    s.resizing = None;
-    s.record();
-    s.live_step(Instant::now(), &mut Tx::default());
-    assert_eq!(s.cell(0, B3), "33");
-    // A cell changed on both sides keeps this version and stays in the comparison.
     s.types(0, B2, "16");
-    google.types(0, 1, 1, 17.0);
-    s.round(&google);
-    assert_eq!((s.cell(0, B2), s.google.open, s.listed()), ("16", false, 1));
+    s.round_with(&mut google, |s| s.types(0, B2, "17"));
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 16.0}));
+    assert_eq!((s.cell(0, B2), s.footer()), ("17", Some("Synced")));
+    s.round(&mut google);
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 17.0}));
+    assert_eq!(s.listed(), 0);
+}
+
+#[test]
+fn undoing_what_came_from_google_does_not_take_it_back_there() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    google.types(0, 1, 1, 14.0);
+    s.round(&mut google);
+    google.types(0, 1, 2, 31.0);
+    s.round(&mut google);
+    let mut tx = Tx::default();
+    s.undo(false, &mut tx);
+    let said = "Sync paused, so Google Sheets keeps its version.";
+    assert!(s.message().ends_with(said));
+    s.undo(false, &mut tx);
+    assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("12", "30"));
+    s.round(&mut google);
+    s.undo(true, &mut tx);
+    s.round(&mut google);
+    assert_eq!((google.writes, s.footer()), (0, Some("Sync paused")));
+    s.undo(true, &mut tx);
+    assert!(s.message().ends_with("Sync goes on."));
+    s.types(0, B2, "16");
+    s.round(&mut google);
+    assert_eq!((google.writes, s.footer()), (1, Some("Synced")));
+    assert_eq!(google.value(0, 1, 2), json!({"numberValue": 31.0}));
+    // What someone does with their own edits goes along.
+    s.undo(false, &mut tx);
+    s.round(&mut google);
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 14.0}));
+
+    // Redoing an update never settles a cell that was changed on both sides in the meantime.
+    s.types(0, B2, "17");
+    google.types(0, 0, 1, 7.0);
+    s.round(&mut google);
+    google.types(0, 1, 1, 18.0);
+    s.undo(false, &mut tx);
+    s.round(&mut google);
+    s.undo(true, &mut tx);
+    s.round(&mut google);
+    assert_eq!((google.writes, s.footer()), (2, Some("Sync paused")));
 }
 
 #[test]
 fn trouble_is_said_once_and_tried_again_later_and_again_later_still() {
     let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
-    s.syncs(Auto::Updates);
+    s.syncs(Auto::Both);
     let start = Instant::now();
     let (project, mut tx) = (s.project().id, Tx::default());
-    s.live_start();
     s.live_news(project, Err("No connection."), start, &mut tx);
     let said = "Automatic sync will try again later. No connection.";
     assert_eq!((s.message(), s.footer()), (said, Some("Not synced")));
@@ -654,14 +742,23 @@ fn trouble_is_said_once_and_tried_again_later_and_again_later_still() {
     assert!(s.said.is_none());
     assert!(!goes(&mut s, 41) && goes(&mut s, 81));
     s.google.rounds = live::Rounds::default();
-    s.round(&google);
+    s.round(&mut google);
     assert_eq!(s.footer(), Some("Synced"));
 
-    // An answer for a canvas that is gone is left alone.
+    // An answer for a canvas that isn't open any more is left alone.
     google.types(0, 1, 1, 14.0);
-    let news = Ok(Some(book(google.version, &google.sheets)));
+    let news = Ok(Some((book(google.version, &google.sheets), None)));
     s.live_news(uuid::Uuid::new_v4(), news, start, &mut tx);
     assert_eq!(s.cell(0, B2), "12");
+    // What Google calculates differently isn't written again and again.
+    google.shows = Some(99.0);
+    s.round(&mut google);
+    s.types(0, B3, "=B2*2");
+    let writes = google.writes;
+    for _ in 0..4 {
+        s.round(&mut google);
+    }
+    assert_eq!(google.writes, writes + 1);
 }
 
 #[test]
@@ -670,8 +767,120 @@ fn whether_a_canvas_syncs_is_kept_and_an_older_file_does_not() {
     let link = |s: &Canvas| serde_json::to_value(s.project().google.as_ref()).unwrap();
     let before = link(&s);
     assert!(before.get("live").is_none());
-    s.syncs(Auto::Updates);
+    s.syncs(Auto::Both);
     let after = link(&s);
     let live = |v: Value| serde_json::from_value::<Link>(v).unwrap().live;
-    assert_eq!((live(before), live(after)), (Auto::Off, Auto::Updates));
+    assert_eq!((live(before), live(after)), (Auto::Off, Auto::Both));
+}
+
+#[test]
+fn a_number_format_changed_on_both_sides_is_a_clash_too() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    s.project_mut().active = (0, B2);
+    s.format("currency", &mut Tx::default());
+    let theirs = json!({"type": "PERCENT", "pattern": "0%"});
+    google.cell(0, 1, 1)["userEnteredFormat"]["numberFormat"] = theirs.clone();
+    google.version += 1;
+    for _ in 0..3 {
+        s.round(&mut google);
+    }
+    assert_eq!((google.writes, s.footer()), (0, Some("Sync paused")));
+    assert_eq!(
+        google.cell(0, 1, 1)["userEnteredFormat"]["numberFormat"],
+        theirs
+    );
+}
+
+#[test]
+fn an_update_waits_for_the_end_of_a_drag_and_turning_sending_off_stops_a_round() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    let (project, now) = (s.project().id, Instant::now());
+    let mut tx = Tx::default();
+    google.types(0, 1, 1, 14.0);
+    s.round_with(&mut google, |s| s.resizing = Some(0));
+    assert_eq!(s.cell(0, B2), "12");
+    s.project_mut().tables[0].rows += 1;
+    s.resizing = None;
+    s.record();
+    s.live_step(now, &mut tx);
+    assert_eq!(s.cell(0, B2), "14");
+    // Two steps, and only the one from Google pauses.
+    s.undo(false, &mut tx);
+    assert_eq!((s.cell(0, B2), s.footer()), ("12", Some("Sync paused")));
+    s.undo(true, &mut tx);
+    assert!(s.live_allows(project));
+
+    s.types(0, B3, "31");
+    let Step::Go(request) = s.live_step(now, &mut tx) else {
+        panic!("nothing to do");
+    };
+    s.syncs(Auto::Updates);
+    let sheets = google.sheets.clone();
+    let read = || Ok(book(google.version, &sheets));
+    let stopped = live::round(
+        &request,
+        || Ok(1),
+        read,
+        |_| match s.live_allows(project) {
+            true => panic!("sent without permission"),
+            false => Err("stopped"),
+        },
+    );
+    assert_eq!(stopped.err(), Some("stopped"));
+}
+
+#[test]
+fn half_of_an_answer_agrees_on_nothing_where_text_became_a_number() {
+    // Someone else changes the value or the format right after this canvas wrote $2 over text.
+    let three = json!({"numberValue": 3.0});
+    let percent = json!({"type": "PERCENT", "pattern": "0%"});
+    for (theirs, mine) in [
+        (Some(&three), ("1", Format::Auto)),
+        (None, ("3", Format::Currency)),
+    ] {
+        let (mut s, mut google) = Canvas::linked(&[tab(0, "Codes", &[&["x"]])]);
+        google.cell(0, 0, 0)["userEnteredValue"] = json!({"stringValue": "1"});
+        google.version += 1;
+        let sheets = google.sheets.clone();
+        s.arrives(google.version, &sheets).unwrap();
+        s.syncs(Auto::Both);
+        let set = |s: &mut Canvas, input: &str, format| {
+            let sheet = &mut s.project_mut().tables[0].sheet;
+            sheet.restyle(Rect::cell(A1), |style| {
+                (style.format, style.decimals) = (format, None);
+            });
+            s.types(0, A1, input);
+        };
+        set(&mut s, "2", Format::Currency);
+        let Step::Go(request) = s.live_step(Instant::now(), &mut Tx::default()) else {
+            panic!("nothing to do");
+        };
+        let google = std::cell::RefCell::new(&mut google);
+        let read = || {
+            let google = google.borrow();
+            Ok(book(google.version, &google.sheets))
+        };
+        let write = |body: &Value| {
+            let mut google = google.borrow_mut();
+            google.write(body)?;
+            let cell = google.cell(0, 0, 0);
+            match theirs {
+                Some(value) => cell["userEnteredValue"] = value.clone(),
+                None => cell["userEnteredFormat"]["numberFormat"] = percent.clone(),
+            }
+            Ok(())
+        };
+        let news = live::round(&request, || Ok(1), read, write);
+        set(&mut s, mine.0, mine.1);
+        let project = s.project().id;
+        s.live_news(project, news, Instant::now(), &mut Tx::default());
+        let cell = google.borrow_mut().cell(0, 0, 0).clone();
+        assert_eq!(
+            (s.cell(0, A1), s.footer()),
+            (mine.0, Some("Sync paused")),
+            "{cell}"
+        );
+    }
 }

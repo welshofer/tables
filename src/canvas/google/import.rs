@@ -113,6 +113,7 @@ impl Import {
                 snapshot: Snapshot::capture(&project),
             }),
             live: Auto::Off,
+            undone: 0,
         };
         if !link.valid_for(project.id) {
             return Err(INVALID);

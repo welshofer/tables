@@ -4,8 +4,8 @@
 
 use super::grid;
 use super::import::{self, Import};
-use super::send::Sent;
-use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
+use super::send::{Change, Sent};
+use super::{Auto, Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::parse;
 use crate::engine::pattern::Pattern;
@@ -429,6 +429,68 @@ impl Names {
 }
 
 impl Project {
+    /// A cell changed on both sides stops automatic sending, whoever read it, until someone chose.
+    /// Sending from the comparison is a choice. Tells whether it stopped just now.
+    fn google_pause(&mut self, out: &Outcome, sent: Option<Sent>) -> bool {
+        let Some(link) = &mut self.google else {
+            return false;
+        };
+        let clash = !out.clashes.is_empty();
+        let sending = link.live == Auto::Both || link.undone > 0;
+        match link.live {
+            Auto::Both | Auto::Paused if clash => {
+                (link.live, link.undone) = (Auto::Paused, 0);
+                sending
+            }
+            Auto::Paused if matches!(sent, Some(Sent::Done { .. })) => {
+                (link.live, link.undone) = (Auto::Both, 0);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Both sides agree on what was just sent and confirmed, whatever someone typed there since.
+    fn google_arrived(&mut self, import: &Import, changes: &[Change]) {
+        let link = self.google.as_mut();
+        let Some(base) = link.and_then(|link| link.baseline.as_mut()) else {
+            return;
+        };
+        for change in changes {
+            let same = |t: &&mut Tab| t.sheet_id == Some(change.tab);
+            let old = base.snapshot.tables.iter_mut().find(same);
+            let new = import.tabs.iter().find(|t| t.sheet_id == Some(change.tab));
+            let (Some(old), Some(new)) = (old, new) else {
+                continue;
+            };
+            let at = |cell: &&(u32, u32, String, Style)| (cell.0, cell.1) == change.at;
+            let content = |tab: &Tab| {
+                let cell = tab.cells.iter().find(at);
+                cell.map_or_else(Content::default, |cell| (cell.2.clone(), cell.3))
+            };
+            let (mut agreed, holds) = (content(old), content(new));
+            let mut value = meaning(&holds) == meaning(&change.to);
+            let mut format = number(&holds) == number(&change.to);
+            // Only its format tells text from a number, so there it is both or neither.
+            let text = |c: &Content| c.1.format == Format::Text;
+            if text(&agreed) || text(&holds) || text(&change.to) {
+                (value, format) = (value && format, value && format);
+            }
+            if value {
+                agreed.0.clone_from(&holds.0);
+            }
+            if format {
+                (agreed.1.format, agreed.1.decimals) = (holds.1.format, holds.1.decimals);
+            }
+            old.cells.retain(|cell| (cell.0, cell.1) != change.at);
+            if agreed != Content::default() {
+                let (col, row) = change.at;
+                old.cells.push((col, row, agreed.0, agreed.1));
+                old.cells.sort_unstable_by_key(|cell| (cell.0, cell.1));
+            }
+        }
+    }
+
     fn google_update(&mut self, import: &Import) -> Result<Outcome> {
         let link = self.google.as_ref().ok_or(CHANGED)?;
         let base = link.baseline.as_ref().ok_or(CHANGED)?;
@@ -625,7 +687,8 @@ impl Canvas {
         let i = self.google_existing(&import.file.id)?.ok_or(CHANGED)?;
         self.record();
         let out = self.projects[i].google_update(import)?;
-        self.record();
+        self.record_merge();
+        self.projects[i].google_pause(&out, sent);
         self.chart_data = None;
         self.tab_run = None;
         self.find = Default::default();
@@ -641,19 +704,42 @@ impl Canvas {
         Ok(())
     }
 
-    /// The same without a dialog, for automatic sync. A cell that was changed on both sides keeps
-    /// this version, and stays in the comparison.
-    pub(super) fn google_merge_quietly(&mut self, import: &Import, tx: &mut Tx) -> Result<()> {
+    /// The same without a dialog, for automatic sync. Where a cell was changed on both sides,
+    /// nothing more is sent until someone chose.
+    pub(super) fn google_merge_quietly(
+        &mut self,
+        import: &Import,
+        sent: Option<(Sent, Vec<Change>)>,
+        tx: &mut Tx,
+    ) -> Result<()> {
         let i = self.google_existing(&import.file.id)?.ok_or(CHANGED)?;
         self.record();
-        let out = self.projects[i].google_update(import)?;
-        self.record();
+        // Where nothing was sent, nothing was agreed on.
+        let sent = sent.filter(|(sent, _)| *sent != Sent::Stale);
+        let (sent, changes) = sent.unzip();
+        let p = &mut self.projects[i];
+        let before = p.google.clone();
+        p.google_arrived(import, &changes.unwrap_or_default());
+        let out = p.google_update(import);
+        if out.is_err() {
+            p.google = before;
+        }
+        let out = out?;
+        self.record_merge();
         self.changed();
         if out.changed && i == self.current {
             self.chart_data = None;
             self.tab_run = None;
         }
-        if out.changed || !out.clashes.is_empty() {
+        if self.projects[i].google_pause(&out, None) {
+            let cells = count(out.clashes.len(), "cell");
+            let said = format!(
+                "Sync paused: {cells} changed here and in Google Sheets. Compare to choose."
+            );
+            self.say(said, tx);
+        } else if let Some(Sent::Done { sent: 1.., .. } | Sent::Done { differ: 1.., .. }) = sent {
+            self.say(sent.map_or_else(String::new, Sent::message), tx);
+        } else if out.changed || !out.clashes.is_empty() {
             self.say(out.message(), tx);
         }
         Ok(())

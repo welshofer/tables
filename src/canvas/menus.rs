@@ -40,6 +40,7 @@ const BAR: &[(&str, &[Row])] = &[
                 &[
                     Do("Off", "google-live-off", ""),
                     Do("Get Updates", "google-live-updates", ""),
+                    Do("Get Updates and Send Edits", "google-live-both", ""),
                 ],
             ),
         ],
@@ -220,6 +221,7 @@ fn live(id: &str) -> Option<Auto> {
     Some(match id {
         "google-live-off" => Auto::Off,
         "google-live-updates" => Auto::Updates,
+        "google-live-both" => Auto::Both,
         _ => return None,
     })
 }
@@ -446,7 +448,7 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "google-compare" => self.google_compare(&[], tx),
             #[cfg(target_os = "macos")]
-            "google-live-off" | "google-live-updates" => {
+            "google-live-off" | "google-live-updates" | "google-live-both" => {
                 self.choose_live(live(id).unwrap_or_default(), tx);
             }
             #[cfg(target_os = "macos")]

@@ -50,6 +50,10 @@ static CHART: Icon = Icon::svg(
     "add-chart",
     r#"<svg viewBox="0 0 18 18" fill="currentColor"><rect x="2" y="8" width="3.5" height="8" rx="1"/><rect x="7.25" y="2" width="3.5" height="14" rx="1"/><rect x="12.5" y="5" width="3.5" height="11" rx="1"/></svg>"#,
 );
+static WORDS: Icon = Icon::svg(
+    "add-text",
+    r#"<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5v-2h11v2M9 3.5v11M7 14.5h4"/></svg>"#,
+);
 static GATHER: Icon = Icon::svg(
     "gather",
     r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -100,7 +104,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .fill(t.workspace)
         .clip_soft(0.0)
         .cursor(Cursor::Grab)
-        .preserve_focus_on_press(s.editing.is_some() || s.noting.is_some())
+        .preserve_focus_on_press(s.is_typing())
         .on_layout_tx(move |s: &mut Canvas, [_, _, width, height], tx| {
             let recenter = s.viewport[0] != 0.0 && s.viewport[0] != width;
             if recenter {
@@ -254,6 +258,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Click a table to open it at 100%    ·    Scroll or drag the canvas to pan"
     } else if s.chart_data.is_some() {
         "Drag over the source cells to choose chart data    ·    Esc to cancel"
+    } else if s.project().words().is_some() {
+        "Drag to move    ·    Drag a side to change the width    ·    Delete to remove"
     } else if s.project().chart.is_some() {
         "Drag inside to move    ·    Drag an edge or corner to resize    ·    Delete to remove    ·    Esc to cancel"
     } else if !s.project().selected.is_empty() {
@@ -607,7 +613,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
     }
     let mut gather = ui::icon_button(t, "gather", "Gather", &GATHER, false)
         .help("Gather all tables and charts and fit them in the window")
-        .preserve_focus_on_press(s.editing.is_some())
+        .preserve_focus_on_press(s.is_typing())
         .gap(5.0)
         .px(6.0);
     if !compact {
@@ -615,7 +621,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
     }
     let mut reset = ui::icon_button(t, "reset", "Reset layout", &icons::RECOVER, false)
         .help("Reset layout to rows at the current zoom")
-        .preserve_focus_on_press(s.editing.is_some())
+        .preserve_focus_on_press(s.is_typing())
         .gap(5.0)
         .px(6.0);
     if width - lights >= 1000.0 {
@@ -635,6 +641,9 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
             .opacity(0.45)
             .help("Select data in one table first")
     })
+    .children((!compact).then(|| {
+        ui::icon_button(t, "add-text", "Add Text Box", &WORDS, false).on_press(Canvas::add_text)
+    }))
     .child(gather.on_press(Canvas::gather))
     .child(reset.on_press(Canvas::reset_layout))
     .child(

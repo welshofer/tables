@@ -1,10 +1,11 @@
 //! The Mac menu bar: every command, dimmed when it doesn't apply and checked when it is on.
 //! Quick Actions asks the same questions and runs the same commands.
 
+use super::charts::{ChartKind, words::styles};
 #[cfg(target_os = "macos")]
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
-use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, formats, view};
+use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, view};
 use crate::engine::{Format, HAlign, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, LiveRegion, MenuItem, Tx};
@@ -84,6 +85,7 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Donut", "add-chart-donut", ""),
                 ],
             ),
+            Do("Text Box", "add-text", ""),
             Line,
             Do("Function…", "function", ""),
             Do("Note…", "note", "cmd+alt+m"),
@@ -385,15 +387,21 @@ impl Canvas {
         let p = self.project();
         let cells = p.cells_selected() && p.active_visible();
         let (i, pos) = p.active;
-        let style = p.style();
+        let words = p.words();
+        let style = words.map_or_else(|| p.style(), |i| p.charts[i].style);
         let menu = matches!(style.format, Format::Menu(_));
         let format = |f| Some(cells && !menu && p.results.format(i, pos) == f);
-        let align = |a| Some(cells && view::alignment(style.align, &p.results.value(i, pos)) == a);
+        let align = |a| {
+            let cell = || view::alignment(style.align, &p.results.value(i, pos));
+            let words = words.map(|_| style.align.unwrap_or(HAlign::Left));
+            Some((cells || words.is_some()) && words.unwrap_or_else(cell) == a)
+        };
+        let styled = cells || words.is_some();
         match id {
-            "bold" => Some(cells && style.bold),
-            "italic" => Some(cells && style.italic),
-            "underline" => Some(cells && style.underline),
-            "strike" => Some(cells && style.strike),
+            "bold" => Some(styled && style.bold),
+            "italic" => Some(styled && style.italic),
+            "underline" => Some(styled && style.underline),
+            "strike" => Some(styled && style.strike),
             "left" => align(HAlign::Left),
             "center" => align(HAlign::Center),
             "right" => align(HAlign::Right),
@@ -415,7 +423,7 @@ impl Canvas {
                 Some(p.google.is_some() && live(id).is_some_and(|live| self.live_is(live)))
             }
             _ if let Some(size) = id.strip_prefix("size:") => {
-                Some(cells && size.parse() == Ok(style.points()))
+                Some(styled && size.parse() == Ok(style.points()))
             }
             _ if id.starts_with("pattern:") => {
                 Some(cells && formats::is(p.results.format(i, pos), id))
@@ -498,7 +506,8 @@ impl Canvas {
         match id {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
-            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" => true,
+            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
+            _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
@@ -537,7 +546,7 @@ impl Canvas {
         let looking = matches!(
             id,
             "function" | "sidebar" | "inspector" | "gather" | "reset" | "fit" | "help"
-        );
+        ) || (self.wording.is_some() && styles(id));
         if !looking && !id.starts_with("zoom-") {
             self.end_rename(true);
             self.finish(true, tx);
@@ -573,6 +582,7 @@ impl Canvas {
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "add-table" => self.add_table(tx),
             "add-chart" => self.add_chart(tx),
+            "add-text" => self.add_text(tx),
             "add-chart-bar" => self.add_chart_of(ChartKind::Bar, tx),
             "add-chart-line" => self.add_chart_of(ChartKind::Line, tx),
             "add-chart-area" => self.add_chart_of(ChartKind::Area, tx),

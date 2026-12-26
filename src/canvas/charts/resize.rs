@@ -1,10 +1,18 @@
 //! Chart gestures use canvas points throughout. Each axis can move its
 //! leading edge (-1), trailing edge (1), or stay fixed (0).
-use super::{Canvas, MAX_SIZE, MIN_SIZE, Rename};
+use super::{Canvas, ChartKind, MAX_SIZE, MIN_SIZE, Rename, words::LEAST};
 use crate::theme::Theme;
 use rune::{Cursor, Drag, El, Phase, Tx, el};
 
-pub(super) fn handles(mut card: El, t: &Theme, i: usize, [w, h]: [f32; 2], selected: bool) -> El {
+/// The edges and corners to drag. The height of a text box follows from its width.
+pub(super) fn handles(
+    mut card: El,
+    t: &Theme,
+    i: usize,
+    [w, h]: [f32; 2],
+    selected: bool,
+    words: bool,
+) -> El {
     use Cursor::{ResizeEw, ResizeNesw, ResizeNs, ResizeNwse};
     // The entire edge accepts a drag. Leave its ends for the larger corner
     // targets and keep the same keys when a press raises an unselected card.
@@ -19,6 +27,9 @@ pub(super) fn handles(mut card: El, t: &Theme, i: usize, [w, h]: [f32; 2], selec
         ("se", "bottom right", [1, 1], ResizeNwse),
     ] {
         let corner = dx != 0 && dy != 0;
+        if words && (dy != 0 || !selected) {
+            continue;
+        }
         let band = |dir, length: f32| {
             let half = if corner { 11.0 } else { 6.0 };
             match dir {
@@ -80,6 +91,7 @@ impl Canvas {
             return;
         }
 
+        let words = self.project().charts[i].kind == ChartKind::Text;
         // Always start from the press rectangle so reversing a clamped drag
         // and cancelling a gesture both restore the original geometry.
         let [x, y, w, h] = d.data_rect;
@@ -94,8 +106,12 @@ impl Canvas {
         if let Some(edges) = edges {
             for axis in 0..2 {
                 let before = size[axis];
+                let least = if words { [LEAST; 2] } else { MIN_SIZE };
+                if edges[axis] == 0 {
+                    continue;
+                }
                 size[axis] = (before + f32::from(edges[axis]) * delta[axis])
-                    .clamp(MIN_SIZE[axis], MAX_SIZE[axis]);
+                    .clamp(least[axis], MAX_SIZE[axis]);
                 if edges[axis] < 0 {
                     at[axis] += before - size[axis];
                 }
@@ -113,15 +129,20 @@ impl Canvas {
             at = [at[0] + by[0], at[1] + by[1]];
             redraw = changed;
         }
-        if edges.is_none() && d.phase == Phase::Up && d.clicks == 2 && d.y < 40.0 {
+        let twice = edges.is_none() && d.phase == Phase::Up && d.clicks == 2;
+        if twice && (words || d.y < 40.0) {
             self.drag_origins.clear();
             self.let_go();
-            return self.rename(Rename::Chart(i), tx);
+            return match words {
+                true => self.edit_text(tx),
+                false => self.rename(Rename::Chart(i), tx),
+            };
         }
         let chart = &mut self.projects[self.current].charts[i];
         chart.position.set(at);
         let reflow = chart.size != size;
         chart.size = size;
+        chart.fit();
         if d.phase == Phase::Up {
             self.drag_origins.clear();
             self.let_go();

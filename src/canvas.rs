@@ -389,6 +389,7 @@ struct Canvas {
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     noting: Option<notes::Draft>,
+    wording: Option<charts::words::Draft>,
     /// The inspector shows its second page.
     organizing: bool,
     draft: rules::Draft,
@@ -476,6 +477,7 @@ impl Canvas {
             quick: None,
             choice: TextEdit::new(""),
             noting: None,
+            wording: None,
             organizing: false,
             draft: Default::default(),
             rule_tint: Tint::Red,
@@ -535,7 +537,7 @@ impl Canvas {
 
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
         self.end_rename(true);
-        if tx.text_focused() && self.editing.is_none() {
+        if tx.text_focused() && self.editing.is_none() && !self.go_on_typing(tx) {
             tx.blur();
         }
         self.sidebar = !self.sidebar;
@@ -545,7 +547,7 @@ impl Canvas {
 
     fn focus_search(&mut self, tx: &mut Tx) {
         self.end_rename(true);
-        if self.editing.is_some() {
+        if self.is_typing() {
             self.finish(true, tx);
             tx.focus("canvas-search", false);
         }
@@ -780,6 +782,7 @@ impl Canvas {
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.end_note();
+        self.end_text();
         if self.editing.take().is_none() {
             return;
         }
@@ -806,6 +809,11 @@ impl Canvas {
         p.far = None;
         p.selected = (0..p.tables.len()).collect();
         tx.instant();
+    }
+
+    /// Whether someone types in a cell, a note or a text box.
+    fn is_typing(&self) -> bool {
+        self.editing.is_some() || self.noting.is_some() || self.wording.is_some()
     }
 
     fn command_blocked(&self) -> bool {
@@ -854,10 +862,16 @@ impl Canvas {
         if self.editing.is_some() || tx.text_focused() {
             return false;
         }
+        // A button may have taken the keyboard. What is typed next still belongs to the text.
+        if self.type_on(ev, tx) {
+            return true;
+        }
         if self.chart_key(ev, tx) {
             return true;
         }
         if let Key::Command(c) = ev.key {
+            let p = self.project();
+            let styled = p.cells_selected() || p.words().is_some();
             match c {
                 'z' => self.undo(ev.mods.shift, tx),
                 'a' => self.select_all(tx),
@@ -869,9 +883,9 @@ impl Canvas {
                 'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
                 'v' if ev.mods.shift && self.project().cells_selected() => self.paste_values(tx),
                 'v' if !ev.mods.shift => tx.request_paste(),
-                'b' if self.project().cells_selected() => self.format("bold", tx),
-                'i' if self.project().cells_selected() => self.format("italic", tx),
-                'u' if self.project().cells_selected() => self.format("underline", tx),
+                'b' if styled => self.format("bold", tx),
+                'i' if styled => self.format("italic", tx),
+                'u' if styled => self.format("underline", tx),
                 'n' => self.new_project(tx),
                 '-' | '_' => self.zoom(Zoom::Out, tx),
                 '=' | '+' => self.zoom(Zoom::In, tx),

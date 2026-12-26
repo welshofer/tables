@@ -258,7 +258,8 @@ fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
     };
     let mut old = read();
     old["version"] = 5.into();
-    // Two that went on up and to the left, and one that was in the middle of the window.
+    // Two that went on up and to the left, and one with its corner in view: close to the left edge
+    // of the window, and in the middle from top to bottom.
     for (canvas, camera) in [("projects", [4100, -600]), ("deleted", [4100, -600])] {
         let p = &mut old[canvas][0];
         p["pan"] = serde_json::json!(camera);
@@ -267,7 +268,7 @@ fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
         p["charts"][0]["position"] = serde_json::json!([-4200, 900]);
     }
     let p = &mut old["projects"][1];
-    p["pan"] = serde_json::json!([95, 172]);
+    p["pan"] = serde_json::json!([7, 172]);
     let before = old.to_string();
     std::fs::write(file.path(), &before).unwrap();
 

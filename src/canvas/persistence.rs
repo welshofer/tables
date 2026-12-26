@@ -2,7 +2,7 @@
 //! other, so a rename and the formulas that follow it must land together.
 
 use super::charts::{self, Chart, ChartKind};
-use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, rows};
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
@@ -233,7 +233,8 @@ fn invalid(reason: &str) -> Error {
 
 impl SavedProject {
     /// Moves everything together so that the first and the topmost object are at the edges of the
-    /// canvas. The camera goes along and still shows the same.
+    /// canvas. The camera goes along and still shows the same. Only where it showed some space
+    /// before them, that is now the whole margin.
     fn move_to_corner(&mut self) {
         let tables = self.tables.iter_mut().map(|t| &mut t.position);
         let charts = self.charts.iter_mut().map(|c| &mut c.position);
@@ -244,7 +245,10 @@ impl SavedProject {
                 .map(|at| at[axis])
                 .fold(f32::INFINITY, f32::min);
             places.iter_mut().for_each(|at| at[axis] -= first);
-            self.pan[axis] += first;
+            self.pan[axis] = match self.pan[axis] + first {
+                space if space > 0.0 => EDGE / self.zoom,
+                pan => pan,
+            };
         }
     }
 

@@ -7,6 +7,7 @@ use super::calendar;
 use super::date;
 use super::eval::{Arg, Env, Res};
 use super::maths;
+use super::money;
 use super::parse::Expr;
 use super::pattern;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
@@ -63,14 +64,19 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COUNTIF" "range, criterion" "How many cells match";
     "COUNTIFS" "range, criterion, …" "How many rows match every criterion";
     "COUNTUNIQUE" "range, …" "How many different values";
+    "CUMIPMT" "rate, periods, present_value, first, last, [at_start]" "Interest paid over several periods";
+    "CUMPRINC" "rate, periods, present_value, first, last, [at_start]" "What is paid back over several periods";
     "DATE" "year, month, day" "Makes a date";
     "DATEDIF" "start, end, unit" "Days (D), months (M) or years (Y) between dates";
     "DATEVALUE" "text" "Turns text into a date";
     "DAY" "date" "Day of the month";
     "DAYS" "end, start" "Days between two dates";
+    "DB" "cost, salvage, life, period, [months]" "Loss of value at a fixed rate";
+    "DDB" "cost, salvage, life, period, [factor]" "Loss of value at twice the even rate";
     "DEGREES" "angle" "Turns radians into degrees";
     "DOLLAR" "number, [places]" "Writes a number as dollars";
     "EDATE" "date, months" "The same day some months away";
+    "EFFECT" "rate, periods_per_year" "Yearly rate with compound interest";
     "EOMONTH" "date, months" "Last day of a month";
     "EVEN" "number" "Rounds away from zero to an even number";
     "EXACT" "text1, text2" "True when texts match exactly";
@@ -81,7 +87,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
     "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
-    "FV" "rate, periods, payment, [present_value]" "Future value of an investment";
+    "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
     "GCD" "number, …" "Largest number that divides them all";
     "GEOMEAN" "range, …" "Geometric mean";
     "HARMEAN" "range, …" "Harmonic mean";
@@ -94,6 +100,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "INDEX" "range, row, [column]" "The cell at a position in a range";
     "INT" "number" "Rounds down to a whole number";
     "INTERCEPT" "y_range, x_range" "Where the closest straight line crosses zero";
+    "IPMT" "rate, period, periods, present_value, [future_value], [at_start]" "Interest in one payment";
+    "IRR" "range, [guess]" "Rate of return of regular cash flows";
     "ISBLANK" "cell" "True for an empty cell";
     "ISERR" "value" "True for an error other than #N/A";
     "ISERROR" "value" "True for an error";
@@ -130,25 +138,29 @@ pub const FUNCTIONS: &[Function] = functions! {
     "N" "value" "A number, or 0 for text";
     "NA" "" "The error #N/A";
     "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
+    "NOMINAL" "effective_rate, periods_per_year" "Yearly rate without compound interest";
     "NOT" "condition" "Reverses true and false";
     "NOW" "" "Current date and time";
+    "NPER" "rate, payment, present_value, [future_value], [at_start]" "Number of payments";
     "NPV" "rate, range, …" "Net present value of cash flows";
     "ODD" "number" "Rounds away from zero to an odd number";
     "OR" "condition, …" "True when any condition is true";
     "PERCENTILE" "range, share" "The number a share of the way from smallest to largest";
     "PERMUT" "number, chosen" "Ways to choose some of a number of things in order";
     "PI" "" "3.14159…";
-    "PMT" "rate, periods, present_value, [future_value]" "Payment on a loan";
+    "PMT" "rate, periods, present_value, [future_value], [at_start]" "Payment on a loan";
     "POWER" "number, power" "Raises to a power";
+    "PPMT" "rate, period, periods, present_value, [future_value], [at_start]" "What one payment pays back";
     "PRODUCT" "range, …" "Multiplies the numbers";
     "PROPER" "text" "Capitalizes Each Word";
-    "PV" "rate, periods, payment, [future_value]" "Present value of an investment";
+    "PV" "rate, periods, payment, [future_value], [at_start]" "Present value of an investment";
     "QUARTILE" "range, quarter" "The number a quarter, half or three quarters of the way up";
     "QUOTIENT" "number, divisor" "Whole part of a division";
     "RADIANS" "angle" "Turns degrees into radians";
     "RAND" "" "Random number from 0 to 1";
     "RANDBETWEEN" "low, high" "Random whole number";
     "RANK" "number, range, [ascending]" "Position when sorted";
+    "RATE" "periods, payment, present_value, [future_value], [at_start], [guess]" "Interest rate per period";
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";
@@ -162,6 +174,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
     "SINH" "number" "Hyperbolic sine";
+    "SLN" "cost, salvage, life" "Even loss of value";
     "SLOPE" "y_range, x_range" "Steepness of the closest straight line";
     "SMALL" "range, n" "The nth smallest number";
     "SPARK" "range, …" "Draws the numbers as a small line";
@@ -175,6 +188,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SUMPRODUCT" "range1, range2, …" "Multiplies ranges together, then adds";
     "SUMSQ" "range, …" "Adds the squares of the numbers";
     "SWITCH" "value, case, result, …, [default]" "Matches a value against cases";
+    "SYD" "cost, salvage, life, period" "Loss of value that slows down each year";
     "T" "value" "Text, or nothing for a number";
     "TAN" "angle" "Tangent of an angle in radians";
     "TANH" "number" "Hyperbolic tangent";
@@ -193,8 +207,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
     "WEEKNUM" "date, [type]" "Week of the year";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";
+    "XIRR" "range, dates, [guess]" "Rate of return of dated cash flows";
     "XLOOKUP" "value, lookup_range, result_range, [if_missing], [match], [search]" "Finds a value and returns its match";
     "XMATCH" "value, range, [match], [search]" "Position of a value, from either end";
+    "XNPV" "rate, range, dates" "Net present value of dated cash flows";
     "XOR" "condition, …" "True when an odd number of conditions is true";
     "YEAR" "date" "Year of a date";
     "YEARFRAC" "start, end, [basis]" "Share of a year between two dates";
@@ -326,11 +342,18 @@ impl Args<'_, '_> {
     }
 
     /// The points from a range of heights at `i` and one of positions after it. A point without
-    /// a number on both sides is left out.
-    pub(super) fn pairs(&self, i: usize) -> Res<Vec<(f64, f64)>> {
+    /// a number on both sides is left out, or an error if `all` of them count.
+    pub(super) fn pairs(&self, i: usize, all: bool) -> Res<Vec<(f64, f64)>> {
         let (ys, xs) = (self.range(i)?, self.range(i + 1)?);
         if (ys.cols(), ys.rows()) != (xs.cols(), xs.rows()) {
             return Err(ErrorKind::NA);
+        }
+        let error = |(_, x): (Pos, &Value)| match x {
+            Value::Err(e) => Some(*e),
+            _ => None,
+        };
+        if let Some(e) = self.env.filled(xs).find_map(error).filter(|_| all) {
+            return Err(e);
         }
         let mut out = Vec::new();
         for (p, y) in self.env.filled(ys) {
@@ -342,6 +365,7 @@ impl Args<'_, '_> {
                 (Value::Err(e), _) => return Err(*e),
                 (_, Value::Err(e)) => return Err(e),
                 (Value::Num(y), Value::Num(x)) => out.push((x, *y)),
+                _ if all => return Err(BAD),
                 _ => {}
             }
         }
@@ -1225,51 +1249,12 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             let (y, m, _) = civil(add_months(a.num(0)?, a.int(1)?)?)?;
             num(date::serial(y, m + 1, 0))
         }
-        // Money
-        "PMT" => {
-            let (rate, n, pv, fv) = (a.num(0)?, a.num(1)?, a.num(2)?, a.num_or(3, 0.0)?);
-            if n == 0.0 {
-                return Err(ErrorKind::Num);
-            }
-            if rate == 0.0 {
-                return num(-(pv + fv) / n);
-            }
-            let g = (1.0 + rate).powf(n);
-            num(-rate * (pv * g + fv) / (g - 1.0))
-        }
-        "FV" => {
-            let (rate, n, pmt, pv) = (a.num(0)?, a.num(1)?, a.num(2)?, a.num_or(3, 0.0)?);
-            if rate == 0.0 {
-                return num(-(pv + pmt * n));
-            }
-            let g = (1.0 + rate).powf(n);
-            num(-(pv * g + pmt * (g - 1.0) / rate))
-        }
-        "PV" => {
-            let (rate, n, pmt, fv) = (a.num(0)?, a.num(1)?, a.num(2)?, a.num_or(3, 0.0)?);
-            if rate == 0.0 {
-                return num(-(fv + pmt * n));
-            }
-            let g = (1.0 + rate).powf(n);
-            num(-(fv + pmt * (g - 1.0) / rate) / g)
-        }
-        "NPV" => {
-            let rate = a.num(0)?;
-            if rate == -1.0 {
-                return Err(ErrorKind::Div0);
-            }
-            num(a
-                .nums(1)?
-                .iter()
-                .enumerate()
-                .map(|(i, n)| n / (1.0 + rate).powi(i as i32 + 1))
-                .sum())
-        }
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
             .or_else(|| calendar::call(&a, name))
             .or_else(|| words::call(&a, name))
+            .or_else(|| money::call(&a, name))
             .unwrap_or(Err(ErrorKind::Name)),
     }
 }

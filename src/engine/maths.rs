@@ -148,14 +148,14 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
                 _ => n / ns.iter().map(|n| 1.0 / n).sum::<f64>(),
             })
         }),
-        "CORREL" => a.pairs(0).and_then(|p| {
+        "CORREL" => a.pairs(0, false).and_then(|p| {
             // Without any spread there is nothing to follow.
             let fit = line(&p)?.2;
             fit.is_finite().then_some(fit).ok_or(ErrorKind::Div0)
         }),
-        "SLOPE" => a.pairs(0).and_then(|p| Ok(line(&p)?.0)),
-        "INTERCEPT" => a.pairs(0).and_then(|p| Ok(line(&p)?.1)),
-        "FORECAST" => a.pairs(1).and_then(|p| {
+        "SLOPE" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.0)),
+        "INTERCEPT" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.1)),
+        "FORECAST" => a.pairs(1, false).and_then(|p| {
             let (slope, height, _) = line(&p)?;
             Ok(height + slope * a.num(0)?)
         }),

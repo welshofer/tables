@@ -6,6 +6,7 @@ pub mod delimited;
 pub mod eval;
 pub mod functions;
 mod maths;
+mod money;
 pub mod parse;
 mod pattern;
 pub mod refs;

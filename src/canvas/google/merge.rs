@@ -82,18 +82,18 @@ impl Outcome {
     }
 }
 
-/// Takes Google's version unless this side has moved on too. They clash if both did, apart.
-fn note(tab: &Tab, at: Pos) -> Option<&str> {
+pub(super) fn note(tab: &Tab, at: Pos) -> Option<&str> {
     let found = (tab.notes).binary_search_by_key(&(at.col, at.row), |note| (note.0, note.1));
     Some(&tab.notes[found.ok()?].2)
 }
 
 /// The cells with a note in any of these.
-fn noted(tabs: &[&Tab]) -> BTreeSet<Pos> {
+pub(super) fn noted(tabs: &[&Tab]) -> BTreeSet<Pos> {
     let notes = tabs.iter().flat_map(|tab| &tab.notes);
     notes.map(|note| Pos::new(note.0, note.1)).collect()
 }
 
+/// Takes Google's version unless this side has moved on too. They clash if both did, apart.
 fn either<T: PartialEq>(base: T, here: T, google: T, clash: &mut bool) -> T {
     either_by(base, here, google, T::eq, clash)
 }
@@ -506,6 +506,15 @@ impl Project {
                 look.copy(&change.to.1, &mut agreed.1);
                 looks::agree(old, new, change.at, look);
             }
+            if let Some([_, sent]) = &change.note {
+                let at = Pos::new(change.at.0, change.at.1);
+                if note(new, at) == sent.as_deref() {
+                    old.notes.retain(|note| (note.0, note.1) != change.at);
+                    let noted = sent.clone().map(|text| (at.col, at.row, text));
+                    old.notes.extend(noted);
+                    old.notes.sort_unstable_by_key(|note| (note.0, note.1));
+                }
+            }
             old.cells.retain(|cell| (cell.0, cell.1) != change.at);
             if agreed != Content::default() {
                 let (col, row) = change.at;
@@ -594,6 +603,8 @@ impl Project {
                 if mine == before && theirs != mine {
                     t.sheet.set_note(at, theirs);
                     out.cells += 1;
+                } else if theirs != before && theirs != mine && !m.clashes.contains(&at) {
+                    out.clashes.push((t.id, at));
                 }
             }
             // Rows and columns go when the contents end sooner in Google, unless they were added or
@@ -644,11 +655,11 @@ impl Project {
             });
         }
 
-        for tab in &import.tabs {
+        for (tab, notes) in import.tabs.iter().zip(&import.notes) {
             if known.iter().any(|old| old.sheet_id == tab.sheet_id) {
                 continue;
             }
-            let mut t = import::table(tab.clone(), tables.len());
+            let mut t = import::table(tab.clone(), notes, tables.len());
             t.name.clone_from(&called.tables[tables.len()]);
             names::rename_in(&mut t.sheet, &called.local);
             out.added.push(t.name.clone());

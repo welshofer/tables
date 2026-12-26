@@ -489,6 +489,51 @@ fn text_after_an_apostrophe_and_a_row_emptied_here_match_what_google_holds() {
 }
 
 #[test]
+fn what_is_hidden_in_google_is_hidden_here_until_someone_shows_it() {
+    let hide = |mut sheet: Value| {
+        let meta = &mut sheet["data"][0];
+        meta["rowMetadata"] = json!([{}, {"hiddenByUser": true}, {}, {}, {"hiddenByUser": true}]);
+        meta["columnMetadata"] = json!([{"hiddenByUser": true, "pixelSize": 180}]);
+        sheet
+    };
+    let mut s = Canvas::imports(&[hide(sales("12", "30"))]);
+    let hidden = |s: &Canvas, i: usize| {
+        let t = &s.project().tables[i];
+        [t.hidden_rows.clone(), t.hidden_cols.clone()]
+    };
+    // The formulas still count it, and it is no edit to send.
+    assert_eq!(hidden(&s, 0), [[1].into(), [0].into()]);
+    assert_eq!(s.project().results.display(0, Pos::new(1, 3)), "42");
+    assert!(s.project().active_visible());
+    assert_eq!(s.project().google_outgoing().unwrap().changes.len(), 0);
+    // An update leaves tables here as they are, and brings new ones as they are there.
+    s.project_mut().unhide(true);
+    let sheets = [
+        hide(sales("13", "30")),
+        hide(tab(9, "More", &[&["1", "2"], &["3", "4"]])),
+    ];
+    s.arrives(2, &sheets).unwrap();
+    assert_eq!(hidden(&s, 0), [[1].into(), [].into()]);
+    assert_eq!(hidden(&s, 1), [[1].into(), [0].into()]);
+    assert_eq!(s.cell(0, B2), "13");
+    // If everything in use is hidden, the next empty row and column can be seen.
+    let mut one = tab(0, "Rate", &[&["19%"]]);
+    one["data"][0]["rowMetadata"] = json!([{"hiddenByUser": true}, {"hiddenByUser": true}, {}]);
+    one["data"][0]["columnMetadata"] = json!([{"hiddenByUser": true}]);
+    let red = json!({"backgroundColorStyle": {"rgbColor": {"red": 1}}});
+    let values = one["data"][0]["rowData"][0]["values"].as_array_mut();
+    values.unwrap().push(json!({ "userEnteredFormat": red }));
+    let mut s = Canvas::imports(&[one.clone()]);
+    assert_eq!(hidden(&s, 0), [[0, 1].into(), [0].into()]);
+    let t = &s.project().tables[0];
+    assert!((t.cols, t.rows) == (2, 3) && s.project().active_visible());
+    // It comes with its look.
+    assert!(t.sheet.style(Pos::new(1, 0)).fill.is_some());
+    let said = s.arrives(2, &[one]).unwrap();
+    assert_eq!(said, "Already up to date with Google Sheets.");
+}
+
+#[test]
 fn formatting_widths_and_freezes_merge_one_by_one() {
     let tab = |width: f32, format: Value, b1: Value, frozen: u32| {
         let number = json!({"numberValue": 4800});
@@ -866,11 +911,14 @@ fn notes_come_from_google_and_change_there_unless_they_were_changed_here() {
     s.arrives(2, &[noted(["Per year", "New", "Theirs", ""])])
         .unwrap();
     assert_eq!(notes(&s), ["Per year", "New", "Mine", ""]);
-    // Taking Google's version of a value is about the value.
+    // Both sides wrote one, so someone has to choose. Google's version of a cell has its note.
+    assert!(s.google.review.as_ref().is_some_and(|list| list.len() == 1));
     s.types(0, A2, "Rents");
     s.google_compare(&[], &mut Tx::default());
     s.google_take(0..1, &mut Tx::default());
-    assert_eq!((s.cell(0, A2), notes(&s)[2].as_str()), ("Rent", "Mine"));
+    assert_eq!((s.cell(0, A2), notes(&s)[2].as_str()), ("Rent", "Theirs"));
+    let sheet = &mut s.project_mut().tables[0].sheet;
+    sheet.set_note(A2, Some("Mine"));
     // A new value there leaves the note here alone.
     let mut sheet = noted(["Per year", "New", "Theirs", ""]);
     sheet["data"][0]["rowData"][1]["values"][0]["userEnteredValue"] =

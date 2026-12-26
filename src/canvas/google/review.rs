@@ -1,6 +1,6 @@
 //! What isn't the same here and in Google, cell by cell. Take Google's version, or send this one.
 
-use super::merge::{Content, Names, Renames, alike, cells, renamed};
+use super::merge::{Content, Names, Renames, alike, cells, note, noted, renamed};
 use super::send::{Change, Outgoing};
 use super::{Snapshot, Tab, import::Import, panel::button};
 use crate::canvas::{Canvas, Project, count};
@@ -45,18 +45,22 @@ impl Project {
             let (Some(ours), Some(theirs)) = (find(&here.tables), find(known)) else {
                 continue;
             };
-            let ours = cells(&here.tables[ours], &called.here);
-            let (cols, rows) = (known[theirs].cols, known[theirs].rows);
-            let theirs = cells(&known[theirs], &Renames::new());
-            let places = ours.keys().chain(theirs.keys());
+            let sides = [&here.tables[ours], &known[theirs]];
+            let ours = cells(sides[0], &called.here);
+            let (cols, rows) = (sides[1].cols, sides[1].rows);
+            let theirs = cells(sides[1], &Renames::new());
+            let places = ours.keys().chain(theirs.keys()).copied();
+            let places = places.chain(noted(&sides).into_iter().map(|at| (at.col, at.row)));
             // Read across, then down.
-            let places: BTreeSet<_> = places.map(|&(c, r)| (r, c)).collect();
+            let places: BTreeSet<_> = places.map(|(c, r)| (r, c)).collect();
             for (r, c) in places {
                 let [h, g] = [&ours, &theirs].map(|cells| cells.get(&(c, r)).unwrap_or(&blank));
-                if alike(h, g) {
+                let at = Pos::new(c, r);
+                let [mine, theirs] = sides.map(|tab| note(tab, at).map(str::to_owned));
+                let note = (mine != theirs).then(|| [theirs.clone(), mine]);
+                if alike(h, g) && note.is_none() {
                     continue;
                 }
-                let at = Pos::new(c, r);
                 let (input, style) = renamed(&g.0, g.1, &called.local);
                 let input = input.into();
                 let (from, to) = (g.clone(), h.clone());
@@ -65,6 +69,7 @@ impl Project {
                     at: (c, r),
                     from,
                     to,
+                    note,
                 });
                 out.push(Difference {
                     table: t.id,
@@ -72,14 +77,19 @@ impl Project {
                     google: Cell {
                         input,
                         style,
-                        note: None,
+                        note: theirs.map(Into::into),
                     },
                     clash: clashes.contains(&(t.id, at)),
                     calculated: false,
-                    // Google doesn't say what empty cells beyond its last value accept.
-                    change: change.filter(|change| {
+                    change: change.and_then(|mut change| {
+                        // Google doesn't say what empty cells beyond its last value accept.
                         let empty = change.from.0.is_empty() && change.to.0.is_empty();
-                        change.possible() && (!empty || (c < cols && r < rows))
+                        let fits = change.possible() && (!empty || (c < cols && r < rows));
+                        if !fits {
+                            // Its note can go there all the same.
+                            change.to.clone_from(&change.from);
+                        }
+                        (fits || change.note.is_some()).then_some(change)
                     }),
                 });
             }
@@ -147,8 +157,7 @@ impl Canvas {
             let t = &mut p.tables[i];
             t.cols += wider;
             t.rows = t.rows.max(d.at.row + 1);
-            let note = t.sheet.cell(d.at).and_then(|cell| cell.note.clone());
-            t.sheet.put(d.at, Cell { note, ..d.google });
+            t.sheet.put(d.at, d.google);
         }
         p.recalculate();
         let count = count(total - left.len(), "cell");
@@ -210,7 +219,11 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
     let mine = table.sheet.input(d.at);
     let shown = |input: &str| if input.is_empty() { "Empty" } else { input }.to_owned();
     let place = format!("{} · {}", d.at, table.name);
+    let notes = [table.sheet.note(d.at), d.google.note.as_deref()];
+    let written =
+        |note: Option<&str>| note.map_or("No note".into(), |note| format!("Note: {note}"));
     let (here, google) = match mine == &*d.google.input {
+        true if notes[0] != notes[1] => (written(notes[0]), written(notes[1])),
         true => (shown(mine), "Other formatting".into()),
         false => (shown(mine), shown(&d.google.input)),
     };

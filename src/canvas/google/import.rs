@@ -27,7 +27,7 @@ pub(super) fn now_ms() -> u64 {
     now.unwrap_or_default().as_millis() as u64
 }
 
-pub(super) fn table(tab: Tab, index: usize) -> Table {
+pub(super) fn table(tab: Tab, notes: &grid::Notes, index: usize) -> Table {
     let mut sheet = Sheet::default();
     for (c, w) in tab.widths {
         sheet.set_width(c, w);
@@ -49,6 +49,8 @@ pub(super) fn table(tab: Tab, index: usize) -> Table {
     t.freeze_col = tab.freeze_col;
     t.freeze_row = tab.freeze_row;
     t.rules = tab.rules;
+    [t.hidden_rows, t.hidden_cols] = notes.hidden.clone();
+    t.keep_some();
     t
 }
 
@@ -112,8 +114,8 @@ impl Import {
             .iter()
             .map(|t| (t.sheet_id, t.finer.clone()))
             .collect();
-        let tabs = self.tabs.into_iter().enumerate();
-        let tables = tabs.map(|(i, tab)| table(tab, i)).collect();
+        let tabs = self.tabs.into_iter().zip(&self.notes).enumerate();
+        let tables = tabs.map(|(i, (tab, notes))| table(tab, notes, i)).collect();
         let mut project = Project::new(name, tables);
         let mut snapshot = Snapshot::capture(&project);
         for tab in &mut snapshot.tables {

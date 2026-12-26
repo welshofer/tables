@@ -298,7 +298,7 @@ impl Canvas {
                 let merged = self.google_merge_quietly(&import, sent, tx);
                 let known = |c: &Change| {
                     let mut same = tried.iter().filter(|t| (t.tab, t.at) == (c.tab, c.at));
-                    same.any(|t| t.to == c.to)
+                    same.any(|t| (&t.to, &t.note) == (&c.to, &c.note))
                 };
                 let left = self.projects[i].google_outgoing();
                 let left = left.filter(|out| out.changes.iter().all(known));

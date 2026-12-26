@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, controls, formats, table_controls, view};
+use super::{Canvas, charts, controls, formats, rules, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -296,4 +296,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(swatches(true))
         .child(rule())
         .child(button("clear-style", "Clear formatting", 204.0, false))
+        .child(rule())
+        .child(section("Highlight cells"))
+        .child(rules::section(s, t))
 }

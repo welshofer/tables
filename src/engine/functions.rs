@@ -696,6 +696,14 @@ fn pattern(text: &str) -> Vec<(char, bool)> {
     out
 }
 
+/// Whether text contains a pattern in which `*` and `?` stand for others, whatever its case.
+pub(crate) fn contains(text: &str, part: &str) -> bool {
+    let mut p = pattern(&part.to_lowercase());
+    p.insert(0, ('*', false));
+    p.push(('*', false));
+    wildcard(&p, &text.to_lowercase().chars().collect::<Vec<_>>())
+}
+
 /// `*` matches any run and `?` any one character.
 fn wildcard(p: &[(char, bool)], s: &[char]) -> bool {
     let (mut i, mut j) = (0, 0);

@@ -23,6 +23,7 @@ const ACTIONS: &[crate::quick::Action] = &[
     ("fit-columns", "Fit Selected Columns", ""),
     ("fit-rows", "Fit Selected Rows", ""),
     ("wrap", "Wrap Text", ""),
+    ("highlight", "Highlight Cells", ""),
     ("fit", "Fit All Tables and Charts", "⌘9"),
     ("gather", "Gather Tables and Charts", ""),
     ("sidebar", "Show or Hide Sidebar", "⌘\\"),

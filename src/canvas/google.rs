@@ -79,6 +79,8 @@ pub(super) struct Tab {
     pub freeze_col: bool,
     pub widths: Vec<(u32, f32)>,
     pub cells: Vec<(u32, u32, String, Style)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<super::rules::Rule>,
 }
 
 impl Snapshot {
@@ -103,6 +105,7 @@ impl Snapshot {
                 freeze_col: t.freeze_col,
                 widths: sheet.widths,
                 cells: sheet.cells,
+                rules: t.rules.clone(),
             });
         }
         // Tab order and canvas stacking are independent of content.

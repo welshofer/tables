@@ -208,6 +208,7 @@ mod tests {
             freeze_col: false,
             widths: vec![],
             cells: vec![],
+            rules: vec![],
         });
         let input = translate(
             "=SUM(Data!C:C,Data!A4,5:7,D1)",

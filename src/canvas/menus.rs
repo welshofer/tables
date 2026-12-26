@@ -127,6 +127,9 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Checkbox", "checkbox", ""),
             Do("Star Rating", "rating", ""),
             Do("Pop-Up Menu", "choices", ""),
+            Line,
+            Do("Highlight Cells…", "highlight", ""),
+            Line,
             Do("More Decimals", "more-decimals", ""),
             Do("Fewer Decimals", "fewer-decimals", ""),
             Line,
@@ -447,6 +450,7 @@ impl Canvas {
             }
             "sidebar" => self.toggle_sidebar(tx),
             "inspector" => self.toggle_inspector(tx),
+            "highlight" => self.show_rules(tx),
             "quick" => self.show_quick(tx),
             "zoom-in" => self.zoom(Zoom::In, tx),
             "zoom-out" => self.zoom(Zoom::Out, tx),

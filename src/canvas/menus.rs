@@ -1,0 +1,456 @@
+//! The Mac menu bar: every command, dimmed when it doesn't apply and checked when it is on.
+//! Quick Actions asks the same questions and runs the same commands.
+
+use super::layout::{Arrange, Zoom};
+use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, view};
+use crate::engine::{Format, HAlign};
+use rune::{AppHandle, LiveRegion, MenuItem, Tx};
+
+enum Row {
+    /// Title, command and shortcut.
+    Do(&'static str, &'static str, &'static str),
+    More(&'static str, &'static [Row]),
+    Line,
+}
+use Row::{Do, Line, More};
+
+const BAR: &[(&str, &[Row])] = &[
+    (
+        "File",
+        &[
+            Do("New Canvas", "new", "cmd+n"),
+            Do("Duplicate Canvas", "duplicate-canvas", ""),
+            Do("Rename Canvas…", "rename-canvas", ""),
+            Do("Delete Canvas", "delete-canvas", ""),
+            #[cfg(target_os = "macos")]
+            Line,
+            #[cfg(target_os = "macos")]
+            Do("Google Sheets…", "google", ""),
+        ],
+    ),
+    (
+        "Edit",
+        &[
+            Do("Paste Values", "paste-values", "cmd+shift+v"),
+            Do("Duplicate", "duplicate", "cmd+d"),
+            Do("Delete", "delete", ""),
+            Line,
+            More(
+                "Find",
+                &[
+                    Do("Find in Table…", "find", "cmd+f"),
+                    Do("Find Next", "find-next", "cmd+g"),
+                    Do("Find Previous", "find-previous", "cmd+shift+g"),
+                ],
+            ),
+        ],
+    ),
+    (
+        "Insert",
+        &[
+            Do("Table", "add-table", ""),
+            More(
+                "Chart",
+                &[
+                    Do("Column", "add-chart", "cmd+shift+k"),
+                    Do("Bar", "add-chart-bar", ""),
+                    Do("Line", "add-chart-line", ""),
+                    Do("Pie", "add-chart-pie", ""),
+                    Do("Donut", "add-chart-donut", ""),
+                ],
+            ),
+            Line,
+            Do("Function…", "function", ""),
+        ],
+    ),
+    (
+        "Table",
+        &[
+            Do("Add Row Above", "row-above", "alt+up"),
+            Do("Add Row Below", "row-below", "alt+down"),
+            Do("Add Column Before", "col-left", "alt+left"),
+            Do("Add Column After", "col-right", "alt+right"),
+            Line,
+            Do("Delete Rows", "delete-rows", ""),
+            Do("Delete Columns", "delete-cols", ""),
+            Do("Fit Selected Columns", "fit-columns", ""),
+            Line,
+            Do("Sort Ascending", "sort-up", ""),
+            Do("Sort Descending", "sort-down", ""),
+            Do("Clear Filter", "filter-clear", ""),
+            Line,
+            Do("Header Row", "header", ""),
+            Do("Alternating Rows", "banded", ""),
+            Do("Gridlines", "gridlines", ""),
+            Do("Freeze First Row", "freeze-row", ""),
+            Do("Freeze First Column", "freeze-col", ""),
+        ],
+    ),
+    (
+        "Format",
+        &[
+            Do("Bold", "bold", "cmd+b"),
+            Do("Italic", "italic", "cmd+i"),
+            More(
+                "Align Text",
+                &[
+                    Do("Left", "left", ""),
+                    Do("Center", "center", ""),
+                    Do("Right", "right", ""),
+                ],
+            ),
+            Line,
+            More(
+                "Data Format",
+                &[
+                    Do("Automatic", "auto", ""),
+                    Do("Number", "number", ""),
+                    Do("Currency", "currency", ""),
+                    Do("Percent", "percent", ""),
+                    Do("Date", "date", ""),
+                    Do("Text", "text", ""),
+                ],
+            ),
+            Do("More Decimals", "more-decimals", ""),
+            Do("Fewer Decimals", "fewer-decimals", ""),
+            Line,
+            Do("Clear Formatting", "clear-style", ""),
+        ],
+    ),
+    (
+        "Arrange",
+        &[
+            More(
+                "Align Tables",
+                &[
+                    Do("Left", "align-left", ""),
+                    Do("Center", "align-center", ""),
+                    Do("Right", "align-right", ""),
+                    Line,
+                    Do("Top", "align-top", ""),
+                    Do("Middle", "align-middle", ""),
+                    Do("Bottom", "align-bottom", ""),
+                ],
+            ),
+            More(
+                "Distribute Tables",
+                &[
+                    Do("Horizontally", "distribute-horizontal", ""),
+                    Do("Vertically", "distribute-vertical", ""),
+                ],
+            ),
+            Line,
+            Do("Gather Tables and Charts", "gather", ""),
+            Do("Reset Layout", "reset", ""),
+        ],
+    ),
+    (
+        "View",
+        &[
+            Do("Show Sidebar", "sidebar", "cmd+\\"),
+            Do("Show Inspector", "inspector", "cmd+alt+i"),
+            Line,
+            Do("Quick Actions…", "quick", "cmd+k"),
+            Line,
+            Do("Zoom In", "zoom-in", "cmd+="),
+            Do("Zoom Out", "zoom-out", "cmd+-"),
+            Do("Actual Size", "zoom-reset", "cmd+0"),
+            Do("Fit All in Window", "fit", "cmd+9"),
+        ],
+    ),
+    ("Help", &[Do("Tables Canvas Help", "help", "")]),
+];
+const HELP: &str = "https://github.com/welshofer/tables#using-canvas";
+
+/// How one command appears right now.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    title: Option<String>,
+    enabled: bool,
+    checked: Option<bool>,
+}
+
+#[derive(Default)]
+pub(super) struct Bar {
+    handle: Option<AppHandle<Canvas>>,
+    shown: Vec<Look>,
+}
+
+fn each(rows: &'static [Row], visit: &mut impl FnMut(&'static str)) {
+    for row in rows {
+        match row {
+            Do(_, id, _) => visit(id),
+            More(_, rows) => each(rows, visit),
+            Line => {}
+        }
+    }
+}
+
+fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<MenuItem<Canvas>> {
+    rows.iter()
+        .map(|row| match *row {
+            Line => MenuItem::separator(),
+            More(title, rows) => {
+                let children = build(rows, looks);
+                let enabled = children.iter().any(MenuItem::is_enabled);
+                MenuItem::submenu(title, children).enabled(enabled)
+            }
+            Do(title, id, keys) => {
+                let look = looks.next().expect("one look for each command");
+                let title = look.title.unwrap_or_else(|| title.into());
+                let mut item = MenuItem::with_action(title, |s: &mut Canvas, tx| s.act(id, tx))
+                    .id(id)
+                    .enabled(look.enabled);
+                if let Some(on) = look.checked {
+                    item = item.checked(on);
+                }
+                match keys.parse() {
+                    // The focused field and the grid see a shortcut before the menu does.
+                    Ok(keys) => item.key_equivalent(keys).keys_first(),
+                    Err(_) => item,
+                }
+            }
+        })
+        .collect()
+}
+
+fn items(looks: Vec<Look>) -> Vec<MenuItem<Canvas>> {
+    let mut looks = looks.into_iter();
+    let mut out = Vec::new();
+    for &(menu, rows) in BAR {
+        for item in build(rows, &mut looks) {
+            let item = item.menu(menu);
+            // Edit already has the standard commands. Paste Values belongs beside Paste.
+            out.push(match (menu, item.item_id()) {
+                ("Edit", "paste-values" | "duplicate" | "delete") => item.after("paste:"),
+                ("Edit", _) => item.after("selectAll:"),
+                _ => item,
+            });
+        }
+    }
+    out
+}
+
+/// The menu bar before a workspace is open.
+pub(super) fn initial() -> Vec<MenuItem<Canvas>> {
+    items(Canvas::new().looks())
+}
+
+impl Canvas {
+    pub(super) fn with_menus(mut self, handle: AppHandle<Self>) -> Self {
+        self.menus.handle = Some(handle);
+        self
+    }
+
+    fn looks(&self) -> Vec<Look> {
+        let mut looks = Vec::new();
+        for (_, rows) in BAR {
+            each(rows, &mut |id| {
+                looks.push(Look {
+                    title: self.menu_title(id),
+                    enabled: self.available(id),
+                    checked: self.checked(id),
+                });
+            });
+        }
+        looks
+    }
+
+    #[cfg(test)]
+    pub(super) fn menu_items(&self) -> Vec<MenuItem<Self>> {
+        items(self.looks())
+    }
+
+    /// Runs after every handled event, and only touches the menu bar when it would differ.
+    pub(super) fn refresh_menus(&mut self) {
+        let Some(handle) = &self.menus.handle else {
+            return;
+        };
+        let looks = self.looks();
+        if looks != self.menus.shown && handle.set_menu(items(looks.clone())).is_ok() {
+            self.menus.shown = looks;
+        }
+    }
+
+    fn menu_title(&self, id: &str) -> Option<String> {
+        let r = self.project().range();
+        let count = |n: u32, one: &str, many: &str| match n {
+            1 => format!("Delete {one}"),
+            n => format!("Delete {n} {many}"),
+        };
+        Some(match id {
+            "sidebar" if self.sidebar => "Hide Sidebar".into(),
+            "inspector" if self.inspector => "Hide Inspector".into(),
+            "delete-rows" => count(r.rows(), "Row", "Rows"),
+            "delete-cols" => count(r.cols(), "Column", "Columns"),
+            _ => return None,
+        })
+    }
+
+    // The tables a table setting applies to: the selected ones, or the one being edited.
+    fn styled_tables(&self) -> &[usize] {
+        let p = self.project();
+        if p.selected.is_empty() {
+            std::slice::from_ref(&p.active.0)
+        } else {
+            &p.selected
+        }
+    }
+
+    fn checked(&self, id: &str) -> Option<bool> {
+        let p = self.project();
+        let cells = p.cells_selected() && p.active_visible();
+        let (i, pos) = p.active;
+        let style = p.style();
+        let format = |f| Some(cells && p.results.format(i, pos) == f);
+        let align = |a| Some(cells && view::alignment(style.align, &p.results.value(i, pos)) == a);
+        match id {
+            "bold" => Some(cells && style.bold),
+            "italic" => Some(cells && style.italic),
+            "left" => align(HAlign::Left),
+            "center" => align(HAlign::Center),
+            "right" => align(HAlign::Right),
+            "auto" => format(Format::Auto),
+            "number" => format(Format::Number),
+            "currency" => format(Format::Currency),
+            "percent" => format(Format::Percent),
+            "date" => format(Format::Date),
+            "text" => format(Format::Text),
+            _ => {
+                let (get, _) = setting(id)?;
+                Some(p.chart.is_none() && self.styled_tables().iter().all(|&i| get(&p.tables[i])))
+            }
+        }
+    }
+
+    pub(super) fn available(&self, id: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.google.open {
+            return false;
+        }
+        let finding = matches!(id, "find-next" | "find-previous") && self.find.visible;
+        // Choosing a command keeps a name that is being typed, as clicking elsewhere does.
+        if self.command_blocked() && self.renaming.is_none() && !finding {
+            return false;
+        }
+        let p = self.project();
+        let cells = p.cells_selected() && p.active_visible();
+        match id {
+            "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google"
+            | "gather" | "reset" | "sidebar" | "inspector" | "quick" | "zoom-reset" | "fit"
+            | "help" => true,
+            "undo" => self.history.can_undo(),
+            "redo" => self.history.can_redo(),
+            "zoom-in" => p.zoom < MAX_ZOOM,
+            "zoom-out" => p.zoom > MIN_ZOOM,
+            "add-table" => p.free_columns() >= INITIAL_COLS,
+            "find" | "find-next" | "find-previous" => p.cells_selected() || p.selected.len() == 1,
+            "delete" => cells || !p.cells_selected(),
+            "delete-tables" => !p.selected.is_empty(),
+            "duplicate" => !p.cells_selected(),
+            "function" => cells && p.style().format != Format::Text,
+            "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
+            _ if id.starts_with("add-chart") => p.cells_selected() || p.selected.len() == 1,
+            _ if id.starts_with("align-") => p.selected.len() >= 2,
+            _ if id.starts_with("distribute-") => p.selected.len() >= 3,
+            _ if setting(id).is_some() => p.chart.is_none(),
+            _ => cells,
+        }
+    }
+
+    /// Runs one command, wherever it was chosen.
+    pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
+        if !self.available(id) {
+            let message = "This action isn’t available for the current selection.";
+            self.notice = Some(message);
+            tx.announce(message, LiveRegion::Assertive);
+            return;
+        }
+        self.notice = None;
+        // Keep a cell or name being typed before anything moves, except to look around.
+        let looking = matches!(
+            id,
+            "function" | "sidebar" | "inspector" | "gather" | "reset" | "fit" | "help"
+        );
+        if !looking && !id.starts_with("zoom-") {
+            self.end_rename(true);
+            self.finish(true, tx);
+        }
+        match id {
+            "undo" | "redo" => self.undo(id == "redo", tx),
+            "new" => self.new_project(tx),
+            "duplicate-canvas" => self.canvas_action("duplicate", tx),
+            "delete-canvas" => self.canvas_action("delete", tx),
+            "rename-canvas" => {
+                self.sidebar = true;
+                self.rename_project(tx);
+            }
+            #[cfg(target_os = "macos")]
+            "google" => self.google_open(tx),
+            "find" => self.show_find(tx),
+            "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
+            "add-table" => self.add_table(tx),
+            "add-chart" => self.add_chart(tx),
+            "add-chart-bar" => self.add_chart_of(ChartKind::Bar, tx),
+            "add-chart-line" => self.add_chart_of(ChartKind::Line, tx),
+            "add-chart-pie" => self.add_chart_of(ChartKind::Pie, tx),
+            "add-chart-donut" => self.add_chart_of(ChartKind::Donut, tx),
+            "function" => self.browse_functions(tx),
+            "duplicate" => self.duplicate_objects(tx),
+            "delete-tables" => self.delete_tables(tx),
+            "delete" if self.project().chart.is_some() => self.remove_chart(tx),
+            "delete" if !self.project().selected.is_empty() => self.delete_tables(tx),
+            "delete" => self.command("clear", tx),
+            "gather" => self.gather(tx),
+            "reset" => {
+                self.reset_layout();
+                tx.instant();
+            }
+            "sidebar" => self.toggle_sidebar(tx),
+            "inspector" => self.toggle_inspector(tx),
+            "quick" => self.show_quick(tx),
+            "zoom-in" => self.zoom(Zoom::In, tx),
+            "zoom-out" => self.zoom(Zoom::Out, tx),
+            "zoom-reset" => self.zoom(Zoom::Actual, tx),
+            "fit" => self.zoom(Zoom::Fit, tx),
+            "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
+            "bold" | "italic" | "left" | "center" | "right" | "auto" | "number" | "currency"
+            | "percent" | "date" | "text" | "more-decimals" | "fewer-decimals" | "clear-style" => {
+                self.format(id, tx)
+            }
+            "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
+            | "delete-cols" | "fit-columns" | "sort-up" | "sort-down" | "filter-clear"
+            | "paste-values" => self.command(id, tx),
+            _ => {
+                if let Some(action) = Arrange::named(id) {
+                    self.project_mut().arrange_selected(action);
+                } else if let Some((get, set)) = setting(id) {
+                    let tables = self.styled_tables().to_vec();
+                    let p = self.project_mut();
+                    let on = tables.iter().all(|&i| get(&p.tables[i]));
+                    for i in tables {
+                        set(&mut p.tables[i], !on);
+                    }
+                    p.refresh_filters();
+                } else {
+                    debug_assert!(false, "no command named {id}");
+                }
+                tx.instant();
+            }
+        }
+    }
+}
+
+type Setting = (fn(&Table) -> bool, fn(&mut Table, bool));
+
+/// The table options that are on or off.
+pub(super) fn setting(id: &str) -> Option<Setting> {
+    Some(match id {
+        "header" => (|t| t.sheet.header, |t, on| t.sheet.header = on),
+        "banded" => (|t| t.banded, |t, on| t.banded = on),
+        "gridlines" => (|t| t.gridlines, |t, on| t.gridlines = on),
+        "freeze-row" => (|t| t.freeze_row, |t, on| t.freeze_row = on),
+        "freeze-col" => (|t| t.freeze_col, |t, on| t.freeze_col = on),
+        _ => return None,
+    })
+}

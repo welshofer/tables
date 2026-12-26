@@ -180,19 +180,24 @@ pub(super) fn button(s: &Canvas, t: &Theme) -> El {
         .hover(t.hover)
         .press(t.press)
         .preserve_focus_on_press(true)
-        .on_press(|s: &mut Canvas, tx: &mut Tx| {
-            let query = if s.editing.is_some() {
-                prefix(&s.input)
-            } else {
-                ""
-            };
-            s.functions = Some(Browser {
-                search: TextEdit::new(query),
-                selected: 0,
-            });
-            tx.focus("function-search", true);
-            tx.instant();
-        })
+        .on_press(Canvas::browse_functions)
+}
+
+impl Canvas {
+    pub(super) fn browse_functions(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        let query = if self.editing.is_some() {
+            prefix(&self.input)
+        } else {
+            ""
+        };
+        self.functions = Some(Browser {
+            search: TextEdit::new(query),
+            selected: 0,
+        });
+        tx.focus("function-search", true);
+        tx.instant();
+    }
 }
 
 fn dismiss(s: &mut Canvas, tx: &mut Tx) {

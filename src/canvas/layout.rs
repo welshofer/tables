@@ -39,6 +39,23 @@ pub(super) enum Arrange {
     Vertical,
 }
 
+impl Arrange {
+    /// The action behind an `align-…` or `distribute-…` command.
+    pub(super) fn named(id: &str) -> Option<Self> {
+        Some(match id {
+            "align-left" => Self::Left,
+            "align-center" => Self::Center,
+            "align-right" => Self::Right,
+            "align-top" => Self::Top,
+            "align-middle" => Self::Middle,
+            "align-bottom" => Self::Bottom,
+            "distribute-horizontal" => Self::Horizontal,
+            "distribute-vertical" => Self::Vertical,
+            _ => return None,
+        })
+    }
+}
+
 impl Table {
     pub(super) fn size(&self) -> [f32; 2] {
         [

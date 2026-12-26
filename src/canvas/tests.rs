@@ -14,6 +14,8 @@ mod google_tests;
 mod history_tests;
 #[path = "identity_tests.rs"]
 mod identity_tests;
+#[path = "menus_tests.rs"]
+mod menus_tests;
 #[path = "objects_tests.rs"]
 mod objects_tests;
 #[path = "persistence_tests.rs"]

@@ -40,11 +40,7 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
         .press(t.press)
         .preserve_focus_on_press(s.editing.is_some())
         .child(icon(&RIGHT_PANE, 19.0).color(ink))
-        .on_press(|s: &mut Canvas, tx: &mut Tx| {
-            s.inspector = !s.inspector;
-            s.changed();
-            tx.instant();
-        });
+        .on_press(Canvas::toggle_inspector);
     if s.inspector {
         button = button.fill(t.accent.alpha(0.12));
     }
@@ -52,6 +48,14 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
         button = button.child(text(name).font(font(13.0, 550.0)).color(ink));
     }
     button
+}
+
+impl Canvas {
+    pub(super) fn toggle_inspector(&mut self, tx: &mut Tx) {
+        self.inspector = !self.inspector;
+        self.changed();
+        tx.instant();
+    }
 }
 
 pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {

@@ -4,6 +4,7 @@ pub mod date;
 pub mod delimited;
 pub mod eval;
 pub mod functions;
+mod maths;
 pub mod parse;
 pub mod refs;
 pub mod sheet;

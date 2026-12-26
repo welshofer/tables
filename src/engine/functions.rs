@@ -1,9 +1,11 @@
 //! The spreadsheet functions, and the names and signatures autocomplete shows.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use super::date;
 use super::eval::{Arg, Env, Res};
+use super::maths;
 use super::parse::Expr;
 use super::refs::{Pos, Rect};
 use super::value::{ErrorKind, Format, Value, display, grouped, round_half_up};
@@ -29,7 +31,12 @@ pub const COMMON: [&str; 12] = [
 /// Alphabetical, so prefix matches read in order.
 pub const FUNCTIONS: &[Function] = functions! {
     "ABS" "number" "Size of a number without its sign";
+    "ACOS" "number" "Angle in radians with this cosine";
     "AND" "condition, …" "True when every condition is true";
+    "ASIN" "number" "Angle in radians with this sine";
+    "ATAN" "number" "Angle in radians with this tangent";
+    "ATAN2" "x, y" "Angle in radians of a point seen from zero";
+    "AVEDEV" "range, …" "Mean distance from the mean";
     "AVERAGE" "range, …" "Mean of the numbers";
     "AVERAGEIF" "range, criterion, [average_range]" "Mean of the cells that match";
     "AVERAGEIFS" "average_range, range, criterion, …" "Mean of the cells that match every criterion";
@@ -37,9 +44,12 @@ pub const FUNCTIONS: &[Function] = functions! {
     "CHOOSE" "index, value1, …" "Picks a value by position";
     "COLUMN" "[cell]" "Column number of a cell";
     "COLUMNS" "range" "Number of columns in a range";
+    "COMBIN" "number, chosen" "Ways to choose some of a number of things";
     "CONCAT" "text, …" "Joins text together";
     "CONCATENATE" "text, …" "Joins text together";
+    "CORREL" "y_range, x_range" "How closely two sets of numbers follow each other";
     "COS" "angle" "Cosine of an angle in radians";
+    "COSH" "number" "Hyperbolic cosine";
     "COUNT" "range, …" "How many cells hold numbers";
     "COUNTA" "range, …" "How many cells aren’t empty";
     "COUNTBLANK" "range" "How many cells are empty";
@@ -48,13 +58,20 @@ pub const FUNCTIONS: &[Function] = functions! {
     "DATE" "year, month, day" "Makes a date";
     "DAY" "date" "Day of the month";
     "DAYS" "end, start" "Days between two dates";
+    "DEGREES" "angle" "Turns radians into degrees";
     "EDATE" "date, months" "The same day some months away";
     "EOMONTH" "date, months" "Last day of a month";
+    "EVEN" "number" "Rounds away from zero to an even number";
     "EXACT" "text1, text2" "True when texts match exactly";
     "EXP" "power" "e raised to a power";
+    "FACT" "number" "Factorial of a number";
     "FIND" "search, text, [start]" "Position of text, matching case";
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
+    "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FV" "rate, periods, payment, [present_value]" "Future value of an investment";
+    "GCD" "number, …" "Largest number that divides them all";
+    "GEOMEAN" "range, …" "Geometric mean";
+    "HARMEAN" "range, …" "Harmonic mean";
     "HLOOKUP" "value, range, row, [sorted]" "Finds a value in the first row";
     "HOUR" "time" "Hour of a time";
     "IF" "condition, if_true, [if_false]" "Chooses between two values";
@@ -63,11 +80,13 @@ pub const FUNCTIONS: &[Function] = functions! {
     "IFS" "condition, value, …" "The first value whose condition is true";
     "INDEX" "range, row, [column]" "The cell at a position in a range";
     "INT" "number" "Rounds down to a whole number";
+    "INTERCEPT" "y_range, x_range" "Where the closest straight line crosses zero";
     "ISBLANK" "cell" "True for an empty cell";
     "ISERROR" "value" "True for an error";
     "ISNUMBER" "value" "True for a number";
     "ISTEXT" "value" "True for text";
     "LARGE" "range, n" "The nth largest number";
+    "LCM" "number, …" "Smallest number they all divide";
     "LEFT" "text, [count]" "The first characters";
     "LEN" "text" "How many characters";
     "LN" "number" "Natural logarithm";
@@ -85,17 +104,24 @@ pub const FUNCTIONS: &[Function] = functions! {
     "MOD" "number, divisor" "Remainder after dividing";
     "MODE" "range, …" "Most common number";
     "MONTH" "date" "Month number";
+    "MROUND" "number, multiple" "Rounds to the nearest multiple";
     "NETWORKDAYS" "start, end" "Weekdays between two dates";
     "NOT" "condition" "Reverses true and false";
     "NOW" "" "Current date and time";
     "NPV" "rate, range, …" "Net present value of cash flows";
+    "ODD" "number" "Rounds away from zero to an odd number";
     "OR" "condition, …" "True when any condition is true";
+    "PERCENTILE" "range, share" "The number a share of the way from smallest to largest";
+    "PERMUT" "number, chosen" "Ways to choose some of a number of things in order";
     "PI" "" "3.14159…";
     "PMT" "rate, periods, present_value, [future_value]" "Payment on a loan";
     "POWER" "number, power" "Raises to a power";
     "PRODUCT" "range, …" "Multiplies the numbers";
     "PROPER" "text" "Capitalizes Each Word";
     "PV" "rate, periods, payment, [future_value]" "Present value of an investment";
+    "QUARTILE" "range, quarter" "The number a quarter, half or three quarters of the way up";
+    "QUOTIENT" "number, divisor" "Whole part of a division";
+    "RADIANS" "angle" "Turns degrees into radians";
     "RAND" "" "Random number from 0 to 1";
     "RANDBETWEEN" "low, high" "Random whole number";
     "RANK" "number, range, [ascending]" "Position when sorted";
@@ -109,17 +135,22 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
+    "SINH" "number" "Hyperbolic sine";
+    "SLOPE" "y_range, x_range" "Steepness of the closest straight line";
     "SMALL" "range, n" "The nth smallest number";
     "SPARK" "range, …" "Draws the numbers as a small line";
     "SQRT" "number" "Square root";
     "STDEV" "range, …" "Standard deviation of a sample";
+    "STDEVP" "range, …" "Standard deviation of everything there is";
     "SUBSTITUTE" "text, search, replacement" "Replaces text";
     "SUM" "range, …" "Adds the numbers";
     "SUMIF" "range, criterion, [sum_range]" "Adds the cells that match";
     "SUMIFS" "sum_range, range, criterion, …" "Adds the cells that match every criterion";
     "SUMPRODUCT" "range1, range2, …" "Multiplies ranges together, then adds";
+    "SUMSQ" "range, …" "Adds the squares of the numbers";
     "SWITCH" "value, case, result, …, [default]" "Matches a value against cases";
     "TAN" "angle" "Tangent of an angle in radians";
+    "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
     "TEXTJOIN" "separator, skip_empty, text, …" "Joins text with a separator";
     "TODAY" "" "Today’s date";
@@ -128,6 +159,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "UPPER" "text" "Makes text uppercase";
     "VALUE" "text" "Turns text into a number";
     "VAR" "range, …" "Variance of a sample";
+    "VARP" "range, …" "Variance of everything there is";
     "VLOOKUP" "value, range, column, [sorted]" "Finds a value in the first column";
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
     "XLOOKUP" "value, lookup_range, result_range, [if_missing]" "Finds a value and returns its match";
@@ -140,7 +172,7 @@ const BAD: ErrorKind = ErrorKind::Value;
 const MAX_TEXT: usize = 32_768;
 
 /// Evaluated arguments with typed access. `a.num(1)?` reads the second as a number.
-struct Args<'e, 'v> {
+pub(super) struct Args<'e, 'v> {
     env: &'e Env<'v>,
     args: &'e [Expr],
 }
@@ -168,7 +200,7 @@ impl Args<'_, '_> {
         }
     }
 
-    fn num(&self, i: usize) -> Res<f64> {
+    pub(super) fn num(&self, i: usize) -> Res<f64> {
         self.raw(i)?.as_num()
     }
 
@@ -190,7 +222,7 @@ impl Args<'_, '_> {
         }
     }
 
-    fn text(&self, i: usize) -> Res<String> {
+    pub(super) fn text(&self, i: usize) -> Res<String> {
         Ok(self.raw(i)?.as_text()?.to_string())
     }
 
@@ -204,7 +236,7 @@ impl Args<'_, '_> {
 
     /// The numbers in arguments `from..`. Text and booleans inside ranges are skipped; ones
     /// written as arguments are converted.
-    fn nums(&self, from: usize) -> Res<Vec<f64>> {
+    pub(super) fn nums(&self, from: usize) -> Res<Vec<f64>> {
         let mut out = Vec::new();
         for e in self.args.iter().skip(from) {
             match self.env.arg(e) {
@@ -219,6 +251,35 @@ impl Args<'_, '_> {
                         }
                     }
                 }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Only the first `n` arguments.
+    pub(super) fn first(&self, n: usize) -> Self {
+        let (env, args) = (self.env, &self.args[..n.min(self.args.len())]);
+        Self { env, args }
+    }
+
+    /// The points from a range of heights at `i` and one of positions after it. A point without
+    /// a number on both sides is left out.
+    pub(super) fn pairs(&self, i: usize) -> Res<Vec<(f64, f64)>> {
+        let (ys, xs) = (self.range(i)?, self.range(i + 1)?);
+        if (ys.cols(), ys.rows()) != (xs.cols(), xs.rows()) {
+            return Err(ErrorKind::NA);
+        }
+        let mut out = Vec::new();
+        for (p, y) in self.env.filled(ys) {
+            let at = Pos::new(
+                p.col - ys.min.col + xs.min.col,
+                p.row - ys.min.row + xs.min.row,
+            );
+            match (y, self.env.get(at)) {
+                (Value::Err(e), _) => return Err(*e),
+                (_, Value::Err(e)) => return Err(e),
+                (Value::Num(y), Value::Num(x)) => out.push((x, *y)),
+                _ => {}
             }
         }
         Ok(out)
@@ -442,7 +503,7 @@ fn wildcard(p: &[char], s: &[char]) -> bool {
     p[i..].iter().all(|c| *c == '*')
 }
 
-fn mean(ns: &[f64]) -> Res<f64> {
+pub(super) fn mean(ns: &[f64]) -> Res<f64> {
     if ns.is_empty() {
         Err(ErrorKind::Div0)
     } else {
@@ -475,7 +536,7 @@ fn thin(ns: Vec<f64>) -> Vec<f64> {
     out
 }
 
-fn sorted(mut ns: Vec<f64>) -> Vec<f64> {
+pub(super) fn sorted(mut ns: Vec<f64>) -> Vec<f64> {
     ns.sort_by(f64::total_cmp);
     ns
 }
@@ -561,10 +622,13 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
         "MODE" => {
             let ns = a.nums(0)?;
-            let tally = |n: f64| ns.iter().filter(|m| **m == n).count();
+            let mut seen: HashMap<u64, usize> = HashMap::new();
+            for n in &ns {
+                *seen.entry((n + 0.0).to_bits()).or_default() += 1;
+            }
             let mut best: Option<(f64, usize)> = None;
             for &n in &ns {
-                let c = tally(n);
+                let c = seen[&(n + 0.0).to_bits()];
                 if c > best.map_or(1, |b| b.1) {
                     best = Some((n, c));
                 }
@@ -1062,7 +1126,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
-        _ => Err(ErrorKind::Name),
+        _ => maths::call(&a, name).unwrap_or(Err(ErrorKind::Name)),
     }
 }
 

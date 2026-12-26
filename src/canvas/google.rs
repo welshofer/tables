@@ -29,6 +29,8 @@ mod merge;
 mod oauth;
 #[cfg(target_os = "macos")]
 pub(super) mod panel;
+#[cfg(target_os = "macos")]
+mod review;
 
 #[cfg(target_os = "macos")]
 pub(super) use account::{Action, Client, File, Spreadsheet, State};

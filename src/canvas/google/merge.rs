@@ -9,11 +9,12 @@ use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Cell, Format, Pos, Style, Value, value::parse_literal};
 use rune::Tx;
 use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
-type Content = (String, Style);
+pub(super) type Content = (String, Style);
 type Cells = BTreeMap<(u32, u32), Content>;
-type Renames = Vec<(String, String)>;
+pub(super) type Renames = Vec<(String, String)>;
 
 const CHANGED: &str = "This canvas is no longer linked to that spreadsheet.";
 /// Starts the name of a table Google doesn't have. No tab can be called this.
@@ -27,14 +28,14 @@ struct Outcome {
     // The canvas still differs from Google.
     ours: bool,
     cells: usize,
-    kept: usize,
+    clashes: Vec<(Uuid, Pos)>,
     added: Vec<String>,
     gone: Vec<String>,
 }
 
 impl Outcome {
     fn message(&self) -> String {
-        let (cells, kept) = (count(self.cells, "cell"), count(self.kept, "cell"));
+        let (cells, kept) = (count(self.cells, "cell"), count(self.clashes.len(), "cell"));
         let named = |names: &[String]| match names {
             [one] => format!("“{one}”"),
             many => count(many.len(), "table"),
@@ -55,7 +56,7 @@ impl Outcome {
                 named(&self.gone)
             ));
         }
-        if self.kept > 0 {
+        if !self.clashes.is_empty() {
             said.push(format!(
                 "Kept your version of {kept} also changed in Google Sheets."
             ));
@@ -84,7 +85,7 @@ fn either<T: PartialEq>(base: T, here: T, google: T, clash: &mut bool) -> T {
 
 /// `$4800` typed here and 4800 in Google are one value. A formula never equals text that only
 /// looks like it.
-fn meaning((input, style): &Content) -> (bool, Value) {
+pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
     if style.format == Format::Text {
         (false, Value::text(input.as_str()))
     } else if input.starts_with('=') {
@@ -99,7 +100,7 @@ struct Merged {
     // Only what is different from the canvas.
     changes: Vec<(Pos, Content)>,
     agreed: Vec<(u32, u32, String, Style)>,
-    kept: usize,
+    clashes: Vec<Pos>,
 }
 
 fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> Merged {
@@ -135,7 +136,9 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> M
                 decimals,
             },
         );
-        out.kept += usize::from(clash);
+        if clash {
+            out.clashes.push(Pos::new(at.0, at.1));
+        }
         // Agree on the spelling here when only that differs, so it isn't an edit to send.
         let settled = same(&merged, g) && merged.1 == g.1;
         let agreed = if settled { &merged } else { g };
@@ -149,14 +152,14 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> M
     out
 }
 
-fn renamed(input: &str, style: Style, names: &Renames) -> Content {
+pub(super) fn renamed(input: &str, style: Style, names: &Renames) -> Content {
     match style.format != Format::Text && input.starts_with('=') {
         true => (names::renamed(input, names), style),
         false => (input.into(), style),
     }
 }
 
-fn cells(tab: &Tab, names: &Renames) -> Cells {
+pub(super) fn cells(tab: &Tab, names: &Renames) -> Cells {
     let cells = tab.cells.iter();
     let cells = cells.map(|(c, r, input, style)| ((*c, *r), renamed(input, *style, names)));
     cells.collect()
@@ -178,10 +181,10 @@ fn stands_in(name: &str, tab: &str) -> bool {
 /// What each copy calls a table. Comparing cells in Google's names keeps a table renamed on
 /// either side from looking like an edit to every formula that reads it.
 #[derive(Default)]
-struct Names {
+pub(super) struct Names {
     base: Renames,
-    here: Renames,
-    local: Renames,
+    pub(super) here: Renames,
+    pub(super) local: Renames,
     // Names on the canvas that follow a new name in Google.
     followed: Renames,
     // For each table on the canvas afterwards.
@@ -189,7 +192,7 @@ struct Names {
 }
 
 impl Names {
-    fn new(tables: &[Table], base: &[Tab], google: &[Tab]) -> Self {
+    pub(super) fn new(tables: &[Table], base: &[Tab], google: &[Tab]) -> Self {
         let before = |t: &Table| base.iter().find(|old| old.id == t.id);
         let after = |old: &Tab| google.iter().find(|new| new.sheet_id == old.sheet_id);
         // Follow a new name from Google, unless the table was also renamed here.
@@ -355,7 +358,7 @@ impl Project {
                 broken,
             );
             out.cells += m.changes.len();
-            out.kept += m.kept;
+            out.clashes.extend(m.clashes.iter().map(|at| (t.id, *at)));
             for (at, (input, style)) in m.changes {
                 let input = renamed(&input, style, &called.local).0.into();
                 t.sheet.put(at, Cell { input, style });
@@ -476,7 +479,11 @@ impl Canvas {
         self.google.open = false;
         self.google.updating = false;
         self.changed();
+        self.google.review = None;
         self.say(out.message(), tx);
+        if !out.clashes.is_empty() {
+            self.google_compare(&out.clashes, tx);
+        }
         Ok(())
     }
 }

@@ -29,6 +29,8 @@ const BAR: &[(&str, &[Row])] = &[
             #[cfg(target_os = "macos")]
             Do("Update from Google Sheets", "google-update", ""),
             #[cfg(target_os = "macos")]
+            Do("Compare with Google Sheets…", "google-compare", ""),
+            #[cfg(target_os = "macos")]
             Do("Open in Google Sheets", "google-visit", ""),
         ],
     ),
@@ -343,7 +345,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google"
             | "gather" | "reset" | "sidebar" | "inspector" | "quick" | "zoom-reset" | "fit"
             | "help" => true,
-            "google-update" | "google-visit" => p.google.is_some(),
+            "google-update" | "google-compare" | "google-visit" => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
@@ -394,6 +396,8 @@ impl Canvas {
             "google" => self.google_open(tx),
             #[cfg(target_os = "macos")]
             "google-update" => self.google_update(tx),
+            #[cfg(target_os = "macos")]
+            "google-compare" => self.google_compare(&[], tx),
             #[cfg(target_os = "macos")]
             "google-visit" => {
                 let url = self.google_address();

@@ -1,6 +1,6 @@
 //! Browse the spreadsheets shared with Tables, without opening the Google Picker again.
 
-use super::{Action, account::OTHER_ACCOUNT, api};
+use super::{Action, account::OTHER_ACCOUNT, api, review};
 use crate::canvas::Canvas;
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -74,7 +74,7 @@ pub(in crate::canvas) fn sidebar(s: &Canvas, t: &Theme) -> El {
         )
 }
 
-fn button(t: &Theme, key: &str, label: &str, primary: bool) -> El {
+pub(super) fn button(t: &Theme, key: &str, label: &str, primary: bool) -> El {
     el().key(key)
         .role("button")
         .label(label)
@@ -384,6 +384,9 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
     if !g.open {
         return None;
     }
+    if let Some(differences) = &g.review {
+        return Some(backdrop(review::sheet(s, t, differences)));
+    }
     let account = g.account.as_ref();
     let account = account.filter(|_| g.busy.is_none() && !g.updating);
     let mut header = row()
@@ -545,15 +548,17 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
                 .color(t.danger),
         );
     }
-    Some(
-        el().key("google-backdrop")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .center()
-            .fill(Color::BLACK.alpha(0.25))
-            .child(panel.child(actions)),
-    )
+    Some(backdrop(panel.child(actions)))
+}
+
+fn backdrop(panel: El) -> El {
+    el().key("google-backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.25))
+        .child(panel)
 }
 
 #[cfg(test)]

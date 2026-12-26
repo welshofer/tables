@@ -24,17 +24,18 @@ fn positions(rect: Rect, rows: &[u32]) -> impl Iterator<Item = Pos> {
         .flat_map(move |&r| (rect.min.col..=rect.max.col).map(move |c| Pos::new(c, r)))
 }
 
-impl Clipboard {
-    fn matches(&self, text: &str) -> bool {
-        if text == self.text {
-            return true;
-        }
-        // The platform may change line endings or append a final newline.
-        let text = text.replace("\r\n", "\n");
-        let saved = self.text.replace("\r\n", "\n");
-        text == saved || text.strip_suffix('\n') == Some(saved.as_str())
+/// Whether the system clipboard still holds what was copied here.
+pub(super) fn same_text(saved: &str, text: &str) -> bool {
+    if text == saved {
+        return true;
     }
+    // The platform may change line endings or append a final newline.
+    let text = text.replace("\r\n", "\n");
+    let saved = saved.replace("\r\n", "\n");
+    text == saved || text.strip_suffix('\n') == Some(saved.as_str())
+}
 
+impl Clipboard {
     fn unchanged(&self, source: &Sheet) -> bool {
         let blank = Cell::default();
         positions(self.rect, &self.rows)
@@ -86,14 +87,17 @@ impl Clipboard {
 }
 
 impl Canvas {
-    fn cell_clipboard_active(&self, tx: &Tx) -> bool {
+    /// Whether the canvas has the clipboard, rather than a text field or something on top.
+    pub(super) fn clipboard_active(&self, tx: &Tx) -> bool {
         #[cfg(target_os = "macos")]
         if self.google.open {
             return false;
         }
-        !self.command_blocked()
-            && !tx.text_focused()
-            && self.editing.is_none()
+        !self.command_blocked() && !tx.text_focused() && self.editing.is_none()
+    }
+
+    fn cell_clipboard_active(&self, tx: &Tx) -> bool {
+        self.clipboard_active(tx)
             && self.project().cells_selected()
             && self.project().active_visible()
     }
@@ -117,6 +121,7 @@ impl Canvas {
     pub(super) fn copy_csv(&mut self, tx: &mut Tx) {
         if self.cell_clipboard_active(tx) {
             self.clip = None;
+            self.table_clip = None;
             tx.copy(self.selection_text(',').1);
         }
     }
@@ -150,6 +155,7 @@ impl Canvas {
             rows: visible,
             cut,
         });
+        self.table_clip = None;
     }
 
     pub(super) fn paste_values(&mut self, tx: &mut Tx) {
@@ -175,14 +181,18 @@ impl Canvas {
     }
 
     pub(super) fn paste(&mut self, text: &str, tx: &mut Tx) {
-        if !self.cell_clipboard_active(tx) {
+        if self.paste_tables(text, tx) || !self.cell_clipboard_active(tx) {
             return;
         }
         self.paste_block(text, false, tx);
     }
 
     fn paste_block(&mut self, text: &str, values_only: bool, tx: &mut Tx) {
-        if self.clip.as_ref().is_some_and(|c| !c.matches(text)) {
+        if self
+            .clip
+            .as_ref()
+            .is_some_and(|c| !same_text(&c.text, text))
+        {
             self.clip = None;
         }
         let clip = self.clip.as_ref();

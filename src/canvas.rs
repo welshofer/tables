@@ -13,6 +13,7 @@ mod history;
 mod inspector;
 mod layout;
 mod names;
+mod objects;
 mod persistence;
 mod sidebar;
 mod structure;
@@ -315,6 +316,7 @@ struct Canvas {
     deleted: Vec<Project>,
     history: history::History,
     clip: Option<clipboard::Clipboard>,
+    table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
     sidebar: bool,
     search: TextEdit,
@@ -381,6 +383,7 @@ impl Canvas {
             deleted: vec![],
             history: Default::default(),
             clip: None,
+            table_clip: None,
             notice: None,
             sidebar: true,
             search: TextEdit::new(""),
@@ -469,23 +472,21 @@ impl Canvas {
         p.order.push(i);
     }
 
+    fn new_table_name(&self) -> String {
+        let tables = &self.project().tables;
+        (1..)
+            .map(|n| format!("Table{n}"))
+            .find(|name| !tables.iter().any(|t| names::same(&t.name, name)))
+            .unwrap()
+    }
+
     fn add_table(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
         if self.project().free_columns() < INITIAL_COLS {
             return;
         }
-        let name = (1..)
-            .map(|n| format!("Table{n}"))
-            .find(|name| {
-                !self
-                    .project()
-                    .tables
-                    .iter()
-                    .any(|t| names::same(&t.name, name))
-            })
-            .unwrap();
-        let mut table = Table::new(&name, Sheet::default());
+        let mut table = Table::new(&self.new_table_name(), Sheet::default());
         let i = self.project().tables.len();
         table.tint = Table::tint_for(i);
         self.deselect_chart();
@@ -734,8 +735,10 @@ impl Canvas {
                 'z' => self.undo(ev.mods.shift, tx),
                 'a' => self.select_all_tables(tx),
                 'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
+                'c' | 'x' if !self.project().selected.is_empty() => self.copy_tables(c == 'x', tx),
+                'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
                 'v' if ev.mods.shift && self.project().cells_selected() => self.paste_values(tx),
-                'v' if self.project().cells_selected() => tx.request_paste(),
+                'v' if !ev.mods.shift => tx.request_paste(),
                 'b' if self.project().cells_selected() => self.format("bold", tx),
                 'i' if self.project().cells_selected() => self.format("italic", tx),
                 'n' => self.new_project(tx),
@@ -757,6 +760,16 @@ impl Canvas {
             let p = self.project_mut();
             p.selected.clear();
             p.far = None;
+            return true;
+        }
+        if !self.project().selected.is_empty() {
+            match &ev.key {
+                Key::Backspace | Key::Delete => self.delete_tables(tx),
+                key => match grid::arrow(key) {
+                    Some(delta) => self.nudge_tables(delta, ev.mods.shift),
+                    None => return false,
+                },
+            }
             return true;
         }
         if !self.project().cells_selected() || !self.project().active_visible() {

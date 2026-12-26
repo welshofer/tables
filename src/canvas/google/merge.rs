@@ -4,7 +4,7 @@
 
 use super::import::{self, Import};
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
-use crate::canvas::{Canvas, Project, Table, count};
+use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Cell, Format, Pos, Style, Value, value::parse_literal};
 use rune::Tx;
@@ -16,9 +16,10 @@ type Cells = BTreeMap<(u32, u32), Content>;
 type Renames = Vec<(String, String)>;
 
 const CHANGED: &str = "This canvas is no longer linked to that spreadsheet.";
-const TABS: &str = "Tabs were added, renamed or deleted in Google Sheets. Updating can’t follow that yet, so nothing changed.";
 /// Starts the name of a table Google doesn't have. No tab can be called this.
 const ONLY_HERE: char = '\u{1}';
+/// Starts the name of a table a formula still asks for, though nothing has it.
+const MISSING: char = '\u{2}';
 
 #[derive(Default)]
 struct Outcome {
@@ -27,23 +28,48 @@ struct Outcome {
     ours: bool,
     cells: usize,
     kept: usize,
+    added: Vec<String>,
+    gone: Vec<String>,
 }
 
 impl Outcome {
     fn message(&self) -> String {
         let (cells, kept) = (count(self.cells, "cell"), count(self.kept, "cell"));
-        match (self.cells, self.kept) {
-            (0, 0) if self.changed => "Updated from Google Sheets.".into(),
-            (0, 0) if self.ours => {
-                "Nothing to take from Google Sheets. This canvas has changes of its own.".into()
-            }
-            (0, 0) => "Already up to date with Google Sheets.".into(),
-            (0, _) => format!("Kept your version of {kept} also changed in Google Sheets."),
-            (_, 0) => format!("Updated {cells} from Google Sheets."),
-            _ => format!(
-                "Updated {cells} from Google Sheets. Kept your version of {kept} also changed there."
-            ),
+        let named = |names: &[String]| match names {
+            [one] => format!("“{one}”"),
+            many => count(many.len(), "table"),
+        };
+        let mut said = Vec::new();
+        let added = named(&self.added);
+        match (self.cells, self.added.len()) {
+            (0, 0) => {}
+            (_, 0) => said.push(format!("Updated {cells} from Google Sheets.")),
+            (0, _) => said.push(format!("Added {added} from Google Sheets.")),
+            _ => said.push(format!(
+                "Updated {cells} and added {added} from Google Sheets."
+            )),
         }
+        if !self.gone.is_empty() {
+            said.push(format!(
+                "Kept {}, no longer in Google Sheets.",
+                named(&self.gone)
+            ));
+        }
+        if self.kept > 0 {
+            said.push(format!(
+                "Kept your version of {kept} also changed in Google Sheets."
+            ));
+        }
+        if said.is_empty() {
+            said.push(match (self.changed, self.ours) {
+                (true, _) => "Updated from Google Sheets.".into(),
+                (_, false) => "Already up to date with Google Sheets.".into(),
+                _ => {
+                    "Nothing to take from Google Sheets. This canvas has changes of its own.".into()
+                }
+            });
+        }
+        said.join(" ")
     }
 }
 
@@ -76,7 +102,7 @@ struct Merged {
     kept: usize,
 }
 
-fn merge(base: &Cells, here: &Cells, google: &Cells) -> Merged {
+fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> Merged {
     let blank = Content::default();
     let mut out = Merged::default();
     let places = base.keys().chain(here.keys()).chain(google.keys());
@@ -88,7 +114,9 @@ fn merge(base: &Cells, here: &Cells, google: &Cells) -> Merged {
         let same = |x: &Content, y: &Content| {
             x == y || (meaning(x) == meaning(y) && (!text || number(x) == number(y)))
         };
-        let (mine, theirs) = (!same(h, b), !same(g, b));
+        // Deleting a tab breaks its readers in Google. Here the table is still around to read.
+        let lost = h.0.contains(ONLY_HERE) && broken.contains(&at);
+        let (mine, theirs) = (!same(h, b), !same(g, b) && !lost);
         let take = theirs && !mine;
         let mut clash = mine && theirs && !same(h, g);
         let (format, decimals) = match text {
@@ -134,6 +162,135 @@ fn cells(tab: &Tab, names: &Renames) -> Cells {
     cells.collect()
 }
 
+const DELETED: &str = " (deleted here)";
+
+/// Whether formulas use this name for a tab whose table was deleted here, because another table
+/// has its name. It can end in a number to stay unique.
+fn stands_in(name: &str, tab: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let numbered = name.strip_suffix(')').and_then(|s| s.rsplit_once(" ("));
+    let name = numbered.filter(|(_, n)| number(n)).map_or(name, |(s, _)| s);
+    let end = name.len().checked_sub(DELETED.len());
+    end.and_then(|end| name.split_at_checked(end))
+        .is_some_and(|(name, end)| end.eq_ignore_ascii_case(DELETED) && names::same(name, tab))
+}
+
+/// What each copy calls a table. Comparing cells in Google's names keeps a table renamed on
+/// either side from looking like an edit to every formula that reads it.
+#[derive(Default)]
+struct Names {
+    base: Renames,
+    here: Renames,
+    local: Renames,
+    // Names on the canvas that follow a new name in Google.
+    followed: Renames,
+    // For each table on the canvas afterwards.
+    tables: Vec<String>,
+}
+
+impl Names {
+    fn new(tables: &[Table], base: &[Tab], google: &[Tab]) -> Self {
+        let before = |t: &Table| base.iter().find(|old| old.id == t.id);
+        let after = |old: &Tab| google.iter().find(|new| new.sheet_id == old.sheet_id);
+        // Follow a new name from Google, unless the table was also renamed here.
+        let follow = |t: &Table| {
+            let old = before(t)?;
+            let new = after(old)?;
+            (t.name == old.name && new.name != old.name).then(|| new.name.clone())
+        };
+        let mut out = Self::default();
+        let kept = tables.iter().filter(|t| follow(t).is_none());
+        let mut taken: Vec<String> = kept.map(|t| t.name.clone()).collect();
+        let deleted = base
+            .iter()
+            .filter(|old| !tables.iter().any(|t| t.id == old.id));
+        let deleted: Vec<_> = deleted.map(|old| (old, after(old))).collect();
+        let mut asked: Vec<(usize, String)> = Vec::new();
+        // A formula that names a missing table shows an error. It must not start reading
+        // whichever table takes that name now.
+        let formulas = tables.iter().flat_map(|t| t.sheet.cells().values());
+        let formulas = formulas.filter(|cell| cell.is_formula());
+        for r in formulas.flat_map(|cell| names::references(&cell.input)) {
+            let Some(name) = r.name else { continue };
+            let is = |other: &str| names::same(&name, other);
+            if tables.iter().any(|t| is(&t.name))
+                || taken.iter().any(|name| is(name))
+                || asked.iter().any(|(_, name)| is(name))
+            {
+                continue;
+            }
+            let old = deleted
+                .iter()
+                .position(|(old, _)| is(&old.name) || stands_in(&name, &old.name));
+            if let Some(i) = old {
+                asked.push((i, name.clone()));
+                if deleted[i].1.is_some() {
+                    continue;
+                }
+            } else {
+                let held = format!("{MISSING}{}", out.local.len());
+                if !base.iter().any(|old| is(&old.name)) {
+                    out.base.push((name.clone(), held.clone()));
+                }
+                out.here.push((name.clone(), held.clone()));
+                out.local.push((held, name.clone()));
+            }
+            taken.push(name);
+        }
+        let mut claim = |name: &str| {
+            let name = import::unique(name, |s| taken.iter().any(|n| names::same(n, s)));
+            taken.push(name.clone());
+            name
+        };
+        for (i, t) in tables.iter().enumerate() {
+            let theirs = match before(t).and_then(after) {
+                Some(new) => new.name.clone(),
+                None => format!("{ONLY_HERE}{i}"),
+            };
+            match before(t) {
+                Some(old) => out.base.push((old.name.clone(), theirs.clone())),
+                // Google deleted its tab, but a tab remembered from before can still read it.
+                None if base.iter().any(|old| names::same(&old.name, &t.name)) => {}
+                None => out.base.push((t.name.clone(), theirs.clone())),
+            }
+            let name = follow(t).map_or_else(|| t.name.clone(), |name| claim(&name));
+            if name != t.name {
+                out.followed.push((t.name.clone(), name.clone()));
+            }
+            out.here.push((t.name.clone(), theirs.clone()));
+            out.local.push((theirs, name.clone()));
+            out.tables.push(name);
+        }
+        let known = |new: &&Tab| base.iter().any(|old| old.sheet_id == new.sheet_id);
+        for new in google.iter().filter(|new| !known(new)) {
+            let name = claim(&new.name);
+            out.local.push((new.name.clone(), name.clone()));
+            out.tables.push(name);
+        }
+        for (i, (old, new)) in deleted.into_iter().enumerate() {
+            // Another table can have its name by now, but isn't what Google's formulas mean.
+            let (theirs, local) = match new {
+                None => (format!("{MISSING}{}", out.local.len()), old.name.clone()),
+                Some(new) if taken.iter().any(|name| names::same(name, &new.name)) => {
+                    let taken = |s: &str| taken.iter().any(|name| names::same(name, s));
+                    let name = format!("{}{DELETED}", new.name);
+                    (new.name.clone(), import::unique(&name, taken))
+                }
+                Some(new) => (new.name.clone(), new.name.clone()),
+            };
+            out.base.push((old.name.clone(), theirs.clone()));
+            for (_, name) in asked.iter().filter(|(asked, _)| *asked == i) {
+                out.here.push((name.clone(), theirs.clone()));
+                if new.is_some() {
+                    out.followed.push((name.clone(), local.clone()));
+                }
+            }
+            out.local.push((theirs, local));
+        }
+        out
+    }
+}
+
 impl Project {
     fn google_update(&mut self, import: &Import) -> Result<Outcome> {
         let link = self.google.as_ref().ok_or(CHANGED)?;
@@ -145,63 +302,62 @@ impl Project {
             return Err("Google returned an older copy. Try again in a moment.");
         }
         let known = &base.snapshot.tables;
-        let same_tab = |a: &Tab, b: &Tab| (a.sheet_id, &a.name) == (b.sheet_id, &b.name);
-        if known.len() != import.tabs.len()
-            || !known
-                .iter()
-                .all(|old| import.tabs.iter().any(|new| same_tab(old, new)))
-        {
-            return Err(TABS);
-        }
-
-        // Compare in Google's names. A table renamed here would otherwise look like an edit to
-        // every formula that reads it.
-        let (mut to_google, mut to_here) = (Renames::new(), Renames::new());
-        for (i, t) in self.tables.iter().enumerate() {
-            let tab = known.iter().find(|tab| tab.id == t.id);
-            let theirs = tab.map_or_else(|| format!("{ONLY_HERE}{i}"), |tab| tab.name.clone());
-            to_google.push((t.name.clone(), theirs.clone()));
-            to_here.push((theirs, t.name.clone()));
-        }
-        let gone = |old: &&Tab| !self.tables.iter().any(|t| t.id == old.id);
-        for old in known.iter().filter(gone) {
-            // Another table can have its name by now, but isn't what Google's formulas mean.
-            let alias = format!("{} (deleted here)", old.name);
-            to_google.push((alias.clone(), old.name.clone()));
-            if self.tables.iter().any(|t| names::same(&t.name, &old.name)) {
-                to_here.push((old.name.clone(), alias));
-            }
-        }
-
+        let called = Names::new(&self.tables, known, &import.tabs);
         let here = Snapshot::capture(self);
         let mut out = Outcome::default();
         let mut tables = self.tables.clone();
-        let mut agreed = Vec::with_capacity(known.len());
+        for (t, name) in tables.iter_mut().zip(&called.tables) {
+            t.name.clone_from(name);
+            names::rename_in(&mut t.sheet, &called.followed);
+            // Undo can bring back a table whose tab both sides had deleted.
+            if !known.iter().any(|old| old.id == t.id) {
+                t.sheet_id = None;
+            }
+        }
+        let mut agreed = Vec::with_capacity(import.tabs.len());
         let mut room = MAX_COLS - import.tabs.iter().map(|t| t.cols).sum::<u32>();
         for old in known {
-            let new = import.tabs.iter().find(|new| same_tab(old, new)).unwrap();
-            let Some(t) = tables.iter_mut().find(|t| t.id == old.id) else {
-                // Deleted here. Remember what fits of it as it was, so that if undo brings it
-                // back, later edits can still be taken.
-                let mut tab = old.clone();
-                tab.cols = old.cols.min(new.cols + room);
-                room -= tab.cols.saturating_sub(new.cols);
-                tab.cells.retain(|cell| cell.0 < tab.cols);
-                tab.widths.retain(|width| width.0 < tab.cols);
-                agreed.push(tab);
-                continue;
+            let mut tabs = import.tabs.iter().zip(&import.broken);
+            let new = tabs.find(|(new, _)| new.sheet_id == old.sheet_id);
+            let t = tables.iter_mut().find(|t| t.id == old.id);
+            let (t, (new, broken)) = match (t, new) {
+                (Some(t), Some(new)) => (t, new),
+                (Some(t), None) => {
+                    t.sheet_id = None;
+                    out.gone.push(t.name.clone());
+                    continue;
+                }
+                (None, None) => continue,
+                (None, Some((new, _))) => {
+                    // Deleted here. Remember what fits of it as it was, so that if undo brings
+                    // it back, later edits can still be taken.
+                    let mut tab = old.clone();
+                    tab.cols = old.cols.min(new.cols + room);
+                    room -= tab.cols.saturating_sub(new.cols);
+                    tab.cells.retain(|cell| cell.0 < tab.cols);
+                    tab.widths.retain(|width| width.0 < tab.cols);
+                    let real =
+                        |(_, new): &&(String, String)| !new.starts_with([ONLY_HERE, MISSING]);
+                    let names = called.base.iter().filter(real).cloned().collect();
+                    for (_, _, input, style) in &mut tab.cells {
+                        *input = renamed(input, *style, &names).0;
+                    }
+                    tab.name.clone_from(&new.name);
+                    agreed.push(tab);
+                    continue;
+                }
             };
             let ours = here.tables.iter().find(|tab| tab.id == t.id).unwrap();
-            let none = Renames::new();
             let m = merge(
-                &cells(old, &none),
-                &cells(ours, &to_google),
-                &cells(new, &none),
+                &cells(old, &called.base),
+                &cells(ours, &called.here),
+                &cells(new, &Renames::new()),
+                broken,
             );
             out.cells += m.changes.len();
             out.kept += m.kept;
             for (at, (input, style)) in m.changes {
-                let input = renamed(&input, style, &to_here).0.into();
+                let input = renamed(&input, style, &called.local).0.into();
                 t.sheet.put(at, Cell { input, style });
             }
             // Rows and columns added on either side stay.
@@ -237,6 +393,19 @@ impl Project {
                 ..*new
             });
         }
+
+        for tab in &import.tabs {
+            if known.iter().any(|old| old.sheet_id == tab.sheet_id) {
+                continue;
+            }
+            let mut t = import::table(tab.clone(), tables.len());
+            t.name.clone_from(&called.tables[tables.len()]);
+            names::rename_in(&mut t.sheet, &called.local);
+            out.added.push(t.name.clone());
+            tables.push(t);
+            agreed.push(tab.clone());
+        }
+        agreed.sort_unstable_by_key(|tab| tab.id);
 
         let mut link = link.clone();
         link.last_seen_version = Some(import.file.version);
@@ -276,6 +445,18 @@ impl Project {
         if self.tables.iter().map(|t| t.cols).sum::<u32>() > MAX_COLS {
             self.tables = before;
             return Err("The spreadsheet no longer fits on one canvas. Nothing changed.");
+        }
+        // A new table goes to the right of everything, as a new tab does in Google.
+        let old = self.tables[..before.len()].iter();
+        let old = old.map(|t| t.position.get()[0] + t.size()[0]);
+        let charts = self.charts.iter().map(|c| c.position.get()[0] + c.size[0]);
+        let mut right = old.chain(charts).fold(f32::NEG_INFINITY, f32::max);
+        let top = self.tables[0].position.get()[1];
+        for i in before.len()..self.tables.len() {
+            let t = &self.tables[i];
+            t.position.set([right + GAP, top]);
+            right += GAP + t.size()[0];
+            self.order.push(i);
         }
         let active = &self.tables[self.active.0];
         self.active.1 = active.clamp(self.active.1);

@@ -126,13 +126,24 @@ impl Place {
 impl Page {
     fn restore(&self, p: &mut Project) {
         // Which Google tab a table belongs to is a fact about Google, not an edit.
-        let tabs: Vec<_> = p.tables.iter().map(|t| (t.id, t.sheet_id)).collect();
+        let agreed = p.google.as_ref().and_then(|link| link.baseline.as_ref());
+        let linked = agreed.is_some();
+        let tabs: Vec<_> = match agreed {
+            Some(base) => {
+                let tabs = base.snapshot.tables.iter();
+                tabs.map(|t| (t.id, t.sheet_id)).collect()
+            }
+            None => p.tables.iter().map(|t| (t.id, t.sheet_id)).collect(),
+        };
         p.name.clone_from(&self.content.name);
         p.tables.clone_from(&self.content.tables);
         p.charts.clone_from(&self.content.charts);
         for t in &mut p.tables {
-            if let Some((_, tab)) = tabs.iter().find(|(id, _)| *id == t.id) {
-                t.sheet_id = *tab;
+            match tabs.iter().find(|(id, _)| *id == t.id) {
+                Some((_, tab)) => t.sheet_id = *tab,
+                // Its tab is gone, or belongs to another table by now.
+                None if linked => t.sheet_id = None,
+                None => {}
             }
         }
         p.order.clone_from(&self.place.order);

@@ -431,6 +431,15 @@ impl Canvas {
         tx.instant();
     }
 
+    pub(in crate::canvas) fn google_address(&self) -> Option<String> {
+        let p = self.project();
+        let id = &p.google.as_ref()?.spreadsheet_id;
+        let tab = p.tables[p.active.0].sheet_id;
+        let tab = tab.map_or_else(String::new, |tab| format!("#gid={tab}"));
+        let url = format!("https://docs.google.com/spreadsheets/d/{id}/edit{tab}");
+        api::valid_file_id(id).then_some(url)
+    }
+
     pub(in crate::canvas) fn google_cancel(&mut self, tx: &mut Tx) {
         // Before the first Keychain lookup completes we don't know whether
         // setup is needed. Don't send a signed-in user to the JSON chooser.

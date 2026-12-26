@@ -15,6 +15,8 @@ pub(super) struct Import {
     pub file: Spreadsheet,
     pub(super) account_id: String,
     pub(super) tabs: Vec<Tab>,
+    // For each tab, the cells whose formula lost a reference in Google.
+    pub(super) broken: Vec<Vec<(u32, u32)>>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -22,7 +24,27 @@ pub(super) fn now_ms() -> u64 {
     now.unwrap_or_default().as_millis() as u64
 }
 
-fn unique(title: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(super) fn table(tab: Tab, index: usize) -> Table {
+    let mut sheet = Sheet::default();
+    for (c, w) in tab.widths {
+        sheet.set_width(c, w);
+    }
+    for (c, r, input, style) in tab.cells {
+        let input = input.into();
+        sheet.put(Pos::new(c, r), Cell { input, style });
+    }
+    let mut t = Table::new(&tab.name, sheet);
+    t.id = tab.id;
+    t.sheet_id = tab.sheet_id;
+    t.cols = tab.cols;
+    t.rows = tab.rows;
+    t.tint = Table::tint_for(index);
+    t.freeze_col = tab.freeze_col;
+    t.freeze_row = tab.freeze_row;
+    t
+}
+
+pub(super) fn unique(title: &str, taken: impl Fn(&str) -> bool) -> String {
     let title = title.trim().replace(['\n', '\r'], " ");
     if !taken(&title) {
         return title;
@@ -68,39 +90,13 @@ impl Import {
             file,
             account_id,
             tabs,
+            broken: sheets.iter().map(grid::broken).collect(),
         })
     }
 
     fn project(self, name: String) -> Result<Project> {
-        let tables = self
-            .tabs
-            .into_iter()
-            .enumerate()
-            .map(|(i, tab)| {
-                let mut sheet = Sheet::default();
-                for (c, w) in tab.widths {
-                    sheet.set_width(c, w);
-                }
-                for (c, r, input, style) in tab.cells {
-                    sheet.put(
-                        Pos::new(c, r),
-                        Cell {
-                            input: input.into(),
-                            style,
-                        },
-                    );
-                }
-                let mut t = Table::new(&tab.name, sheet);
-                t.id = tab.id;
-                t.sheet_id = tab.sheet_id;
-                t.cols = tab.cols;
-                t.rows = tab.rows;
-                t.tint = Table::tint_for(i);
-                t.freeze_col = tab.freeze_col;
-                t.freeze_row = tab.freeze_row;
-                t
-            })
-            .collect();
+        let tabs = self.tabs.into_iter().enumerate();
+        let tables = tabs.map(|(i, tab)| table(tab, i)).collect();
         let mut project = Project::new(name, tables);
         let link = Link {
             spreadsheet_id: self.file.id,

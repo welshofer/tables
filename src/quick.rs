@@ -141,7 +141,6 @@ pub(crate) fn palette<S: 'static>(
                 let step = if back { count - 1 } else { 1 };
                 let index = (quick.pick() + step) % count;
                 quick.cursor = Some((quick.query.text.clone(), index));
-                tx.announce(&*matches[index].title, rune::LiveRegion::Polite);
             }
             _ => return false,
         }
@@ -150,6 +149,8 @@ pub(crate) fn palette<S: 'static>(
     let matches = quick.matches();
     let count = matches.len();
     let pick = quick.pick();
+    let chosen = matches.get(pick);
+    let chosen = chosen.map_or_else(String::new, |action| format!("quick-{}", action.id));
     let first = pick
         .saturating_sub(ROWS / 2)
         .min(count.saturating_sub(ROWS));
@@ -166,7 +167,7 @@ pub(crate) fn palette<S: 'static>(
                 row()
                     .key(format!("quick-{id}"))
                     .role("option")
-                    .label(title.clone())
+                    .label(format!("{title}, {aside}"))
                     .checked(on)
                     .w_full()
                     .h(32.0)
@@ -207,6 +208,7 @@ pub(crate) fn palette<S: 'static>(
             text_input(&quick.query, font(14.0, 400.0))
                 .key("quick-query")
                 .label("Search actions")
+                .active_descendant(chosen)
                 .single_line()
                 .placeholder("Search actions", t.muted)
                 .grow(1.0)
@@ -236,7 +238,14 @@ pub(crate) fn palette<S: 'static>(
                 .padding(7.0)
                 .gap(2.0)
                 .child(search)
-                .children(rows)
+                .children((count > 0).then(|| {
+                    col()
+                        .role("listbox")
+                        .label("Actions")
+                        .w_full()
+                        .gap(2.0)
+                        .children(rows)
+                }))
                 .children((count == 0).then(|| {
                     text("No matching actions")
                         .key("quick-empty")

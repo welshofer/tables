@@ -402,7 +402,8 @@ impl Plot<'_> {
             }
         }
         if line {
-            card = card.child(canvas(lines).absolute(0.0, 0.0).size(w, h).inert());
+            let lines = canvas(lines).absolute(0.0, 0.0).size(w, h);
+            card = card.child(lines.inert().a11y_hidden());
         }
         card.children(marks).children(labels)
     }

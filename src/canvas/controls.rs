@@ -36,10 +36,10 @@ fn within(e: El, i: usize, at: Pos, from: [f32; 2]) -> El {
         (d.x, d.y) = (own[0] + from[0], own[1] + from[1]);
         if !began {
             (d.data, d.phase) = (1.0, Phase::Down);
-            s.pointer(i, Target::Cell(at), d, tx);
+            s.pointer(i, Target::Cell(at), d.into(), tx);
             d.phase = Phase::Move;
         }
-        s.pointer(i, Target::Cell(at), d, tx);
+        s.pointer(i, Target::Cell(at), d.into(), tx);
         [d.x, d.y] = own;
         tx.instant();
     })
@@ -116,14 +116,14 @@ pub(super) fn arrow(i: usize, at: Pos, format: Format, [w, h]: [f32; 2], t: &The
         .key(key.clone())
         .role("button")
         .label(format!("Choose for {at}"))
-        .size(18.0, 20.0)
-        .radius(4.0)
+        .size(24.0, h.min(24.0))
+        .radius(5.0)
         .center()
         .hover(t.hover)
         .cursor(Cursor::Pointer)
         .child(icon(&icons::CHEVRON, 13.0).color(t.muted))
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_choices(i, at, own, &key, tx));
-    let from = [w - 24.0, h / 2.0 - 10.0];
+    let from = [w - 26.0, (h - h.min(24.0)) / 2.0];
     Some(within(arrow, i, at, from).absolute(from[0], from[1]))
 }
 

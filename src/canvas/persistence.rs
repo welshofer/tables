@@ -610,11 +610,12 @@ impl Canvas {
 
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
         self.record();
+        let moved = self.say_selection(tx);
         self.refresh_menus();
         #[cfg(target_os = "macos")]
         self.live_start();
         let hushed = self.hush(clock, tx);
-        self.autosave(clock, tx) || hushed
+        self.autosave(clock, tx) || hushed || moved
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {

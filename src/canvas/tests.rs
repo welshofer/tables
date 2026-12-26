@@ -42,6 +42,8 @@ mod project_tests;
 mod rows_tests;
 #[path = "rules_tests.rs"]
 mod rules_tests;
+#[path = "spoken_tests.rs"]
+mod spoken_tests;
 #[path = "suggest_tests.rs"]
 mod suggest_tests;
 #[path = "words_tests.rs"]

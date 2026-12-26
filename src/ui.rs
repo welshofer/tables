@@ -892,7 +892,7 @@ pub(crate) fn format_button(t: &Theme, format: Format, compact: bool) -> El {
         Format::Rating => "Star Rating",
         Format::Menu(_) => "Pop-Up Menu",
     };
-    button(t, "format", "Number Format")
+    button(t, "format", &format!("Number Format: {format_name}"))
         .pl(10.0)
         .pr(5.0)
         .gap(2.0)

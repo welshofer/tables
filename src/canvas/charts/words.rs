@@ -2,7 +2,7 @@
 //! lined up and undone like a chart, and only draws and edits differently.
 
 use super::{Canvas, Chart, ChartKind, button, resize};
-use crate::canvas::{Project, rows};
+use crate::canvas::{Project, rows, spoken::At};
 use crate::engine::{HAlign, Pos, Rect, Style, Tint};
 use crate::theme::{Theme, font, styled_font};
 use crate::ui;
@@ -243,8 +243,9 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
             Some(HAlign::Right) => Align::End,
             _ => Align::Start,
         });
-    let mut card = el()
+    let card = el()
         .key(format!("chart-{i}"))
+        .role("group")
         .label(chart.title.clone().unwrap_or_else(|| "Empty text".into()))
         .absolute(0.0, 0.0)
         .live_offset(&chart.position)
@@ -253,6 +254,7 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         .cursor(Cursor::Grab)
         .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx))
         .child(words);
+    let mut card = s.reachable(card, At::Chart(i));
     if let Some(fill) = style.fill {
         card = card.fill(t.fill(fill));
     }

@@ -52,6 +52,8 @@ pub fn on_paper(tint: Tint) -> (u32, u32) {
     }
 }
 
+/// All text has a contrast of at least 4.5 to 1 with what is behind it, tinted rows and pressed
+/// buttons included.
 pub fn theme(dark: bool, contrast: bool) -> Theme {
     let c = Color::srgb;
     let mut t = if dark {
@@ -62,8 +64,8 @@ pub fn theme(dark: bool, contrast: bool) -> Theme {
             sidebar: c(0x262628),
             header: c(0x222224),
             text: c(0xF2F2F5),
-            muted: c(0xA1A1A8),
-            secondary: Color::srgba(0xF2F2F59A),
+            muted: c(0xA7A7AE),
+            secondary: Color::srgba(0xF2F2F5B4),
             faint: c(0x75757C),
             line: c(0x2D2D30),
             edge: c(0x37373A),
@@ -74,7 +76,7 @@ pub fn theme(dark: bool, contrast: bool) -> Theme {
             field: Color::srgba(0xFFFFFF14),
             panel: c(0x2C2C2F),
             shadow: Color::srgba(0x00000073),
-            danger: c(0xFF6961),
+            danger: c(0xFF756D),
         }
     } else {
         Theme {
@@ -84,12 +86,12 @@ pub fn theme(dark: bool, contrast: bool) -> Theme {
             sidebar: c(0xF5F5F7),
             header: c(0xFBFBFC),
             text: c(0x1D1D1F),
-            muted: c(0x6E6E73),
-            secondary: Color::srgba(0x1D1D1F9F),
+            muted: c(0x67676C),
+            secondary: Color::srgba(0x1D1D1FB4),
             faint: c(0x98989D),
             line: c(0xEBEBEE),
             edge: c(0xE1E1E5),
-            accent: c(0x1F9D4D),
+            accent: c(0x15703A),
             on_accent: c(0xFFFFFF),
             hover: Color::srgba(0x0000000D),
             press: Color::srgba(0x0000001A),
@@ -288,6 +290,38 @@ mod tests {
                 let (ink, fill) = (light(t.ink(tint)), light(t.heading(tint)));
                 let contrast = ink.max(fill) / ink.min(fill);
                 assert!(contrast > 4.1, "{} {dark} {contrast}", tint.name());
+            }
+        }
+    }
+
+    #[test]
+    fn small_text_is_readable_on_everything_it_stands_on() {
+        // Layers are put together in sRGB, as on the screen.
+        let brightness = |layers: &[Color]| {
+            let [r, g, b, _] = layers.iter().fold([0.0; 4], |under, layer| {
+                let over = layer.premul_srgb(1.0);
+                [0, 1, 2, 3].map(|k| over[k] + under[k] * (1.0 - over[3]))
+            });
+            let [r, g, b] = [r, g, b].map(|v| (v * 255.0).round() as u8);
+            Color::srgb_u8(r, g, b).luminance() + 0.05
+        };
+        for (dark, strong) in [(false, false), (false, true), (true, false), (true, true)] {
+            let t = theme(dark, strong);
+            let on = t.accent.alpha(0.13);
+            for (ink, back) in [
+                (t.muted, vec![t.workspace]),
+                (t.muted, vec![t.sidebar, t.field]),
+                (t.muted, vec![t.panel, on]),
+                (t.secondary, vec![t.sidebar, crate::ui::selected_fill(&t)]),
+                (t.accent, vec![t.bg, on, t.hover]),
+                (t.accent, vec![t.fill(Tint::Green)]),
+                (t.on_accent, vec![t.accent]),
+                (t.danger, vec![t.bg.mix(t.fill(Tint::Yellow), 0.55)]),
+            ] {
+                let text = brightness(&[&back[..], &[ink]].concat());
+                let back = brightness(&back);
+                let contrast = text.max(back) / text.min(back);
+                assert!(contrast >= 4.5, "{ink:?} {dark} {strong} {contrast}");
             }
         }
     }

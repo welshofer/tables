@@ -6,7 +6,7 @@ mod picker;
 mod radial;
 mod resize;
 
-use super::{Canvas, Project, Table, inspector, names};
+use super::{Canvas, Project, Rename, Table, inspector, names, view};
 use crate::engine::refs::{Axis, Corner, Reference};
 use crate::engine::{Format, Pos, Rect, Splice, Value, col_name, value};
 use crate::theme::{Theme, font};
@@ -24,6 +24,7 @@ pub(super) enum ChartKind {
     Column,
     Bar,
     Line,
+    Area,
     Pie,
     Donut,
 }
@@ -38,6 +39,7 @@ impl ChartKind {
             Self::Column => "Column chart",
             Self::Bar => "Bar chart",
             Self::Line => "Line chart",
+            Self::Area => "Area chart",
             Self::Pie => "Pie chart",
             Self::Donut => "Donut chart",
         }
@@ -54,6 +56,13 @@ pub(super) struct Chart {
     pub(super) position: Live<[f32; 2]>,
     pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
+    /// Its own title. Without one it has the name of its table.
+    pub(super) title: Option<String>,
+    /// The series stand on top of each other.
+    pub(super) stacked: bool,
+    pub(super) legend: bool,
+    /// Every mark has its value beside it.
+    pub(super) values: bool,
 }
 
 impl Chart {
@@ -66,6 +75,10 @@ impl Chart {
             position: Live::new(position),
             size: SIZE,
             unlinked: false,
+            title: None,
+            stacked: false,
+            legend: true,
+            values: false,
         }
     }
 
@@ -88,12 +101,18 @@ impl Chart {
             position,
             size,
             unlinked,
+            title,
+            stacked,
+            legend,
+            values,
         } = self;
         (*kind, *series, *table) == (other.kind, other.series, other.table)
             && *range == other.range
             && position.get() == other.position.get()
             && *size == other.size
             && *unlinked == other.unlinked
+            && *title == other.title
+            && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -106,6 +125,7 @@ impl Clone for Chart {
     fn clone(&self) -> Self {
         Self {
             position: Live::new(self.position.get()),
+            title: self.title.clone(),
             ..*self
         }
     }
@@ -125,7 +145,21 @@ pub(super) fn moved(range: Rect, edit: Splice) -> Option<Rect> {
     range.spliced(edit).map(|moved| moved.rect())
 }
 
+impl ChartKind {
+    /// Whether several series can stand on top of each other.
+    fn stacks(self) -> bool {
+        matches!(self, Self::Column | Self::Bar | Self::Area)
+    }
+}
+
 impl Project {
+    pub(super) fn chart_title(&self, i: usize) -> &str {
+        let chart = &self.charts[i];
+        let table = self.tables.get(chart.table).filter(|_| !chart.unlinked);
+        let named = table.map_or(chart.kind.title(), |table| &table.name);
+        chart.title.as_deref().unwrap_or(named)
+    }
+
     pub(super) fn splice_charts(&mut self, target: usize, edit: Splice) {
         for chart in self
             .charts
@@ -360,6 +394,24 @@ pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
     Plot::new(p, table, range).rows
 }
 
+/// Where the values of these cells go on the axis.
+#[cfg(test)]
+pub(super) fn spans(
+    p: &Project,
+    table: usize,
+    range: Rect,
+    kind: ChartKind,
+    stacked: bool,
+) -> Vec<Vec<Option<(f64, f64)>>> {
+    let plot = Plot::new(p, table, range);
+    let rows: Vec<_> = (range.min.row..=range.max.row).collect();
+    let mut spans = plot.spans(&rows, kind, stacked);
+    for (from, to) in spans.iter_mut().flatten().flatten() {
+        (*from, *to) = (*from * plot.largest(), *to * plot.largest());
+    }
+    spans
+}
+
 impl<'a> Plot<'a> {
     fn new(p: &'a Project, table: usize, range: Rect) -> Self {
         let t = &p.tables[table];
@@ -470,7 +522,7 @@ impl<'a> Plot<'a> {
         if chart.kind.radial() {
             self.draw_radial(card, t, i, chart)
         } else {
-            self.draw_cartesian(card, t, i, chart.kind)
+            self.draw_cartesian(card, t, i, chart)
         }
     }
 }
@@ -500,7 +552,8 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
             let source = source(s, i);
             let chart = &p.charts[i];
             let [w, h] = chart.size;
-            let title = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
+            let named = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
+            let title = chart.title.as_deref().unwrap_or(named);
             let selected = p.chart == Some(i);
             let card = el()
                 .key(format!("chart-{i}"))
@@ -515,16 +568,19 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     if selected { 2.0 } else { 1.0 },
                     if selected { t.accent } else { t.edge },
                 )
-                .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx))
-                .child(
-                    text(title.to_owned())
-                        .key(format!("chart-{i}-title"))
-                        .absolute(16.0, 12.0)
-                        .size(w - 32.0, 24.0)
-                        .font(font((16.0 * w / SIZE[0]).clamp(15.0, 19.0), 650.0))
-                        .color(t.text)
-                        .truncate_fade(),
-                );
+                .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx));
+            let card = card.child(match s.renaming == Some(Rename::Chart(i)) {
+                true => view::name_field(s, t, Rename::Chart(i))
+                    .absolute(9.0, 7.0)
+                    .size(w - 18.0, 30.0),
+                false => text(title.to_owned())
+                    .key(format!("chart-{i}-title"))
+                    .absolute(16.0, 12.0)
+                    .size(w - 32.0, 24.0)
+                    .font(font((16.0 * w / SIZE[0]).clamp(15.0, 19.0), 650.0))
+                    .color(t.text)
+                    .truncate_fade(),
+            });
             let card = match source {
                 Some((table, r)) => Plot::new(p, table, r).draw(card, t, i),
                 None => message(
@@ -620,7 +676,9 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         let plot = Plot::new(p, table, r);
         section = section
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
-            .child(picker::series(&plot, chart, s.chart_data.is_some(), t));
+            .child(picker::series(&plot, chart, s.chart_data.is_some(), t))
+            .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
+            .child(picker::options(chart, plot.series.len(), t));
     }
     if s.chart_data.is_none() {
         section = section

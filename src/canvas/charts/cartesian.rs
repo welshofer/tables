@@ -1,11 +1,60 @@
-//! Grouped columns, horizontal bars and lines share a signed value axis.
+//! Columns, horizontal bars, lines and areas share a signed value axis.
 
-use super::{ChartKind, Plot, SIZE, color, swatch};
+use super::{Chart, ChartKind, Plot, SIZE, color, swatch};
 use crate::engine::Pos;
 use crate::theme::{Theme, font};
-use rune::{Align, El, LineCap, Shape, canvas, col, el, row, text};
+use rune::{Align, Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
+
+/// From where to where on the value axis a mark goes, as multiples of `largest`, so that sums stay
+/// finite. None where a value is missing.
+type Span = Option<(f64, f64)>;
+
+/// The area between two lines from one point to the next, in shapes without a dent. Where the lines
+/// cross, there is one on either side.
+fn strip([from, to]: [[f32; 2]; 2], [next_from, next_to]: [[f32; 2]; 2]) -> Vec<Vec<[f32; 2]>> {
+    let (before, after) = (to[1] - from[1], next_to[1] - next_from[1]);
+    if before * after >= 0.0 {
+        return vec![vec![from, to, next_to, next_from]];
+    }
+    let part = before / (before - after);
+    let cross = [0, 1].map(|axis| to[axis] + part * (next_to[axis] - to[axis]));
+    vec![vec![from, to, cross], vec![cross, next_to, next_from]]
+}
 
 impl Plot<'_> {
+    /// About the largest value on either side of zero. A power of two, which divides exactly.
+    pub(super) fn largest(&self) -> f64 {
+        match self.max.max(-self.min) {
+            0.0 => 1.0,
+            // The logarithm of the largest number there is comes out as 1024, one too many.
+            largest => largest.log2().floor().min(1023.0).exp2(),
+        }
+    }
+
+    /// Each value of each series, from zero or on top of the series before it.
+    pub(super) fn spans(&self, rows: &[u32], kind: ChartKind, stacked: bool) -> Vec<Vec<Span>> {
+        let area = kind == ChartKind::Area;
+        let scale = self.largest();
+        let mut ends = vec![[0.0_f64; 2]; rows.len()];
+        let mut span = |c: u32, k: usize| {
+            let n = self.number(Pos::new(c, rows[k])).map(|n| n / scale);
+            if !stacked {
+                return n.map(|n| (0.0, n));
+            }
+            // An area goes on where nothing is added.
+            let n = if area { Some(n.unwrap_or(0.0)) } else { n }?;
+            // Columns below zero hang down from it. Areas follow the running total.
+            let end = &mut ends[k][usize::from(n < 0.0 && !area)];
+            let from = *end;
+            *end += n;
+            Some((from, *end))
+        };
+        let series = self.series.iter();
+        series
+            .map(|&c| (0..rows.len()).map(|k| span(c, k)).collect())
+            .collect()
+    }
+
     // Long series names share the available width. A second row is worth
     // the space only on taller cards. Reserve room for the overflow count.
     fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32) {
@@ -57,20 +106,44 @@ impl Plot<'_> {
         (legend, 41.0 + (line_height + 5.0) * lines as f32 - 5.0)
     }
 
-    pub(super) fn draw_cartesian(&self, card: El, t: &Theme, i: usize, kind: ChartKind) -> El {
+    pub(super) fn draw_cartesian(&self, card: El, t: &Theme, i: usize, chart: &Chart) -> El {
+        let kind = chart.kind;
         let [w, h] = self.p.charts[i].size;
         let zoom = (w / SIZE[0]).min(h / SIZE[1]).sqrt().clamp(1.0, 1.2);
-        let (legend, legend_end) = self.legend(t, i, 12.0 * zoom);
+        let (legend, legend_end) = match chart.legend {
+            true => self.legend(t, i, 12.0 * zoom),
+            false => (el(), 34.0),
+        };
         let mut card = card.child(legend);
         let horizontal = kind == ChartKind::Bar;
-        let line = kind == ChartKind::Line;
+        let area = kind == ChartKind::Area;
+        let line = kind == ChartKind::Line || area;
+        let stacked = chart.stacked && kind.stacks() && self.series.len() > 1;
+
+        // Plot::rows omits rows without any numbers. A missing measurement
+        // must break a line even if every series is blank at that category.
+        // Filtered rows occupy no space in any chart.
+        let rows = if line {
+            (self.rows[0]..=*self.rows.last().unwrap())
+                .filter(|&r| self.p.tables[self.table].row_visible(r))
+                .collect()
+        } else {
+            self.rows.clone()
+        };
+        let spans = self.spans(&rows, kind, stacked);
+        let ends = spans.iter().flatten().flatten().map(|(_, end)| *end);
+        let (least, most) = ends.fold((0.0_f64, 0.0_f64), |(least, most), n| {
+            (least.min(n), most.max(n))
+        });
         let left = if horizontal {
             (w * 0.21).clamp(74.0, 150.0)
         } else {
             62.0 * zoom
         };
         let right = if horizontal {
-            32.0 * zoom
+            // The longest bar has its value behind it as well.
+            let room = if chart.values && !stacked { 24.0 } else { 0.0 };
+            (32.0 + room) * zoom
         } else {
             (w * 0.038).clamp(14.0, 32.0)
         };
@@ -79,16 +152,14 @@ impl Plot<'_> {
         let width = w - left - right;
         let height = bottom - top;
 
-        // Normalize before subtracting so even the span from -f64::MAX to
-        // f64::MAX stays finite. Keep an axis when all the values are zero.
-        let magnitude = self.max.max(-self.min);
-        let (scale, low, high) = if magnitude == 0.0 {
-            (1.0, 0.0, 1.0)
-        } else {
-            (magnitude, self.min / magnitude, self.max / magnitude)
+        // Keep an axis when all the values are zero.
+        let scale = self.largest();
+        let (low, high) = match least == most {
+            true => (0.0, 1.0),
+            false => (least, most),
         };
         let position = |n: f64| {
-            let fraction = ((n / scale - low) / (high - low)) as f32;
+            let fraction = ((n - low) / (high - low)) as f32;
             if horizontal {
                 left + fraction * width
             } else {
@@ -135,12 +206,14 @@ impl Plot<'_> {
         };
         for step in 0..=steps {
             let fraction = step as f64 / steps as f64;
-            let n = (low * (1.0 - fraction) + high * fraction) * scale;
+            let n = low * (1.0 - fraction) + high * fraction;
             let at = position(n);
             if (at - baseline).abs() < clearance * zoom {
                 continue;
             }
-            let (label, rule) = tick(at, self.tick(n));
+            // A stack can be higher than the largest number there is.
+            let n = Some(n * scale).filter(|n| n.is_finite());
+            let (label, rule) = tick(at, n.map_or_else(String::new, |n| self.tick(n)));
             card = card
                 .child(rule.fill(t.line))
                 .child(label.key(format!("chart-{i}-tick-{step}")));
@@ -150,16 +223,6 @@ impl Plot<'_> {
             .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
             .child(zero);
 
-        // Plot::rows omits rows without any numbers. A missing measurement
-        // must break a line even if every series is blank at that category.
-        // Filtered rows occupy no space in any chart.
-        let rows = if line {
-            (self.rows[0]..=*self.rows.last().unwrap())
-                .filter(|&r| self.p.tables[self.table].row_visible(r))
-                .collect()
-        } else {
-            self.rows.clone()
-        };
         let (start, span, spacing) = if horizontal {
             (top, height, 18.0 * zoom)
         } else {
@@ -183,48 +246,156 @@ impl Plot<'_> {
         }
 
         let max_step = (span / 7.0).min(axis / 2.0).max(50.0);
-        let step = (group * 0.76 / self.series.len() as f32).min(max_step);
+        let beside = if stacked { 1 } else { self.series.len() };
+        let step = (group * 0.76 / beside as f32).min(max_step);
+        let radius = (group * 0.33).clamp(1.75, 4.0 * zoom);
         let mut lines = Shape::new();
-        let mut marks = Vec::new();
+        let (mut marks, mut labels, mut taken) = (Vec::new(), Vec::new(), Vec::new());
+        let place = |j: usize, k: usize, (from, to): (f64, f64)| {
+            let (origin, value) = (position(from), position(to));
+            if line {
+                return [mid(k) - radius, value - radius, 2.0 * radius, 2.0 * radius];
+            }
+            let j = if stacked { 0.0 } else { j as f32 };
+            let offset = mid(k) + (j + 0.06 - beside as f32 / 2.0) * step;
+            let (edge, length) = (value.min(origin), (value - origin).abs());
+            match horizontal {
+                true => [edge, offset, length, 0.88 * step],
+                false => [offset, edge, 0.88 * step, length],
+            }
+        };
+        if chart.values && !stacked {
+            // A value on or next to another mark would be read as the value of that one.
+            for (j, &c) in self.series.iter().enumerate() {
+                for (k, &r) in rows.iter().enumerate() {
+                    let mark = spans[j][k].map(|span| place(j, k, span));
+                    taken.extend(mark.map(|mark| (Pos::new(c, r), mark)));
+                }
+            }
+        }
         for (j, &c) in self.series.iter().enumerate() {
             let ink = color(t, self.range, c);
             let name = self.name(c);
+            if area {
+                // Series that stand on each other don't overlap, so their colors can be solid.
+                let paint = match stacked {
+                    true => t.bg.mix(ink, 0.55),
+                    false => ink.alpha(0.24),
+                };
+                let ends = |k: usize| {
+                    let (from, to) = spans[j].get(k).copied().flatten()?;
+                    Some([from, to].map(|n| [mid(k), position(n)]))
+                };
+                for k in 1..rows.len() {
+                    if let (Some(left), Some(mut right)) = (ends(k - 1), ends(k)) {
+                        if stacked {
+                            // A hair of overlap leaves no gap between two strips.
+                            right.iter_mut().for_each(|end| end[0] += 0.5);
+                        }
+                        for corners in strip(left, right) {
+                            let start = Path::new().move_to(corners[0]);
+                            let path = corners[1..].iter().copied().fold(start, Path::line_to);
+                            lines = lines.fill_path(&path.close(), paint);
+                        }
+                    }
+                }
+            }
             let mut previous = None;
             for (k, &r) in rows.iter().enumerate() {
                 let at = Pos::new(c, r);
-                let Some(n) = self.number(at) else {
+                let Some(span) = spans[j][k] else {
                     previous = None;
                     continue;
                 };
-                let value = position(n);
+                let (origin, value) = (position(span.0), position(span.1));
+                let [x, y, wide, tall] = place(j, k, span);
                 let mark = if line {
                     let point = [mid(k), value];
                     if let Some(from) = previous {
                         lines = lines.segment(from, point, 2.25 * zoom, LineCap::Round, ink);
                     }
                     previous = Some(point);
-                    let radius = (group * 0.33).clamp(1.75, 4.0 * zoom);
                     el().key(format!("chart-{i}-point-{at}"))
-                        .absolute(mid(k) - radius, value - radius)
-                        .size(2.0 * radius, 2.0 * radius)
                         .radius(radius)
-                        .fill(ink)
                         .border((radius * 0.35).min(1.5), t.bg)
                 } else {
-                    let offset = mid(k) + (j as f32 + 0.06 - self.series.len() as f32 / 2.0) * step;
-                    let edge = value.min(baseline);
-                    let length = (value - baseline).abs();
-                    let thickness = 0.88 * step;
-                    let bar = el()
-                        .key(format!("chart-{i}-bar-{at}"))
-                        .fill(ink)
-                        .radius(2.0_f32.min(step * 0.25));
-                    if horizontal {
-                        bar.absolute(edge, offset).size(length, thickness)
-                    } else {
-                        bar.absolute(offset, edge).size(thickness, length)
-                    }
+                    el().key(format!("chart-{i}-bar-{at}"))
+                        .radius(2.0_f32.min(step * 0.25))
                 };
+                let mark = mark.absolute(x, y).size(wide, tall).fill(ink);
+                if self.number(at).is_none() {
+                    // The area only goes on here.
+                    continue;
+                }
+                if let Some(n) = self.number(at).filter(|_| chart.values) {
+                    let label = self.tick(n);
+                    let long = label.chars().count() as f32 * 6.4 * zoom + 4.0;
+                    // As high as a digit, with a little room. Next to a point it takes more to tell
+                    // which one is meant.
+                    let high = if line { 13.0 } else { 9.0 } * zoom;
+                    let extent = (value - origin).abs();
+                    // Away from zero is up in columns and to the right in bars.
+                    let way = if (n < 0.0) == horizontal { -1.0 } else { 1.0 };
+                    let across = mid(k) + (j as f32 + 0.5 - beside as f32 / 2.0) * step;
+                    let on = if area { t.text } else { t.bg };
+                    // The best place first, then where it could go instead.
+                    let places = match (horizontal, stacked) {
+                        (true, true) if extent >= long && step >= 13.0 * zoom => {
+                            vec![((origin + value) / 2.0, mid(k), on)]
+                        }
+                        (false, true) if extent >= 13.0 * zoom && (line || step >= long) => {
+                            vec![(mid(k), (origin + value) / 2.0, on)]
+                        }
+                        (true, false) if step >= high => {
+                            let away = way * (long / 2.0 + 3.0);
+                            let within = extent >= long + 8.0 && tall >= 12.0 * zoom;
+                            let within = within.then_some((value - away, across, on));
+                            let beyond = std::iter::once((value + away, across, t.text));
+                            beyond.chain(within).collect()
+                        }
+                        (false, false) if line && group >= long => [-11.0, 11.0]
+                            .map(|dy| (mid(k), value + dy * zoom, t.text))
+                            .to_vec(),
+                        // Wider than its column, it can still have room on one side.
+                        (false, false) if !line && group >= long => {
+                            let away = way * 8.0 * zoom;
+                            let aside = ((long - wide) / 2.0).max(0.0);
+                            let within = extent >= 19.0 * zoom && wide >= long;
+                            let within = within.then_some((across, value - away, on));
+                            let beyond = [0.0, -aside, aside];
+                            let beyond = beyond.map(|dx| (across + dx, value + away, t.text));
+                            beyond.into_iter().chain(within).collect()
+                        }
+                        _ => vec![],
+                    };
+                    let clear = |&&(x, y, _): &&(f32, f32, Color)| {
+                        let (x, y) = (x - long / 2.0, y - high / 2.0);
+                        let others = taken.iter().filter(|(mark, _)| *mark != at);
+                        (x >= left - 2.0 && x + long <= w - 3.0)
+                            && (y >= legend_end - 3.0 && y + high <= bottom + 6.0)
+                            && others
+                                .map(|(_, taken)| taken)
+                                .all(|&[left, top, wide, tall]| {
+                                    let beside = x + long <= left || left + wide <= x;
+                                    beside || y + high <= top || top + tall <= y
+                                })
+                    };
+                    if let Some(&(x, y, ink)) = places.iter().find(clear) {
+                        let x = x - long / 2.0;
+                        taken.push((at, [x, y - high / 2.0, long, high]));
+                        labels.push(
+                            text(label)
+                                .key(format!("chart-{i}-value-{at}"))
+                                .absolute(x, y - 6.5 * zoom)
+                                .size(long, 13.0 * zoom)
+                                .align(Align::Center)
+                                .align_y(Align::Center)
+                                .font(font(10.5 * zoom, 550.0))
+                                .color(ink)
+                                .inert(),
+                        );
+                    }
+                }
                 let val = self.p.results.display(self.table, at);
                 let label = format!("{} · {name} · {val}", categories[k]);
                 marks.push(mark.label(label.clone()).help(label));
@@ -233,6 +404,6 @@ impl Plot<'_> {
         if line {
             card = card.child(canvas(lines).absolute(0.0, 0.0).size(w, h).inert());
         }
-        card.children(marks)
+        card.children(marks).children(labels)
     }
 }

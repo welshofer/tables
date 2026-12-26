@@ -342,3 +342,146 @@ fn escape_cancels_chart_movement_and_delete_leaves_the_source_intact() {
     assert!(p.charts.is_empty());
     assert_eq!(p.tables[1].sheet.input(B2), TOTAL);
 }
+
+#[test]
+fn stacked_series_stand_on_each_other_and_hang_below_zero() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.enter(Pos::new(2, 2), "-$1000");
+        sheet.enter(Pos::new(2, 3), "");
+        s.project_mut().recalculate();
+    });
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    let bars =
+        |w: &Window, row: u32| ["B", "C", "D"].map(|col| w.at(&format!("chart-0-bar-{col}{row}")));
+    let [b, c, d] = bars(&w, 2);
+    assert!(b.0 < c.0 && c.0 < d.0);
+    w.rt.click("chart-stacked");
+    w.rt.click("chart-values");
+    w.rt.frame(FRAME);
+    let [b, c, d] = bars(&w, 2);
+    assert!((b.0 - c.0).abs() < 0.1 && (c.0 - d.0).abs() < 0.1);
+    assert!(b.1 > c.1 && c.1 > d.1);
+    let [b, c, d] = bars(&w, 3);
+    assert!(c.1 > b.1 && b.1 > d.1);
+    assert!(w.rt.find("chart-0-bar-C4").is_none() && w.rt.find("chart-0-value-B2").is_some());
+    // An area goes on over a missing value, a line and a column don't.
+    w.rt.click("chart-type-area");
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let source = Rect::new(Pos::new(1, 1), Pos::new(2, 3));
+    let spans = |kind, stacked| charts::spans(p, 0, source, kind, stacked).remove(1);
+    use charts::ChartKind::{Area, Column};
+    let of = |ends: [(f64, f64); 3]| ends.map(Some).to_vec();
+    let area = of([(4800.0, 6700.0), (3200.0, 2200.0), (2400.0, 2400.0)]);
+    assert_eq!(spans(Area, true), area);
+    let columns = vec![Some((4800.0, 6700.0)), Some((0.0, -1000.0)), None];
+    assert_eq!(spans(Column, true), columns);
+    let alone = vec![Some((0.0, 1900.0)), Some((0.0, -1000.0)), None];
+    assert_eq!(spans(Area, false), alone);
+    w.rt.click("chart-legend");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-legend-1").is_none());
+}
+
+#[test]
+fn values_stay_on_the_card_and_never_cover_each_other() {
+    let mut w = Window::open();
+    let fill = |w: &mut Window, rows: &[[&str; 3]]| {
+        w.rt.update(|s, _| {
+            let sheet = &mut s.project_mut().tables[0].sheet;
+            for (r, row) in (1..).zip(rows) {
+                for (c, input) in (1..).zip(row) {
+                    sheet.enter(Pos::new(c, r), input);
+                }
+            }
+            s.project_mut().recalculate();
+        });
+        w.rt.frame(FRAME);
+    };
+    let blank = ["", "", ""];
+    fill(
+        &mut w,
+        &[["$1234567", "", ""], ["$600000", "", ""], blank, blank],
+    );
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.click("chart-values");
+    w.rt.click("chart-type-bar");
+    w.rt.frame(FRAME);
+    // The longest bar has no room behind it, so its value goes inside.
+    let (value, _) = w.at("chart-0-value-B2");
+    let (right, _) = w.at("chart-0-resize-se");
+    let (bar, _) = w.at("chart-0-bar-B2");
+    assert!(value + 20.0 < right && value > bar);
+    // In columns it stands on top, even of a very small one. A negative one has it below.
+    fill(&mut w, &[["1", "", ""], ["1000", "", ""], ["-900", "", ""]]);
+    w.rt.click("chart-type-column");
+    w.rt.frame(FRAME);
+    let above = ["B2", "B3", "B4"]
+        .map(|at| w.at(&format!("chart-0-bar-{at}")).1 - w.at(&format!("chart-0-value-{at}")).1);
+    assert!(
+        above[0] > 5.0 && above[1] > 5.0 && above[2] < -5.0,
+        "{above:?}"
+    );
+
+    // Two lines close to each other: one value above, the other below.
+    fill(&mut w, &[["100", "101", ""], ["100", "101", ""], blank]);
+    w.rt.click("chart-type-line");
+    w.rt.frame(FRAME);
+    let [b, c] = ["B2", "C2"].map(|at| w.at(&format!("chart-0-value-{at}")).1);
+    assert!(b - c >= 13.0, "the lower value belongs below: {b} {c}");
+
+    // Even three of the largest numbers stand on each other as equals.
+    fill(&mut w, &[["1.7976931348623157e308"; 3], ["1e308"; 3]]);
+    w.rt.click("chart-type-column");
+    w.rt.click("chart-stacked");
+    w.rt.frame(FRAME);
+    let bars = ["B2", "C2", "D2"].map(|at| w.at(&format!("chart-0-bar-{at}")).1);
+    assert!(((bars[0] - bars[1]) - (bars[1] - bars[2])).abs() < 0.1 && bars[0] > bars[1]);
+}
+
+#[test]
+fn a_chart_can_have_a_title_of_its_own_and_goes_back_to_its_tables_name() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    let title = |w: &Window| w.rt.state.project().chart_title(0).to_owned();
+    assert_eq!(title(&w), "Revenue");
+    let (x, y) = w.at("chart-0-title");
+    for _ in 0..2 {
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_up(x, y);
+    }
+    w.rt.frame(FRAME);
+    w.keys("Sales by channel\n");
+    assert_eq!(title(&w), "Sales by channel");
+    w.shortcut('z');
+    assert_eq!(title(&w), "Revenue");
+    w.rt.click("chart-title-edit");
+    w.keys("Channels\n");
+    w.rt.click("chart-stacked");
+    w.rt.click("chart-legend");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut w = file.open();
+    let chart = &w.rt.state.project().charts[0];
+    assert_eq!(
+        (chart.stacked, chart.legend, chart.values),
+        (true, false, false)
+    );
+    assert_eq!(title(&w), "Channels");
+    // Without a title it follows the table again.
+    w.rt.click("chart-title-edit");
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().charts[0].title, None);
+    assert_eq!(title(&w), "Revenue");
+}

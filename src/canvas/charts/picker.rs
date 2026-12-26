@@ -1,8 +1,10 @@
 //! Type and single-series choices in the chart inspector.
-use super::{Canvas, Chart, ChartKind, Plot, color, swatch};
+use super::{Canvas, Chart, ChartKind, Plot, Rename, color, swatch};
 use crate::engine::{Pos, Rect};
 use crate::theme::{Theme, font};
+use crate::ui;
 use rune::{Cursor, El, Icon, Tx, col, el, icon, row, text};
+use rune_kit::Checkbox;
 
 static COLUMN: Icon = Icon::svg(
     "chart-column",
@@ -15,6 +17,10 @@ static BAR: Icon = Icon::svg(
 static LINE: Icon = Icon::svg(
     "chart-line",
     r#"<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 18l6-8 6 4 8-9"/></svg>"#,
+);
+static AREA: Icon = Icon::svg(
+    "chart-area",
+    r#"<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 21v-5l6-6 6 4 8-9v16z"/></svg>"#,
 );
 static PIE: Icon = Icon::svg(
     "chart-pie",
@@ -37,7 +43,7 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
             .checked(selected)
             .focusable(true)
             .cursor(Cursor::Pointer)
-            .size(if kind.radial() { 99.0 } else { 64.0 }, 56.0)
+            .size(64.0, 56.0)
             .center()
             .gap(4.0)
             .radius(7.0)
@@ -78,9 +84,60 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
         .child(
             row()
                 .gap(6.0)
+                .child(choice(Area, "Area", &AREA))
                 .child(choice(Pie, "Pie", &PIE))
                 .child(choice(Donut, "Donut", &DONUT)),
         )
+}
+
+/// The title, and what else a chart shows.
+pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
+    let kit = ui::kit(t);
+    let toggle = |key: &'static str, label: &'static str, on, set: fn(&mut Chart, bool)| {
+        Checkbox::new(on)
+            .label(label)
+            .on_toggle(move |s: &mut Canvas| {
+                if let Some(i) = s.project().chart {
+                    set(&mut s.project_mut().charts[i], !on);
+                    s.changed();
+                }
+            })
+            .build(&kit)
+            .key(key)
+            .w_full()
+            .h(23.0)
+    };
+    let rename = |s: &mut Canvas, tx: &mut Tx| {
+        if let Some(i) = s.project().chart {
+            s.rename(Rename::Chart(i), tx);
+        }
+    };
+    let mut list = col().w_full().gap(6.0).child(
+        super::button(t, "chart-title-edit", "Edit Title", t.text)
+            .mb(4.0)
+            .on_press(rename),
+    );
+    if chart.kind.stacks() && series > 1 {
+        let set: fn(&mut Chart, bool) = |chart, on| chart.stacked = on;
+        list = list.child(toggle(
+            "chart-stacked",
+            "Stack the series",
+            chart.stacked,
+            set,
+        ));
+    }
+    if !chart.kind.radial() {
+        let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
+        list = list.child(toggle("chart-legend", "Legend", chart.legend, set));
+        let set: fn(&mut Chart, bool) = |chart, on| chart.values = on;
+        list = list.child(toggle(
+            "chart-values",
+            "Values on the chart",
+            chart.values,
+            set,
+        ));
+    }
+    list
 }
 
 pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -> El {

@@ -126,7 +126,7 @@ Choose **Sync Now** to send pending changes or check Google immediately. Conflic
 
 ## Features in the original project
 
-- Over 140 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
+- Over 160 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Currency, percent and date formats, text styles, and cell colors.
 - Sorting, filling, and undo.
 - CSV import and export.

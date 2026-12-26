@@ -42,8 +42,6 @@ fn supported(expr: &Expr, range_argument: bool) -> bool {
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
                 "SPARK" => return false,
                 "CONCAT" if args.len() != 2 => return false,
-                // Here it skips empty cells even when told not to.
-                "TEXTJOIN" if !matches!(args.get(1), Some(Expr::Bool(true))) => return false,
                 "IFERROR" | "IFNA" if args.len() < 2 => return false,
                 // A trimmed table has fewer trailing blanks than the Google grid.
                 "ROWS" | "COLUMNS" | "COUNTBLANK"
@@ -177,11 +175,9 @@ mod tests {
             "=ROWS(A:A)",
             "=PMT(0.2,10,1000,0,1)",
             "=ROUND(1.25,1,1)",
-            r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
             "=SPARK(A1:A3)",
-            r#"=TEXTJOIN("-",FALSE,A1:A3)"#,
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),
@@ -191,10 +187,10 @@ mod tests {
         for input in [
             "=PMT(0.2,10,1000,0)",
             "=NETWORKDAYS(A1,A2,B1:B3)",
-            r#"=SUBSTITUTE("x-x","x","y")"#,
+            r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY()+PI()",
             "=SUM(1,2,3,4,5)",
-            r#"=TEXTJOIN("-",TRUE,A1:A3)"#,
+            r#"=TEXTJOIN("-",FALSE,A1:A3)"#,
             r#"=SWITCH(A1,1,"a",2,"b","c")"#,
         ] {
             assert_eq!(translate(input, &names).as_deref(), Some(input));

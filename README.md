@@ -21,7 +21,7 @@ open "dist/Tables Canvas.app"
 
 | Window | Storage | Google Sheets |
 | --- | --- | --- |
-| **Canvas** (default) | The Tables Canvas v4 workspace, including table layouts, charts and Google links | Import a spreadsheet as one canvas with a table per tab. Edits stay local. |
+| **Canvas** (default) | The Tables Canvas v4 workspace, including table layouts, charts and Google links | Import a spreadsheet as one canvas with a table per tab, then bring in later edits. Your own edits stay local. |
 | **Classic** (`--classic`) | The independent Tables Local library and its optional sync folder | [Open, refresh or send changes to a single tab](#google-sheets-in-classic). The session link ends at quit. |
 
 ## Google Sheets
@@ -29,6 +29,8 @@ open "dist/Tables Canvas.app"
 Click **Google Sheets** at the bottom of the Canvas sidebar, or choose **File → Google Sheets** if the sidebar is hidden. Choose **Sign in with Google** if prompted. No account is needed to work locally.
 
 Search files you’ve already shared with the app, or choose a file from Drive. **Import** creates a canvas, marked with a cloud in the sidebar. **Open Canvas** returns to the existing local copy without overwriting edits. **Refresh** refreshes the file list, not the cells. A saved link identifies the spreadsheet and tabs; it does **not** enable two-way sync.
+
+**Bring in later edits.** Choose **File → Update from Google Sheets**, or right-click the canvas in the sidebar. Tables takes what changed in Google and keeps what you changed here. When the same cell changed in both places, your version stays and the bottom of the window says how many were kept. One Undo reverses the whole update. Nothing is sent to Google. If tabs were added, renamed or deleted there, the canvas stays as it was.
 
 Canvas imports values, supported formulas, cross-tab references and basic formatting. Unsupported formulas use Google's calculated values. Merged regions, Google charts and advanced formatting aren't recreated.
 

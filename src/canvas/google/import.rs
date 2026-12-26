@@ -13,8 +13,13 @@ const INVALID: &str = "Google returned incomplete spreadsheet data. Try importin
 
 pub(super) struct Import {
     pub file: Spreadsheet,
-    account_id: String,
-    tabs: Vec<Tab>,
+    pub(super) account_id: String,
+    pub(super) tabs: Vec<Tab>,
+}
+
+pub(super) fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_millis() as u64
 }
 
 fn unique(title: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -103,10 +108,7 @@ impl Import {
             last_seen_version: Some(self.file.version),
             baseline: Some(Baseline {
                 version: self.file.version,
-                synced_at_ms: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64,
+                synced_at_ms: now_ms(),
                 snapshot: Snapshot::capture(&project),
             }),
         };

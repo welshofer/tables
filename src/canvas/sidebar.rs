@@ -302,8 +302,14 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         return item.px(6.0).child(view::name_field(s, t, Rename::Project));
     }
     let item = item
-        .on_secondary_press(move |_: &mut Canvas, at: PointerPress, tx: &mut Tx| {
-            let menu = PopupMenu::new()
+        .on_secondary_press(move |s: &mut Canvas, at: PointerPress, tx: &mut Tx| {
+            let mut menu = PopupMenu::new();
+            if s.projects[i].google.is_some() {
+                menu = menu
+                    .item(PopupItem::new("google-update", "Update from Google Sheets"))
+                    .separator();
+            }
+            let menu = menu
                 .item(PopupItem::new("duplicate", "Duplicate"))
                 .separator()
                 .item(PopupItem::new("delete", "Delete").destructive(true));
@@ -339,7 +345,7 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
                             icon(&icons::CLOUD, 14.0)
                                 .key(format!("project-google-{i}"))
                                 .label("Imported from Google Sheets")
-                                .help("Imported from Google Sheets. Edits stay on this Mac.")
+                                .help("Linked to Google Sheets. Your edits stay on this Mac.")
                                 .color(t.muted)
                         }))
                         .child(
@@ -563,6 +569,12 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
             s.switch_project(next, tx);
             s.say(message, tx);
             return;
+        }
+        "google-update" => {
+            if i != s.current {
+                s.switch_project(i, tx);
+            }
+            return s.act(id, tx);
         }
         "duplicate" => duplicate(&s.projects[i]),
         "recover" => s.deleted.remove(i),

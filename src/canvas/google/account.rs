@@ -21,6 +21,8 @@ const KEYCHAIN_ERROR: &str =
     "Couldn’t access the Google Sheets entry in Keychain. Check Keychain access and try again.";
 const CLIENT_ERROR: &str = "Choose the JSON file for a Google Desktop app OAuth client.";
 const SETUP: &str = "Set up a Google Desktop client first.";
+pub(super) const OTHER_ACCOUNT: &str =
+    "Sign in with the Google account this canvas came from to update it.";
 const PREVIEW: &str = "Google Sheets is unavailable in a temporary preview.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,7 @@ pub enum Action {
     SignIn,
     Pick,
     Import,
+    Update,
     Disconnect,
 }
 
@@ -45,6 +48,8 @@ pub struct State {
     pub cursor: usize,
     pub busy: Option<Action>,
     pub error: Option<&'static str>,
+    /// The open canvas is being updated, or something has to be fixed before it can be.
+    pub updating: bool,
     account_id: Option<String>,
     handle: Option<AppHandle<Canvas>>,
     cancel: Arc<AtomicBool>,
@@ -281,14 +286,17 @@ fn run(
                 }
             }
         }
-        Action::Import => {
+        Action::Import | Action::Update => {
             let (account_id, id) = selection.ok_or("Choose a spreadsheet to import.")?;
             if credentials
                 .session
                 .as_ref()
                 .is_none_or(|s| s.id != account_id)
             {
-                return Err("The connected account changed. Refresh your spreadsheet list.");
+                return Err(match action {
+                    Action::Update => OTHER_ACCOUNT,
+                    _ => "The connected account changed. Refresh your spreadsheet list.",
+                });
             }
             let access = credentials.access(service)?;
             check_cancel(cancel)?;
@@ -384,6 +392,7 @@ impl Canvas {
         self.finish(true, tx);
         tx.blur();
         self.google.open = true;
+        self.google.updating = false;
         self.google.search.clear();
         self.google.cursor = 0;
         tx.scroll_to_instant("google-list", 0.0, 0.0);
@@ -399,16 +408,40 @@ impl Canvas {
         tx.instant();
     }
 
+    /// Brings in what changed in Google since this canvas last agreed with it.
+    pub(in crate::canvas) fn google_update(&mut self, tx: &mut Tx) {
+        let Some(link) = &self.project().google else {
+            return;
+        };
+        let selection = (link.account_id.clone(), link.spreadsheet_id.clone());
+        self.end_rename(true);
+        self.finish(true, tx);
+        tx.blur();
+        let g = &mut self.google;
+        g.open = true;
+        g.updating = true;
+        g.error = None;
+        if g.handle.is_none() {
+            g.error = Some(PREVIEW);
+        } else if g.busy.is_none() {
+            // One request at a time. Otherwise this starts when the last one ends.
+            g.busy = Some(Action::Update);
+            self.google_start(Action::Update, None, Some(selection));
+        }
+        tx.instant();
+    }
+
     pub(in crate::canvas) fn google_cancel(&mut self, tx: &mut Tx) {
         // Before the first Keychain lookup completes we don't know whether
         // setup is needed. Don't send a signed-in user to the JSON chooser.
-        if self.google.busy == Some(Action::Load) && !self.google.configured {
+        let first = self.google.busy == Some(Action::Load) && !self.google.configured;
+        if first || self.google.updating {
             self.google.open = false;
         }
-        if matches!(
-            self.google.busy,
-            Some(Action::Load | Action::SignIn | Action::Pick | Action::Import | Action::Resume)
-        ) {
+        self.google.updating = false;
+        // Setup and disconnecting are over in a moment.
+        let quick = |busy| matches!(busy, Action::Configure | Action::Disconnect);
+        if self.google.busy.is_some_and(|busy| !quick(busy)) {
             self.google.cancel.store(true, Ordering::Release);
         }
         tx.instant();
@@ -434,7 +467,8 @@ impl Canvas {
             Ok(None) => {
                 self.google.error = None;
                 self.google.busy = Some(Action::Import);
-                self.google_start(Action::Import, None, Some(id));
+                let account = self.google.account_id.clone();
+                self.google_start(Action::Import, None, account.map(|account| (account, id)));
             }
         }
         tx.instant();
@@ -496,6 +530,9 @@ impl Canvas {
         if cancelled {
             self.google.busy = None;
             self.google.loaded = false;
+            if self.google.updating {
+                self.google_update(tx);
+            }
             tx.instant();
             return;
         }
@@ -508,15 +545,24 @@ impl Canvas {
             if matches!(action, Action::SignIn | Action::Pick) {
                 tx.focus_window("main");
             }
-            if let Some(import) = import {
-                if let Err(error) = self.google_import(import, tx) {
-                    self.google.error = Some(error);
+            if self.google.updating && action != Action::Update {
+                // This was only in the way, like signing in first.
+                if self.google.error.is_none() {
+                    self.google_update(tx);
                 }
+            } else if let Some(import) = import {
+                let result = match action {
+                    Action::Update => self.google_merge(&import, tx),
+                    _ => self.google_import(import, tx),
+                };
+                self.google.error = result.err();
             } else if picked {
                 // A linked file needs only a switch to its existing canvas.
                 self.google_action(Action::Import, tx);
             }
         }
+        // The list of files is still to be read.
+        self.google.loaded &= action != Action::Update;
         if action == Action::Resume {
             self.google.loaded = false;
             if let Some(error) = self.google.error {
@@ -586,11 +632,15 @@ impl State {
 }
 
 impl Canvas {
-    fn google_start(&mut self, action: Action, path: Option<PathBuf>, selected_id: Option<String>) {
+    fn google_start(
+        &mut self,
+        action: Action,
+        path: Option<PathBuf>,
+        selection: Option<(String, String)>,
+    ) {
         let handle = self.google.handle.clone().unwrap();
         self.google.cancel = Arc::default();
         let cancel = self.google.cancel.clone();
-        let account_id = self.google.account_id.clone();
         let linked: HashSet<_> = self
             .projects
             .iter()
@@ -602,7 +652,7 @@ impl Canvas {
                 SERVICE,
                 action,
                 path,
-                account_id.as_deref().zip(selected_id.as_deref()),
+                selection.as_ref().map(|(account, id)| (&**account, &**id)),
                 &cancel,
                 |id| {
                     if linked.contains(id) {
@@ -788,3 +838,6 @@ mod tests {
 #[cfg(test)]
 #[path = "import_tests.rs"]
 mod import_tests;
+#[cfg(test)]
+#[path = "merge_tests.rs"]
+mod merge_tests;

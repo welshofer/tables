@@ -303,7 +303,7 @@ pub(super) fn download(access_token: &str, file_id: &str, account_id: String) ->
     )?;
     let (after, editable) = status(access_token, file_id)?;
     if version != after {
-        return Err("The spreadsheet changed during import. Please try again.");
+        return Err("The spreadsheet changed while it was being read. Please try again.");
     }
     let file = parse_book(&book, file_id, version, editable)?;
     Import::read(file, account_id, book["sheets"].as_array().ok_or(INVALID)?)

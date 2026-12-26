@@ -1,7 +1,7 @@
 //! Read the used portion of a Sheets grid. Keep coordinates relative to A1
 //! even when Google returns several blocks with different offsets.
 
-use super::merge::Content;
+use super::merge::{Content, words};
 use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{
@@ -102,13 +102,32 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
                     continue;
                 }
                 let mut style = style(&cell["userEnteredFormat"], &mut colors);
-                let input = if populated {
+                let mut input = if populated {
                     cols = cols.max(col + 1);
                     rows = rows.max(row + 1);
                     input(cell, names, &mut style)?
                 } else {
                     String::new()
                 };
+                if let Some(control) = control(&cell["dataValidation"]["condition"]) {
+                    let menu = matches!(control, Format::Menu(_));
+                    let number = |text: &str| parse_literal(text).0;
+                    let shown = cell["formattedValue"].as_str().unwrap_or_default();
+                    match style.format {
+                        // 007 is text without a format that says so.
+                        Format::Text if !input.is_empty() && !words(&input) => {
+                            input.insert(0, '\'');
+                        }
+                        // An amount or a date looks the same if it is typed that way.
+                        Format::Auto | Format::Text => {}
+                        _ if menu && !input.starts_with('=') && number(shown) == number(&input) => {
+                            input = shown.into();
+                        }
+                        _ => {}
+                    }
+                    // What format the number has there stays unknown here, and is never changed.
+                    (style.format, style.decimals) = (control, None);
+                }
                 if !input.is_empty() || style != Style::default() {
                     cells.push((col, row, input, style));
                 }
@@ -164,6 +183,8 @@ pub(super) struct Notes {
     pub(super) values: BTreeMap<(u32, u32), (Content, bool)>,
     /// The formulas whose place Google's value took, because they come out differently here.
     pub(super) differ: BTreeMap<(u32, u32), String>,
+    /// Everything Google keeps about what a cell accepts.
+    pub(super) accepts: BTreeMap<(u32, u32), Value>,
     /// How many columns and rows Google's grid has.
     pub(super) grid: (u32, u32),
 }
@@ -191,6 +212,9 @@ pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
             for (c, cell) in (start("startColumn")..).zip(values) {
                 let (entered, at) = (&cell["userEnteredValue"], (c, r));
                 let formula = entered["formulaValue"].as_str();
+                if let Some(rule) = cell.get("dataValidation") {
+                    out.accepts.insert(at, rule.clone());
+                }
                 if formula.is_some_and(lost_reference) {
                     out.broken.insert(at);
                 }
@@ -274,6 +298,24 @@ fn error_text(kind: &str) -> &'static str {
         "N_A" => "#N/A",
         "LOADING" => "Loading…",
         _ => "#ERROR!",
+    }
+}
+
+/// A checkbox or a list of choices.
+fn control(condition: &Value) -> Option<Format> {
+    let values = condition["values"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let choices = values.iter().map(|v| v["userEnteredValue"].as_str());
+    match condition["type"].as_str()? {
+        // With values, something else than TRUE and FALSE stands for on and off.
+        "BOOLEAN" if values.is_empty() => Some(Format::Checkbox),
+        "ONE_OF_LIST" => {
+            let choices: Vec<_> = choices.collect::<Option<_>>()?;
+            let fits = !choices.is_empty() && !choices.iter().any(|c| c.contains('\n'));
+            fits.then(|| Format::Menu(Pattern::new(&choices.join("\n"))))
+        }
+        _ => None,
     }
 }
 

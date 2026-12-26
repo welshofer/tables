@@ -6,7 +6,7 @@ use super::grid;
 use super::import::{self, Import};
 use super::send::Sent;
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
-use crate::canvas::{Canvas, Project, Table, controls, count, layout::GAP};
+use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::parse;
 use crate::engine::pattern::Pattern;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -134,7 +134,7 @@ pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
 }
 
 /// Whether this stays text by itself, without an apostrophe or the Text format.
-fn words(text: &str) -> bool {
+pub(super) fn words(text: &str) -> bool {
     !text.starts_with(['=', '\'']) && matches!(parse_literal(text).0, Value::Text(_))
 }
 
@@ -144,10 +144,11 @@ pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
     // Google has no apostrophe for text like '007. It comes back with the Text format, which
     // makes no difference to words.
     let format = match (content.1.format, content.0.strip_prefix('\'')) {
+        (format @ (Format::Checkbox | Format::Menu(_)), _) => format,
         (Format::Text, _) if words(&content.0) => Format::Auto,
         (format, Some(text)) if format != Format::Text && !words(text) => Format::Text,
-        // What there is to click stays here.
-        (format, _) if controls::known(format) => Format::Auto,
+        // Google has no stars.
+        (Format::Rating, _) => Format::Auto,
         (format, _) => format,
     };
     let decimals = content.1.decimals;
@@ -187,6 +188,12 @@ pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
     }
 }
 
+/// What there is to click in a cell, as far as Google has it too.
+pub(super) fn control(content: &Content) -> Option<Format> {
+    let format = content.1.format;
+    matches!(format, Format::Checkbox | Format::Menu(_)).then_some(format)
+}
+
 /// Whether Google would hold the same cell for both.
 pub(super) fn alike(a: &Content, b: &Content) -> bool {
     let plain = |style: &Style| Style {
@@ -194,9 +201,12 @@ pub(super) fn alike(a: &Content, b: &Content) -> bool {
         decimals: None,
         ..*style
     };
-    // What there is to click is only here, and leaves the format there alone.
-    let clicked = [a, b].iter().any(|c| controls::known(c.1.format));
-    let format = clicked || number(a) == number(b);
+    let stars = [a, b].iter().any(|c| c.1.format == Format::Rating);
+    let format = match (control(a), control(b)) {
+        // Stars are only here, and leave the format there alone. An empty cell shows none.
+        (None, None) => stars || (a.0.is_empty() && b.0.is_empty()) || number(a) == number(b),
+        (a, b) => a == b,
+    };
     a == b || (meaning(a) == meaning(b) && format && plain(&a.1) == plain(&b.1))
 }
 
@@ -217,6 +227,10 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
     for at in places.copied().collect::<BTreeSet<_>>() {
         let [b, h, g] = [base, here, google].map(|cells| cells.get(&at).unwrap_or(&blank));
         let raw = |c: &Content| (c.1.format, c.1.decimals);
+        let rates = |c: &Content| {
+            let (formula, value) = meaning(c);
+            formula || matches!(value, Value::Num(_) | Value::Empty)
+        };
         let shown = |x: &Content, y: &Content| raw(x) == raw(y) || number(x) == number(y);
         // Only its format tells text from a number, so for text the two belong together.
         let text = [b, h, g].iter().any(|c| c.1.format == Format::Text);
@@ -231,9 +245,14 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
         }
         let take = theirs && !mine;
         let mut clash = mine && theirs && !same(h, g);
-        // A value brings along how it is shown, unless that was changed here.
+        // Stars are only here. A value brings along how it is shown, unless that was changed here.
+        let stars = h.1.format == Format::Rating;
         let (format, decimals) = raw(match take {
-            true if controls::known(h.1.format) && shown(h, g) => h,
+            _ if stars => {
+                // They stay as long as Google holds a number to rate, and nothing to click.
+                let stay = control(g).is_none() && (!take || rates(g));
+                if stay { h } else { g }
+            }
             true if text || shown(h, b) => g,
             false if text || shown(h, g) => h,
             _ => either_by(b, h, g, |x, y| shown(x, y), &mut clash),

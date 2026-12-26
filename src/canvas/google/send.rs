@@ -4,7 +4,7 @@
 
 use super::grid::Notes;
 use super::import::Import;
-use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, meaning, number};
+use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
 use super::{Snapshot, Tab, formula, names};
 use crate::canvas::{controls, count};
 use crate::engine::{Format, Value as CellValue};
@@ -48,18 +48,27 @@ impl Change {
         let open = matches!(format, Format::Number | Format::Currency | Format::Percent);
         // Only its format says that something like 007 is text.
         let text = self.value() && format == Format::Text;
-        // What there is to click stays here, and says nothing about the format there.
+        // A cell with something to click has no other format in this app.
+        let from = match control(&self.from) {
+            Some(_) => (Format::Auto, None),
+            None => number(&self.from),
+        };
         !controls::known(self.to.1.format)
             && !self.to.0.is_empty()
             && (!open || places.is_some())
-            && (text || number(&self.from) != number(&self.to))
+            && (text || from != number(&self.to))
+    }
+
+    /// Whether a checkbox or a list of choices came, went or is another one.
+    fn control(&self) -> bool {
+        control(&self.from) != control(&self.to)
     }
 
     /// Whether Google could hold this version: a new value or number format, and no formula that
     /// uses a table or function only this app has.
     pub(super) fn possible(&self) -> bool {
         let input = &self.to.0;
-        (self.value() || self.format())
+        (self.value() || self.format() || self.control())
             && !input.contains([ONLY_HERE, MISSING])
             && (!meaning(&self.to).0 || returns(input))
     }
@@ -172,6 +181,7 @@ pub(super) fn send(
         let cell = tab.and_then(|t| t.get(&c.at)).unwrap_or(&blank);
         (!c.value() || meaning(cell) == meaning(&c.to))
             && (!c.format() || number(cell) == number(&c.to))
+            && (!c.control() || control(cell) == control(&c.to))
     };
     // Google has the formula, but its value came back because it isn't the one here.
     let (differ, sent): (Vec<_>, Vec<_>) = sent.iter().partition(|c| after.differs(c));
@@ -261,7 +271,35 @@ fn cell(change: &Change, now: &Import) -> Option<(Value, Vec<&'static str>)> {
             data["userEnteredFormat"]["numberFormat"] = json!({"type": kind, "pattern": pattern});
         }
     }
+    if change.control() {
+        fields.push("dataValidation");
+        if let Some(rule) = rule(change, now) {
+            data["dataValidation"] = rule;
+        }
+    }
     Some((data, fields))
+}
+
+/// Google's checkbox, or its list of choices, which still takes other text as this app does. What
+/// else someone chose for a list there, such as a hint, stays.
+fn rule(change: &Change, now: &Import) -> Option<Value> {
+    let format = control(&change.to)?;
+    let condition = match format {
+        Format::Menu(own) => {
+            let choices = own.text().split('\n');
+            let choices = choices.map(|c| json!({ "userEnteredValue": c }));
+            json!({"type": "ONE_OF_LIST", "values": choices.collect::<Vec<_>>()})
+        }
+        _ => json!({"type": "BOOLEAN"}),
+    };
+    let old = now
+        .notes(change)
+        .and_then(|notes| notes.accepts.get(&change.at));
+    let old = old.filter(|old| old["condition"]["type"] == condition["type"]);
+    let new = || json!({"strict": format == Format::Checkbox, "showCustomUi": true});
+    let mut rule = old.cloned().unwrap_or_else(new);
+    rule["condition"] = condition;
+    Some(rule)
 }
 
 /// The number format that shows what this canvas shows, and that reads back as the same one.

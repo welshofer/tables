@@ -378,25 +378,178 @@ fn a_number_looks_like_in_google_and_more_decimals_keep_its_currency() {
 }
 
 #[test]
-fn what_there_is_to_click_stays_here_and_its_values_go_to_google() {
-    let mut sheet = sales("12", "3");
+fn checkboxes_and_choices_come_from_google_and_go_there() {
+    let mut sheet = sales("12", "30");
     let dollars = json!({"type": "CURRENCY", "pattern": "\"$\"#,##0.00"});
     sheet["data"][0]["rowData"][1]["values"][1]["userEnteredFormat"]["numberFormat"] = dollars;
+    let choices = json!([{"userEnteredValue": "Open"}, {"userEnteredValue": "Done"}]);
+    let row = &mut sheet["data"][0]["rowData"][0]["values"];
+    row.as_array_mut().unwrap().extend([
+        json!({
+            "userEnteredValue": {"boolValue": false},
+            "dataValidation": {"condition": {"type": "BOOLEAN"}}
+        }),
+        json!({
+            "userEnteredValue": {"stringValue": "Open"},
+            "dataValidation": {"condition": {"type": "ONE_OF_LIST", "values": choices}}
+        }),
+    ]);
+    let before = sheet.clone();
     let (mut s, mut google) = Canvas::linked(&[sheet]);
-    let menu = Format::Menu(crate::engine::pattern::Pattern::new("12"));
+    let format = |s: &Canvas, at| s.project().tables[0].sheet.style(at).format;
+    let (check, menu) = (Pos::new(2, 0), Pos::new(3, 0));
+    let list = Format::Menu(crate::engine::pattern::Pattern::new("Open\nDone"));
+    assert_eq!(
+        (format(&s, check), format(&s, menu)),
+        (Format::Checkbox, list)
+    );
+    s.types(0, check, "TRUE");
+    s.types(0, menu, "Done");
+    // A new checkbox, stars that Google doesn't have, and a list that goes away.
     let t = &mut s.project_mut().tables[0];
-    t.sheet.restyle(Rect::cell(B2), |style| style.format = menu);
     t.sheet.enter(A2, "FALSE");
-    for (at, format) in [(A2, Format::Checkbox), (B3, Format::Rating)] {
-        t.sheet
-            .restyle(Rect::cell(at), |style| style.format = format);
-    }
-    assert_eq!(s.sends(&mut google), done(1, 0));
-    assert_eq!(google.value(0, 0, 1), json!({"boolValue": false}));
+    t.sheet
+        .restyle(Rect::cell(A2), |style| style.format = Format::Checkbox);
+    t.sheet
+        .restyle(Rect::cell(B2), |style| style.format = Format::Rating);
+    t.sheet
+        .restyle(Rect::cell(menu), |style| style.format = Format::Auto);
+    assert_eq!(s.sends(&mut google), done(3, 0));
+    assert_eq!(google.value(0, 2, 0), json!({"boolValue": true}));
+    let rule = |google: &mut Google, col, row| google.cell(0, col, row)["dataValidation"].clone();
+    assert_eq!(rule(&mut google, 0, 1)["condition"]["type"], "BOOLEAN");
+    assert!(rule(&mut google, 3, 0).is_null());
     assert_eq!(s.listed(), 0);
     // A new number there keeps its stars here.
-    google.types(0, 1, 2, 4.0);
+    google.types(0, 1, 1, 4.0);
     s.arrives(9, &google.sheets).unwrap();
-    let style = s.project().tables[0].sheet.style(B3);
-    assert_eq!((s.cell(0, B3), style.format), ("4", Format::Rating));
+    assert_eq!((s.cell(0, B2), format(&s, B2)), ("4", Format::Rating));
+    // Text or a list there takes the place of the stars, and stays there.
+    let choices = json!([{"userEnteredValue": "4"}, {"userEnteredValue": "5"}]);
+    let list = json!({"condition": {"type": "ONE_OF_LIST", "values": choices}});
+    google.types(0, 1, 1, 5.0);
+    google.cell(0, 1, 1)["dataValidation"] = list.clone();
+    s.arrives(10, &google.sheets).unwrap();
+    assert!(matches!(format(&s, B2), Format::Menu(_)));
+    assert_eq!((s.listed(), rule(&mut google, 1, 1)), (0, list.clone()));
+    // Also if the stars weren't known to both sides yet, on a cell with a currency.
+    let (mut other, _) = Canvas::linked(&[before]);
+    let t = &mut other.project_mut().tables[0];
+    t.sheet
+        .restyle(Rect::cell(B2), |style| style.format = Format::Rating);
+    other.arrives(2, &google.sheets).unwrap();
+    assert!(matches!(format(&other, B2), Format::Menu(_)));
+    let changes = other.project().google_outgoing().unwrap().changes;
+    assert!(changes.is_empty(), "{}", changes.len());
+    let t = &mut s.project_mut().tables[0];
+    t.sheet
+        .restyle(Rect::cell(B3), |style| style.format = Format::Rating);
+    google.cell(0, 1, 2)["userEnteredValue"] = json!({"stringValue": "007"});
+    s.arrives(11, &google.sheets).unwrap();
+    assert_eq!(
+        (s.project().results.display(0, B3), s.listed()),
+        ("007".into(), 0)
+    );
+}
+
+#[test]
+fn a_new_value_leaves_what_a_cell_accepts_alone_and_a_new_list_keeps_its_hint() {
+    let mut sheet = tab(0, "Tasks", &[&["Open", "", "x"], &["Open", "5", "x"]]);
+    let list = |choices: &[&str]| {
+        let values: Vec<_> = choices
+            .iter()
+            .map(|c| json!({"userEnteredValue": c}))
+            .collect();
+        json!({"condition": {"type": "ONE_OF_LIST", "values": values},
+            "inputMessage": "Pick one", "strict": true, "showCustomUi": true})
+    };
+    let range =
+        json!({"condition": {"type": "ONE_OF_RANGE", "values": [{"userEnteredValue": "=C1:C2"}]}});
+    let rows = &mut sheet["data"][0]["rowData"];
+    rows[0]["values"][0]["dataValidation"] = list(&["Open", "007"]);
+    rows[1]["values"][0]["dataValidation"] = list(&["Open", "Done"]);
+    rows[1]["values"][1]["dataValidation"] = range.clone();
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    let accepts = |google: &mut Google, c, r| google.cell(0, c, r)["dataValidation"].clone();
+    s.types(0, A1, "007");
+    s.types(0, B2, "6");
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    assert_eq!(google.value(0, 0, 0), json!({"stringValue": "007"}));
+    assert_eq!(accepts(&mut google, 0, 0), list(&["Open", "007"]));
+    assert_eq!(accepts(&mut google, 1, 1), range);
+    assert_eq!(s.listed(), 0);
+
+    let menu = |list: &str| Format::Menu(crate::engine::pattern::Pattern::new(list));
+    let t = &mut s.project_mut().tables[0];
+    let mut set = |at, format| {
+        t.sheet
+            .restyle(Rect::cell(at), |style| style.format = format)
+    };
+    set(A2, menu("Open\nDone\nLate"));
+    // An empty cell gets a list, and one that is emptied loses its own.
+    set(Pos::new(1, 0), menu("Yes\nNo"));
+    set(A1, Format::Auto);
+    s.types(0, A1, "");
+    assert_eq!(s.sends(&mut google), done(3, 0));
+    assert_eq!(accepts(&mut google, 0, 1), list(&["Open", "Done", "Late"]));
+    let new = accepts(&mut google, 1, 0);
+    assert_eq!(
+        (&new["condition"]["type"], &new["strict"]),
+        (&"ONE_OF_LIST".into(), &false.into())
+    );
+    assert!(accepts(&mut google, 0, 0).is_null());
+    assert_eq!(s.listed(), 0);
+}
+
+#[test]
+fn a_control_on_a_cell_with_a_number_format_is_recognized_once_it_is_sent() {
+    let mut sheet = tab(0, "Tasks", &[&["FALSE", "5"]]);
+    let rows = &mut sheet["data"][0]["rowData"];
+    let number = json!({"numberFormat": {"type": "NUMBER", "pattern": "#,##0.00"}});
+    for col in 0..2 {
+        rows[0]["values"][col]["userEnteredFormat"] = number.clone();
+    }
+    rows[0]["values"][1]["formattedValue"] = "5.00".into();
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    let menu = Format::Menu(crate::engine::pattern::Pattern::new("5.00\n6.00"));
+    for (col, format) in [(0, Format::Checkbox), (1, menu)] {
+        let at = Rect::cell(Pos::new(col, 0));
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.restyle(at, |style| (style.format, style.decimals) = (format, None));
+    }
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    assert_eq!(s.listed(), 0);
+    for col in 0..2 {
+        assert_eq!(google.cell(0, col, 0)["userEnteredFormat"], number);
+    }
+}
+
+#[test]
+fn what_an_empty_cell_or_text_in_a_checkbox_holds_settles_after_sending() {
+    let mut sheet = tab(0, "Tasks", &[&["", "x"], &["x", "x"]]);
+    let row = &mut sheet["data"][0]["rowData"][0]["values"];
+    row[0]["dataValidation"] = json!({"condition": {"type": "BOOLEAN"}});
+    row[0]["userEnteredFormat"] =
+        json!({"numberFormat": {"type": "NUMBER", "pattern": "#,##0.00"}});
+    row[1]["dataValidation"] = json!({"condition": {"type": "BOOLEAN"}});
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    s.types(0, Pos::new(1, 0), "'007");
+    let t = &mut s.project_mut().tables[0];
+    t.sheet
+        .restyle(Rect::cell(A1), |style| style.format = Format::Auto);
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    assert_eq!(google.value(0, 1, 0), json!({"stringValue": "007"}));
+    assert_eq!((s.cell(0, Pos::new(1, 0)), s.listed()), ("'007", 0));
+
+    // Beyond the last value Google wouldn't say it has this one, so it waits for a value.
+    let below = Pos::new(0, 3);
+    let menu = Format::Menu(crate::engine::pattern::Pattern::new("Yes\nNo"));
+    let t = &mut s.project_mut().tables[0];
+    t.rows = 5;
+    t.sheet
+        .restyle(Rect::cell(below), |style| style.format = menu);
+    assert_eq!(s.project().google_outgoing().unwrap().changes.len(), 0);
+    s.types(0, below, "Yes");
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(s.listed(), 0);
 }

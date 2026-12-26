@@ -332,7 +332,7 @@ impl Sheet {
                 input.push('%');
             }
             if cell.style.format == Format::Auto
-                || (format == Format::Date && cell.style.format.kind() != Format::Date)
+                || (format.kind() == Format::Date && !fits(cell.style.format, format))
             {
                 cell.style.format = format;
             }
@@ -602,7 +602,15 @@ impl Sheet {
                     let (dc, dr) = if vertical { (0, d) } else { (d, 0) };
                     cell.input = shift(&cell.input, dc, dr).into();
                 } else if let Some(s) = &series {
-                    cell.input = s.at(offset, cell.style.format).into();
+                    let format = match cell.style.format {
+                        Format::Auto => value::parse_literal(&cell.input).1,
+                        held => held,
+                    };
+                    cell.input = s.at(offset, format).into();
+                    // Text from before times could be typed has no format that says it is one.
+                    if matches!(format, Format::Custom(_)) {
+                        cell.style.format = format;
+                    }
                 }
                 self.put(at(i), cell);
             }
@@ -655,6 +663,16 @@ const WEEKDAYS: [&str; 7] = [
     "Sunday",
 ];
 
+/// Whether a format shows a time and no day.
+fn hours_only(format: Format) -> bool {
+    matches!(format, Format::Custom(own) if own.kind() == Format::Date && date::hours_only(own.text()))
+}
+
+/// Whether a date or time someone types can keep the format its cell has.
+fn fits(held: Format, typed: Format) -> bool {
+    held.kind() == Format::Date && hours_only(held) == hours_only(typed)
+}
+
 impl Series {
     fn detect(cells: &[Cell]) -> Option<Self> {
         if cells
@@ -680,8 +698,14 @@ impl Series {
         if nums.len() == cells.len() {
             let start = nums[0];
             return match nums.len() {
-                // One number repeats; one date counts on.
-                1 => (literals[0].1 == Format::Date).then_some(Self::Numbers { start, step: 1.0 }),
+                // One number repeats, one date counts on, and one time goes on by the hour.
+                1 => [literals[0].1, cells[0].style.format]
+                    .into_iter()
+                    .find(|format| format.kind() == Format::Date)
+                    .map(|format| Self::Numbers {
+                        start,
+                        step: if hours_only(format) { 1.0 / 24.0 } else { 1.0 },
+                    }),
                 _ => {
                     let step = nums[1] - nums[0];
                     let even = nums
@@ -738,8 +762,16 @@ impl Series {
         match self {
             Self::Numbers { start, step } => {
                 let n = start + step * i as f64;
+                let input = value::general(n, 15);
                 match format {
-                    Format::Date => date::display(n).unwrap_or_else(|| value::general(n, 15)),
+                    // As it is typed, if nothing gets lost that way.
+                    _ if format.kind() == Format::Date => {
+                        let text = value::editable(&input, format);
+                        match value::parse_literal(&text).0 {
+                            Value::Num(back) if (back - n).abs() < 1e-9 => text.into_owned(),
+                            _ => input,
+                        }
+                    }
                     Format::Percent => format!("{}%", value::general(n * 100.0, 12)),
                     _ => value::general(n, 12),
                 }
@@ -837,6 +869,10 @@ impl Calc {
                     Format::Text => (Value::text(cell.input.clone()), Format::Text),
                     // A menu holds dates and amounts as well as words.
                     Format::Menu(_) => (value, typed),
+                    // Text from before times could be typed keeps its looks.
+                    Format::Auto if matches!(typed, Format::Custom(own) if own.kind() == Format::Date) => {
+                        (value, typed)
+                    }
                     chosen => (value, chosen),
                 };
                 self.values.insert(*p, Computed { value, format });

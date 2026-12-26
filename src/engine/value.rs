@@ -1,5 +1,6 @@
 //! Cell values, what typed text means, and how values are written out.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -214,6 +215,29 @@ pub fn as_shown(text: &str) -> String {
     }
 }
 
+/// What a cell holds while someone edits it: what was typed, but `Jan 5, 2026`, `7:08 PM` and `12%`
+/// where only their number is there, as in cells from Google Sheets.
+pub fn editable(input: &str, format: Format) -> Cow<'_, str> {
+    let (Value::Num(n), Format::Auto) = parse_literal(input) else {
+        return input.into();
+    };
+    let text = match format {
+        Format::Percent => Some(format!("{}%", general(n * 100.0, 15))),
+        Format::Date => date::typed(n, ""),
+        Format::Custom(own) if own.kind() == Format::Percent => {
+            Some(format!("{}%", general(n * 100.0, 15)))
+        }
+        Format::Custom(own) if own.kind() == Format::Date => date::typed(n, own.text()),
+        _ => None,
+    };
+    // Less than half a second is left out, and stays as long as nobody changes the text.
+    let same = |text: &String| match parse_literal(text).0 {
+        Value::Num(back) => (back - n).abs() < 6e-6,
+        _ => false,
+    };
+    text.filter(same).map_or(input.into(), Cow::Owned)
+}
+
 /// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
 pub fn parse_literal(input: &str) -> (Value, Format) {
     let s = input.trim();
@@ -262,6 +286,17 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
     }
     if let Some(serial) = date::parse(s) {
         return (Value::Num(serial), Format::Date);
+    }
+    if s.starts_with(|c: char| c.is_ascii_digit())
+        && let Some((time, own)) = date::clock(s)
+    {
+        return (Value::Num(time), Format::Custom(Pattern::new(own)));
+    }
+    if s.contains(':')
+        && let Some((day, time)) = date::moment(s)
+        && day > 0.0
+    {
+        return (Value::Num(day + time), Format::Date);
     }
     // `€1,200`, `-£5` or `12.50 €`.
     let signs = "€£¥₹₩₽₺₪₫₴₦₱฿";
@@ -446,6 +481,80 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
         Format::Custom(own) => {
             let own = decimals.map_or(own, |places| own.with_decimals(places));
             pattern::text(n, own.text())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_as_they_are_typed_and_other_text_is_left_alone() {
+        let shown = |s: &str| {
+            let (value, format) = parse_literal(s);
+            (
+                matches!(value, Value::Num(_)),
+                display(&value, format, None),
+            )
+        };
+        for (typed, text) in [
+            ("9:30 AM", "9:30 AM"),
+            ("9:30pm", "9:30 PM"),
+            ("9 p.m.", "9:00 PM"),
+            ("12:00 AM", "12:00 AM"),
+            ("9:05", "9:05"),
+            ("09:30", "09:30"),
+            ("21:30:15", "21:30:15"),
+            ("26:05", "26:05"),
+            ("100:00:09", "100:00:09"),
+            ("1/5/2026 7:08 PM", "Jan 5, 2026 7:08 PM"),
+            ("Jan 5, 2026 19:08", "Jan 5, 2026 7:08 PM"),
+        ] {
+            assert_eq!(shown(typed), (true, text.into()), "{typed}");
+        }
+        for text in [
+            "1:2",
+            "9:60",
+            "26:60",
+            "13:00 PM",
+            "0:30 AM",
+            "9:30 XM",
+            "9:30:15:20",
+            ":30",
+            "9:",
+            "5 m",
+            "AM",
+            "7 to 9 AM",
+            "Room 9:30",
+            "1/5/2026 noon",
+            "12345:00",
+        ] {
+            assert_eq!(shown(text), (false, text.into()));
+        }
+    }
+
+    #[test]
+    fn a_number_is_edited_as_the_date_time_or_percentage_it_stands_for() {
+        let own = |pattern| Format::Custom(Pattern::new(pattern));
+        for (input, format, text) in [
+            ("46027", Format::Date, "Jan 5, 2026"),
+            ("46027.5", own("m/d/yyyy"), "Jan 5, 2026 12:00 PM"),
+            ("0.797222222222222", own("h:mm am/pm"), "7:08 PM"),
+            ("0.797222222222222", own("hh:mm"), "19:08"),
+            ("0.797337962962963", own("hh:mm:ss"), "19:08:10"),
+            ("1.08680555555556", own("[h]:mm"), "26:05"),
+            ("0", own("h:mm"), "0:00"),
+            ("0.125", Format::Percent, "12.5%"),
+            ("0.07", own("0.0%"), "7%"),
+            // What someone typed stays, and so does what has no such name.
+            ("1/5/2026", Format::Date, "1/5/2026"),
+            ("-3", Format::Date, "-3"),
+            ("46027", Format::Number, "46027"),
+            ("=A1", Format::Date, "=A1"),
+            ("soon", Format::Date, "soon"),
+        ] {
+            assert_eq!(editable(input, format), text, "{input}");
         }
     }
 }

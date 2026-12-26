@@ -124,6 +124,127 @@ pub fn parse(s: &str) -> Option<f64> {
     }
 }
 
+/// `9:30`, `9:30 PM` or `21:30:15.5` as a share of a day.
+pub fn time(text: &str) -> Option<f64> {
+    let text = text.trim().to_ascii_uppercase();
+    let half = text.strip_suffix("AM").map(|s| (s, 0.0));
+    let half = half.or_else(|| text.strip_suffix("PM").map(|s| (s, 12.0)));
+    let clock = half.map_or(&*text, |(s, _)| s).trim_end();
+    let mut parts = clock.split(':').enumerate().map(|(i, p)| {
+        // Only seconds have decimals.
+        let (whole, part) = p.split_once('.').filter(|_| i == 2).unwrap_or((p, "0"));
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        (whole.len() <= 2 && digits(whole) && digits(part)).then(|| p.parse::<f64>().ok())?
+    });
+    let (mut h, m, s) = (
+        parts.next()??,
+        parts.next()??,
+        parts.next().unwrap_or(Some(0.0))?,
+    );
+    if parts.next().is_some() || m >= 60.0 || s >= 60.0 || h >= 24.0 {
+        return None;
+    }
+    if let Some((_, later)) = half {
+        if !(1.0..=12.0).contains(&h) {
+            return None;
+        }
+        h = h % 12.0 + later;
+    }
+    Some((h * 3600.0 + m * 60.0 + s) / 86_400.0)
+}
+
+/// A date, a time, or both with a space between them.
+pub fn moment(text: &str) -> Option<(f64, f64)> {
+    let text = text.trim();
+    if let Some(day) = parse(text) {
+        return Some((day, 0.0));
+    }
+    if let Some(time) = time(text) {
+        return Some((0.0, time));
+    }
+    // The time begins at the last space before its first colon.
+    let (day, clock) = text.split_at(text[..text.find(':')?].rfind(' ')?);
+    Some((parse(day.trim())?, time(clock)?))
+}
+
+/// A time as someone types it, with the pattern that shows it that way: `9:30 AM`, `21:30` or, for
+/// a length of time, `26:05`. 1:2 is no time.
+pub fn clock(text: &str) -> Option<(f64, &'static str)> {
+    let text = &text.replace(".m.", "m");
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let (half, digits) = (digits.len() < text.len(), digits.trim_end());
+    let parts: Vec<&str> = digits.split(':').collect();
+    let whole = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if parts[0].is_empty()
+        || !parts.iter().all(|s| whole(s))
+        || !parts[1..].iter().all(|s| s.len() == 2)
+    {
+        return None;
+    }
+    let long = parts.len() == 3;
+    if half {
+        let minutes = if parts.len() == 1 { ":00" } else { "" };
+        let time = time(&format!("{digits}{minutes}{}", &text[digits.len()..]))?;
+        return Some((time, if long { "h:mm:ss am/pm" } else { "h:mm am/pm" }));
+    }
+    if !(2..=3).contains(&parts.len()) || parts[0].len() > 4 {
+        return None;
+    }
+    let n = |i: usize| parts.get(i).map_or(Some(0), |s| s.parse::<i64>().ok());
+    let (h, m, s) = (n(0)?, n(1)?, n(2)?);
+    let pattern = match (h > 23, parts[0].len() > 1, long) {
+        (true, _, false) => "[h]:mm",
+        (true, _, true) => "[h]:mm:ss",
+        (_, true, false) => "hh:mm",
+        (_, true, true) => "hh:mm:ss",
+        (_, _, false) => "h:mm",
+        (_, _, true) => "h:mm:ss",
+    };
+    (m < 60 && s < 60).then(|| ((h * 3600 + m * 60 + s) as f64 / 86_400.0, pattern))
+}
+
+/// Whether a pattern is about hours, minutes or seconds and not about a day.
+pub fn hours_only(pat: &str) -> bool {
+    let parts = parts(pat);
+    let has = |codes: &str| {
+        let code = |p: &Part| match p {
+            Part::Code(c, _) | Part::Whole(c, _) => codes.contains(*c),
+            _ => false,
+        };
+        parts.iter().any(code)
+    };
+    !has("dy") && (has("hs") || parts.iter().any(|p| matches!(p, Part::Whole(..))))
+}
+
+/// What to type for a serial that is shown with a pattern: `Jan 5, 2026`, `7:08 PM` or both.
+pub fn typed(serial: f64, pat: &str) -> Option<String> {
+    let parts = parts(pat);
+    let has = |want: fn(&Part) -> bool| parts.iter().any(want);
+    let (time, whole) = (seconds(serial), has(|p| matches!(p, Part::Whole(..))));
+    let hours = has(|p| matches!(p, Part::Code('h', _)));
+    let day = if serial < 1.0 || whole {
+        ""
+    } else {
+        "mmm d, yyyy"
+    };
+    let half = if whole || (hours && !has(|p| matches!(p, Part::Half(_)))) {
+        ""
+    } else {
+        " am/pm"
+    };
+    let clock = match (time, time % 60) {
+        (0, _) if !day.is_empty() => String::new(),
+        (_, rest) => {
+            let (hour, seconds) = (
+                if whole { "[h]" } else { "h" },
+                if rest == 0 { "" } else { ":ss" },
+            );
+            format!("{hour}:mm{seconds}{half}")
+        }
+    };
+    (serial >= 0.0).then(|| pattern(serial, format!("{day} {clock}").trim()))?
+}
+
 /// The day, the seconds since midnight, and what is left of the next one in tenths, hundredths
 /// and so on. A hair before midnight belongs to the day after.
 fn split(serial: f64, places: u32) -> (f64, i64, i64) {

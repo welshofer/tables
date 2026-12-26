@@ -161,3 +161,59 @@ fn fill_down_and_right_copy_the_first_cells_and_a_double_click_follows_the_next_
     assert_eq!(w.rt.state.project().active, (2, Pos::new(1, 0)));
     assert_eq!(w.rt.state.project().tables[2].sheet.input(A1), "Week 1");
 }
+
+#[test]
+fn times_go_on_by_the_hour_and_dates_are_edited_as_dates() {
+    let mut w = Window::open();
+    w.column(&["9:30 AM", "1/5/2026", "x"]);
+    w.rt.click("table-2-A1");
+    w.pull("C1");
+    assert_eq!(w.shown("A1:C1"), ["9:30 AM", "10:30 AM", "11:30 AM"]);
+
+    // Seconds aren't lost on the way, and text from before times could be typed goes on as well.
+    w.enter("B2", "1/5/2026 19:08:10");
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[2].sheet;
+        sheet.enter(Pos::new(2, 1), "22:30");
+        let auto = |style: &mut Style| style.format = Format::Auto;
+        sheet.restyle(Rect::cell(Pos::new(2, 1)), auto);
+        s.project_mut().recalculate();
+    });
+    w.rt.click("table-2-B2");
+    w.pull("B3");
+    w.rt.click("table-2-C2");
+    w.pull("C4");
+    assert_eq!(w.shown("C2:C4"), ["22:30", "23:30", "00:30"]);
+    let input = |w: &Window, at| w.rt.state.project().tables[2].sheet.input(at).to_owned();
+    assert_eq!(input(&w, Pos::new(1, 2)), "Jan 6, 2026 7:08:10 PM");
+
+    // As a date comes from Google Sheets: a number with the style of a date.
+    let at = Pos::new(0, 1);
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[2].sheet;
+        sheet.enter(at, "46027");
+        sheet.restyle(Rect::cell(at), |style| {
+            style.format = Format::Custom(crate::engine::pattern::Pattern::new("D/M/YYYY"));
+        });
+        s.project_mut().recalculate();
+    });
+    w.rt.click("table-2-A2");
+    assert_eq!(w.rt.state.raw(), "Jan 5, 2026");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.input.text, "Jan 5, 2026");
+    // Looking doesn't change anything.
+    w.press(Key::Enter);
+    assert_eq!(
+        (input(&w, at), w.shown("A2:A2")),
+        ("46027".into(), vec!["5/1/2026".into()])
+    );
+    w.rt.click("table-2-D2");
+    w.enter("A2", "2/1/2026");
+    assert_eq!(w.shown("A2:A2"), ["1/2/2026"]);
+    w.rt.click("table-2-A2");
+    w.pull("A3");
+    assert_eq!(w.shown("A2:A3"), ["1/2/2026", "2/2/2026"]);
+    // A time in that cell is shown as one.
+    w.enter("A2", "14:05");
+    assert_eq!(w.shown("A2:A2"), ["14:05"]);
+}

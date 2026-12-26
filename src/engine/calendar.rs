@@ -99,54 +99,11 @@ fn share_of_year(from: f64, to: f64, basis: f64) -> Option<f64> {
     }
 }
 
-/// `9:30`, `9:30 PM` or `21:30:15.5` as a share of a day.
-fn time(text: &str) -> Option<f64> {
-    let text = text.trim().to_ascii_uppercase();
-    let half = text.strip_suffix("AM").map(|s| (s, 0.0));
-    let half = half.or_else(|| text.strip_suffix("PM").map(|s| (s, 12.0)));
-    let clock = half.map_or(&*text, |(s, _)| s).trim_end();
-    let mut parts = clock.split(':').enumerate().map(|(i, p)| {
-        // Only seconds have decimals.
-        let (whole, part) = p.split_once('.').filter(|_| i == 2).unwrap_or((p, "0"));
-        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-        (whole.len() <= 2 && digits(whole) && digits(part)).then(|| p.parse::<f64>().ok())?
-    });
-    let (mut h, m, s) = (
-        parts.next()??,
-        parts.next()??,
-        parts.next().unwrap_or(Some(0.0))?,
-    );
-    if parts.next().is_some() || m >= 60.0 || s >= 60.0 || h >= 24.0 {
-        return None;
-    }
-    if let Some((_, later)) = half {
-        if !(1.0..=12.0).contains(&h) {
-            return None;
-        }
-        h = h % 12.0 + later;
-    }
-    Some((h * 3600.0 + m * 60.0 + s) / 86_400.0)
-}
-
-/// A date, a time, or both with a space between them.
-fn moment(text: &str) -> Option<(f64, f64)> {
-    let text = text.trim();
-    if let Some(day) = date::parse(text) {
-        return Some((day, 0.0));
-    }
-    if let Some(time) = time(text) {
-        return Some((0.0, time));
-    }
-    // The time begins at the last space before its first colon.
-    let (day, clock) = text.split_at(text[..text.find(':')?].rfind(' ')?);
-    Some((date::parse(day.trim())?, time(clock)?))
-}
-
 /// A date and time, also one written as text.
 fn when(a: &Args<'_, '_>) -> Res<f64> {
     match (a.num(0), a.text(0)) {
         (Err(ErrorKind::Value), Ok(text)) => {
-            let (day, time) = moment(&text).ok_or(ErrorKind::Value)?;
+            let (day, time) = date::moment(&text).ok_or(ErrorKind::Value)?;
             Ok(day + time)
         }
         (number, _) => number,
@@ -188,10 +145,14 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
         "MINUTE" => when(a).map(|n| (n.rem_euclid(1.0) * 1440.0 + 1e-6).floor() % 60.0),
         // A time such as 2:30 PM can lie a hair before its second.
         "SECOND" => when(a).map(|n| (n.rem_euclid(1.0) * 86_400.0 + 1e-3).floor() % 60.0),
-        "DATEVALUE" | "TIMEVALUE" => a.text(0).and_then(|text| {
-            let (day, time) = moment(&text).ok_or(ErrorKind::Value)?;
+        "DATEVALUE" | "TIMEVALUE" => (|| {
+            let (day, time) = match a.val(0)? {
+                // A cell with a real date or time has it already.
+                Value::Num(n) => (n.floor(), n.rem_euclid(1.0)),
+                _ => date::moment(&a.text(0)?).ok_or(ErrorKind::Value)?,
+            };
             Ok(if name == "DATEVALUE" { day } else { time })
-        }),
+        })(),
         "WEEKNUM" => (|| {
             let (day, kind) = (day(a, 0)?, a.num_or(1, 1.0)?);
             let week = match kind as i64 {
@@ -288,6 +249,9 @@ mod tests {
             ("TIMEVALUE(\"11:59.5\")", "#VALUE!"),
             ("DATEVALUE(REPT(\"x \",16000))", "#VALUE!"),
             ("DATEVALUE(\"2026-12-21 9:30 PM\")", "Dec 21, 2026"),
+            ("DATEVALUE(DATE(2026,12,21)+0.75)", "Dec 21, 2026"),
+            ("TIMEVALUE(DATE(2026,12,21)+0.75)", "6:00 PM"),
+            ("DATEVALUE(\"46027\")", "#VALUE!"),
             ("N(TIMEVALUE(\"2026-12-21 9:30 PM\"))", "0.895833"),
             ("N(TIMEVALUE(\"12:00 AM\"))", "0"),
             ("TIMEVALUE(\"13:00 PM\")", "#VALUE!"),

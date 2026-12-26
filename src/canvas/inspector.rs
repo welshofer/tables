@@ -307,6 +307,21 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(section("Cell fill"))
         .child(swatches(true))
         .child(rule())
+        .child(
+            row()
+                .gap(6.0)
+                .child(button("copy-style", "Copy style", 99.0, false).help("Copy Style (⌥⌘C)"))
+                .child({
+                    let paste = button("paste-style", "Paste style", 99.0, false);
+                    match s.can_paste_style() {
+                        true => paste.help("Paste Style (⌥⌘V)"),
+                        false => paste
+                            .disabled(true)
+                            .opacity(0.45)
+                            .help("Copy a style first"),
+                    }
+                }),
+        )
         .child(button("clear-style", "Clear formatting", 204.0, false))
         .child(rule())
         .child(

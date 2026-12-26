@@ -172,6 +172,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("More Decimals", "more-decimals", ""),
             Do("Fewer Decimals", "fewer-decimals", ""),
             Line,
+            Do("Copy Style", "copy-style", "cmd+alt+c"),
+            Do("Paste Style", "paste-style", "cmd+alt+v"),
             Do("Clear Formatting", "clear-style", ""),
         ],
     ),
@@ -507,6 +509,8 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
+            "copy-style" => self.can_copy_style(),
+            "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
             #[cfg(target_os = "macos")]
@@ -583,6 +587,8 @@ impl Canvas {
             "add-table" => self.add_table(tx),
             "add-chart" => self.add_chart(tx),
             "add-text" => self.add_text(tx),
+            "copy-style" => self.copy_style(tx),
+            "paste-style" => self.paste_style(tx),
             "add-chart-bar" => self.add_chart_of(ChartKind::Bar, tx),
             "add-chart-line" => self.add_chart_of(ChartKind::Line, tx),
             "add-chart-area" => self.add_chart_of(ChartKind::Area, tx),

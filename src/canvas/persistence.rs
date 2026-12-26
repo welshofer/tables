@@ -134,6 +134,8 @@ struct SavedTable {
     filter: Option<Filter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rules: Vec<super::rules::Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sort: Vec<(u32, bool)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     heights: BTreeMap<u32, f32>,
 }
@@ -160,6 +162,7 @@ impl From<&Project> for SavedProject {
                 freeze_col: t.freeze_col,
                 filter: t.filter.clone(),
                 rules: t.rules.clone(),
+                sort: t.sort.clone(),
                 heights: t.heights.clone(),
             })
             .collect();
@@ -262,6 +265,7 @@ impl SavedProject {
                 filter: t.filter,
                 heights: rows::sound(t.heights, t.rows),
                 rules: t.rules,
+                sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),
                 fitted: BTreeMap::new(),
             });
         }

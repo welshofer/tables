@@ -299,3 +299,73 @@ fn columns_filter_together_by_values_and_by_a_rule() {
     w.shortcut('z');
     assert_eq!(rows(&w), [0]);
 }
+
+#[test]
+fn a_table_is_sorted_by_several_columns_and_again_after_it_changed() {
+    let mut w = Window::open();
+    let names = |w: &Window| {
+        let p = w.rt.state.project();
+        (1..6)
+            .map(|r| p.results.display(0, Pos::new(0, r)))
+            .collect::<Vec<_>>()
+    };
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        // Two channels sell the same, and one row has no sales yet.
+        for (row, sales) in [(1, "$3200"), (3, "")] {
+            p.tables[0].sheet.enter(Pos::new(1, row), sales);
+        }
+        p.recalculate();
+    });
+    w.rt.click("table-0-B1");
+    w.rt.update(|s, tx| s.act("sort-more", tx));
+    w.rt.frame(FRAME);
+    w.rt.click("sort-way-0");
+    w.rt.click("sort-add");
+    w.pick("0");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].sort, [(1, true), (0, false)]);
+    assert_eq!(
+        names(&w),
+        ["Online", "Retail", "Wholesale", "Events", "Total"]
+    );
+    w.rt.click("sort-now");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        names(&w),
+        ["Online", "Retail", "Events", "Wholesale", "Total"]
+    );
+    w.rt.click("sort-way-1");
+    w.rt.click("sort-now");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        names(&w),
+        ["Retail", "Online", "Events", "Wholesale", "Total"]
+    );
+    // Formulas went along with their rows.
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(Pos::new(3, 1)), "=B2-C2");
+    w.shortcut('z');
+    assert_eq!(
+        names(&w),
+        ["Online", "Retail", "Events", "Wholesale", "Total"]
+    );
+
+    // The list follows its columns and is kept with the canvas.
+    w.menu("table-0-col-0", "col-left");
+    assert_eq!(w.rt.state.project().tables[0].sort, [(2, true), (1, true)]);
+    w.menu("table-0-col-1", "delete-cols");
+    assert_eq!(w.rt.state.project().tables[0].sort, [(1, true)]);
+    // A column that isn't there any more doesn't count.
+    w.rt.update(|s, _| s.project_mut().tables[0].sort.push((9, true)));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("sort-by-0").is_some() && w.rt.find("sort-by-1").is_none());
+    let keys = |w: &Window| w.rt.state.project().tables[0].sort_keys().count();
+    assert_eq!(keys(&w), 1);
+    w.rt.click("sort-remove-0");
+    w.rt.frame(FRAME);
+    assert_eq!(keys(&w), 0);
+    let before = names(&w);
+    w.rt.update(|s, _| s.project_mut().sort_table().unwrap());
+    assert_eq!(names(&w), before);
+}

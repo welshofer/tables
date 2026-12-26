@@ -168,7 +168,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 
 ### Canvases and tables
 
-- Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Use the pencil to rename it. Search matches canvas and table names.
+- Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.
 - After you delete, undo or redo something, the bottom of the window says what happened and which formulas and charts still used what you deleted. The message leaves when you select something else.
 - Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
 - Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.

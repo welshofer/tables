@@ -541,7 +541,7 @@ impl Canvas {
         if action == Action::Disconnect {
             let answer = MessageDialog::new("Disconnect Google Sheets on this Mac?")
                 .detail("Tables will remove the saved account and refresh token from Keychain. Your files and Google permissions will stay unchanged.")
-                .button(MessageButton::default_action("Disconnect"))
+                .button(MessageButton::destructive("Disconnect"))
                 .button(MessageButton::cancel("Cancel"))
                 .try_show();
             if answer.clicked() != Some(0) {

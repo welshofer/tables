@@ -19,6 +19,18 @@ fn new_canvases_can_be_named_and_renamed_from_the_sidebar() {
     w.rt.click("rename-canvas");
     w.keys("Discard me\x1b");
     assert_eq!(w.rt.state.project().name, "Q2 budget");
+    // A table selected by its title is the one the sidebar marks.
+    let marked = |w: &Window| [0, 1].map(|i| w.rt.state.projects[0].marks_table(i));
+    w.rt.click("project-0");
+    w.rt.click("table-0-B2");
+    assert_eq!(marked(&w), [true, false]);
+    w.rt.click("table-1-title");
+    assert_eq!(marked(&w), [false, true]);
+    // A double-click renames too.
+    w.rt.click("project-1");
+    w.rt.click("project-1");
+    w.keys("Q3 budget\n");
+    assert_eq!(w.rt.state.project().name, "Q3 budget");
 }
 
 #[test]

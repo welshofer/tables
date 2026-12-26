@@ -165,6 +165,12 @@ impl Theme {
         })
     }
 
+    /// Behind the letter or number of a selected column or row, which is written in `ink(t)`.
+    pub fn heading(&self, t: Tint) -> Color {
+        let strength = if self.dark { 0.05 } else { 0.08 };
+        self.header.mix(self.ink(t), strength)
+    }
+
     /// The outline of the nth reference in a formula being edited.
     pub fn reference(&self, n: usize) -> Color {
         const CYCLE: [Tint; 6] = [
@@ -224,6 +230,7 @@ pub mod icons {
     icons! {
         SIDEBAR r#"<rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M7.75 4v12"/>"#;
         COMPOSE r#"<path d="M16.5 10.5v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h4"/><path d="M8.5 11.5l.5-2.5 6.6-6.6 2 2L11 11z"/>"#;
+        PENCIL r#"<path d="M12.75 4.25l3 3L7.25 15.75l-3.75.75.75-3.75zM10.75 6.25l3 3"/>"#;
         SEARCH r#"<circle cx="8.75" cy="8.75" r="5"/><path d="M12.5 12.5l4 4"/>"#;
         CHART r#"<rect x="3" y="10" width="3" height="6.5" rx="1"/><rect x="8.5" y="3.5" width="3" height="13" rx="1"/><rect x="14" y="7" width="3" height="9.5" rx="1"/>"#;
         TREND r#"<path d="M2.5 15.5 7 9l4 3.5L17.5 4M2.5 3v14h15"/>"#;
@@ -247,5 +254,23 @@ pub mod icons {
         CLOSE r#"<path d="M6 6l8 8M14 6l-8 8"/>"#;
         CHECK r#"<path d="M4.5 10.5l3.5 3.5 7.5-8"/>"#;
         RECOVER r#"<path d="M4.5 8.5h7.25a4 4 0 0 1 0 8H8M7.5 5.25L4.25 8.5l3.25 3.25"/>"#;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selected_column_letter_stands_out_in_every_table_color() {
+        let light = |c: Color| 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b + 0.05;
+        for tint in Tint::ALL {
+            for dark in [false, true] {
+                let t = theme(dark, false);
+                let (ink, fill) = (light(t.ink(tint)), light(t.heading(tint)));
+                let contrast = ink.max(fill) / ink.min(fill);
+                assert!(contrast > 4.1, "{} {dark} {contrast}", tint.name());
+            }
+        }
     }
 }

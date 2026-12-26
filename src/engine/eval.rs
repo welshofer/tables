@@ -197,7 +197,9 @@ impl Env<'_> {
                     "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY" => {
                         Date
                     }
-                    "PMT" | "FV" | "PV" | "NPV" => Currency,
+                    "PMT" | "FV" | "PV" | "NPV" | "IPMT" | "PPMT" | "CUMIPMT" | "CUMPRINC"
+                    | "XNPV" | "SLN" | "SYD" | "DB" | "DDB" => Currency,
+                    "RATE" | "IRR" | "XIRR" | "EFFECT" | "NOMINAL" => Percent,
                     _ => Auto,
                 }
             }

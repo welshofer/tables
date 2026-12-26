@@ -173,7 +173,6 @@ mod tests {
             "=SUM(A1,tax_rate)",
             "=A1:B3+1",
             "=ROWS(A:A)",
-            "=PMT(0.2,10,1000,0,1)",
             "=ROUND(1.25,1,1)",
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
@@ -185,7 +184,7 @@ mod tests {
             assert_eq!(translate(input, &names), None, "{input}");
         }
         for input in [
-            "=PMT(0.2,10,1000,0)",
+            "=PMT(0.2,10,1000,0,1)",
             "=NETWORKDAYS(A1,A2,B1:B3)",
             r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY()+PI()",

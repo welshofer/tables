@@ -392,6 +392,11 @@ fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
 }
 
 impl Canvas {
+    /// Duplicates or deletes the open canvas.
+    pub(super) fn canvas_action(&mut self, id: &str, tx: &mut Tx) {
+        project_pick(self, self.current, Some(id), tx);
+    }
+
     fn open_table(&mut self, project: usize, table: usize, tx: &mut Tx) {
         if self.current != project {
             self.switch_project(project, tx);

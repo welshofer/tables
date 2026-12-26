@@ -12,6 +12,7 @@ mod google;
 mod history;
 mod inspector;
 mod layout;
+mod menus;
 mod names;
 mod objects;
 mod persistence;
@@ -145,6 +146,7 @@ pub(super) fn run() {
     match Canvas::launch() {
         Ok(s) => {
             let app = app(s.window);
+            let s = s.with_menus(app.handle());
             #[cfg(target_os = "macos")]
             let s = s.with_google(app.handle());
             app.with_state(s).run();
@@ -178,17 +180,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
     .on_close(Canvas::leave)
     .on_quit(Canvas::leave)
     .on_popup_menu(|s: &mut Canvas, request, _| s.menu = Some(request));
-    #[cfg(target_os = "macos")]
-    let app = app.menu_item(
-        rune::MenuItem::new("Google Sheets…", |s: &mut Canvas, tx: &mut Tx| {
-            if !s.google.open && !s.command_blocked() {
-                s.google_open(tx);
-            }
-        })
-        .menu("File")
-        .id("google"),
-    );
-    app
+    menus::initial().into_iter().fold(app, rune::App::menu_item)
 }
 
 fn sample(name: &str, rows: [[&str; INITIAL_COLS as usize]; INITIAL_ROWS as usize]) -> Table {
@@ -325,6 +317,7 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     inspector: bool,
     menu: Option<rune::PopupMenuRequest>,
+    menus: menus::Bar,
     drag_origins: Vec<(usize, [f32; 2])>,
     viewport: [f32; 2],
     resizing: Option<usize>,
@@ -392,6 +385,7 @@ impl Canvas {
             quick: None,
             inspector: false,
             menu: None,
+            menus: Default::default(),
             drag_origins: vec![],
             viewport: [0.0; 2],
             resizing: None,
@@ -714,6 +708,15 @@ impl Canvas {
         if self.command_blocked() {
             return false;
         }
+        if ev.mods.alt
+            && let Key::Command(c) = ev.key
+        {
+            // Option gives a letter another meaning.
+            if c == 'i' {
+                self.act("inspector", tx);
+            }
+            return c == 'i';
+        }
         if let Key::Command(c @ ('f' | 'g' | 'k')) = ev.key {
             self.finish(true, tx);
             match c {
@@ -753,6 +756,20 @@ impl Canvas {
         }
         if ev.mods.cmd || ev.mods.ctrl {
             return false;
+        }
+        if ev.mods.alt
+            && let Some(delta) = grid::arrow(&ev.key)
+        {
+            self.act(
+                match delta {
+                    (0, -1) => "row-above",
+                    (0, _) => "row-below",
+                    (-1, _) => "col-left",
+                    _ => "col-right",
+                },
+                tx,
+            );
+            return true;
         }
         if ev.key == Key::Escape {
             self.clip = None;

@@ -60,6 +60,14 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// A canvas deleted for good leaves every step. A moment when it was the only one no longer
     /// exists, so nothing on the far side of that moment can be reached.
     pub(super) fn forget(&mut self, id: Uuid) {

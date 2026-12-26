@@ -248,7 +248,14 @@ impl Canvas {
         tx.instant();
     }
 
-    fn remove_chart(&mut self, tx: &mut Tx) {
+    pub(super) fn add_chart_of(&mut self, kind: ChartKind, tx: &mut Tx) {
+        self.add_chart(tx);
+        if let Some(chart) = self.project_mut().charts.last_mut() {
+            chart.kind = kind;
+        }
+    }
+
+    pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
         self.chart_data = None;
         let p = self.project_mut();
         if let Some(i) = p.chart.take() {

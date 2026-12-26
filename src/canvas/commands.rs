@@ -23,6 +23,8 @@ const ACTIONS: &[crate::quick::Action] = &[
     ("fit", "Fit All Tables and Charts", "⌘9"),
     ("gather", "Gather Tables and Charts", ""),
     ("sidebar", "Show or Hide Sidebar", "⌘\\"),
+    ("inspector", "Show or Hide Inspector", "⌥⌘I"),
+    ("reset", "Reset Layout", ""),
     ("bold", "Bold", "⌘B"),
     ("italic", "Italic", "⌘I"),
     ("currency", "Format as Currency", ""),
@@ -94,36 +96,9 @@ impl Canvas {
     }
 
     pub(super) fn quick_action(&mut self, id: Option<&str>, tx: &mut Tx) {
-        use super::{INITIAL_COLS, Zoom};
         self.quick = None;
-        let Some(id) = id else { return };
-        self.notice = None;
-        let p = self.project();
-        match id {
-            "undo" | "redo" => self.undo(id == "redo", tx),
-            "find" => self.show_find(tx),
-            #[cfg(target_os = "macos")]
-            "google" => self.google_open(tx),
-            "new" => self.new_project(tx),
-            "add-table" if p.free_columns() >= INITIAL_COLS => self.add_table(tx),
-            "add-chart" if p.cells_selected() || p.selected.len() == 1 => self.add_chart(tx),
-            "duplicate" if !p.cells_selected() => self.duplicate_objects(tx),
-            "delete-tables" if !p.selected.is_empty() => self.delete_tables(tx),
-            "fit" => self.zoom(Zoom::Fit, tx),
-            "gather" => self.gather(tx),
-            "sidebar" => self.toggle_sidebar(tx),
-            "zoom-in" => self.zoom(Zoom::In, tx),
-            "zoom-out" => self.zoom(Zoom::Out, tx),
-            "zoom-reset" => self.zoom(Zoom::Actual, tx),
-            "fit-columns" if p.cells_selected() => self.command(id, tx),
-            "bold" | "italic" | "currency" | "percent" | "date" if p.cells_selected() => {
-                self.format(id, tx);
-            }
-            _ => {
-                let message = "This action isn’t available for the current selection.";
-                self.notice = Some(message);
-                tx.announce(message, rune::LiveRegion::Assertive);
-            }
+        if let Some(id) = id {
+            self.act(id, tx);
         }
     }
 

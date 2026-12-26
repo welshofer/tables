@@ -173,7 +173,8 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 
 ### Selection and formatting
 
-- Press Command-K for **Quick Actions**, including Add Chart, Fit Selected Columns and Google Sheets. Command-F searches visible cells in the active table by input, formula or displayed result. Return and Shift-Return move between hits.
+- Every command is in the menu bar, dimmed when it doesn’t apply to what’s selected. Press Command-K for **Quick Actions** to find the same commands by typing. Option with an arrow key adds a row or column on that side of the selection.
+- Command-F searches visible cells in the active table by input, formula or displayed result. Return and Shift-Return move between hits.
 - Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table. Click a footer total to copy it.
 - Drag the divider between column letters to resize a column. Double-click the divider to fit its contents, or right-click a selection and choose **Fit Selected Columns**.
 - Use the top toolbar for number format, bold, italic and alignment. Open **Format** for decimals, text color and fill. Selecting a table title switches the inspector to arrangement and table styles.

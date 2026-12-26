@@ -1,14 +1,14 @@
 //! What isn't the same here and in Google, cell by cell, and a way to take Google's version.
 
 use super::merge::{Content, Names, Renames, alike, cells, renamed};
-use super::{Snapshot, panel::button};
+use super::{Snapshot, import::Import, panel::button};
 use crate::canvas::{Canvas, Project, count};
 use crate::engine::{Cell, Pos};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
 use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ScrollBar;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -16,10 +16,12 @@ const HEIGHT: f32 = 34.0;
 
 pub(super) struct Difference {
     table: Uuid,
-    at: Pos,
+    pub(super) at: Pos,
     /// Google's version, in this canvas's names.
     google: Cell,
     clash: bool,
+    /// Google works this cell out with something this app can't, so it can change by itself.
+    pub(super) calculated: bool,
 }
 
 impl Project {
@@ -29,6 +31,7 @@ impl Project {
         let Some(base) = link.and_then(|link| link.baseline.as_ref()) else {
             return vec![];
         };
+        let clashes: HashSet<_> = clashes.iter().copied().collect();
         let known = &base.snapshot.tables;
         let called = Names::new(&self.tables, known, known);
         let here = Snapshot::capture(self);
@@ -57,6 +60,7 @@ impl Project {
                     at,
                     google: Cell { input, style },
                     clash: clashes.contains(&(t.id, at)),
+                    calculated: false,
                 });
             }
         }
@@ -73,6 +77,18 @@ impl Canvas {
         self.google.review = Some(self.project().google_differences(clashes));
         self.google.open = true;
         tx.instant();
+    }
+
+    // Only a download knows which cells Google calculates.
+    pub(super) fn google_mark_calculated(&mut self, import: &Import) {
+        let tables = &self.projects[self.current].tables;
+        for d in self.google.review.iter_mut().flatten() {
+            let table = tables.iter().find(|t| t.id == d.table);
+            let tab = table.and_then(|t| t.sheet_id);
+            let i = import.tabs.iter().position(|t| t.sheet_id == tab);
+            let cells = i.map(|i| &import.notes[i].calculated);
+            d.calculated = cells.is_some_and(|cells| cells.contains(&(d.at.col, d.at.row)));
+        }
     }
 
     pub(super) fn google_take(&mut self, which: Range<usize>, tx: &mut Tx) {
@@ -162,10 +178,13 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
         true => (shown(mine), "Other formatting".into()),
         false => (shown(mine), shown(&d.google.input)),
     };
-    let note = if d.clash {
-        " Changed in both places."
-    } else {
-        ""
+    let (tag, note) = match (d.calculated, d.clash) {
+        (true, _) => (
+            Some("Calculated"),
+            " Google calculates this cell, so its value can change by itself.",
+        ),
+        (_, true) => (Some("Changed in both"), " Changed in both places."),
+        _ => (None, ""),
     };
     let take = el()
         .key(format!("google-take-{i}"))
@@ -187,16 +206,15 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
         .label(format!(
             "{place}. Here: {here}. In Google Sheets: {google}.{note}"
         ))
-        .help(format!("{place}\nHere: {here}\nIn Google Sheets: {google}"))
+        .help(format!(
+            "{place}\nHere: {here}\nIn Google Sheets: {google}\n{note}"
+        ))
         .focusable(true)
         .radius(6.0)
         .hover(t.hover)
         .cursor(Cursor::Pointer)
         .child(el().grow(1.0))
-        .children(d.clash.then(|| {
-            let both = text("Changed in both").font(font(11.5, 400.0));
-            both.color(t.secondary)
-        }))
+        .children(tag.map(|tag| text(tag).font(font(11.5, 400.0)).color(t.secondary)))
         .child(take)
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.google_show_cell(i, tx))
 }

@@ -9,7 +9,7 @@ use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{display, parse_literal};
 use crate::engine::{Cell, Format, Pos, Style, Value};
 use rune::Tx;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -146,7 +146,7 @@ struct Merged {
     clashes: Vec<Pos>,
 }
 
-fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> Merged {
+fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)>) -> Merged {
     let blank = Content::default();
     let mut out = Merged::default();
     let places = base.keys().chain(here.keys()).chain(google.keys());
@@ -363,10 +363,10 @@ impl Project {
         let mut agreed = Vec::with_capacity(import.tabs.len());
         let mut room = MAX_COLS - import.tabs.iter().map(|t| t.cols).sum::<u32>();
         for old in known {
-            let mut tabs = import.tabs.iter().zip(&import.broken);
+            let mut tabs = import.tabs.iter().zip(&import.notes);
             let new = tabs.find(|(new, _)| new.sheet_id == old.sheet_id);
             let t = tables.iter_mut().find(|t| t.id == old.id);
-            let (t, (new, broken)) = match (t, new) {
+            let (t, (new, notes)) = match (t, new) {
                 (Some(t), Some(new)) => (t, new),
                 (Some(t), None) => {
                     t.sheet_id = None;
@@ -398,7 +398,7 @@ impl Project {
                 &cells(old, &called.base),
                 &cells(ours, &called.here),
                 &cells(new, &Renames::new()),
-                broken,
+                &notes.broken,
             );
             out.cells += m.changes.len();
             out.clashes.extend(m.clashes.iter().map(|at| (t.id, *at)));
@@ -526,6 +526,7 @@ impl Canvas {
         self.say(out.message(), tx);
         if !out.clashes.is_empty() {
             self.google_compare(&out.clashes, tx);
+            self.google_mark_calculated(import);
         }
         Ok(())
     }

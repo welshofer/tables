@@ -1,0 +1,362 @@
+//! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
+
+use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::{Canvas, Project, Rename, Table, names};
+use crate::engine::{Pos, Sheet, delimited};
+use rune::{PointerPress, PopupItem, PopupMenu, Tx};
+use uuid::Uuid;
+
+const OFFSET: f32 = 24.0;
+const NO_ROOM: &str = "This canvas has no room for that many more columns.";
+
+/// Tables on the clipboard. Other apps see their values. A paste here brings back formulas,
+/// styles and layout.
+pub(super) struct Tables {
+    text: String,
+    tables: Vec<Table>,
+    project: Uuid,
+    // A paste beside the originals steps clear of them. Cut tables go back where they were.
+    step: f32,
+}
+
+/// Tables copied together keep reading each other, whatever names they end up with.
+fn follow_copies(table: &mut Table, names: &[(String, String)]) {
+    // Go through a name no one can type, since one new name can be another's old one.
+    let held = |i: usize| format!("\u{1}{i}");
+    let edits: Vec<_> = table
+        .sheet
+        .cells()
+        .iter()
+        .filter(|(_, cell)| cell.is_formula() && cell.input.contains("::"))
+        .filter_map(|(&p, cell)| {
+            let mut input = cell.input.to_string();
+            for (i, (old, _)) in names.iter().enumerate() {
+                input = names::renamed(&input, old, &held(i));
+            }
+            for (i, (_, new)) in names.iter().enumerate() {
+                input = names::renamed(&input, &held(i), new);
+            }
+            (input != *cell.input).then_some((p, input))
+        })
+        .collect();
+    for (p, input) in edits {
+        table.sheet.enter(p, &input);
+    }
+}
+
+impl Project {
+    fn remove_tables(&mut self, gone: &[usize]) {
+        let mut next = 0;
+        let moved: Vec<_> = (0..self.tables.len())
+            .map(|i| {
+                (!gone.contains(&i)).then(|| {
+                    next += 1;
+                    next - 1
+                })
+            })
+            .collect();
+        let mut kept = moved.iter().map(Option::is_some);
+        let place = self.tables[self.active.0].position.get();
+        self.tables.retain(|_| kept.next().unwrap());
+        for chart in &mut self.charts {
+            match moved[chart.table] {
+                Some(i) => chart.table = i,
+                None => chart.unlink(),
+            }
+        }
+        self.order = self.order.iter().filter_map(|&i| moved[i]).collect();
+        if self.tables.is_empty() {
+            // Everything on a canvas is measured from a table, so one is always there.
+            let blank = Table::new("Table1", Sheet::default());
+            blank.position.set(place);
+            self.tables.push(blank);
+            self.order = vec![0];
+        }
+        let front = *self.order.last().unwrap();
+        self.active = match moved[self.active.0] {
+            Some(i) => (i, self.active.1),
+            None => (front, Pos::new(0, self.tables[front].first_row())),
+        };
+        self.far = None;
+        self.selected.clear();
+        self.recalculate();
+    }
+
+    fn free_name(&self, wanted: &str) -> String {
+        let taken = |name: &str| self.tables.iter().any(|t| names::same(&t.name, name));
+        if !taken(wanted) {
+            return wanted.to_owned();
+        }
+        let base = wanted
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end()
+            .strip_suffix(" copy")
+            .unwrap_or(wanted);
+        std::iter::once(format!("{base} copy"))
+            .chain((2..).map(|n| format!("{base} copy {n}")))
+            .find(|name| !taken(name))
+            .unwrap()
+    }
+
+    // Add independent tables in front of the others and select them.
+    fn insert_tables(&mut self, tables: Vec<Table>) -> Result<(), &'static str> {
+        if tables.iter().map(|t| t.cols).sum::<u32>() > self.free_columns() {
+            return Err(NO_ROOM);
+        }
+        self.selected.clear();
+        self.far = None;
+        self.chart = None;
+        let mut names = Vec::with_capacity(tables.len());
+        for t in tables {
+            let i = self.tables.len();
+            let name = self.free_name(&t.name);
+            names.push((t.name.clone(), name.clone()));
+            self.tables.push(Table {
+                id: Uuid::new_v4(),
+                sheet_id: None,
+                name,
+                ..t
+            });
+            self.order.push(i);
+            self.selected.push(i);
+        }
+        for &i in &self.selected {
+            follow_copies(&mut self.tables[i], &names);
+        }
+        let i = self.tables.len() - 1;
+        self.active = (i, Pos::new(0, self.tables[i].first_row()));
+        self.recalculate();
+        Ok(())
+    }
+
+    fn table_text(&self, i: usize) -> String {
+        let t = &self.tables[i];
+        let rows = t.visible_rows().map(|r| {
+            (0..t.cols)
+                .map(|c| self.results.display(i, Pos::new(c, r)))
+                .collect()
+        });
+        delimited::write(rows, '\t')
+    }
+}
+
+impl Canvas {
+    pub(super) fn delete_tables(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        let gone = self.project().selected.clone();
+        if gone.is_empty() {
+            return;
+        }
+        self.clear_references();
+        self.project_mut().remove_tables(&gone);
+        tx.instant();
+    }
+
+    // Everything that holds a table number, apart from the canvas itself.
+    fn clear_references(&mut self) {
+        self.clip = None;
+        self.chart_data = None;
+        self.find = Default::default();
+        self.notice = None;
+    }
+
+    fn add_tables(&mut self, tables: Vec<Table>, tx: &mut Tx) -> bool {
+        self.chart_data = None;
+        self.find = Default::default();
+        self.notice = self.project_mut().insert_tables(tables).err();
+        tx.blur();
+        tx.instant();
+        self.notice.is_none()
+    }
+
+    pub(super) fn duplicate_objects(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        let step = |[x, y]: [f32; 2]| [x + OFFSET, y + OFFSET];
+        if let Some(i) = self.project().chart {
+            self.chart_data = None;
+            let p = self.project_mut();
+            let copy = p.charts[i].clone();
+            copy.position.set(step(copy.position.get()));
+            p.chart = Some(p.charts.len());
+            p.charts.push(copy);
+            tx.instant();
+            return;
+        }
+        let p = self.project();
+        let copies: Vec<_> = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
+        if copies.is_empty() {
+            return;
+        }
+        for t in &copies {
+            t.position.set(step(t.position.get()));
+        }
+        self.add_tables(copies, tx);
+    }
+
+    pub(super) fn copy_tables(&mut self, cut: bool, tx: &mut Tx) {
+        if !self.clipboard_active(tx) {
+            return;
+        }
+        let p = self.project();
+        if p.selected.is_empty() {
+            return;
+        }
+        let text = p
+            .selected
+            .iter()
+            .map(|&i| p.table_text(i))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let tables = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
+        let project = p.id;
+        tx.copy(text.clone());
+        if cut {
+            self.delete_tables(tx);
+        }
+        self.clip = None;
+        self.table_clip = Some(Tables {
+            text,
+            tables,
+            project,
+            step: if cut { 0.0 } else { OFFSET },
+        });
+    }
+
+    /// Pastes copied tables, or makes a table out of rows from another app. Returns false when
+    /// the text belongs in cells instead.
+    pub(super) fn paste_tables(&mut self, text: &str, tx: &mut Tx) -> bool {
+        let ours = self
+            .table_clip
+            .as_ref()
+            .is_some_and(|c| super::clipboard::same_text(&c.text, text));
+        if !ours {
+            self.table_clip = None;
+            if !self.clipboard_active(tx) || self.project().cells_selected() {
+                return false;
+            }
+            self.paste_new_table(text, tx);
+            return true;
+        }
+        if !self.clipboard_active(tx) {
+            return true;
+        }
+        let here = self.project().id;
+        let clip = self.table_clip.as_ref().unwrap();
+        let tables = clip.tables.clone();
+        if clip.project == here {
+            for t in &tables {
+                let [x, y] = t.position.get();
+                t.position.set([x + clip.step, y + clip.step]);
+            }
+        } else {
+            // Keep the group's own arrangement and put it where there's room.
+            let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+            for t in &tables {
+                let (at, size) = (t.position.get(), t.size());
+                for axis in 0..2 {
+                    lo[axis] = lo[axis].min(at[axis]);
+                    hi[axis] = hi[axis].max(at[axis] + size[axis]);
+                }
+            }
+            let size = [hi[0] - lo[0], hi[1] - lo[1]];
+            let to = self.project().place_object(size, self.world_viewport());
+            for t in &tables {
+                let [x, y] = t.position.get();
+                t.position.set([x - lo[0] + to[0], y - lo[1] + to[1]]);
+            }
+        }
+        let placed = tables.clone();
+        if self.add_tables(tables, tx)
+            && let Some(clip) = &mut self.table_clip
+        {
+            // Another paste steps on from this one.
+            clip.tables = placed;
+            clip.project = here;
+            clip.step = OFFSET;
+        }
+        true
+    }
+
+    fn paste_new_table(&mut self, text: &str, tx: &mut Tx) {
+        let rows = delimited::read(text, '\t');
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if text.trim().is_empty() || cols == 0 {
+            self.notice = Some("No text to paste.");
+            return;
+        }
+        if cols > MAX_TABLE_COLS as usize || rows.len() > MAX_TABLE_ROWS as usize {
+            self.notice = Some("The pasted cells would exceed the table size limit.");
+            return;
+        }
+        let mut sheet = Sheet::default();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, input) in row.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+                sheet.enter(Pos::new(c as u32, r as u32), input);
+            }
+        }
+        let mut table = Table::new(&self.new_table_name(), sheet);
+        table.sheet.header = rows.len() > 1;
+        (table.cols, table.rows) = (cols as u32, rows.len() as u32);
+        table.tint = Table::tint_for(self.project().tables.len());
+        let at = self
+            .project()
+            .place_object(table.size(), self.world_viewport());
+        table.position.set(at);
+        self.add_tables(vec![table], tx);
+    }
+
+    /// Arrow keys move whole tables, as they do a chart.
+    pub(super) fn nudge_tables(&mut self, (dx, dy): (i32, i32), far: bool) {
+        let step = if far { 10.0 } else { 1.0 };
+        let p = self.project_mut();
+        for &i in &p.selected {
+            let position = &p.tables[i].position;
+            let [x, y] = position.get();
+            position.set([x + dx as f32 * step, y + dy as f32 * step]);
+        }
+    }
+
+    pub(super) fn table_menu(&mut self, i: usize, at: PointerPress, tx: &mut Tx) {
+        self.deselect_chart();
+        self.end_rename(true);
+        self.finish(true, tx);
+        self.notice = None;
+        self.raise(i);
+        let p = self.project_mut();
+        if !p.selected.contains(&i) {
+            p.selected = vec![i];
+        }
+        p.far = None;
+        let several = p.selected.len() > 1;
+        let mut menu = PopupMenu::new();
+        if !several {
+            menu = menu
+                .item(PopupItem::new("rename-table", "Rename Table"))
+                .separator();
+        }
+        let delete = if several {
+            "Delete Tables"
+        } else {
+            "Delete Table"
+        };
+        let menu = menu
+            .item(PopupItem::new("cut", "Cut"))
+            .item(PopupItem::new("copy", "Copy"))
+            .item(PopupItem::new("paste", "Paste"))
+            .item(PopupItem::new("duplicate", "Duplicate"))
+            .separator()
+            .item(PopupItem::new("delete-tables", delete).destructive(true));
+        tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| match id {
+            Some("rename-table") => s.rename(Rename::Table(i), tx),
+            Some("cut") => s.copy_tables(true, tx),
+            Some("copy") => s.copy_tables(false, tx),
+            Some("paste") => tx.request_paste(),
+            Some("duplicate") => s.duplicate_objects(tx),
+            Some("delete-tables") => s.delete_tables(tx),
+            _ => {}
+        });
+        tx.instant();
+    }
+}

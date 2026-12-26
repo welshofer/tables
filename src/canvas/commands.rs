@@ -17,6 +17,8 @@ const ACTIONS: &[crate::quick::Action] = &[
     ("new", "New Canvas", "⌘N"),
     ("add-table", "Add Table", ""),
     ("add-chart", "Add Chart", "⇧⌘K"),
+    ("duplicate", "Duplicate Selected Tables or Chart", "⌘D"),
+    ("delete-tables", "Delete Selected Tables", "⌫"),
     ("fit-columns", "Fit Selected Columns", ""),
     ("fit", "Fit All Tables and Charts", "⌘9"),
     ("gather", "Gather Tables and Charts", ""),
@@ -105,6 +107,8 @@ impl Canvas {
             "new" => self.new_project(tx),
             "add-table" if p.free_columns() >= INITIAL_COLS => self.add_table(tx),
             "add-chart" if p.cells_selected() || p.selected.len() == 1 => self.add_chart(tx),
+            "duplicate" if !p.cells_selected() => self.duplicate_objects(tx),
+            "delete-tables" if !p.selected.is_empty() => self.delete_tables(tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "gather" => self.gather(tx),
             "sidebar" => self.toggle_sidebar(tx),
@@ -273,6 +277,7 @@ impl Canvas {
             _ if id.starts_with("copy-stat-") => {
                 if actions::copy_calculation(self.project().summary(), id, tx) {
                     self.clip = None;
+                    self.table_clip = None;
                 }
                 return;
             }

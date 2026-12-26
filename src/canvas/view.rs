@@ -237,7 +237,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if s.project().chart.is_some() {
         "Drag inside to move    ·    Drag an edge or corner to resize    ·    Delete to remove    ·    Esc to cancel"
     } else if !s.project().selected.is_empty() {
-        "Shift-click titles to change the selection    ·    Drag a title to move the group    ·    Esc to deselect"
+        "Shift-click titles to change the selection    ·    Drag a title or use the arrow keys to move    ·    Delete to remove"
     } else {
         "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan"
     };
@@ -625,7 +625,8 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
                 .min_w(0.0)
                 .truncate_fade(),
         )
-        .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx));
+        .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx))
+        .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx));
     if width >= 220.0 && table.filter.is_some() {
         title = title.child(
             text("Clear filter")
@@ -683,7 +684,8 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, left: f32) -> El {
         .border(1.0, ink.alpha(if active { 1.0 } else { 0.45 }))
         .hover(t.bg.mix(ink, 0.25))
         .cursor(Cursor::ZoomIn)
-        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.jump_table(i, tx));
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.jump_table(i, tx))
+        .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx));
     // A tall stack can fit in a very narrow strip. Use the empty space
     // beside the leftmost tables to keep their names legible.
     let margin = ((left + p.pan.get()[0]) * p.zoom - 12.0).min(160.0);

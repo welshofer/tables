@@ -69,6 +69,15 @@ impl Chart {
         }
     }
 
+    /// Keeps the visual object after its cells are deleted. It must not silently plot
+    /// unrelated cells that take their place.
+    pub(super) fn unlink(&mut self) {
+        self.unlinked = true;
+        self.series = None;
+        self.table = 0;
+        self.range = Rect::cell(Pos::new(0, 0));
+    }
+
     // Like Table::same, name every field.
     pub(super) fn same(&self, other: &Self) -> bool {
         let Self {
@@ -124,11 +133,7 @@ impl Project {
                     chart.series = chart.series.and_then(|c| edit.moved(c));
                 }
             } else {
-                // Keep the visual object. Do not silently plot unrelated cells
-                // that moved into the deleted range.
-                chart.unlinked = true;
-                chart.series = None;
-                chart.range = Rect::cell(Pos::new(0, 0));
+                chart.unlink();
             }
         }
     }

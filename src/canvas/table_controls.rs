@@ -2,7 +2,7 @@ use super::{Canvas, Table, layout::Arrange};
 use crate::engine::Tint;
 use crate::theme::{Theme, font};
 use crate::ui;
-use rune::{El, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 use rune_kit::Checkbox;
 
 fn label(t: &Theme, title: &str) -> El {
@@ -113,9 +113,42 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 .color(t.muted),
         );
     }
+    let rule = || el().w_full().h(1.0).fill(t.edge).my(8.0);
+    let object = |key: &'static str, title: &'static str, ink, act: fn(&mut Canvas, &mut Tx)| {
+        el().key(key)
+            .role("button")
+            .label(title)
+            .focusable(true)
+            .size(99.0, 30.0)
+            .center()
+            .radius(6.0)
+            .fill(t.field)
+            .hover(t.hover)
+            .press(t.press)
+            .child(text(title).font(font(12.0, 500.0)).color(ink))
+            .on_press(act)
+    };
     panel
-        .child(el().w_full().h(1.0).fill(t.edge).my(8.0))
+        .child(rule())
         .child(table_style(s, t))
+        .child(rule())
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(object(
+                    "duplicate-tables",
+                    "Duplicate",
+                    t.text,
+                    Canvas::duplicate_objects,
+                ))
+                .child(object(
+                    "delete-tables",
+                    "Delete",
+                    t.danger,
+                    Canvas::delete_tables,
+                )),
+        )
 }
 
 fn apply(s: &mut Canvas, change: impl Fn(&mut Table)) {

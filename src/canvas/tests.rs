@@ -14,6 +14,8 @@ mod google_tests;
 mod history_tests;
 #[path = "identity_tests.rs"]
 mod identity_tests;
+#[path = "objects_tests.rs"]
+mod objects_tests;
 #[path = "persistence_tests.rs"]
 mod persistence_tests;
 #[path = "project_tests.rs"]
@@ -57,6 +59,20 @@ impl Window {
         }
         rt.pointer_up(to.0, to.1);
         rt.frame(FRAME);
+    }
+
+    fn press(&mut self, key: Key) {
+        self.rt.key(key.into());
+        self.rt.frame(FRAME);
+    }
+
+    fn shortcut(&mut self, c: char) {
+        let mut ev = rune::KeyEvent::from(Key::Command(c));
+        ev.mods.cmd = true;
+        self.rt.key(ev);
+        self.rt.frame(FRAME);
+        // A paste arrives with the next frame.
+        self.rt.frame(FRAME);
     }
 
     fn keys(&mut self, text: &str) {

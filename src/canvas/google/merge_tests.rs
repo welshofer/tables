@@ -104,6 +104,69 @@ impl Canvas {
 }
 
 #[test]
+fn a_formula_that_comes_out_differently_here_keeps_the_value_google_shows() {
+    let formulas = [
+        ("=SUM(1,2)", json!({"numberValue": 99})),
+        ("=A1*2", json!({"numberValue": 198})),
+        ("=0.1+0.2", json!({"numberValue": 0.3})),
+        ("=1/0", json!({"errorValue": {"type": "DIVIDE_BY_ZERO"}})),
+        ("=UPPER(\"a\")", json!({"stringValue": "a"})),
+        ("=NOW()", json!({"numberValue": 1})),
+        ("=A6+1", json!({"numberValue": 2})),
+        ("=Other!A1", json!({"numberValue": 7})),
+        ("=TRUE", json!({"boolValue": true})),
+        ("=IF(TRUE,\"\",\"x\")", json!({"stringValue": ""})),
+        // Blank cells past the last value count in Google. Its 100 is no 100% here.
+        ("=COUNTIF(H1:H99,\"\")", json!({"numberValue": 99})),
+        ("=A11+1", json!({"numberValue": 100})),
+        (
+            "=IF(COUNTIF(H1:H99,\"\")=99,\"#done\",1/0)",
+            json!({"stringValue": "#done"}),
+        ),
+        ("=\"#\"&\"N/A\"", json!({"errorValue": {"type": "N_A"}})),
+        ("=SQRT(-1)", json!({"errorValue": {"type": "VALUE"}})),
+    ];
+    let rows: Vec<_> = formulas.iter().map(|(formula, _)| vec![*formula]).collect();
+    let rows: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+    let mut sheet = tab(0, "Sums", &rows);
+    for (r, (_, value)) in formulas.iter().enumerate() {
+        sheet["data"][0]["rowData"][r]["values"][0]["effectiveValue"] = value.clone();
+    }
+    sheet["data"][0]["rowData"][10]["values"][0]["userEnteredFormat"] =
+        json!({"numberFormat": {"type": "PERCENT", "pattern": "0%"}});
+    let other = tab(1, "Other", &[&["=3+3"]]);
+    let mut s = Canvas::imports(&[sheet.clone(), other.clone()]);
+    let cell = |s: &Canvas, r| s.cell(0, Pos::new(0, r)).to_owned();
+    let kept: Vec<_> = (0..15).map(|r| cell(&s, r)).collect();
+    let expected = [
+        "99",
+        "=A1*2",
+        "=0.1+0.2",
+        "=1/0",
+        "a",
+        "=NOW()",
+        "=A6+1",
+        "7",
+        "=TRUE",
+        "=IF(TRUE,\"\",\"x\")",
+        "99",
+        "=A11+1",
+        "#done",
+        "#N/A",
+        "=SQRT(-1)",
+    ];
+    assert_eq!(kept, expected);
+    assert_eq!(s.project().results.display(0, A2), "198");
+    // They count as calculated by Google, so an edit here is never sent over one.
+    s.types(0, A1, "5");
+    sheet["data"][0]["rowData"][0]["values"][0]["effectiveValue"] = json!({"numberValue": 100});
+    s.arrives(2, &[sheet, other]).unwrap();
+    assert_eq!(cell(&s, 0), "5");
+    let review = s.google.review.as_ref().unwrap();
+    assert!(review.iter().any(|d| d.at == A1 && d.calculated));
+}
+
+#[test]
 fn edits_on_both_sides_meet_and_undo_never_rewinds_what_google_was_last_seen_to_hold() {
     let mut s = Canvas::imports(&[sales("12", "30"), summary("=Sales!B4")]);
     s.record();

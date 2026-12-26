@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 mod account;
 #[cfg(target_os = "macos")]
+mod agree;
+#[cfg(target_os = "macos")]
 mod api;
 #[cfg(target_os = "macos")]
 mod formula;

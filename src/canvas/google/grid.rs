@@ -1,6 +1,7 @@
 //! Read the used portion of a Sheets grid. Keep coordinates relative to A1
 //! even when Google returns several blocks with different offsets.
 
+use super::merge::Content;
 use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{Format, HAlign, Style, Tint, Value as CellValue, value::parse_literal};
@@ -157,6 +158,10 @@ pub(super) struct Notes {
     pub(super) broken: HashSet<(u32, u32)>,
     /// Google works these out: formulas this app can't calculate, and what they spill into.
     pub(super) calculated: HashSet<(u32, u32)>,
+    /// What Google shows for each formula that this app calculates too, and whether it's an error.
+    pub(super) values: BTreeMap<(u32, u32), (Content, bool)>,
+    /// The formulas whose place Google's value took, because they come out differently here.
+    pub(super) differ: BTreeMap<(u32, u32), String>,
     /// How many columns and rows Google's grid has.
     pub(super) grid: (u32, u32),
 }
@@ -186,6 +191,15 @@ pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
                 let formula = entered["formulaValue"].as_str();
                 if formula.is_some_and(lost_reference) {
                     out.broken.insert(at);
+                }
+                if has_value(&cell["effectiveValue"]) && formulas.contains(&at) {
+                    let mut shown = cell.clone();
+                    shown["userEnteredValue"] = Value::Null;
+                    let mut style = style(&cell["userEnteredFormat"], &mut HashMap::new());
+                    if let Ok(text) = input(&shown, &[], &mut style) {
+                        let error = !shown["effectiveValue"]["errorValue"].is_null();
+                        out.values.insert(at, ((text, style), error));
+                    }
                 }
                 let spilled = !has_value(entered) && has_value(&cell["effectiveValue"]);
                 if spilled || (formula.is_some() && !formulas.contains(&at)) {

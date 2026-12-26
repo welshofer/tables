@@ -5,6 +5,8 @@ struct Google {
     sheets: Vec<Value>,
     version: u64,
     writes: usize,
+    /// What every formula written comes out as.
+    shows: Option<f64>,
 }
 
 impl Google {
@@ -38,6 +40,7 @@ impl Google {
     fn write(&mut self, body: &Value) -> Result<()> {
         self.version += 1;
         self.writes += 1;
+        let shows = self.shows;
         for request in body["requests"].as_array().unwrap() {
             if let Some(more) = request.get("appendDimension") {
                 let rows = more["dimension"] == "ROWS";
@@ -57,6 +60,9 @@ impl Google {
                 let new = path.iter().fold(data, |v, key| &v[*key]).clone();
                 *path.iter().fold(&mut *cell, |v, key| &mut v[*key]) = new;
             }
+            if let Some(n) = shows.filter(|_| !cell["userEnteredValue"]["formulaValue"].is_null()) {
+                cell["effectiveValue"] = json!({ "numberValue": n });
+            }
         }
         Ok(())
     }
@@ -70,6 +76,7 @@ impl Canvas {
             sheets,
             version,
             writes,
+            shows: None,
         };
         (Self::imports(&google.sheets), google)
     }
@@ -98,7 +105,12 @@ impl Canvas {
 
 const STALE: Result<Sent> = Ok(Sent::Stale);
 const fn done(sent: usize, calculated: usize) -> Result<Sent> {
-    Ok(Sent::Done { sent, calculated })
+    let differ = 0;
+    Ok(Sent::Done {
+        sent,
+        calculated,
+        differ,
+    })
 }
 
 #[test]
@@ -199,6 +211,28 @@ fn what_google_calculates_or_could_not_stays_as_it_is() {
 }
 
 #[test]
+fn a_formula_google_calculates_differently_is_reported_and_listed() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    google.shows = Some(41.0);
+    s.types(0, B2, "=SUM(2,3)");
+    let differ = Sent::Done {
+        sent: 0,
+        calculated: 0,
+        differ: 1,
+    };
+    assert_eq!(s.sends(&mut google), Ok(differ));
+    let said = "Sent 1 cell to Google Sheets. Google shows another result for 1 formula.";
+    assert_eq!(s.message(), said);
+    assert_eq!(s.cell(0, B2), "=SUM(2,3)");
+    let review = s.google.review.as_ref().unwrap();
+    assert!(review.len() == 1 && review[0].at == B2 && review[0].calculated);
+    // One that agrees is simply sent.
+    google.shows = Some(5.0);
+    s.types(0, B3, "=SUM(2,3)");
+    assert_eq!(s.sends(&mut google), done(1, 1));
+}
+
+#[test]
 fn a_grid_grows_for_what_is_written_and_read_and_a_failed_send_keeps_every_edit() {
     let mut sheets = [sales("12", "30"), summary("1")];
     let size = |cols: u32, rows: u32| json!({"rowCount": rows, "columnCount": cols});
@@ -258,4 +292,26 @@ fn return_never_sends_and_the_sheet_stays_until_a_send_is_over() {
     rt.key(rune::Key::Escape.into());
     rt.frame(0.1);
     assert!(rt.state.google.open);
+}
+
+#[test]
+fn a_cell_someone_replaces_right_after_a_send_is_not_counted_as_sent() {
+    let (mut s, google) = Canvas::linked(&[sales("12", "30")]);
+    s.types(0, B2, "15");
+    let out = s.project().google_outgoing().unwrap();
+    let google = std::cell::RefCell::new(google);
+    let read = || {
+        let google = google.borrow();
+        Ok(book(google.version, &google.sheets))
+    };
+    let write = |body: &Value| {
+        let mut google = google.borrow_mut();
+        google.write(body)?;
+        let entered = json!({"formulaValue": "=GOOGLEFINANCE(\"X\")"});
+        let shown = json!({"numberValue": 3});
+        *google.cell(0, 1, 1) = json!({"userEnteredValue": entered, "effectiveValue": shown});
+        Ok(())
+    };
+    let sent = send::send(&out, read, write).map(|(_, sent)| sent);
+    assert_eq!(sent, done(0, 0));
 }

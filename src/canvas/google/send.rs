@@ -67,30 +67,56 @@ impl Change {
 pub(super) enum Sent {
     /// Google held something new, so nothing was written.
     Stale,
-    /// How many cells Google now holds as they are here, and how many were left alone because
-    /// Google calculates them.
-    Done { sent: usize, calculated: usize },
+    /// How many cells Google now holds as they are here, how many were left alone because Google
+    /// calculates them, and how many formulas come out differently there.
+    Done {
+        sent: usize,
+        calculated: usize,
+        differ: usize,
+    },
 }
 
 impl Sent {
     pub(super) fn message(self) -> String {
-        let Self::Done { sent, calculated } = self else {
+        let Self::Done {
+            sent,
+            calculated,
+            differ,
+        } = self
+        else {
             return STALE.into();
         };
-        let (sent, skipped) = (count(sent, "cell"), count(calculated, "cell"));
-        let sent = format!("Sent {sent} to Google Sheets.");
-        match calculated {
-            0 => sent,
-            _ => format!("{sent} Skipped {skipped} that Google calculates."),
+        let mut said = format!("Sent {} to Google Sheets.", count(sent + differ, "cell"));
+        if calculated > 0 {
+            let cells = count(calculated, "cell");
+            said += &format!(" Skipped {cells} that Google calculates.");
         }
+        if differ > 0 {
+            let formulas = count(differ, "formula");
+            said += &format!(" Google shows another result for {formulas}.");
+        }
+        said
     }
 }
 
 impl Import {
-    fn calculates(&self, change: &Change) -> bool {
+    fn notes(&self, change: &Change) -> Option<&Notes> {
         let mut tabs = self.tabs.iter().zip(&self.notes);
         let tab = tabs.find(|(t, _)| t.sheet_id == Some(change.tab));
-        tab.is_some_and(|(_, notes)| notes.calculated.contains(&change.at))
+        tab.map(|(_, notes)| notes)
+    }
+
+    fn calculates(&self, change: &Change) -> bool {
+        let notes = self.notes(change);
+        notes.is_some_and(|notes| notes.calculated.contains(&change.at))
+    }
+
+    /// Whether Google has this formula but shows another result for it.
+    fn differs(&self, change: &Change) -> bool {
+        let formula = self
+            .notes(change)
+            .and_then(|notes| notes.differ.get(&change.at));
+        formula.is_some_and(|input| meaning(&(input.clone(), change.to.1)) == meaning(&change.to))
     }
 
     // The same tabs under the same names, holding what the canvas last saw. A cell Google works
@@ -125,8 +151,13 @@ pub(super) fn send(
     let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(|c| now.calculates(c));
     let calculated = left.len();
     if sent.is_empty() {
-        let sent = 0;
-        return Ok((now, Sent::Done { sent, calculated }));
+        let (sent, differ) = (0, 0);
+        let done = Sent::Done {
+            sent,
+            calculated,
+            differ,
+        };
+        return Ok((now, done));
     }
     write(&json!({ "requests": requests(&sent, &now)? }))?;
     // From here on Google has the changes, whatever happens next.
@@ -140,8 +171,15 @@ pub(super) fn send(
         (!c.value() || meaning(cell) == meaning(&c.to))
             && (!c.format() || number(cell) == number(&c.to))
     };
-    let sent = sent.iter().filter(arrived).count();
-    Ok((after, Sent::Done { sent, calculated }))
+    // Google has the formula, but its value came back because it isn't the one here.
+    let (differ, sent): (Vec<_>, Vec<_>) = sent.iter().partition(|c| after.differs(c));
+    let (differ, sent) = (differ.len(), sent.iter().filter(arrived).count());
+    let done = Sent::Done {
+        sent,
+        calculated,
+        differ,
+    };
+    Ok((after, done))
 }
 
 fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {

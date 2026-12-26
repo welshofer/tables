@@ -36,7 +36,7 @@ Search files you’ve already shared with the app, or choose a file from Drive. 
 
 Google Sheets has no way to lock a spreadsheet, so an edit someone makes in the second between reading and sending could be replaced.
 
-Canvas imports values, supported formulas, cross-tab references and basic formatting. Unsupported formulas use Google's calculated values. Merged regions, Google charts and advanced formatting aren't recreated.
+Canvas imports values, supported formulas, cross-tab references and basic formatting. Formulas that Tables can't calculate, or that come out differently here, use Google's calculated values. Merged regions, Google charts and advanced formatting aren't recreated.
 
 For a new Google client, enable the Drive, Sheets and Picker APIs, configure the `https://www.googleapis.com/auth/drive.file` scope and create a Desktop OAuth client. Keep the client JSON outside this repository. Use **Choose Client JSON** in the Google Sheets panel. The client, account and refresh token are stored in macOS Keychain. **Disconnect** leaves local canvases and client setup intact.
 

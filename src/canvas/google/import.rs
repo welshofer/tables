@@ -1,7 +1,7 @@
 //! A Google file becomes a separate canvas. Decode and validate every tab
 //! before changing the workspace or publishing a new local baseline.
 
-use super::{Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, formula, grid, names};
+use super::{Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, agree, formula, grid, names};
 use crate::canvas::{Canvas, Project, Table};
 use crate::engine::{Cell, Pos, Sheet};
 use rune::Tx;
@@ -86,11 +86,13 @@ impl Import {
             free -= tab.cols;
         }
         let notes = sheets.iter().zip(&tabs).map(|(s, tab)| grid::notes(s, tab));
+        let mut notes: Vec<_> = notes.collect();
+        agree::agree(&mut tabs, &mut notes);
         Ok(Self {
             file,
             account_id,
-            notes: notes.collect(),
             tabs,
+            notes,
         })
     }
 

@@ -10,6 +10,7 @@ use crate::canvas::{controls, count};
 use crate::engine::{Format, Value as CellValue};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -34,6 +35,17 @@ pub(super) struct Outgoing {
     // It no longer follows those, so what they hold doesn't matter.
     pub(super) seen: Snapshot,
     pub(super) deleted: HashSet<Uuid>,
+}
+
+impl Outgoing {
+    /// The same number for the same edits.
+    pub(super) fn key(&self) -> u64 {
+        let mut hash = std::hash::DefaultHasher::new();
+        for change in &self.changes {
+            format!("{} {:?} {:?}", change.tab, change.at, change.to).hash(&mut hash);
+        }
+        hash.finish()
+    }
 }
 
 impl Change {

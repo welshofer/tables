@@ -54,6 +54,9 @@ pub(super) struct Link {
     pub baseline: Option<Baseline>,
     #[serde(default, skip_serializing_if = "Auto::is_off")]
     pub live: Auto,
+    /// How many updates from Google were undone here. Sending waits until they are redone.
+    #[serde(skip)]
+    pub undone: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +65,10 @@ pub(in crate::canvas) enum Auto {
     Off,
     /// Takes what is new in Google.
     Updates,
+    /// Sends edits, too.
+    Both,
+    /// As `Both`, but a cell was changed on both sides. Nothing is sent until someone chose.
+    Paused,
 }
 
 impl Auto {

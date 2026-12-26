@@ -79,6 +79,7 @@ fn linked(p: &mut Project) -> Link {
             snapshot: Snapshot::capture(p),
         }),
         live: Auto::Off,
+        undone: 0,
     };
     p.google = Some(link.clone());
     link

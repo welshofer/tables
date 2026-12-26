@@ -2,6 +2,7 @@
 //! new command can be undone without recording anything itself. Sheets are copy-on-write:
 //! a step only holds the cells that changed.
 
+use super::google::Auto;
 use super::{Canvas, Project, Table, charts::Chart, count, layout::GRID_ZOOM};
 use crate::engine::Pos;
 use rune::{LiveRegion, Tx};
@@ -48,6 +49,8 @@ struct Step {
     after: State,
     // The canvas that changed, which is where undo and redo take you.
     at: Uuid,
+    /// What came from Google. Undoing it would send Google's edits back out.
+    merge: bool,
 }
 
 #[derive(Default)]
@@ -257,14 +260,23 @@ impl Canvas {
         }
     }
 
+    /// Turns whatever changed since the last call into one step. Runs after every handled
+    /// event, but waits for a drag to finish so that a whole gesture is a single step.
+    pub(super) fn record(&mut self) {
+        self.record_step(false);
+    }
+
+    /// The same for what just came from Google.
+    pub(super) fn record_merge(&mut self) {
+        self.record_step(true);
+    }
+
     /// Whether a change made now can be a step of its own.
     pub(super) fn settled(&self) -> bool {
         !self.initial_layout && self.resizing.is_none() && self.drag_origins.is_empty()
     }
 
-    /// Turns whatever changed since the last call into one step. Runs after every handled
-    /// event, but waits for a drag to finish so that a whole gesture is a single step.
-    pub(super) fn record(&mut self) {
+    fn record_step(&mut self, merge: bool) {
         if !self.settled() {
             return;
         }
@@ -275,7 +287,12 @@ impl Canvas {
         };
         let at = after.changed(&before);
         let h = &mut self.history;
-        h.undo.push_back(Step { before, after, at });
+        h.undo.push_back(Step {
+            before,
+            after,
+            at,
+            merge,
+        });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
         }
@@ -302,7 +319,25 @@ impl Canvas {
             return;
         };
         self.go_to(if redo { &step.after } else { &step.before }, step.at);
-        self.say(step.describe(redo), tx);
+        let mut said = step.describe(redo);
+        if let Some(link) = self.project_mut().google.as_mut().filter(|_| step.merge) {
+            match (redo, link.live) {
+                (false, Auto::Both) => {
+                    (link.live, link.undone) = (Auto::Paused, 1);
+                    said += " Sync paused, so Google Sheets keeps its version.";
+                }
+                (false, Auto::Paused) if link.undone > 0 => link.undone += 1,
+                (true, Auto::Paused) if link.undone > 0 => {
+                    link.undone -= 1;
+                    if link.undone == 0 {
+                        link.live = Auto::Both;
+                        said += " Sync goes on.";
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.say(said, tx);
         if redo {
             self.history.undo.push_back(step);
         } else {

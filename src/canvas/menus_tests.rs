@@ -77,6 +77,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     let linked = [
         "google",
         "google-compare",
+        "google-live-both",
         "google-live-off",
         "google-live-updates",
         "google-update",

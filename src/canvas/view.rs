@@ -280,11 +280,17 @@ fn footer(s: &Canvas, t: &Theme) -> El {
                 .color(t.muted)
         }))
         .children(live.map(|(status, detail)| {
-            text(status)
+            let words = text(status)
                 .key("live-status")
                 .help(detail)
                 .font(font(12.0, 500.0))
-                .color(t.muted)
+                .color(t.muted);
+            match status {
+                "Sync paused" => words
+                    .color(t.accent)
+                    .on_press(|s: &mut Canvas, tx: &mut Tx| s.act("google-compare", tx)),
+                _ => words,
+            }
         }))
         .child(
             text(status)

@@ -194,7 +194,9 @@ impl Env<'_> {
                         }
                         _ => Auto,
                     },
-                    "TODAY" | "NOW" | "DATE" | "EDATE" | "EOMONTH" => Date,
+                    "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY" => {
+                        Date
+                    }
                     "PMT" | "FV" | "PV" | "NPV" => Currency,
                     _ => Auto,
                 }

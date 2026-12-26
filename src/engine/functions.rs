@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use super::calendar;
 use super::date;
 use super::eval::{Arg, Env, Res};
 use super::maths;
@@ -56,6 +57,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COUNTIF" "range, criterion" "How many cells match";
     "COUNTIFS" "range, criterion, …" "How many rows match every criterion";
     "DATE" "year, month, day" "Makes a date";
+    "DATEDIF" "start, end, unit" "Days (D), months (M) or years (Y) between dates";
+    "DATEVALUE" "text" "Turns text into a date";
     "DAY" "date" "Day of the month";
     "DAYS" "end, start" "Days between two dates";
     "DEGREES" "angle" "Turns radians into degrees";
@@ -84,6 +87,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ISBLANK" "cell" "True for an empty cell";
     "ISERROR" "value" "True for an error";
     "ISNUMBER" "value" "True for a number";
+    "ISOWEEKNUM" "date" "Week of the year, counted from Monday";
     "ISTEXT" "value" "True for text";
     "LARGE" "range, n" "The nth largest number";
     "LCM" "number, …" "Smallest number they all divide";
@@ -105,7 +109,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "MODE" "range, …" "Most common number";
     "MONTH" "date" "Month number";
     "MROUND" "number, multiple" "Rounds to the nearest multiple";
-    "NETWORKDAYS" "start, end" "Weekdays between two dates";
+    "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
     "NOT" "condition" "Reverses true and false";
     "NOW" "" "Current date and time";
     "NPV" "rate, range, …" "Net present value of cash flows";
@@ -133,6 +137,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ROW" "[cell]" "Row number of a cell";
     "ROWS" "range" "Number of rows in a range";
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
+    "SECOND" "time" "Second of a time";
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
     "SINH" "number" "Hyperbolic sine";
@@ -153,6 +158,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
     "TEXTJOIN" "separator, skip_empty, text, …" "Joins text with a separator";
+    "TIME" "hour, minute, second" "Makes a time of day";
+    "TIMEVALUE" "text" "Turns text into a time of day";
     "TODAY" "" "Today’s date";
     "TRIM" "text" "Removes extra spaces";
     "TRUNC" "number, [places]" "Cuts off decimals";
@@ -162,8 +169,11 @@ pub const FUNCTIONS: &[Function] = functions! {
     "VARP" "range, …" "Variance of everything there is";
     "VLOOKUP" "value, range, column, [sorted]" "Finds a value in the first column";
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
+    "WEEKNUM" "date, [type]" "Week of the year";
+    "WORKDAY" "start, days, [holidays]" "The working day some working days away";
     "XLOOKUP" "value, lookup_range, result_range, [if_missing]" "Finds a value and returns its match";
     "YEAR" "date" "Year of a date";
+    "YEARFRAC" "start, end, [basis]" "Share of a year between two dates";
 };
 
 const BAD: ErrorKind = ErrorKind::Value;
@@ -204,7 +214,7 @@ impl Args<'_, '_> {
         self.raw(i)?.as_num()
     }
 
-    fn num_or(&self, i: usize, default: f64) -> Res<f64> {
+    pub(super) fn num_or(&self, i: usize, default: f64) -> Res<f64> {
         if self.has(i) {
             self.num(i)
         } else {
@@ -259,6 +269,12 @@ impl Args<'_, '_> {
     /// Only the first `n` arguments.
     pub(super) fn first(&self, n: usize) -> Self {
         let (env, args) = (self.env, &self.args[..n.min(self.args.len())]);
+        Self { env, args }
+    }
+
+    /// Only the arguments from the `n`th on.
+    pub(super) fn last_from(&self, n: usize) -> Self {
+        let (env, args) = (self.env, self.args.get(n..).unwrap_or(&[]));
         Self { env, args }
     }
 
@@ -563,7 +579,7 @@ fn civil(serial: f64) -> Res<(i64, i64, i64)> {
 }
 
 /// The same day `months` later, or the month's last day when it is shorter.
-fn add_months(serial: f64, months: i64) -> Res<f64> {
+pub(super) fn add_months(serial: f64, months: i64) -> Res<f64> {
     let (y, m, d) = civil(serial)?;
     let m0 = y * 12 + m - 1 + months;
     let (y, m) = (m0.div_euclid(12), m0.rem_euclid(12) + 1);
@@ -1054,8 +1070,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "YEAR" => num(civil(a.num(0)?)?.0 as f64),
         "MONTH" => num(civil(a.num(0)?)?.1 as f64),
         "DAY" => num(civil(a.num(0)?)?.2 as f64),
-        "HOUR" => num((a.num(0)?.rem_euclid(1.0) * 24.0 + 1e-9).floor()),
-        "MINUTE" => num((a.num(0)?.rem_euclid(1.0) * 1440.0 + 1e-6).floor() % 60.0),
         "WEEKDAY" => {
             let day = date::weekday(a.num(0)?);
             match a.num_or(1, 1.0)? as i64 {
@@ -1071,19 +1085,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             let (y, m, _) = civil(add_months(a.num(0)?, a.int(1)?)?)?;
             num(date::serial(y, m + 1, 0))
         }
-        "NETWORKDAYS" => {
-            let (s, e) = (a.num(0)?.floor(), a.num(1)?.floor());
-            let (lo, hi) = (s.min(e), s.max(e));
-            civil(lo)?;
-            civil(hi)?;
-            let days = hi - lo + 1.0;
-            let weeks = (days / 7.0).floor();
-            let rest = (0..(days - weeks * 7.0) as i64)
-                .filter(|i| !matches!(date::weekday(lo + *i as f64), 0 | 6))
-                .count();
-            num((weeks * 5.0 + rest as f64) * if s > e { -1.0 } else { 1.0 })
-        }
-
         // Money
         "PMT" => {
             let (rate, n, pv, fv) = (a.num(0)?, a.num(1)?, a.num(2)?, a.num_or(3, 0.0)?);
@@ -1126,7 +1127,9 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
-        _ => maths::call(&a, name).unwrap_or(Err(ErrorKind::Name)),
+        _ => maths::call(&a, name)
+            .or_else(|| calendar::call(&a, name))
+            .unwrap_or(Err(ErrorKind::Name)),
     }
 }
 

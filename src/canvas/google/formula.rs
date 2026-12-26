@@ -176,7 +176,7 @@ mod tests {
             "=A1:B3+1",
             "=ROWS(A:A)",
             "=PMT(0.2,10,1000,0,1)",
-            "=NETWORKDAYS(A1,A2,B1:B3)",
+            "=ROUND(1.25,1,1)",
             r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
@@ -190,6 +190,7 @@ mod tests {
         }
         for input in [
             "=PMT(0.2,10,1000,0)",
+            "=NETWORKDAYS(A1,A2,B1:B3)",
             r#"=SUBSTITUTE("x-x","x","y")"#,
             "=TODAY()+PI()",
             "=SUM(1,2,3,4,5)",

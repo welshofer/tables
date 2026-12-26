@@ -341,6 +341,7 @@ impl Project {
 enum Rename {
     Project,
     Table(usize),
+    Chart(usize),
 }
 
 impl Rename {
@@ -348,6 +349,7 @@ impl Rename {
         match self {
             Self::Project => "canvas-name",
             Self::Table(_) => "table-name",
+            Self::Chart(_) => "chart-name",
         }
     }
 }
@@ -637,10 +639,11 @@ impl Canvas {
         self.finish(true, tx);
         self.renaming = Some(target);
         let name = match target {
-            Rename::Project => &self.project().name,
-            Rename::Table(i) => &self.project().tables[i].name,
+            Rename::Project => &*self.project().name,
+            Rename::Table(i) => &*self.project().tables[i].name,
+            Rename::Chart(i) => self.project().chart_title(i),
         };
-        self.title = TextEdit::new(name.clone());
+        self.title = TextEdit::new(name.to_owned());
         self.title.set_selection(0, self.title.text.len());
         tx.focus(target.key(), false);
         tx.instant();
@@ -649,6 +652,10 @@ impl Canvas {
     fn name_error(&self) -> Option<&'static str> {
         let target = self.renaming?;
         let name = self.title.text.trim();
+        if let Rename::Chart(_) = target {
+            // Without a title of its own, a chart has the name of its table.
+            return None;
+        }
         if name.is_empty() {
             return Some("Enter a name.");
         }
@@ -664,6 +671,7 @@ impl Canvas {
                 .iter()
                 .enumerate()
                 .any(|(j, t)| j != i && names::same(&t.name, name)),
+            Rename::Chart(_) => false,
         };
         duplicate.then_some("That name is already in use. Choose another name.")
     }
@@ -678,9 +686,17 @@ impl Canvas {
         self.changed();
         let new = self.title.text.trim();
         let project = &mut self.projects[self.current];
-        let Rename::Table(i) = target else {
-            project.name = new.to_owned();
-            return;
+        let i = match target {
+            Rename::Table(i) => i,
+            Rename::Project => return project.name = new.to_owned(),
+            Rename::Chart(i) => {
+                let new = Some(new).filter(|new| !new.is_empty() && *new != project.chart_title(i));
+                let empty = self.title.text.trim().is_empty();
+                if let Some(chart) = project.charts.get_mut(i).filter(|_| new.is_some() || empty) {
+                    chart.title = new.map(str::to_owned);
+                }
+                return;
+            }
         };
         if project.tables[i].name == new {
             return;

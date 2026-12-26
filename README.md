@@ -206,7 +206,9 @@ Select Revenue A1 through D5 and click **Add Chart** to compare sales, costs and
 
 Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge** to change one dimension or a **corner** to change both. The opposite side stays fixed. The plot, labels and legend adapt while you drag, and the footer shows the size in points. Press Escape during the drag to undo it.
 
-Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar** and **Line** show all numeric series. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Values on the chart** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+
+Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.
 
 Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.
 

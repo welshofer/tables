@@ -663,10 +663,10 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
         ),
     )
     .key(target.key())
-    .label(if target == Rename::Project {
-        "Canvas name"
-    } else {
-        "Table name"
+    .label(match target {
+        Rename::Project => "Canvas name",
+        Rename::Table(_) => "Table name",
+        Rename::Chart(_) => "Chart title",
     })
     .single_line()
     .color(t.text)

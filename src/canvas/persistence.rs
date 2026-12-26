@@ -72,6 +72,18 @@ struct SavedChart {
     #[serde(default)]
     kind: ChartKind,
     series: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(default)]
+    stacked: bool,
+    #[serde(default = "shown")]
+    legend: bool,
+    #[serde(default)]
+    values: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 fn default_chart_size() -> [f32; 2] {
@@ -189,6 +201,10 @@ impl From<&Project> for SavedProject {
                     unlinked: c.unlinked,
                     kind: c.kind,
                     series: c.series,
+                    title: c.title.clone(),
+                    stacked: c.stacked,
+                    legend: c.legend,
+                    values: c.values,
                 })
                 .collect(),
             chart: p.chart,
@@ -295,6 +311,8 @@ impl SavedProject {
             chart.unlinked = c.unlinked;
             chart.kind = c.kind;
             chart.series = c.series;
+            chart.title = c.title.filter(|title| !title.trim().is_empty());
+            (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
             p.charts.push(chart);
         }
         p.chart = self.chart;

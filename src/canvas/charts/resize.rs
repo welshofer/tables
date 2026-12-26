@@ -1,6 +1,6 @@
 //! Chart gestures use canvas points throughout. Each axis can move its
 //! leading edge (-1), trailing edge (1), or stay fixed (0).
-use super::{Canvas, MAX_SIZE, MIN_SIZE};
+use super::{Canvas, MAX_SIZE, MIN_SIZE, Rename};
 use crate::theme::Theme;
 use rune::{Cursor, Drag, El, Phase, Tx, el};
 
@@ -112,6 +112,11 @@ impl Canvas {
             let (by, changed) = self.line_up([at[0], at[1], w, h], &others, free);
             at = [at[0] + by[0], at[1] + by[1]];
             redraw = changed;
+        }
+        if edges.is_none() && d.phase == Phase::Up && d.clicks == 2 && d.y < 40.0 {
+            self.drag_origins.clear();
+            self.let_go();
+            return self.rename(Rename::Chart(i), tx);
         }
         let chart = &mut self.projects[self.current].charts[i];
         chart.position.set(at);

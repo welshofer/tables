@@ -6,6 +6,7 @@ mod charts;
 mod clipboard;
 mod columns;
 mod commands;
+mod fill;
 mod filters;
 mod formulas;
 mod google;
@@ -334,6 +335,8 @@ struct Canvas {
     drag_origins: Vec<(usize, [f32; 2])>,
     viewport: [f32; 2],
     resizing: Option<usize>,
+    /// The cells the selection would cover if it were let go now.
+    filling: Option<crate::engine::Rect>,
     renaming: Option<Rename>,
     title: TextEdit,
     dots: rune::Pixels,
@@ -404,6 +407,7 @@ impl Canvas {
             drag_origins: vec![],
             viewport: [0.0; 2],
             resizing: None,
+            filling: None,
             renaming: None,
             title: TextEdit::new(""),
             dots: view::dot_tile(),
@@ -703,6 +707,7 @@ impl Canvas {
     fn command_blocked(&self) -> bool {
         self.renaming.is_some()
             || self.resizing.is_some()
+            || self.filling.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
             || self.quick.is_some()

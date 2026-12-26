@@ -2,6 +2,8 @@
 mod arrange_tests;
 #[path = "chart_tests.rs"]
 mod chart_tests;
+#[path = "fill_tests.rs"]
+mod fill_tests;
 #[path = "filter_tests.rs"]
 mod filter_tests;
 #[path = "formula_tests.rs"]

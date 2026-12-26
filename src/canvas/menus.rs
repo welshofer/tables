@@ -25,6 +25,9 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Duplicate Canvas", "duplicate-canvas", ""),
             Do("Rename Canvas…", "rename-canvas", ""),
             Do("Delete Canvas", "delete-canvas", ""),
+            Line,
+            Do("Import CSV…", "import", "cmd+o"),
+            Do("Export Table as CSV…", "export", ""),
             #[cfg(target_os = "macos")]
             Line,
             #[cfg(target_os = "macos")]
@@ -489,7 +492,8 @@ impl Canvas {
         match id {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
-            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" => true,
+            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" => true,
+            "export" => p.chart.is_none() && p.selected.len() < 2,
             _ if id.starts_with("google-") => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
@@ -579,6 +583,8 @@ impl Canvas {
             "inspector" => self.toggle_inspector(tx),
             "highlight" => self.show_rules(tx),
             "quick" => self.show_quick(tx),
+            "import" => self.choose_files(tx),
+            "export" => self.export_table(tx),
             "zoom-in" => self.zoom(Zoom::In, tx),
             "zoom-out" => self.zoom(Zoom::Out, tx),
             "zoom-reset" => self.zoom(Zoom::Actual, tx),

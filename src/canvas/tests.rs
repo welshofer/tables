@@ -4,6 +4,8 @@ mod arrange_tests;
 mod chart_tests;
 #[path = "controls_tests.rs"]
 mod controls_tests;
+#[path = "files_tests.rs"]
+mod files_tests;
 #[path = "fill_tests.rs"]
 mod fill_tests;
 #[path = "filter_tests.rs"]

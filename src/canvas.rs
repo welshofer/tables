@@ -7,6 +7,7 @@ mod clipboard;
 mod columns;
 mod commands;
 mod controls;
+mod files;
 mod fill;
 mod filters;
 mod find;
@@ -368,6 +369,8 @@ struct Canvas {
     table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
     said: Option<Said>,
+    /// Whether files that can become tables are held over the canvas.
+    dropping: bool,
     sidebar: bool,
     search: TextEdit,
     search_collapsed: std::collections::HashSet<Uuid>,
@@ -450,6 +453,7 @@ impl Canvas {
             table_clip: None,
             notice: None,
             said: None,
+            dropping: false,
             sidebar: true,
             search: TextEdit::new(""),
             search_collapsed: Default::default(),

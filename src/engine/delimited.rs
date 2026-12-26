@@ -60,31 +60,42 @@ pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
 
 /// Reads quoted fields, any line ending, and one trailing newline.
 pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
-    parse(text, sep).0
+    parse(text, sep, (usize::MAX, usize::MAX)).0
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn file(bytes: &[u8], sep: char) -> Result<Vec<Vec<String>>, &'static str> {
     use super::refs::{MAX_COLS, MAX_ROWS};
 
-    let text = std::str::from_utf8(bytes).map_err(|_| "Save the file as UTF-8 and try again.")?;
-    let (text, sep) = if sep == ',' {
-        csv_separator(text.strip_prefix('\u{feff}').unwrap_or(text))
-    } else {
-        (text, sep)
-    };
-    let (rows, quoted) = parse(text, sep);
-    if quoted {
-        return Err("A quoted field is missing its closing quote.");
-    }
+    let rows = within(bytes, sep, (MAX_COLS as usize, MAX_ROWS as usize))?;
     if rows.len() > MAX_ROWS as usize || rows.iter().any(|r| r.len() > MAX_COLS as usize) {
         return Err("The file is larger than 702 columns or 100,000 rows.");
     }
     Ok(rows)
 }
 
+/// Reads a file, but stops as soon as it has more columns or rows than these.
 #[cfg(not(target_arch = "wasm32"))]
-fn csv_separator(text: &str) -> (&str, char) {
+pub fn within(
+    bytes: &[u8],
+    sep: char,
+    most: (usize, usize),
+) -> Result<Vec<Vec<String>>, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "Save the file as UTF-8 and try again.")?;
+    let (text, sep) = if sep == ',' {
+        csv_separator(text.strip_prefix('\u{feff}').unwrap_or(text), most)
+    } else {
+        (text, sep)
+    };
+    let (rows, quoted) = parse(text, sep, most);
+    if quoted {
+        return Err("A quoted field is missing its closing quote.");
+    }
+    Ok(rows)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn csv_separator(text: &str, most: (usize, usize)) -> (&str, char) {
     let Some(end) = text.find(['\r', '\n']) else {
         return (text, ',');
     };
@@ -99,7 +110,7 @@ fn csv_separator(text: &str) -> (&str, char) {
     if header.contains(';') && !header.contains(',') {
         let second = rest.split(['\r', '\n']).next().unwrap_or_default();
         let columns = |line: &str| {
-            let (rows, quoted) = parse(line, ';');
+            let (rows, quoted) = parse(line, ';', most);
             if quoted { 0 } else { rows[0].len() }
         };
         let n = columns(header);
@@ -110,7 +121,7 @@ fn csv_separator(text: &str) -> (&str, char) {
     (text, ',')
 }
 
-fn parse(text: &str, sep: char) -> (Vec<Vec<String>>, bool) {
+fn parse(text: &str, sep: char, most: (usize, usize)) -> (Vec<Vec<String>>, bool) {
     let mut rows = vec![vec![String::new()]];
     let mut chars = text
         .strip_prefix('\u{feff}')
@@ -119,6 +130,9 @@ fn parse(text: &str, sep: char) -> (Vec<Vec<String>>, bool) {
         .peekable();
     let mut quoted = false;
     while let Some(c) = chars.next() {
+        if rows.len() > most.1 || rows.last().is_some_and(|row| row.len() > most.0) {
+            return (rows, false);
+        }
         let row = rows.last_mut().expect("starts with a row");
         let cell = row.last_mut().expect("rows start with a cell");
         match c {

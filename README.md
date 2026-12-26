@@ -166,6 +166,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 - Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
 - Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas.
 - Shift-click or Command-click titles to select multiple tables. Drag one to move the group. Open **Arrange** to align two or more tables or distribute three or more with equal gaps. Press Escape to deselect.
+- Press Command-Z to take back any change to your canvases, one action at a time: edits, moves, resizes, sorting, formatting, charts, and canvases you added or deleted. Shift-Command-Z puts it back. Undo lasts until you quit, and can't bring back a canvas you deleted permanently.
 - Drag empty canvas space or scroll to pan. Pinch to zoom. **Fit** shows everything without moving it. **Gather** arranges and fits the tables and charts. **Reset layout** arranges them at the current zoom.
 
 ### Selection and formatting

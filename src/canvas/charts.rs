@@ -69,6 +69,24 @@ impl Chart {
         }
     }
 
+    // Like Table::same, name every field.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        let Self {
+            kind,
+            series,
+            table,
+            range,
+            position,
+            size,
+            unlinked,
+        } = self;
+        (*kind, *series, *table) == (other.kind, other.series, other.table)
+            && *range == other.range
+            && position.get() == other.position.get()
+            && *size == other.size
+            && *unlinked == other.unlinked
+    }
+
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
         self.series
             .filter(|col| self.table == table && (range.min.col..=range.max.col).contains(col))

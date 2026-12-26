@@ -3,8 +3,8 @@ use crate::engine::{Pos, Sheet};
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
 use rune::{
-    Align, Cursor, El, GrowthSpec, Icon, Live, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx,
-    col, el, icon, row, text, text_input,
+    Align, Cursor, El, GrowthSpec, Icon, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col,
+    el, icon, row, text, text_input,
 };
 use rune_kit::ScrollBar;
 use std::rc::Rc;
@@ -491,24 +491,13 @@ fn recently_deleted(s: &Canvas, t: &Theme) -> El {
 }
 
 fn duplicate(source: &Project) -> Project {
-    // Sheets are copy-on-write. The live camera and table positions must be independent.
     let tables = source
         .tables
         .iter()
         .map(|t| Table {
             id: uuid::Uuid::new_v4(),
             sheet_id: None,
-            name: t.name.clone(),
-            sheet: t.sheet.clone(),
-            cols: t.cols,
-            rows: t.rows,
-            position: Live::new(t.position.get()),
-            tint: t.tint,
-            banded: t.banded,
-            gridlines: t.gridlines,
-            freeze_row: t.freeze_row,
-            freeze_col: t.freeze_col,
-            filter: t.filter.clone(),
+            ..t.clone()
         })
         .collect();
     let mut copy = Project::new(format!("{} copy", source.name), tables);
@@ -539,7 +528,8 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
                 return;
             }
         }
-        s.deleted.remove(i);
+        let gone = s.deleted.remove(i);
+        s.history.forget(gone.id);
         s.changed();
         return;
     }

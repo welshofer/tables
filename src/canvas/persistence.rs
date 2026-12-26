@@ -538,6 +538,7 @@ impl Canvas {
     }
 
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        self.record();
         let Some(store) = &mut self.storage else {
             return false;
         };

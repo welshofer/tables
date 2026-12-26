@@ -9,6 +9,7 @@ mod commands;
 mod filters;
 mod formulas;
 mod google;
+mod history;
 mod inspector;
 mod layout;
 mod names;
@@ -82,6 +83,55 @@ impl Table {
 
     fn clamp(&self, p: Pos) -> Pos {
         Pos::new(p.col.min(self.cols - 1), p.row.min(self.rows - 1))
+    }
+
+    // Name every field, so that adding one means deciding whether undo restores it.
+    fn same(&self, other: &Self) -> bool {
+        let Self {
+            id,
+            sheet_id: _,
+            name,
+            sheet,
+            cols,
+            rows,
+            position,
+            tint,
+            banded,
+            gridlines,
+            freeze_row,
+            freeze_col,
+            filter,
+        } = self;
+        *id == other.id
+            && *name == other.name
+            && sheet.same(&other.sheet)
+            && (*cols, *rows) == (other.cols, other.rows)
+            && position.get() == other.position.get()
+            && *tint == other.tint
+            && (*banded, *gridlines) == (other.banded, other.gridlines)
+            && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
+            && *filter == other.filter
+    }
+}
+
+// Copies are independent. A cloned live position would keep following the original.
+impl Clone for Table {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            sheet_id: self.sheet_id,
+            name: self.name.clone(),
+            sheet: self.sheet.clone(),
+            cols: self.cols,
+            rows: self.rows,
+            position: Live::new(self.position.get()),
+            tint: self.tint,
+            banded: self.banded,
+            gridlines: self.gridlines,
+            freeze_row: self.freeze_row,
+            freeze_col: self.freeze_col,
+            filter: self.filter.clone(),
+        }
     }
 }
 
@@ -263,6 +313,7 @@ struct Canvas {
     projects: Vec<Project>,
     current: usize,
     deleted: Vec<Project>,
+    history: history::History,
     clip: Option<clipboard::Clipboard>,
     notice: Option<&'static str>,
     sidebar: bool,
@@ -328,6 +379,7 @@ impl Canvas {
             projects,
             current: 0,
             deleted: vec![],
+            history: Default::default(),
             clip: None,
             notice: None,
             sidebar: true,
@@ -606,6 +658,8 @@ impl Canvas {
         }
         if commit && self.raw() != self.input.text {
             self.write(&crate::edit::tidy(&self.input.text));
+            // An action that also finishes an edit is a separate step.
+            self.record();
         }
         self.picking = None;
         tx.blur();
@@ -677,6 +731,7 @@ impl Canvas {
         }
         if let Key::Command(c) = ev.key {
             match c {
+                'z' => self.undo(ev.mods.shift, tx),
                 'a' => self.select_all_tables(tx),
                 'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
                 'v' if ev.mods.shift && self.project().cells_selected() => self.paste_values(tx),

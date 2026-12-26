@@ -219,6 +219,15 @@ impl Sheet {
         self.cells.get(&p).map_or_else(Style::default, |c| c.style)
     }
 
+    /// Whether two sheets hold the same thing. An untouched copy answers without a comparison.
+    /// Their size is left out: it only makes room for typing.
+    pub fn same(&self, other: &Self) -> bool {
+        (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
+            && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
+            && self.header == other.header
+            && self.bands == other.bands
+    }
+
     pub fn width(&self, col: u32) -> f32 {
         self.widths.get(&col).copied().unwrap_or(DEFAULT_COL_WIDTH)
     }

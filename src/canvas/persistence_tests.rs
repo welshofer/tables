@@ -431,7 +431,7 @@ fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_fi
 
     let mut json: serde_json::Value =
         serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
     json["projects"][0]["charts"][0]
         .as_object_mut()
         .unwrap()

@@ -3,7 +3,7 @@ use super::{
     commands::Target,
     fill, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
-    names, sidebar,
+    names, sidebar, suggest,
 };
 use crate::edit::Place;
 use crate::engine::{HAlign, Pos, Rect, Value, col_name};
@@ -174,6 +174,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     root = root.child(main);
     root = root.children(formulas::browser(s, &t, w, h));
+    root = root.children(suggest::popup(s, &t));
     if let Some(quick) = &s.quick {
         root = root.child(crate::quick::palette(
             quick,
@@ -376,6 +377,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
         .no_focus_ring()
         .on_edit(|s: &mut Canvas| &mut s.input)
         .on_input_key(Canvas::edit_key)
+        .on_pressing_change(|s: &mut Canvas, on, _| s.fresh &= !on)
         .text_highlights(links.editing_chips())
 }
 

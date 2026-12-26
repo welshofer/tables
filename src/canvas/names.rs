@@ -63,9 +63,23 @@ pub(super) fn qualifier(name: &str) -> String {
     format!("{}::", spelling(name))
 }
 
+/// Whether a formula that ends here is inside text or a quoted name.
+pub(super) fn quoted(input: &str) -> bool {
+    let mut open = None;
+    for c in input.chars().filter(|c| matches!(c, '\'' | '"')) {
+        match open {
+            None => open = Some(c),
+            // A doubled quote closes and opens again.
+            Some(quote) if quote == c => open = None,
+            Some(_) => {}
+        }
+    }
+    open.is_some()
+}
+
 /// Give the lexer a plain identifier for each quoted name without changing
 /// byte offsets. Doubled quotes close and immediately reopen the same run.
-fn masked(input: &str) -> String {
+pub(super) fn masked(input: &str) -> String {
     let mut text = input.replace("::", "  ");
     let mut chars = input.char_indices();
     while let Some((start, quote)) = chars.find(|(_, c)| matches!(*c, '\'' | '"')) {
@@ -133,6 +147,34 @@ fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) ->
         }
     }
     out
+}
+
+/// Capitalizes functions and cells, and closes parentheses left open. Table names stay as typed.
+pub(super) fn tidy(input: &str) -> String {
+    if !input.starts_with('=') || !input.contains("::") {
+        return crate::edit::tidy(input);
+    }
+    let (tokens, true) = parse::tokenize(&masked(input)) else {
+        return input.into();
+    };
+    let mut out = String::new();
+    let (mut last, mut open) = (0, 0usize);
+    for token in tokens {
+        let text = &input[token.span.clone()];
+        out += &input[last..token.span.start];
+        last = token.span.end;
+        let table = input[last..].trim_start().starts_with("::");
+        match token.tok {
+            Tok::Name(_) | Tok::Ref(_) if !table => out += &text.to_uppercase(),
+            _ => out += text,
+        }
+        match token.tok {
+            Tok::Open => open += 1,
+            Tok::Close => open = open.saturating_sub(1),
+            _ => {}
+        }
+    }
+    out + &input[last..] + &")".repeat(open)
 }
 
 pub(super) fn shifted(input: &str, dc: i64, dr: i64) -> String {
@@ -207,6 +249,19 @@ mod tests {
         assert_eq!(renamed(plain, &[to("Revenue", "Other")]), plain);
         let swap = [to("A", "B b"), to("B b", "A")];
         assert_eq!(renamed("=a::A1+'b B'::A1", &swap), "='B b'::A1+A::A1");
+    }
+
+    #[test]
+    fn a_formula_that_names_tables_is_tidied_like_any_other() {
+        let typed = "=sum(Revenue::b2:b3, if('Bob''s (old) sales' :: a1>1,\"sum(\",2";
+        let expected = "=SUM(Revenue::B2:B3, IF('Bob''s (old) sales' :: A1>1,\"sum(\",2))";
+        assert_eq!(tidy(typed), expected);
+        assert_eq!(tidy(expected), expected);
+        assert_eq!(tidy("=sum(a1"), "=SUM(A1)");
+        // Quotes left open can't be read, and text isn't a formula.
+        for kept in ["=sum(Revenue::a1,\"x", "Revenue::a1 (new"] {
+            assert_eq!(tidy(kept), kept);
+        }
     }
 
     #[test]

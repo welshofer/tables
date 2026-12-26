@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, formats, table_controls, view};
+use super::{Canvas, charts, controls, formats, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -197,7 +197,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                     .font(font(12.0, 500.0))
                     .color(if on { t.accent } else { t.text }),
             )
-            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(key, tx))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(key, tx))
     };
     let formats = [
         ("auto", "Auto", Format::Auto),
@@ -206,13 +206,24 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("percent", "Percent", Format::Percent),
         ("date", "Date", Format::Date),
         ("text", "Text", Format::Text),
+        ("checkbox", "Checkbox", Format::Checkbox),
+        ("rating", "Rating", Format::Rating),
     ];
-    let options = formats.chunks(3).map(|group| {
-        row().gap(6.0).children(
-            group
-                .iter()
-                .map(|&(id, name, f)| button(id, name, 64.0, f == current.kind())),
-        )
+    let menu = match style.format {
+        Format::Menu(own) => Some(own),
+        _ => None,
+    };
+    let options = formats
+        .iter()
+        .map(|&(id, name, f)| (id, name, menu.is_none() && f == current.kind()));
+    let options: Vec<_> = options
+        .chain([("choices", "Menu", menu.is_some())])
+        .collect();
+    let options = options.chunks(3).map(|group| {
+        let buttons = group
+            .iter()
+            .map(|&(id, name, on)| button(id, name, 64.0, on));
+        row().gap(6.0).children(buttons)
     });
     let swatches = |fill| {
         let now = if fill { style.fill } else { style.color };
@@ -244,6 +255,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(section("Data format"))
         .children(options)
         .children(formats::style(current, t))
+        .children(menu.map(|own| controls::list(s, own, t)))
         .child(
             row()
                 .items_center()

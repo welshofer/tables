@@ -296,7 +296,18 @@ impl Sheet {
     pub fn enter(&mut self, p: Pos, input: &str) {
         let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
         let mut input = input.to_string();
-        if cell.style.format != Format::Text && !input.starts_with('=') {
+        // What someone types never changes what there is to click.
+        let clicked = matches!(
+            cell.style.format,
+            Format::Menu(_) | Format::Checkbox | Format::Rating
+        );
+        // Typing one of its choices is choosing it.
+        if let Format::Menu(own) = cell.style.format
+            && own.text().split('\n').any(|choice| choice == input)
+        {
+            input = value::as_shown(&input);
+        }
+        if cell.style.format != Format::Text && !clicked && !input.starts_with('=') {
             let (value, format) = value::parse_literal(&input);
             if cell.style.format.kind() == Format::Percent
                 && format == Format::Auto
@@ -805,18 +816,14 @@ impl Calc {
                 });
                 formulas.insert(*p, f.clone());
             } else if !cell.input.is_empty() {
-                let value = if cell.style.format == Format::Text {
-                    Value::text(cell.input.clone())
-                } else {
-                    value::parse_literal(&cell.input).0
+                let (value, typed) = value::parse_literal(&cell.input);
+                let (value, format) = match cell.style.format {
+                    Format::Text => (Value::text(cell.input.clone()), Format::Text),
+                    // A menu holds dates and amounts as well as words.
+                    Format::Menu(_) => (value, typed),
+                    chosen => (value, chosen),
                 };
-                self.values.insert(
-                    *p,
-                    Computed {
-                        value,
-                        format: cell.style.format,
-                    },
-                );
+                self.values.insert(*p, Computed { value, format });
             }
         }
         self.parsed = parsed;
@@ -880,7 +887,7 @@ impl Calc {
 
     fn finish(&mut self, p: Pos, value: Value, inferred: Format, sheet: &Sheet) {
         let chosen = sheet.style(p).format;
-        let format = if chosen == Format::Auto {
+        let format = if matches!(chosen, Format::Auto | Format::Menu(_)) {
             inferred
         } else {
             chosen

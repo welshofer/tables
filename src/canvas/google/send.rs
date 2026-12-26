@@ -6,7 +6,7 @@ use super::grid::Notes;
 use super::import::Import;
 use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, meaning, number};
 use super::{Snapshot, Tab, formula, names};
-use crate::canvas::count;
+use crate::canvas::{controls, count};
 use crate::engine::{Format, Value as CellValue};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -48,7 +48,9 @@ impl Change {
         let open = matches!(format, Format::Number | Format::Currency | Format::Percent);
         // Only its format says that something like 007 is text.
         let text = self.value() && format == Format::Text;
-        !self.to.0.is_empty()
+        // What there is to click stays here, and says nothing about the format there.
+        !controls::known(self.to.1.format)
+            && !self.to.0.is_empty()
             && (!open || places.is_some())
             && (text || number(&self.from) != number(&self.to))
     }
@@ -270,7 +272,7 @@ fn pattern(content: &Content) -> Option<(&'static str, String)> {
         Some(n) => format!(".{}", "0".repeat(n.into())),
     };
     Some(match format {
-        Format::Auto => return None,
+        Format::Auto | Format::Checkbox | Format::Rating | Format::Menu(_) => return None,
         Format::Number => ("NUMBER", format!("#,##0{places}")),
         Format::Currency => ("CURRENCY", format!("\"$\"#,##0{places}")),
         Format::Percent => ("PERCENT", format!("0{places}%")),

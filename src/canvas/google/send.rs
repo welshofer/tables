@@ -4,12 +4,13 @@
 
 use super::grid::Notes;
 use super::import::Import;
+use super::looks::{self, Look};
 use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
 use super::{Snapshot, Tab, formula, names};
 use crate::canvas::{controls, count};
 use crate::engine::{Format, Value as CellValue};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use uuid::Uuid;
 
@@ -76,11 +77,20 @@ impl Change {
         control(&self.from) != control(&self.to)
     }
 
-    /// Whether Google could hold this version: a new value or number format, and no formula that
+    pub(super) fn looks(&self) -> impl Iterator<Item = Look> {
+        looks::changed(&self.from.1, &self.to.1)
+    }
+
+    /// Whether there is more to it than a look.
+    pub(super) fn content(&self) -> bool {
+        self.value() || self.format() || self.control()
+    }
+
+    /// Whether Google could hold this version: something about it is new, and no formula that
     /// uses a table or function only this app has.
     pub(super) fn possible(&self) -> bool {
         let input = &self.to.0;
-        (self.value() || self.format() || self.control())
+        (self.content() || self.looks().next().is_some())
             && !input.contains([ONLY_HERE, MISSING])
             && (!meaning(&self.to).0 || returns(input))
     }
@@ -151,12 +161,22 @@ impl Import {
             let Some(then) = out.seen.tables.iter().find(find) else {
                 return false;
             };
+            // A color that is another one there can still be the same here.
+            let finer = out.changes.iter().filter(|c| now.sheet_id == Some(c.tab));
+            let finer = finer.flat_map(|c| {
+                let there = looks::finer_changes(then, now, c.at);
+                c.looks().filter(move |look| there.contains(look))
+            });
+            let finer = finer.count() == 0;
             let (now, seen) = (cells(now, &none), cells(then, &none));
             out.deleted.contains(&then.id)
-                || now.keys().chain(seen.keys()).all(|at| {
-                    let [a, b] = [&now, &seen].map(|cells| cells.get(at).unwrap_or(&blank));
-                    alike(a, b) || notes.calculated.contains(at)
-                })
+                || finer
+                    && now.keys().chain(seen.keys()).all(|at| {
+                        let [a, b] = [&now, &seen].map(|cells| cells.get(at).unwrap_or(&blank));
+                        // Google changes its values by itself, but not how the cell looks.
+                        let same_look = || looks::changed(&a.1, &b.1).next().is_none();
+                        alike(a, b) || (notes.calculated.contains(at) && same_look())
+                    })
         };
         self.tabs.len() == out.seen.tables.len() && self.tabs.iter().zip(&self.notes).all(same)
     }
@@ -171,7 +191,9 @@ pub(super) fn send(
     if !now.holds(out) {
         return Ok((now, Sent::Stale));
     }
-    let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(|c| now.calculates(c));
+    // The look of a cell Google calculates is still its own.
+    let left = |c: &&Change| c.content() && now.calculates(c);
+    let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(left);
     let calculated = left.len();
     if sent.is_empty() {
         let (sent, differ) = (0, 0);
@@ -194,6 +216,7 @@ pub(super) fn send(
         (!c.value() || meaning(cell) == meaning(&c.to))
             && (!c.format() || number(cell) == number(&c.to))
             && (!c.control() || control(cell) == control(&c.to))
+            && c.looks().all(|look| look.same(&cell.1, &c.to.1))
     };
     // Google has the formula, but its value came back because it isn't the one here.
     let (differ, sent): (Vec<_>, Vec<_>) = sent.iter().partition(|c| after.differs(c));
@@ -206,7 +229,7 @@ pub(super) fn send(
     Ok((after, done))
 }
 
-fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {
+pub(super) fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {
     const GONE: &str = "A formula reads a table that isn’t in Google Sheets, so nothing was sent.";
     // Google's grid can end before a cell added here, or before one that a formula reads.
     let mut sizes = HashMap::<_, (u32, u32)>::new();
@@ -242,16 +265,70 @@ fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {
         grow("COLUMNS", cols, notes.grid.0);
         grow("ROWS", rows, notes.grid.1);
     }
+    // Cells that only get the same look go together, as when someone colors a whole table.
+    let mut looks = BTreeMap::<_, BTreeSet<(u32, u32)>>::new();
     for change in changes {
         let (data, fields) = cell(change, now).ok_or(GONE)?;
         let (col, row) = change.at;
+        if !change.content() {
+            let same = (change.tab, fields.join(","), data.to_string());
+            looks.entry(same).or_default().insert((row, col));
+            continue;
+        }
         out.push(json!({"updateCells": {
             "start": {"sheetId": change.tab, "rowIndex": row, "columnIndex": col},
             "rows": [{"values": [data]}],
             "fields": fields.join(",")
         }}));
     }
+    for ((tab, fields, data), places) in looks {
+        let data: Value = serde_json::from_str(&data).unwrap_or_default();
+        for [left, right, top, bottom] in areas(&places) {
+            out.push(json!({"repeatCell": {
+                "range": {
+                    "sheetId": tab,
+                    "startRowIndex": top, "endRowIndex": bottom + 1,
+                    "startColumnIndex": left, "endColumnIndex": right + 1
+                },
+                "cell": data,
+                "fields": fields
+            }}));
+        }
+    }
     Ok(out)
+}
+
+/// Rectangles that cover exactly these cells, given by row and column: first and last column,
+/// then first and last row.
+pub(super) fn areas(places: &BTreeSet<(u32, u32)>) -> Vec<[u32; 4]> {
+    let mut done: Vec<[u32; 4]> = Vec::new();
+    let mut open: Vec<[u32; 4]> = Vec::new();
+    let mut close = |run: [u32; 4], open: &mut Vec<[u32; 4]>| {
+        let [left, right, row, _] = run;
+        let above = |area: &&mut [u32; 4]| area[..2] == [left, right] && area[3] + 1 == row;
+        match open.iter_mut().find(above) {
+            Some(area) => area[3] = row,
+            None => open.push(run),
+        }
+        let old = open.extract_if(.., |area| area[3] + 1 < row);
+        done.extend(old);
+    };
+    let mut run: Option<[u32; 4]> = None;
+    for &(row, col) in places {
+        match &mut run {
+            Some([_, right, on, _]) if *on == row && *right + 1 == col => *right = col,
+            _ => {
+                if let Some(run) = run.replace([col, col, row, row]) {
+                    close(run, &mut open);
+                }
+            }
+        }
+    }
+    if let Some(run) = run {
+        close(run, &mut open);
+    }
+    done.extend(open);
+    done
 }
 
 fn cell(change: &Change, now: &Import) -> Option<(Value, Vec<&'static str>)> {
@@ -288,6 +365,10 @@ fn cell(change: &Change, now: &Import) -> Option<(Value, Vec<&'static str>)> {
         if let Some(rule) = rule(change, now) {
             data["dataValidation"] = rule;
         }
+    }
+    for look in change.looks() {
+        fields.extend(look.fields());
+        look.write(&to.1, &mut data);
     }
     Some((data, fields))
 }

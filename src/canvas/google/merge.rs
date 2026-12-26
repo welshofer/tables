@@ -4,6 +4,7 @@
 
 use super::grid;
 use super::import::{self, Import};
+use super::looks::{self, Look, changed, finer_changes};
 use super::send::{Change, Sent};
 use super::{Auto, Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
@@ -207,18 +208,13 @@ pub(super) fn control(content: &Content) -> Option<Format> {
 
 /// Whether Google would hold the same cell for both.
 pub(super) fn alike(a: &Content, b: &Content) -> bool {
-    let plain = |style: &Style| Style {
-        format: Format::Auto,
-        decimals: None,
-        ..*style
-    };
     let stars = [a, b].iter().any(|c| c.1.format == Format::Rating);
     let format = match (control(a), control(b)) {
         // Stars are only here, and leave the format there alone. An empty cell shows none.
         (None, None) => stars || (a.0.is_empty() && b.0.is_empty()) || number(a) == number(b),
         (a, b) => a == b,
     };
-    a == b || (meaning(a) == meaning(b) && format && plain(&a.1) == plain(&b.1))
+    a == b || (meaning(a) == meaning(b) && format && changed(&a.1, &b.1).next().is_none())
 }
 
 #[derive(Default)]
@@ -231,7 +227,13 @@ struct Merged {
     edited: (u32, u32),
 }
 
-fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)>) -> Merged {
+fn merge(
+    base: &Cells,
+    here: &Cells,
+    google: &Cells,
+    broken: &HashSet<(u32, u32)>,
+    finer: impl Fn((u32, u32)) -> Vec<Look>,
+) -> Merged {
     let blank = Content::default();
     let mut out = Merged::default();
     let places = base.keys().chain(here.keys()).chain(google.keys());
@@ -268,23 +270,22 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
             false if text || shown(h, g) => h,
             _ => either_by(b, h, g, |x, y| shown(x, y), &mut clash),
         });
-        let merged = (
-            if take { g } else { h }.0.clone(),
-            Style {
-                bold: either(b.1.bold, h.1.bold, g.1.bold, &mut clash),
-                italic: either(b.1.italic, h.1.italic, g.1.italic, &mut clash),
-                underline: either(b.1.underline, h.1.underline, g.1.underline, &mut clash),
-                strike: either(b.1.strike, h.1.strike, g.1.strike, &mut clash),
-                size: either(b.1.size, h.1.size, g.1.size, &mut clash),
-                align: either(b.1.align, h.1.align, g.1.align, &mut clash),
-                color: either(b.1.color, h.1.color, g.1.color, &mut clash),
-                fill: either(b.1.fill, h.1.fill, g.1.fill, &mut clash),
-                wrap: either(b.1.wrap, h.1.wrap, g.1.wrap, &mut clash),
-                valign: either(b.1.valign, h.1.valign, g.1.valign, &mut clash),
-                format,
-                decimals,
-            },
-        );
+        let mut style = Style {
+            format,
+            decimals,
+            ..h.1
+        };
+        for look in changed(&b.1, &g.1) {
+            if look.same(&h.1, &b.1) {
+                look.copy(&g.1, &mut style);
+            } else {
+                clash |= !look.same(&h.1, &g.1);
+            }
+        }
+        for look in finer(at) {
+            clash |= !look.same(&h.1, &b.1) && !look.same(&h.1, &g.1);
+        }
+        let merged = (if take { g } else { h }.0.clone(), style);
         if clash {
             out.clashes.push(Pos::new(at.0, at.1));
         }
@@ -496,6 +497,13 @@ impl Project {
             if format {
                 (agreed.1.format, agreed.1.decimals) = (holds.1.format, holds.1.decimals);
             }
+            for look in change
+                .looks()
+                .filter(|look| look.same(&holds.1, &change.to.1))
+            {
+                look.copy(&change.to.1, &mut agreed.1);
+                looks::agree(old, new, change.at, look);
+            }
             old.cells.retain(|cell| (cell.0, cell.1) != change.at);
             if agreed != Content::default() {
                 let (col, row) = change.at;
@@ -566,6 +574,7 @@ impl Project {
                 &cells(ours, &called.here),
                 &cells(new, &Renames::new()),
                 &notes.broken,
+                |at| finer_changes(old, new, at),
             );
             out.cells += m.changes.len();
             out.clashes.extend(m.clashes.iter().map(|at| (t.id, *at)));
@@ -624,6 +633,7 @@ impl Project {
                 cells: m.agreed,
                 rules: new.rules.clone(),
                 notes: new.notes.clone(),
+                finer: new.finer.clone(),
                 ..*new
             });
         }

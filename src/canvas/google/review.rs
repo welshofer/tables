@@ -118,7 +118,10 @@ impl Canvas {
             let tab = table.and_then(|t| t.sheet_id);
             let i = import.tabs.iter().position(|t| t.sheet_id == tab);
             let cells = i.map(|i| &import.notes[i].calculated);
-            d.calculated = cells.is_some_and(|cells| cells.contains(&(d.at.col, d.at.row)));
+            // The look of such a cell can be sent.
+            let looks = d.change.as_ref().is_some_and(|change| !change.content());
+            d.calculated =
+                !looks && cells.is_some_and(|cells| cells.contains(&(d.at.col, d.at.row)));
         }
     }
 
@@ -218,7 +221,7 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
         (_, true) => (Some("Changed in both"), " Changed in both places."),
         _ if d.change.is_none() => (
             Some("Stays on this Mac"),
-            " It can’t be sent: only its look is different, or its formula uses something Google Sheets doesn’t have.",
+            " It can’t be sent: it is empty and below the last value, or its formula uses something Google Sheets doesn’t have.",
         ),
         _ => (None, ""),
     };

@@ -33,6 +33,25 @@ pub struct Theme {
     pub danger: Color,
 }
 
+/// The sRGB of a tint on white: as a fill, and as the color of text.
+pub fn on_paper(tint: Tint) -> (u32, u32) {
+    match tint {
+        Tint::Gray => (0xF1F1F4, 0x75757A),
+        Tint::Red => (0xFFE3E0, 0xD0021B),
+        Tint::Orange => (0xFFEAD5, 0xC04C00),
+        Tint::Yellow => (0xFFF4C7, 0x8F6B00),
+        Tint::Green => (0xDCF5E1, 0x1B8040),
+        Tint::Teal => (0xD8F2F2, 0x0B7A84),
+        Tint::Blue => (0xDFECFF, 0x0A62D0),
+        Tint::Purple => (0xECE5FD, 0x7D3FC2),
+        Tint::Pink => (0xFFE4EF, 0xC4276B),
+        fixed => {
+            let rgb = fixed.fixed().unwrap_or_default();
+            (rgb, rgb)
+        }
+    }
+}
+
 pub fn theme(dark: bool, contrast: bool) -> Theme {
     let c = Color::srgb;
     let mut t = if dark {
@@ -97,15 +116,7 @@ impl Theme {
             return Color::srgb(rgb);
         }
         Color::srgb(match (t, self.dark) {
-            (Tint::Gray, false) => 0xF1F1F4,
-            (Tint::Red, false) => 0xFFE3E0,
-            (Tint::Orange, false) => 0xFFEAD5,
-            (Tint::Yellow, false) => 0xFFF4C7,
-            (Tint::Green, false) => 0xDCF5E1,
-            (Tint::Teal, false) => 0xD8F2F2,
-            (Tint::Blue, false) => 0xDFECFF,
-            (Tint::Purple, false) => 0xECE5FD,
-            (Tint::Pink, false) => 0xFFE4EF,
+            (_, false) => on_paper(t).0,
             (Tint::Gray, true) => 0x303034,
             (Tint::Red, true) => 0x532A28,
             (Tint::Orange, true) => 0x523620,
@@ -143,15 +154,7 @@ impl Theme {
             return Color::srgb(rgb);
         }
         Color::srgb(match (t, self.dark) {
-            (Tint::Gray, false) => 0x75757A,
-            (Tint::Red, false) => 0xD0021B,
-            (Tint::Orange, false) => 0xC04C00,
-            (Tint::Yellow, false) => 0x8F6B00,
-            (Tint::Green, false) => 0x1B8040,
-            (Tint::Teal, false) => 0x0B7A84,
-            (Tint::Blue, false) => 0x0A62D0,
-            (Tint::Purple, false) => 0x7D3FC2,
-            (Tint::Pink, false) => 0xC4276B,
+            (_, false) => on_paper(t).1,
             (Tint::Gray, true) => 0x9A9AA0,
             (Tint::Red, true) => 0xFF7B74,
             (Tint::Orange, true) => 0xFFA24D,

@@ -220,6 +220,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
 
 fn footer(s: &Canvas, t: &Theme) -> El {
     let error = s.name_error().or(s.notice);
+    let busy = s.renaming.is_some() || s.resizing.is_some() || s.editing.is_some();
+    let quiet = error.is_some() || busy || s.chart_data.is_some();
+    let said = s.said.as_ref().filter(|_| !quiet);
+    let said = said.map(|said| said.message.as_str());
     let help = if let Some(msg) = error {
         msg
     } else if s.renaming == Some(Rename::Project) {
@@ -230,6 +234,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Drag to resize    ·    Esc to cancel"
     } else if s.editing.is_some() {
         "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference in a formula"
+    } else if let Some(said) = said {
+        said
     } else if s.project().zoom < GRID_ZOOM {
         "Click a table to open it at 100%    ·    Scroll or drag the canvas to pan"
     } else if s.chart_data.is_some() {
@@ -242,12 +248,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan"
     };
     let p = s.project();
-    let show_totals = error.is_none()
-        && p.cells_selected()
-        && !p.range().is_single()
-        && s.renaming.is_none()
-        && s.editing.is_none()
-        && s.resizing.is_none();
+    let show_totals =
+        error.is_none() && said.is_none() && p.cells_selected() && !p.range().is_single() && !busy;
     let leading = if show_totals {
         row()
             .key("selection-totals")
@@ -259,7 +261,11 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else {
         text(help)
             .font(font(12.0, 400.0))
-            .color(if error.is_some() { t.danger } else { t.muted })
+            .color(match (error, said) {
+                (Some(_), _) => t.danger,
+                (_, Some(_)) => t.text,
+                _ => t.muted,
+            })
             .truncate_fade()
     };
     let (status, detail, failed) = s.save_status();

@@ -2,7 +2,7 @@
 //! new command can be undone without recording anything itself. Sheets are copy-on-write:
 //! a step only holds the cells that changed.
 
-use super::{Canvas, Project, Table, charts::Chart, layout::GRID_ZOOM};
+use super::{Canvas, Project, Table, charts::Chart, count, layout::GRID_ZOOM};
 use crate::engine::Pos;
 use rune::{LiveRegion, Tx};
 use std::collections::VecDeque;
@@ -21,7 +21,7 @@ struct Content {
 
 /// Where someone was working. Kept current so undo returns there, but never a step itself.
 #[derive(Clone, PartialEq)]
-struct Place {
+pub(super) struct Place {
     order: Vec<usize>,
     active: (usize, Pos),
     far: Option<Pos>,
@@ -112,7 +112,7 @@ impl Content {
 }
 
 impl Place {
-    fn of(p: &Project) -> Self {
+    pub(super) fn of(p: &Project) -> Self {
         Self {
             order: p.order.clone(),
             active: p.active,
@@ -169,6 +169,59 @@ impl State {
             return self.current;
         }
         ids.find(|&id| differs(id)).unwrap_or(self.current)
+    }
+}
+
+impl Step {
+    /// What going back or forward over this step does, for someone who can't see it happen.
+    fn describe(&self, redo: bool) -> String {
+        let (from, to) = match redo {
+            true => (&self.before, &self.after),
+            false => (&self.after, &self.before),
+        };
+        // A blank canvas that stands in for the last one deleted isn't news.
+        if let Some(page) = to.pages.iter().find(|p| from.deleted.contains(&p.id)) {
+            return format!("Brought back “{}”.", page.content.name);
+        }
+        if let Some(page) = from.pages.iter().find(|p| to.deleted.contains(&p.id)) {
+            return format!("Moved “{}” to Recently Deleted.", page.content.name);
+        }
+        let verb = if redo { "Redid" } else { "Undid" };
+        let (from, to) = match (from.page(self.at), to.page(self.at)) {
+            (Some(from), Some(to)) => (&from.content, &to.content),
+            (None, Some(to)) => return format!("Brought back “{}”.", to.content.name),
+            (Some(from), None) => return format!("Removed “{}”.", from.content.name),
+            (None, None) => return format!("{verb} a change."),
+        };
+        let twin = |tables: &'_ [Table], id| tables.iter().position(|t| t.id == id);
+        let came = to
+            .tables
+            .iter()
+            .filter(|t| twin(&from.tables, t.id).is_none());
+        let left = from
+            .tables
+            .iter()
+            .filter(|t| twin(&to.tables, t.id).is_none());
+        let edited = to
+            .tables
+            .iter()
+            .filter(|t| twin(&from.tables, t.id).is_some_and(|i| !from.tables[i].same(t)));
+        let names = |tables: Vec<&Table>| tables.iter().map(|t| t.name.clone()).collect();
+        let lists: [Vec<String>; 3] = [
+            names(came.collect()),
+            names(left.collect()),
+            names(edited.collect()),
+        ];
+        match lists.each_ref().map(Vec::as_slice) {
+            [[name], [], _] => format!("Brought back “{name}”."),
+            [[], [name], _] => format!("Removed “{name}”."),
+            [[], [], [name]] => format!("{verb} a change to “{name}”."),
+            [[], [], []] => format!("{verb} a change to “{}”.", to.name),
+            lists => {
+                let tables = lists.iter().map(|names| names.len()).sum();
+                format!("{verb} changes to {}.", count(tables, "table"))
+            }
+        }
     }
 }
 
@@ -233,12 +286,12 @@ impl Canvas {
             return;
         };
         self.go_to(if redo { &step.after } else { &step.before }, step.at);
+        self.say(step.describe(redo), tx);
         if redo {
             self.history.undo.push_back(step);
         } else {
             self.history.redo.push(step);
         }
-        tx.announce(if redo { "Redone" } else { "Undone" }, LiveRegion::Polite);
         tx.instant();
     }
 

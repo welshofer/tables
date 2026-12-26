@@ -298,6 +298,17 @@ impl Rename {
     }
 }
 
+// What a command just did. It has been read once someone moves on, or after a while.
+struct Said {
+    message: String,
+    until: f64,
+    place: history::Place,
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 struct Canvas {
     storage: Option<persistence::Autosave>,
     #[cfg(target_os = "macos")]
@@ -311,6 +322,7 @@ struct Canvas {
     clip: Option<clipboard::Clipboard>,
     table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
+    said: Option<Said>,
     sidebar: bool,
     search: TextEdit,
     search_collapsed: std::collections::HashSet<Uuid>,
@@ -380,6 +392,7 @@ impl Canvas {
             clip: None,
             table_clip: None,
             notice: None,
+            said: None,
             sidebar: true,
             search: TextEdit::new(""),
             search_collapsed: Default::default(),
@@ -412,6 +425,27 @@ impl Canvas {
         &mut self.projects[self.current]
     }
 
+    /// Says what a command did, in the footer and aloud to a screen reader.
+    fn say(&mut self, message: String, tx: &mut Tx) {
+        tx.announce(message.clone(), rune::LiveRegion::Polite);
+        self.said = Some(Said {
+            message,
+            until: tx.clock() + 8.0,
+            place: history::Place::of(self.project()),
+        });
+    }
+
+    fn hush(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let Some(said) = &self.said else { return false };
+        let moved = said.place != history::Place::of(self.project());
+        if moved || self.editing.is_some() || self.renaming.is_some() || clock >= said.until {
+            self.said = None;
+            return true;
+        }
+        tx.wake_at(said.until);
+        false
+    }
+
     fn toggle_sidebar(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         if tx.text_focused() && self.editing.is_none() {
@@ -439,6 +473,7 @@ impl Canvas {
         self.current = index;
         self.changed();
         self.notice = None;
+        self.said = None;
         tx.blur();
         tx.instant();
     }
@@ -570,20 +605,9 @@ impl Canvas {
         }
         // Only this canvas owns references to this name.
         let old = std::mem::replace(&mut project.tables[i].name, new.to_owned());
+        let names = [(old, new.to_owned())];
         for table in &mut project.tables {
-            let edits: Vec<_> = table
-                .sheet
-                .cells()
-                .iter()
-                .filter(|(_, cell)| cell.is_formula())
-                .filter_map(|(&p, cell)| {
-                    let input = names::renamed(&cell.input, &old, new);
-                    (input != *cell.input).then_some((p, input))
-                })
-                .collect();
-            for (p, input) in edits {
-                table.sheet.enter(p, &input);
-            }
+            names::rename_in(&mut table.sheet, &names);
         }
         project.recalculate();
     }

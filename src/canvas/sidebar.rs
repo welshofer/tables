@@ -545,6 +545,7 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
         "delete" => {
             // Removing a canvas changes the indices held by the internal clipboard.
             s.clip = None;
+            let message = format!("Moved “{}” to Recently Deleted.", s.projects[i].name);
             s.deleted.insert(0, s.projects.remove(i));
             if s.projects.is_empty() {
                 let blank = Project::new(
@@ -560,6 +561,7 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
                 s.current.min(s.projects.len() - 1)
             };
             s.switch_project(next, tx);
+            s.say(message, tx);
             return;
         }
         "duplicate" => duplicate(&s.projects[i]),

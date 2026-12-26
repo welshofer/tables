@@ -3,15 +3,16 @@ use super::{
     commands::Target,
     controls, fill, find, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
-    names,
-    rows::LINE,
-    sidebar, suggest,
+    names, rows, sidebar, suggest,
 };
 use crate::edit::Place;
 use crate::engine::{HAlign, Pos, Rect, Tint, VAlign, Value, col_name};
-use crate::theme::{Theme, cell_font, font, icons, theme};
+use crate::theme::{Theme, font, icons, styled_font, theme};
 use crate::ui;
-use rune::{Align, Cursor, Cx, El, Icon, Spring, Tx, col, el, icon, row, text, text_input};
+use rune::{
+    Align, Cursor, Cx, DecorationLine, El, Icon, Spring, TextDecoration, Tx, col, el, icon, row,
+    text, text_input,
+};
 use rune_kit::Menu;
 
 pub(super) const BAR: f32 = 52.0;
@@ -371,7 +372,7 @@ fn zoom_controls(zoom: f32, t: &Theme) -> El {
 
 fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> El {
     let style = s.project().style();
-    text_input(&s.input, cell_font(style.bold, style.italic))
+    text_input(&s.input, styled_font(&style))
         .key(place.key())
         .label("Edit cell")
         .single_line()
@@ -877,11 +878,19 @@ fn table(
                         _ => t.text_on(style.fill),
                     };
                     // As many lines as fit. A row someone made lower shows fewer.
-                    let fit = ((h - CELL_H) / LINE).round().max(0.0) as usize + 1;
+                    let fit = rows::room(h, &style);
                     let wraps = style.wrap || table.sheet.input(p).contains('\n');
-                    let mut font = cell_font(style.bold, style.italic);
-                    font.line_height = LINE;
-                    let label = text(shown).font(font).color(ink);
+                    let mut font = styled_font(&style);
+                    font.line_height = rows::line(&style);
+                    let all = 0..shown.len();
+                    let lines = [
+                        (style.underline, DecorationLine::Underline),
+                        (style.strike, DecorationLine::Strikethrough),
+                    ];
+                    let lines = lines.into_iter().filter(|(on, _)| *on);
+                    let label = text(shown).font(font).color(ink).text_decorations(
+                        lines.map(|(_, line)| TextDecoration::new(all.clone(), line)),
+                    );
                     let label = match wraps && fit > 1 {
                         true => label.max_lines(fit),
                         false => label.truncate_fade(),

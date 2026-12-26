@@ -7,7 +7,7 @@ use crate::edit::Place;
 use crate::engine::pattern::Pattern;
 use crate::engine::sheet::Summary;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, VAlign, Value, col_name, delimited,
+    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, TEXT_SIZE, Tint, VAlign, Value, col_name, delimited,
     value,
 };
 use crate::grid;
@@ -22,6 +22,10 @@ const BANDS: [(&str, &str, Option<Tint>); 5] = [
 ];
 
 type StyleChange = Box<dyn Fn(&mut Style)>;
+
+fn resized(points: u8) -> Option<u8> {
+    Some(points.clamp(6, 96)).filter(|points| *points != TEXT_SIZE)
+}
 
 /// Decide once from the active cell, then apply the same change to the whole selection.
 pub(crate) fn style_change(
@@ -40,6 +44,10 @@ pub(crate) fn style_change(
         "clear-style" => Box::new(|st| *st = Style::default()),
         "bold" => Box::new(move |st| st.bold = !active.bold),
         "italic" => Box::new(move |st| st.italic = !active.italic),
+        "underline" => Box::new(move |st| st.underline = !active.underline),
+        "strike" => Box::new(move |st| st.strike = !active.strike),
+        "bigger" => Box::new(|st| st.size = resized(st.points() + 1)),
+        "smaller" => Box::new(|st| st.size = resized(st.points() - 1)),
         "left" => Box::new(align(HAlign::Left)),
         "center" => Box::new(align(HAlign::Center)),
         "right" => Box::new(align(HAlign::Right)),
@@ -67,6 +75,10 @@ pub(crate) fn style_change(
             let by = if id == "more-decimals" { 1 } else { -1 };
             let next = places.saturating_add_signed(by).min(10) as u8;
             Box::new(move |st| st.decimals = Some(next))
+        }
+        _ if let Some(size) = id.strip_prefix("size:") => {
+            let size = resized(size.parse().ok()?);
+            Box::new(move |st| st.size = size)
         }
         _ => {
             let own = Pattern::new(id.strip_prefix("pattern:")?);

@@ -419,6 +419,13 @@ fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
         decimals,
         bold: text["bold"] == true,
         italic: text["italic"] == true,
+        underline: text["underline"] == true,
+        strike: text["strikethrough"] == true,
+        // Google's usual size is 10, this app's 13.
+        size: text["fontSize"]
+            .as_f64()
+            .filter(|size| *size != 10.0)
+            .map(|size| (size * 1.3).round().clamp(6.0, 96.0) as u8),
         align: match v["horizontalAlignment"].as_str() {
             Some("LEFT") => Some(HAlign::Left),
             Some("CENTER") => Some(HAlign::Center),
@@ -528,7 +535,7 @@ mod tests {
                     "textFormat":{"bold":true,"italic":true,"foregroundColorStyle":{"rgbColor":{}}},
                     "horizontalAlignment":"RIGHT","backgroundColor":{"red":1,"green":1,"blue":1}}
              }]}]},
-            {"rowData":[{"values":[{"userEnteredFormat":{"textFormat":{"bold":true}}},
+            {"rowData":[{"values":[{"userEnteredFormat":{"textFormat":{"bold":true,"underline":true,"strikethrough":true,"fontSize":20}}},
                                     {"effectiveValue":{"boolValue":false}}]}]},
             {"startRow":99,"rowData":[{"values":[{"userEnteredFormat":{"textFormat":{"bold":true}}}]}]}
         ])).unwrap();
@@ -538,7 +545,9 @@ mod tests {
         assert_eq!((t.cols, t.rows), (3, 8));
         assert_eq!(t.widths, [(2, 155.0)]);
         assert_eq!(t.cells.len(), 3);
-        assert!(t.cells[0].2.is_empty() && t.cells[0].3.bold);
+        let first = &t.cells[0].3;
+        assert!(t.cells[0].2.is_empty() && first.bold && first.underline && first.strike);
+        assert_eq!(first.points(), 26);
         assert_eq!(t.cells[1], (1, 0, "FALSE".into(), Style::default()));
         let expected = Style {
             bold: true,

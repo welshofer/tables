@@ -2,7 +2,7 @@
 
 use rune::{Color, TextStyle};
 
-use crate::engine::Tint;
+use crate::engine::{Style, TEXT_SIZE, Tint};
 
 /// How many times faster than Rune's defaults everything in the window moves and fades.
 pub const PACE: f32 = 2.5;
@@ -196,6 +196,19 @@ pub fn cell_font(bold: bool, italic: bool) -> TextStyle {
         italic,
         ..font(13.0, if bold { 600.0 } else { 400.0 })
     }
+}
+
+/// The same in the size a cell has.
+pub fn styled_font(style: &Style) -> TextStyle {
+    TextStyle {
+        size: style.points().into(),
+        ..cell_font(style.bold, style.italic)
+    }
+}
+
+/// Roughly how wide `s` draws in [`styled_font`].
+pub fn styled_width(s: &str, style: &Style) -> f32 {
+    text_width(s, style.bold) * f32::from(style.points()) / f32::from(TEXT_SIZE)
 }
 
 /// Roughly how wide `s` draws in [`cell_font`]: enough to tell whether it fits its cell.

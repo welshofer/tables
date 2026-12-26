@@ -84,11 +84,12 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     let links = formulas::Links::new(s, &t);
     let clip = p.culls_cells().then_some(viewport);
-    let overview_left = (p.zoom < GRID_ZOOM).then(|| p.bounds()[0]);
+    let end = viewport[0] - p.pan.get()[0];
+    let overview = (p.zoom < GRID_ZOOM).then(|| s.areas(&[], None));
     let mut world = el().w_full().h_full().live_offset(&p.pan);
     for &i in &p.order {
-        let card = match overview_left {
-            Some(left) => overview_table(s, i, &t, left),
+        let card = match &overview {
+            Some(all) => overview_table(s, i, &t, all, end),
             None => table(s, i, &t, &links, clip),
         };
         world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
@@ -109,11 +110,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .preserve_focus_on_press(s.is_typing())
         .on_a11y_action(Canvas::press_named)
         .on_layout_tx(move |s: &mut Canvas, [_, _, width, height], tx| {
-            let recenter = s.viewport[0] != 0.0 && s.viewport[0] != width;
-            if recenter {
-                let p = s.project();
-                let [x, y] = p.pan.get();
-                p.pan_to([x + (width - s.viewport[0]) / (2.0 * p.zoom), y]);
+            let before = std::mem::replace(&mut s.viewport, [width, height])[0];
+            let narrower = width < before && s.window == (w, h);
+            if narrower {
+                s.make_way(before);
             }
             if s.initial_layout || s.window != (w, h) {
                 s.window = (w, h);
@@ -121,8 +121,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 s.changed();
                 tx.request_poll();
             }
-            s.viewport = [width, height];
-            if !recenter || !s.project().redraw_on_pan() {
+            if !narrower || !s.project().redraw_on_pan() {
                 tx.live_only();
             }
         })
@@ -779,7 +778,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
 
 // Tiny cells would be unreadable and could mount every cell in a large import.
 // Keep each table's footprint but draw the label and border in screen points.
-fn overview_table(s: &Canvas, i: usize, t: &Theme, left: f32) -> El {
+fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f32) -> El {
     let p = s.project();
     let table = &p.tables[i];
     let [w, h] = table.size().map(|v| v * p.zoom);
@@ -800,21 +799,38 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, left: f32) -> El {
         .cursor(Cursor::ZoomIn)
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.jump_table(i, tx))
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx));
-    // A tall stack can fit in a very narrow strip. Use the empty space
-    // beside the leftmost tables to keep their names legible.
-    let margin = ((left + p.pan.get()[0]) * p.zoom - 12.0).min(160.0);
-    let outside = table.position.get()[0] == left && w < 80.0 && margin > w.max(40.0);
+    // A tall stack can fit in a very narrow strip. Keep the names legible in the empty space to
+    // the right of a table, up to the next object there or the end of the window. There is none if
+    // another covers the table's right side, or ends with it.
+    let beside = || {
+        let [x, y, width, _] = all[i];
+        let (right, low) = (x + width, y + 17.0 / p.zoom);
+        let next = all
+            .iter()
+            .enumerate()
+            .filter(|(j, [left, top, wide, high])| {
+                *j != i && left + wide >= right && *top < low && top + high > y
+            });
+        let next = next.map(|(_, area)| area[0].max(right)).fold(end, f32::min);
+        ((next - right) * p.zoom - 12.0).min(160.0)
+    };
+    let label = Style {
+        size: Some(11),
+        bold: true,
+        ..Style::default()
+    };
+    let fits = styled_width(&table.name, &label) <= w - 8.0;
+    let room = if fits { 0.0 } else { beside() };
+    let outside = room > w.max(40.0);
     if (w >= 20.0 || outside) && h >= 16.0 {
-        let (x, width, align) = if outside {
-            (-margin - 6.0, margin, Align::End)
-        } else {
-            (4.0, w - 8.0, Align::Start)
+        let (x, width) = match outside {
+            true => (w + 6.0, room),
+            false => (4.0, w - 8.0),
         };
         card = card.child(
             text(&table.name)
                 .absolute(x, 1.0)
                 .size(width, 16.0)
-                .align(align)
                 .font(font(11.0, 600.0))
                 .color(t.text)
                 .truncate_fade(),

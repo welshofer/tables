@@ -26,7 +26,8 @@ fn lines(area: Area, axis: usize) -> [f32; 3] {
     [start, start + size / 2.0, start + size]
 }
 
-/// How far to move an area to meet the others, and the lines where it then does.
+/// How far to move an area to meet the others, and the lines where it then does. Nothing goes past
+/// the edge of the canvas to meet another.
 fn meet(moving: Area, others: &[Area], near: f32) -> ([f32; 2], Vec<Guide>) {
     let mut by = [0.0; 2];
     for (axis, by) in by.iter_mut().enumerate() {
@@ -35,6 +36,7 @@ fn meet(moving: Area, others: &[Area], near: f32) -> ([f32; 2], Vec<Guide>) {
             let mine = lines(moving, axis);
             mine.into_iter().flat_map(move |a| theirs.map(|b| b - a))
         });
+        let gaps = gaps.filter(|gap| moving[axis] + gap >= 0.0);
         let nearest = gaps.min_by(|a, b| a.abs().total_cmp(&b.abs()));
         *by = nearest.filter(|gap| gap.abs() <= near).unwrap_or(0.0);
     }
@@ -164,5 +166,9 @@ mod tests {
             ([0.0; 2], vec![])
         );
         assert_eq!(meet([2.0, 90.0, 30.0, 30.0], &[], 6.0), ([0.0; 2], vec![]));
+        // The right edges are five points apart, but it is only two from the edge of the canvas.
+        let other = [[40.0, 0.0, 57.0, 50.0]];
+        let wide = [2.0, 90.0, 100.0, 30.0];
+        assert_eq!(meet(wide, &other, 6.0), ([0.0; 2], vec![]));
     }
 }

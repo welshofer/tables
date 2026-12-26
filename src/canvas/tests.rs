@@ -4,6 +4,8 @@ mod arrange_tests;
 mod chart_tests;
 #[path = "controls_tests.rs"]
 mod controls_tests;
+#[path = "edge_tests.rs"]
+mod edge_tests;
 #[path = "files_tests.rs"]
 mod files_tests;
 #[path = "fill_tests.rs"]
@@ -75,6 +77,19 @@ impl Window {
         self.rt.find(key).unwrap_or_else(|| panic!("missing {key}"))
     }
 
+    /// Moves everything far from the corner of the canvas. It looks the same, with room all around.
+    fn inland(&mut self) {
+        self.rt.update(|s, _| {
+            let p = s.project();
+            let tables = p.tables.iter().map(|t| &t.position);
+            for at in tables.chain(p.charts.iter().map(|c| &c.position)) {
+                at.set(at.get().map(|v| v + 5000.0));
+            }
+            p.pan_to(p.pan.get().map(|v| v - 5000.0));
+        });
+        self.rt.frame(FRAME);
+    }
+
     fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
         let rt = &mut self.rt;
         rt.pointer_move(from.0, from.1);
@@ -119,6 +134,7 @@ impl Window {
 #[test]
 fn moving_a_table_and_panning_keep_cell_hits_in_step() {
     let mut w = Window::open();
+    w.inland();
     let (x, y) = w.at("table-0-title");
     let (a, b) = w.at("table-0-B2");
     let (c, d) = w.at("table-1-B2");
@@ -227,7 +243,7 @@ fn dragging_a_large_table_draws_newly_visible_cells_before_release() {
     p.tables[0].rows = 500;
     p.recalculate();
     w.rt.click("reset");
-    w.rt.frame(FRAME);
+    w.inland();
     let before = w.at("table-0-B2");
     let (x, y) = w.at("table-0-title");
     assert!(w.rt.find("table-0-B102").is_none());

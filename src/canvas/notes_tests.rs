@@ -61,9 +61,9 @@ fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
     w.rt.update(|s, tx| s.act("note", tx));
     w.rt.frame(FRAME);
     w.keys("Estimate");
-    let (x, y) = w.at("table-0-title");
-    w.rt.pointer_down(x, y - 60.0);
-    w.rt.pointer_up(x, y - 60.0);
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_down(x, y + 60.0);
+    w.rt.pointer_up(x, y + 60.0);
     w.rt.frame(FRAME);
     let b4 = Pos::new(1, 3);
     assert_eq!(
@@ -106,4 +106,22 @@ fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
     assert!(note(&w, B3).is_some());
     w.menu("table-0-B3", "delete-notes");
     assert_eq!(note(&w, B3), None);
+}
+
+#[test]
+fn the_card_stays_in_a_window_with_little_room() {
+    let mut rt = build().headless_runtime((740.0, 600.0), Env::new(false, 1.0));
+    rt.state.inspector = true;
+    rt.frame(FRAME);
+    rt.click("table-0-B2");
+    rt.update(|s, tx| s.act("note", tx));
+    rt.frame(FRAME);
+    let all = rt.elements();
+    let left = |key: &str| {
+        all.iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect[0]
+    };
+    assert!(left("note-card") >= left("canvas"));
 }

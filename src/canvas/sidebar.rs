@@ -436,17 +436,16 @@ impl Canvas {
         self.finish(true, tx);
         self.deselect_chart();
         self.raise(index);
-        if self.project().zoom < super::layout::GRID_ZOOM {
-            self.project_mut().zoom = 1.0;
-        }
+        self.project_mut().leave_overview();
         let [w, h] = self.world_viewport();
         let p = self.project_mut();
+        let edge = super::layout::EDGE / p.zoom;
         let table = &p.tables[index];
         let [x, y] = table.position.get();
         let [width, height] = table.size();
         p.pan_to([
-            ((w - width) / 2.0).max(16.0) - x,
-            ((h - height) / 2.0).max(16.0) - y,
+            ((w - width) / 2.0).max(edge) - x,
+            ((h - height) / 2.0).max(edge) - y,
         ]);
         p.active = (index, table.first_cell());
         p.selected.clear();

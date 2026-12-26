@@ -210,20 +210,14 @@ impl Canvas {
         } else {
             p.range()
         };
-        // Opening the inspector recenters the world. Place against the
-        // narrower viewport now, so the new chart stays on screen.
+        // The inspector opens and takes some of the room.
         let [w, h] = self.world_viewport();
         let lost = if self.inspector {
             0.0
         } else {
             inspector::WIDTH / p.zoom
         };
-        let [x, y] = p.pan.get();
-        let dx = -lost / 2.0;
-        p.pan_to([x + dx, y]);
         let at = p.place_object(SIZE, [w - lost, h]);
-        let [x, y] = p.pan.get();
-        p.pan_to([x - dx, y]);
         let p = self.project_mut();
         p.selected.clear();
         p.far = None;
@@ -335,7 +329,8 @@ impl Canvas {
                 let step = if ev.mods.shift { 10.0 } else { 1.0 };
                 let position = &self.project_mut().charts[i].position;
                 let [x, y] = position.get();
-                position.set([x + dx as f32 * step, y + dy as f32 * step]);
+                let at = [x + dx as f32 * step, y + dy as f32 * step];
+                position.set(at.map(|v| v.max(0.0)));
             }
         }
         tx.instant();

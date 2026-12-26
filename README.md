@@ -166,7 +166,7 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 Canvas reopens your last project, including zoom, table positions and sizes, formatting, formulas, filters, frozen headers, charts and sidebars. Only a missing workspace starts the **Sales overview** example. A locked, unreadable or newer-format workspace produces an error instead.
 
-The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a change. Closing or quitting commits the current cell or valid rename and saves immediately. Only one instance can open the workspace. The app never merges other libraries on its own. When it upgrades a file from an older version, it keeps the original beside it, for example as `canvases.v4.json`. Older builds don’t open the upgraded file, so they can’t drop what they don’t know, such as notes and hidden rows. Scripted and headless previews use temporary data.
+The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a change. Closing or quitting commits the current cell or valid rename and saves immediately. Only one instance can open the workspace. The app never merges other libraries on its own. When it upgrades a file from an older version, it keeps the original beside it, for example as `canvases.v5.json`. Canvases from before version 6 keep their arrangement and move to the corner as a whole. Older builds don’t open the upgraded file, so they can’t drop what they don’t know, such as notes and hidden rows. Scripted and headless previews use temporary data.
 
 ### Canvases and tables
 
@@ -179,7 +179,8 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 - With a table title selected, press Delete to remove the table, Command-D to duplicate it, or the arrow keys to nudge it (add Shift for ten points). Cut, copy and paste work on whole tables too, including into another canvas. Right-click a title for the same commands. Formulas that read a deleted table show `#REF!` and recover if a table with that name returns.
 - **File → Import CSV…** (Command-O) makes a table of each file you choose. You can also drop files from the Finder where you want them. **File → Export Table as CSV…** saves the visible rows as they are shown.
 - Select a table title and paste rows from another app to make a new table.
-- Drag empty canvas space or scroll to pan. Pinch to zoom. **Fit** shows everything without moving it. **Gather** arranges and fits the tables, charts and text boxes. **Reset Layout** arranges them at the current zoom.
+- A canvas begins in its top left corner, as in Numbers, and goes on without end to the right and down. At any zoom, the first table there is a quarter inch from the edges. Nothing can be dragged or scrolled past them.
+- Drag empty canvas space or scroll to pan. Pinch to zoom. **Fit** shows everything without moving it. **Gather** arranges the tables, charts and text boxes from the corner on and fits them. **Reset Layout** arranges them at the current zoom.
 
 ### Selection and formatting
 

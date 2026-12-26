@@ -64,6 +64,7 @@ fn each_gesture_is_one_step_and_looking_around_is_none() {
             chart,
         )
     };
+    w.inland();
     w.rt.click("add-chart");
     w.rt.frame(FRAME);
     let mut seen = vec![place(&w)];
@@ -81,7 +82,7 @@ fn each_gesture_is_one_step_and_looking_around_is_none() {
     // Selecting, raising, panning and zooming are not edits.
     w.rt.click("table-1-B2");
     w.rt.click("table-0-B2");
-    w.drag((240.0, 520.0), (262.0, 531.0));
+    w.drag((900.0, 560.0), (922.0, 571.0));
     w.rt.click("zoom-in");
     w.rt.click("inspector-toggle");
     w.rt.frame(FRAME);

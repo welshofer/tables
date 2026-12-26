@@ -1,7 +1,7 @@
 use super::*;
 use crate::canvas::google::{Snapshot, merge};
 use crate::canvas::{Rename, Table, build};
-use crate::engine::{Format, Pos, Rect, Sheet, Style, sheet::DEFAULT_COL_WIDTH};
+use crate::engine::{Format, Pos, Rect, Sheet, Style, Tint, sheet::DEFAULT_COL_WIDTH};
 use serde_json::{Value, json};
 
 #[path = "send_tests.rs"]
@@ -783,4 +783,59 @@ fn an_update_can_be_cancelled_or_continue_after_signing_in() {
     rt.update(|s, tx| s.google_completed(Action::Update, Ok(late), tx));
     assert_eq!(rt.state.cell(0, B2), "12");
     assert!(rt.state.google.busy.is_none() && !rt.state.google.open);
+}
+
+#[test]
+fn highlighting_comes_from_google_and_stays_when_it_was_changed_here() {
+    let mut sheet = sales("12", "30");
+    let red = json!({"backgroundColor": {"red": 1.0, "green": 0.8, "blue": 0.8}});
+    let rule = |kind: &str, values: &[&str], range: Value| {
+        let values: Vec<_> = values
+            .iter()
+            .map(|v| json!({"userEnteredValue": v}))
+            .collect();
+        let condition = json!({"type": kind, "values": values});
+        json!({"ranges": [range], "booleanRule": {"condition": condition, "format": red}})
+    };
+    sheet["conditionalFormats"] = json!([
+        rule("CUSTOM_FORMULA", &["=A1>1"], json!({})),
+        rule(
+            "NUMBER_GREATER",
+            &["20"],
+            json!({"startColumnIndex": 1, "endColumnIndex": 9})
+        ),
+        rule("NUMBER_LESS", &["=A1"], json!({})),
+        rule("TEXT_CONTAINS", &["+A1"], json!({})),
+        rule(
+            "BLANK",
+            &[],
+            json!({"startRowIndex": 900, "endRowIndex": 950})
+        ),
+    ]);
+    let mut s = Canvas::imports(&[sheet.clone()]);
+    let rules = |s: &Canvas| s.project().tables[0].rules.clone();
+    let found = rules(&s);
+    assert_eq!(found.len(), 1);
+    let (cols, rows) = (s.project().tables[0].cols, s.project().tables[0].rows);
+    assert_eq!(found[0].area, [1, cols - 1, 0, rows - 1]);
+    assert_eq!(
+        (found[0].values[0].as_str(), found[0].fill),
+        ("20", Some(Tint::Shade { hue: 0, step: 2 }))
+    );
+
+    // Text that is exactly 5 isn't the number.
+    for typed in ["5", "'5"] {
+        let mut exact = sheet.clone();
+        exact["conditionalFormats"] = json!([rule("TEXT_EQ", &[typed], json!({}))]);
+        assert_eq!(rules(&Canvas::imports(&[exact]))[0].values, ["'5"]);
+    }
+
+    sheet["conditionalFormats"][1]["booleanRule"]["condition"]["values"][0] =
+        json!({"userEnteredValue": "25"});
+    s.arrives(2, &[sheet.clone()]).unwrap();
+    assert_eq!(rules(&s)[0].values, ["25"]);
+    s.project_mut().tables[0].rules[0].bold = true;
+    sheet["conditionalFormats"] = json!([]);
+    s.arrives(3, &[sheet]).unwrap();
+    assert!(rules(&s)[0].bold);
 }

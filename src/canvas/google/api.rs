@@ -22,6 +22,7 @@ const GRID_FIELDS: &str = concat!(
     "spreadsheetId,properties(title),sheets(",
     "properties(sheetId,title,sheetType,gridProperties(",
     "rowCount,columnCount,frozenRowCount,frozenColumnCount)),",
+    "conditionalFormats(ranges,booleanRule),",
     "data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(",
     "userEnteredValue,effectiveValue,formattedValue,dataValidation(condition,inputMessage,strict,showCustomUi),",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,foregroundColorStyle,foregroundColor),",

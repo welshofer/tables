@@ -22,6 +22,7 @@ mod names;
 mod objects;
 mod persistence;
 mod rows;
+mod rules;
 mod sidebar;
 mod structure;
 mod suggest;
@@ -62,6 +63,8 @@ struct Table {
     freeze_row: bool,
     freeze_col: bool,
     filter: Option<filters::Filter>,
+    /// Cells that pass one of these get its colors, and the first one wins.
+    rules: Vec<rules::Rule>,
     /// Rows that someone gave a height.
     heights: BTreeMap<u32, f32>,
     /// Rows that wrapped text makes higher, worked out again with every change.
@@ -98,6 +101,7 @@ impl Table {
             freeze_row: false,
             freeze_col: false,
             filter: None,
+            rules: vec![],
             heights: BTreeMap::new(),
             fitted: BTreeMap::new(),
         }
@@ -129,6 +133,7 @@ impl Table {
             freeze_row,
             freeze_col,
             filter,
+            rules,
             heights,
             fitted: _,
         } = self;
@@ -142,6 +147,7 @@ impl Table {
             && (*banded, *gridlines) == (other.banded, other.gridlines)
             && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
             && *filter == other.filter
+            && *rules == other.rules
             && *heights == other.heights
     }
 }
@@ -165,6 +171,7 @@ impl Clone for Table {
             freeze_row: self.freeze_row,
             freeze_col: self.freeze_col,
             filter: self.filter.clone(),
+            rules: self.rules.clone(),
             heights: self.heights.clone(),
             fitted: self.fitted.clone(),
         }
@@ -364,6 +371,7 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
+    draft: rules::Draft,
     inspector: bool,
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
@@ -441,6 +449,7 @@ impl Canvas {
             find: Default::default(),
             quick: None,
             choice: TextEdit::new(""),
+            draft: Default::default(),
             inspector: false,
             menu: None,
             menus: Default::default(),

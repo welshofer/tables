@@ -111,24 +111,29 @@ impl Clone for Chart {
     }
 }
 
+/// Where a range goes when rows or columns are added or deleted, if anything is left of it.
+pub(super) fn moved(range: Rect, edit: Splice) -> Option<Rect> {
+    let axis = |at| Some(Axis { at, abs: false });
+    let corner = |p: Pos| Corner {
+        col: axis(p.col),
+        row: axis(p.row),
+    };
+    let range = Reference {
+        start: corner(range.min),
+        end: Some(corner(range.max)),
+    };
+    range.spliced(edit).map(|moved| moved.rect())
+}
+
 impl Project {
     pub(super) fn splice_charts(&mut self, target: usize, edit: Splice) {
-        let axis = |at| Some(Axis { at, abs: false });
-        let corner = |p: Pos| Corner {
-            col: axis(p.col),
-            row: axis(p.row),
-        };
         for chart in self
             .charts
             .iter_mut()
             .filter(|c| c.table == target && !c.unlinked)
         {
-            let source = Reference {
-                start: corner(chart.range.min),
-                end: Some(corner(chart.range.max)),
-            };
-            if let Some(moved) = source.spliced(edit) {
-                chart.range = moved.rect();
+            if let Some(moved) = moved(chart.range, edit) {
+                chart.range = moved;
                 if edit.cols {
                     chart.series = chart.series.and_then(|c| edit.moved(c));
                 }

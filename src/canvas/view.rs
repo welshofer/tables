@@ -836,8 +836,11 @@ fn table(
             for &Line { slot, r, y, h } in rows.iter().filter(|line| lines.contains(&line.r)) {
                 let p = Pos::new(c, r);
                 let chosen = range.is_some() && p == project.active.1;
-                let style = table.sheet.style(p);
+                let mut style = table.sheet.style(p);
                 let value = project.results.value(i, p);
+                if !table.rules.is_empty() {
+                    table.highlight(p, &value, &project.results.display(i, p), &mut style);
+                }
                 let typing = chosen && s.editing.is_some();
                 let gap = if table.gridlines { 1.0 } else { 0.0 };
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);

@@ -40,6 +40,7 @@ pub(super) fn table(tab: Tab, index: usize) -> Table {
     t.tint = Table::tint_for(index);
     t.freeze_col = tab.freeze_col;
     t.freeze_row = tab.freeze_row;
+    t.rules = tab.rules;
     t
 }
 

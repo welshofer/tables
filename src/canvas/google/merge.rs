@@ -516,6 +516,8 @@ impl Project {
             let quiet = &mut false;
             t.freeze_row = either(old.freeze_row, t.freeze_row, new.freeze_row, quiet);
             t.freeze_col = either(old.freeze_col, t.freeze_col, new.freeze_col, quiet);
+            let mine = std::mem::take(&mut t.rules);
+            t.rules = either(old.rules.clone(), mine, new.rules.clone(), quiet);
             let width = |tab: &Tab, c| {
                 let set = tab.widths.iter().find(|w| w.0 == c);
                 set.map_or(DEFAULT_COL_WIDTH, |w| w.1)
@@ -536,6 +538,7 @@ impl Project {
                 name: new.name.clone(),
                 widths: new.widths.clone(),
                 cells: m.agreed,
+                rules: new.rules.clone(),
                 ..*new
             });
         }

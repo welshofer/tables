@@ -119,6 +119,7 @@ impl Project {
     fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
         self.splice_charts(target, edit);
+        self.tables[target].splice_rules(edit);
         if !edit.cols {
             let heights = std::mem::take(&mut self.tables[target].heights).into_iter();
             let moved = heights.filter_map(|(row, h)| Some((edit.moved(row)?, h)));

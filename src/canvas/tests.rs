@@ -34,6 +34,8 @@ mod persistence_tests;
 mod project_tests;
 #[path = "rows_tests.rs"]
 mod rows_tests;
+#[path = "rules_tests.rs"]
+mod rules_tests;
 #[path = "suggest_tests.rs"]
 mod suggest_tests;
 #[path = "zoom_tests.rs"]

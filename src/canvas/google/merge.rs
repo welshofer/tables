@@ -3,6 +3,7 @@
 //! never replaced, and nothing here writes to Google.
 
 use super::import::{self, Import};
+use super::send::Sent;
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::parse;
@@ -20,9 +21,9 @@ pub(super) type Renames = Vec<(String, String)>;
 
 const CHANGED: &str = "This canvas is no longer linked to that spreadsheet.";
 /// Starts the name of a table Google doesn't have. No tab can be called this.
-const ONLY_HERE: char = '\u{1}';
+pub(super) const ONLY_HERE: char = '\u{1}';
 /// Starts the name of a table a formula still asks for, though nothing has it.
-const MISSING: char = '\u{2}';
+pub(super) const MISSING: char = '\u{2}';
 
 #[derive(Default)]
 struct Outcome {
@@ -570,7 +571,12 @@ impl Project {
 }
 
 impl Canvas {
-    pub(super) fn google_merge(&mut self, import: &Import, tx: &mut Tx) -> Result<()> {
+    pub(super) fn google_merge(
+        &mut self,
+        import: &Import,
+        sent: Option<Sent>,
+        tx: &mut Tx,
+    ) -> Result<()> {
         let i = self.google_existing(&import.file.id)?.ok_or(CHANGED)?;
         let out = self.projects[i].google_update(import)?;
         self.chart_data = None;
@@ -580,8 +586,8 @@ impl Canvas {
         self.google.updating = false;
         self.changed();
         self.google.review = None;
-        self.say(out.message(), tx);
-        if !out.clashes.is_empty() {
+        self.say(sent.map_or_else(|| out.message(), Sent::message), tx);
+        if !out.clashes.is_empty() || sent == Some(Sent::Stale) {
             self.google_compare(&out.clashes, tx);
             self.google_mark_calculated(import);
         }

@@ -1,0 +1,266 @@
+//! Sends this canvas's edits to its spreadsheet. Google is read right before, and nothing is
+//! written if it holds anything this canvas hasn't seen. It is read again right after, and only
+//! what it then shows counts as sent.
+
+use super::grid::Notes;
+use super::import::Import;
+use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, meaning, number};
+use super::{Snapshot, Tab, formula, names};
+use crate::canvas::count;
+use crate::engine::{Format, Value as CellValue};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+pub(super) const UNSURE: &str =
+    "Google may not have received your changes. Update from Google Sheets to find out.";
+
+const STALE: &str = "Google Sheets had newer edits, so nothing was sent. Check the list again.";
+
+/// One cell to change in Google, in Google's names.
+#[derive(Clone)]
+pub(super) struct Change {
+    pub(super) tab: i32,
+    pub(super) at: (u32, u32),
+    pub(super) from: Content,
+    pub(super) to: Content,
+}
+
+pub(super) struct Outgoing {
+    pub(super) changes: Vec<Change>,
+    // What this canvas has seen of the spreadsheet, and the tabs whose table was deleted here.
+    // It no longer follows those, so what they hold doesn't matter.
+    pub(super) seen: Snapshot,
+    pub(super) deleted: HashSet<Uuid>,
+}
+
+impl Change {
+    fn value(&self) -> bool {
+        meaning(&self.from) != meaning(&self.to)
+    }
+
+    // Google can't leave the number of decimals open, as this app does for 1E-8. An empty cell
+    // shows no format, and past the last value Google wouldn't say it has one.
+    fn format(&self) -> bool {
+        let (format, places) = number(&self.to);
+        let fixed = matches!(format, Format::Auto | Format::Text | Format::Date);
+        // Only its format says that something like 007 is text.
+        let text = self.value() && format == Format::Text;
+        !self.to.0.is_empty()
+            && (fixed || places.is_some())
+            && (text || number(&self.from) != number(&self.to))
+    }
+
+    /// Whether Google could hold this version: a new value or number format, and no formula that
+    /// uses a table or function only this app has.
+    pub(super) fn possible(&self) -> bool {
+        let input = &self.to.0;
+        (self.value() || self.format())
+            && !input.contains([ONLY_HERE, MISSING])
+            && (!meaning(&self.to).0 || returns(input))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sent {
+    /// Google held something new, so nothing was written.
+    Stale,
+    /// How many cells Google now holds as they are here, and how many were left alone because
+    /// Google calculates them.
+    Done { sent: usize, calculated: usize },
+}
+
+impl Sent {
+    pub(super) fn message(self) -> String {
+        let Self::Done { sent, calculated } = self else {
+            return STALE.into();
+        };
+        let (sent, skipped) = (count(sent, "cell"), count(calculated, "cell"));
+        let sent = format!("Sent {sent} to Google Sheets.");
+        match calculated {
+            0 => sent,
+            _ => format!("{sent} Skipped {skipped} that Google calculates."),
+        }
+    }
+}
+
+impl Import {
+    fn calculates(&self, change: &Change) -> bool {
+        let mut tabs = self.tabs.iter().zip(&self.notes);
+        let tab = tabs.find(|(t, _)| t.sheet_id == Some(change.tab));
+        tab.is_some_and(|(_, notes)| notes.calculated.contains(&change.at))
+    }
+
+    // The same tabs under the same names, holding what the canvas last saw. A cell Google works
+    // out by itself can change at any time.
+    fn holds(&self, out: &Outgoing) -> bool {
+        let (none, blank) = (Vec::new(), Content::default());
+        let same = |(now, notes): (&Tab, &Notes)| {
+            let find = |t: &&Tab| t.sheet_id == now.sheet_id && t.name == now.name;
+            let Some(then) = out.seen.tables.iter().find(find) else {
+                return false;
+            };
+            let (now, seen) = (cells(now, &none), cells(then, &none));
+            out.deleted.contains(&then.id)
+                || now.keys().chain(seen.keys()).all(|at| {
+                    let [a, b] = [&now, &seen].map(|cells| cells.get(at).unwrap_or(&blank));
+                    alike(a, b) || notes.calculated.contains(at)
+                })
+        };
+        self.tabs.len() == out.seen.tables.len() && self.tabs.iter().zip(&self.notes).all(same)
+    }
+}
+
+pub(super) fn send(
+    out: &Outgoing,
+    mut read: impl FnMut() -> Result<Import>,
+    write: impl FnOnce(&Value) -> Result<()>,
+) -> Result<(Import, Sent)> {
+    let now = read()?;
+    if !now.holds(out) {
+        return Ok((now, Sent::Stale));
+    }
+    let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(|c| now.calculates(c));
+    let calculated = left.len();
+    if sent.is_empty() {
+        let sent = 0;
+        return Ok((now, Sent::Done { sent, calculated }));
+    }
+    write(&json!({ "requests": requests(&sent, &now)? }))?;
+    // From here on Google has the changes, whatever happens next.
+    let after = read().map_err(|_| UNSURE)?;
+    let tab = |t: &Tab| (t.sheet_id, cells(t, &Vec::new()));
+    let tabs: HashMap<_, _> = after.tabs.iter().map(tab).collect();
+    let blank = Content::default();
+    let arrived = |c: &&&Change| {
+        let tab = tabs.get(&Some(c.tab));
+        let cell = tab.and_then(|t| t.get(&c.at)).unwrap_or(&blank);
+        (!c.value() || meaning(cell) == meaning(&c.to))
+            && (!c.format() || number(cell) == number(&c.to))
+    };
+    let sent = sent.iter().filter(arrived).count();
+    Ok((after, Sent::Done { sent, calculated }))
+}
+
+fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {
+    const GONE: &str = "A formula reads a table that isn’t in Google Sheets, so nothing was sent.";
+    // Google's grid can end before a cell added here, or before one that a formula reads.
+    let mut sizes = HashMap::<_, (u32, u32)>::new();
+    for c in changes {
+        let mut reach = |tab, (cols, rows): (u32, u32)| {
+            let size = sizes.entry(tab).or_default();
+            *size = (size.0.max(cols), size.1.max(rows));
+        };
+        reach(Some(c.tab), (c.at.0 + 1, c.at.1 + 1));
+        for r in names::references(&c.to.0)
+            .iter()
+            .filter(|_| meaning(&c.to).0)
+        {
+            let name = r.name.as_deref();
+            let tab = now
+                .tabs
+                .iter()
+                .find(|t| name.is_some_and(|n| names::same(&t.name, n)));
+            let tab = tab.map_or(Some(c.tab), |t| t.sheet_id);
+            reach(tab, formula::extent(&r.reference));
+        }
+    }
+    let mut out = Vec::new();
+    for (tab, notes) in now.tabs.iter().zip(&now.notes) {
+        let (cols, rows) = sizes.get(&tab.sheet_id).copied().unwrap_or_default();
+        let mut grow = |dimension: &str, needed: u32, has: u32| {
+            if needed > has {
+                let (id, more) = (tab.sheet_id, needed - has);
+                out.push(json!({"appendDimension":
+                    {"sheetId": id, "dimension": dimension, "length": more}}));
+            }
+        };
+        grow("COLUMNS", cols, notes.grid.0);
+        grow("ROWS", rows, notes.grid.1);
+    }
+    for change in changes {
+        let (data, fields) = cell(change, now).ok_or(GONE)?;
+        let (col, row) = change.at;
+        out.push(json!({"updateCells": {
+            "start": {"sheetId": change.tab, "rowIndex": row, "columnIndex": col},
+            "rows": [{"values": [data]}],
+            "fields": fields.join(",")
+        }}));
+    }
+    Ok(out)
+}
+
+fn cell(change: &Change, now: &Import) -> Option<(Value, Vec<&'static str>)> {
+    let to = &change.to;
+    let title = |name: &str| {
+        let i = now.tabs.iter().position(|t| names::same(&t.name, name))?;
+        Some(now.file.tabs[i].clone())
+    };
+    let mut data = json!({});
+    let mut fields = Vec::new();
+    if change.value() {
+        fields.push("userEnteredValue");
+        let entered = match meaning(to) {
+            (true, _) => Some(json!({"formulaValue": in_google(&to.0, title)?})),
+            (_, CellValue::Num(n)) => Some(json!({"numberValue": n})),
+            (_, CellValue::Bool(b)) => Some(json!({"boolValue": b})),
+            // An apostrophe typed first only says that this is text.
+            (_, CellValue::Text(text)) => Some(json!({"stringValue": &*text})),
+            _ => None,
+        };
+        // Without a value, the cell is cleared.
+        if let Some(entered) = entered {
+            data["userEnteredValue"] = entered;
+        }
+    }
+    if change.format() {
+        fields.push("userEnteredFormat.numberFormat");
+        if let Some((kind, pattern)) = pattern(to) {
+            data["userEnteredFormat"]["numberFormat"] = json!({"type": kind, "pattern": pattern});
+        }
+    }
+    Some((data, fields))
+}
+
+/// The number format that shows what this canvas shows, and that reads back as the same one.
+fn pattern(content: &Content) -> Option<(&'static str, String)> {
+    let (format, decimals) = number(content);
+    let places = match decimals {
+        None | Some(0) => String::new(),
+        Some(n) => format!(".{}", "0".repeat(n.into())),
+    };
+    Some(match format {
+        Format::Auto => return None,
+        Format::Number => ("NUMBER", format!("#,##0{places}")),
+        Format::Currency => ("CURRENCY", format!("\"$\"#,##0{places}")),
+        Format::Percent => ("PERCENT", format!("0{places}%")),
+        Format::Text => ("TEXT", "@".into()),
+        Format::Date => match meaning(content).1 {
+            CellValue::Num(n) if n.fract() != 0.0 => ("DATE_TIME", "mmm d, yyyy h:mm am/pm".into()),
+            _ => ("DATE", "mmm d, yyyy".into()),
+        },
+    })
+}
+
+/// `Net sales::A1` is `'Net sales'!A1` in Google. `title` is what Google calls a table.
+fn in_google(input: &str, title: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut out = input.to_owned();
+    for r in names::references(input).into_iter().rev() {
+        let Some(name) = &r.name else { continue };
+        let title = title(name)?.replace('\'', "''");
+        let (_, address) = input[r.span.clone()].rsplit_once("::")?;
+        out.replace_range(r.span, &format!("'{title}'!{}", address.trim_start()));
+    }
+    Some(out)
+}
+
+/// Whether this formula would come back from Google as a formula. Otherwise the next update
+/// would find a value in its place.
+fn returns(input: &str) -> bool {
+    let names = names::references(input).into_iter().filter_map(|r| r.name);
+    let names: Vec<_> = names.map(|name| (name.clone(), name)).collect();
+    in_google(input, |name| Some(name.into()))
+        .is_some_and(|google| formula::translate(&google, &names).is_some())
+}

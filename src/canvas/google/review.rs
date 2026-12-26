@@ -1,7 +1,8 @@
-//! What isn't the same here and in Google, cell by cell, and a way to take Google's version.
+//! What isn't the same here and in Google, cell by cell. Take Google's version, or send this one.
 
 use super::merge::{Content, Names, Renames, alike, cells, renamed};
-use super::{Snapshot, import::Import, panel::button};
+use super::send::{Change, Outgoing};
+use super::{Snapshot, Tab, import::Import, panel::button};
 use crate::canvas::{Canvas, Project, count};
 use crate::engine::{Cell, Pos};
 use crate::theme::{Theme, font, icons};
@@ -22,6 +23,8 @@ pub(super) struct Difference {
     clash: bool,
     /// Google works this cell out with something this app can't, so it can change by itself.
     pub(super) calculated: bool,
+    /// What sending this version would change in Google, if it can be sent.
+    pub(super) change: Option<Change>,
 }
 
 impl Project {
@@ -38,7 +41,7 @@ impl Project {
         let blank = Content::default();
         let mut out = Vec::new();
         for t in &self.tables {
-            let find = |tabs: &'_ [super::Tab]| tabs.iter().position(|tab| tab.id == t.id);
+            let find = |tabs: &'_ [Tab]| tabs.iter().position(|tab| tab.id == t.id);
             let (Some(ours), Some(theirs)) = (find(&here.tables), find(known)) else {
                 continue;
             };
@@ -55,17 +58,36 @@ impl Project {
                 let at = Pos::new(c, r);
                 let (input, style) = renamed(&g.0, g.1, &called.local);
                 let input = input.into();
+                let (from, to) = (g.clone(), h.clone());
+                let change = t.sheet_id.map(|tab| Change {
+                    tab,
+                    at: (c, r),
+                    from,
+                    to,
+                });
                 out.push(Difference {
                     table: t.id,
                     at,
                     google: Cell { input, style },
                     clash: clashes.contains(&(t.id, at)),
                     calculated: false,
+                    change: change.filter(Change::possible),
                 });
             }
         }
         out.sort_by_key(|d| !d.clash);
         out
+    }
+
+    pub(super) fn google_outgoing(&self) -> Option<Outgoing> {
+        let seen = &self.google.as_ref()?.baseline.as_ref()?.snapshot;
+        let gone = |tab: &&Tab| !self.tables.iter().any(|t| t.id == tab.id);
+        let changes = self.google_differences(&[]).into_iter();
+        Some(Outgoing {
+            changes: changes.filter_map(|d| d.change).collect(),
+            deleted: seen.tables.iter().filter(gone).map(|t| t.id).collect(),
+            seen: seen.clone(),
+        })
     }
 }
 
@@ -184,6 +206,10 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
             " Google calculates this cell, so its value can change by itself.",
         ),
         (_, true) => (Some("Changed in both"), " Changed in both places."),
+        _ if d.change.is_none() => (
+            Some("Stays on this Mac"),
+            " It can’t be sent: only its look is different, or its formula uses something Google Sheets doesn’t have.",
+        ),
         _ => (None, ""),
     };
     let take = el()
@@ -292,11 +318,15 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
             )
             .child(el().grow(1.0));
     }
-    panel.child(
-        actions.child(
-            button(t, "google-keep", "Done", true)
-                .autofocus()
-                .on_press(Canvas::google_close),
-        ),
-    )
+    let sendable = |d: &&Difference| d.change.is_some() && !d.calculated;
+    let sendable = review.iter().filter(sendable).count();
+    if sendable > 0 {
+        let label = format!("Send {}", count(sendable, "Cell"));
+        let help = "Changes these cells in Google Sheets for everyone who uses the spreadsheet";
+        let send = button(t, "google-send", &label, false).help(help);
+        actions = actions.child(send.on_press(Canvas::google_send));
+    }
+    // Return keeps everything as it is. Sending takes a click.
+    let done = button(t, "google-keep", "Done", true).default_button();
+    panel.child(actions.child(done.autofocus().on_press(Canvas::google_close)))
 }

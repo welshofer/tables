@@ -157,10 +157,19 @@ pub(super) struct Notes {
     pub(super) broken: HashSet<(u32, u32)>,
     /// Google works these out: formulas this app can't calculate, and what they spill into.
     pub(super) calculated: HashSet<(u32, u32)>,
+    /// How many columns and rows Google's grid has.
+    pub(super) grid: (u32, u32),
 }
 
 pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
-    let mut out = Notes::default();
+    let size = |key: &str| {
+        let size = sheet["properties"]["gridProperties"][key].as_u64();
+        size.map_or(u32::MAX, |n| n as u32)
+    };
+    let mut out = Notes {
+        grid: (size("columnCount"), size("rowCount")),
+        ..Notes::default()
+    };
     // A formula can also return text that starts with an equals sign.
     let formula = |(_, _, input, style): &&(u32, u32, String, Style)| {
         style.format != Format::Text && input.starts_with('=')

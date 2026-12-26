@@ -1,7 +1,8 @@
-//! OAuth exchanges and read-only Drive and Sheets requests. Keep endpoints and field masks
-//! here so a picker callback or imported client file can't redirect credentials.
+//! OAuth exchanges and Drive and Sheets requests. Only `write` changes a spreadsheet. Keep
+//! endpoints and field masks here so a picker callback or imported client file can't redirect
+//! credentials.
 
-use super::{Client, File, MIME, SCOPE, Spreadsheet, import::Import, oauth::Grant};
+use super::{Client, File, MIME, SCOPE, Spreadsheet, import::Import, oauth::Grant, send::UNSURE};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashSet, sync::LazyLock, time::Duration};
@@ -19,7 +20,8 @@ const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 100;
 const GRID_FIELDS: &str = concat!(
     "spreadsheetId,properties(title),sheets(",
-    "properties(sheetId,title,sheetType,gridProperties(frozenRowCount,frozenColumnCount)),",
+    "properties(sheetId,title,sheetType,gridProperties(",
+    "rowCount,columnCount,frozenRowCount,frozenColumnCount)),",
     "data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(",
     "userEnteredValue,effectiveValue,formattedValue,",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,foregroundColorStyle,foregroundColor),",
@@ -152,9 +154,48 @@ pub(super) fn refresh(client: &Client, refresh_token: &str) -> Result<Tokens> {
     )
 }
 
-fn get(access_token: &str, url: &str, fields: &str) -> Result<Value> {
+fn bearer(access_token: &str) -> Result<HeaderValue> {
     let mut auth = HeaderValue::try_from(format!("Bearer {access_token}")).map_err(|_| INVALID)?;
     auth.set_sensitive(true);
+    Ok(auth)
+}
+
+/// Applies edits to a spreadsheet. Google makes all of them or none.
+pub(super) fn write(access_token: &str, file_id: &str, body: &Value) -> Result<()> {
+    if !valid_file_id(file_id) {
+        return Err(INVALID);
+    }
+    let url = format!("https://sheets.googleapis.com/v4/spreadsheets/{file_id}:batchUpdate");
+    let response = HTTP
+        .post(url)
+        .config()
+        // Google gives up on a request after three minutes.
+        .timeout_global(Some(Duration::from_secs(200)))
+        .build()
+        .query("fields", "spreadsheetId")
+        .header("Authorization", bearer(access_token)?)
+        .header("Content-Type", "application/json")
+        .send(body.to_string());
+    written(response.map(|response| response.status().as_u16()).ok())
+}
+
+// Without an answer, or with one from a server in trouble, the edits may still have been made.
+fn written(status: Option<u16>) -> Result<()> {
+    match status {
+        Some(200) => Ok(()),
+        Some(400) => Err("Google didn’t accept these changes, so nothing was sent."),
+        Some(401) => Err(SIGN_IN),
+        Some(403) => Err("This Google account can’t edit the spreadsheet, so nothing was sent."),
+        Some(404) => Err("This spreadsheet is unavailable, so nothing was sent."),
+        Some(429) => {
+            Err("Google’s request limit was reached, so nothing was sent. Try again later.")
+        }
+        _ => Err(UNSURE),
+    }
+}
+
+fn get(access_token: &str, url: &str, fields: &str) -> Result<Value> {
+    let auth = bearer(access_token)?;
     let response = HTTP
         .get(url)
         .query("fields", fields)
@@ -477,6 +518,18 @@ mod tests {
             read(200, &format!("{}{{}}", " ".repeat(1_048_576))),
             Err(INVALID)
         );
+    }
+
+    #[test]
+    fn only_a_clear_refusal_says_nothing_was_sent() {
+        assert_eq!(written(Some(200)), Ok(()));
+        for status in [None, Some(302), Some(500), Some(503)] {
+            assert_eq!(written(status), Err(UNSURE), "{status:?}");
+        }
+        for status in [400, 403, 404, 429] {
+            let refused = written(Some(status)).unwrap_err();
+            assert!(refused.contains("nothing was sent"));
+        }
     }
 
     #[test]

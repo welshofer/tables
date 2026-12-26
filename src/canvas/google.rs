@@ -31,6 +31,8 @@ mod oauth;
 pub(super) mod panel;
 #[cfg(target_os = "macos")]
 mod review;
+#[cfg(target_os = "macos")]
+mod send;
 
 #[cfg(target_os = "macos")]
 pub(super) use account::{Action, Client, File, Spreadsheet, State};

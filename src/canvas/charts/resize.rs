@@ -85,6 +85,7 @@ impl Canvas {
         let [x, y, w, h] = d.data_rect;
         let mut at = [x, y];
         let mut size = [w, h];
+        let mut redraw = false;
         let delta = if d.cancelled() {
             [0.0; 2]
         } else {
@@ -100,7 +101,17 @@ impl Canvas {
                 }
             }
         } else {
-            at = [x + delta[0], y + delta[1]];
+            // As with tables, less than this is a click.
+            d.data = d.data.max(d.dx.hypot(d.dy));
+            let moved = d.data > crate::canvas::layout::DRAG_THRESHOLD;
+            if moved {
+                at = [x + delta[0], y + delta[1]];
+            }
+            let others = self.areas(&[], Some(i));
+            let free = d.cancelled() || !moved || tx.mods().cmd;
+            let (by, changed) = self.line_up([at[0], at[1], w, h], &others, free);
+            at = [at[0] + by[0], at[1] + by[1]];
+            redraw = changed;
         }
         let chart = &mut self.projects[self.current].charts[i];
         chart.position.set(at);
@@ -108,8 +119,9 @@ impl Canvas {
         chart.size = size;
         if d.phase == Phase::Up {
             self.drag_origins.clear();
+            self.let_go();
             self.changed();
-        } else if !reflow {
+        } else if !reflow && !redraw {
             tx.live_only();
             return;
         }

@@ -17,8 +17,9 @@ use uuid::Uuid;
 
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
 const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
-// Older builds would silently discard identities and the last sync baseline.
-const VERSION: u32 = 4;
+// Older builds would silently drop what they don't know: identities and the last sync baseline
+// before 4, and notes, hidden rows, row heights, footers, rules and more before 5.
+const VERSION: u32 = 5;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -343,6 +344,7 @@ impl Workspace {
     fn migrate(&mut self) -> io::Result<Option<u32>> {
         match self.version {
             VERSION => return Ok(None),
+            4 => return Ok(Some(std::mem::replace(&mut self.version, VERSION))),
             1..=3 => (),
             _ => {
                 return Err(invalid(

@@ -166,7 +166,7 @@ Then ask for something like "Make a table comparing these three quotes". Tables 
 
 Canvas reopens your last project, including zoom, table positions and sizes, formatting, formulas, filters, frozen headers, charts and sidebars. Only a missing workspace starts the **Sales overview** example. A locked, unreadable or newer-format workspace produces an error instead.
 
-The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a change. Closing or quitting commits the current cell or valid rename and saves immediately. Only one instance can open the workspace. The app never merges other libraries on its own. When upgrading a version 1–3 file in this folder, it retains the original alongside the new version. Scripted and headless previews use temporary data.
+The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a change. Closing or quitting commits the current cell or valid rename and saves immediately. Only one instance can open the workspace. The app never merges other libraries on its own. When it upgrades a file from an older version, it keeps the original beside it, for example as `canvases.v4.json`. Older builds don’t open the upgraded file, so they can’t drop what they don’t know, such as notes and hidden rows. Scripted and headless previews use temporary data.
 
 ### Canvases and tables
 

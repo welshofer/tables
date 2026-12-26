@@ -6,6 +6,8 @@ mod chart_tests;
 mod fill_tests;
 #[path = "filter_tests.rs"]
 mod filter_tests;
+#[path = "find_tests.rs"]
+mod find_tests;
 #[path = "footer_tests.rs"]
 mod footer_tests;
 #[path = "formula_tests.rs"]
@@ -649,7 +651,7 @@ fn quick_actions_find_a_cross_table_formula_and_add_a_linked_chart() {
 }
 
 #[test]
-fn find_reveals_an_offscreen_result_and_does_not_reuse_it_in_another_table() {
+fn find_reveals_an_offscreen_result_and_goes_on_from_another_table() {
     let mut w = Window::open();
     let p = w.rt.state.project_mut();
     p.tables[0].cols = 5;
@@ -671,7 +673,7 @@ fn find_reveals_an_offscreen_result_and_does_not_reuse_it_in_another_table() {
     w.rt.click("table-1-D5");
     w.rt.key(Key::Command('g').into());
     w.rt.frame(FRAME);
-    assert_eq!(w.rt.state.project().active, (1, D5));
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 219)));
 }
 
 #[test]

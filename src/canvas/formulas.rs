@@ -1,5 +1,6 @@
 //! Formula references and the function picker share the ordinary cell editor.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -17,7 +18,7 @@ use rune_kit::ScrollBar;
 
 #[derive(Default)]
 pub(super) struct Links<'a> {
-    input: &'a str,
+    input: Cow<'a, str>,
     chips: Vec<(Range<usize>, Color)>,
     sources: BTreeMap<(usize, Pos, Pos), Color>,
 }
@@ -26,12 +27,12 @@ impl<'a> Links<'a> {
     pub(super) fn new(s: &'a Canvas, t: &Theme) -> Self {
         let p = s.project();
         let input = if s.editing.is_some() {
-            &s.input.text
+            Cow::Borrowed(&*s.input.text)
         } else {
             s.raw()
         };
         let mut links = Self {
-            input,
+            input: input.clone(),
             ..Self::default()
         };
         if !input.starts_with('=')
@@ -42,7 +43,7 @@ impl<'a> Links<'a> {
         {
             return links;
         }
-        for r in names::references(input) {
+        for r in names::references(&input) {
             let ink = match r.target(&p.tables, p.active.0) {
                 Some((i, rect)) => {
                     // Repeated references, including absolute and qualified spellings,
@@ -75,7 +76,7 @@ impl<'a> Links<'a> {
                 .margin_x(2.0);
             (span.clone(), style)
         });
-        text(self.input.to_owned())
+        text(self.input.to_string())
             .font(cell_font(false, false))
             .color(t.text)
             .align_y(Align::Center)

@@ -34,10 +34,11 @@ mod tests;
 mod view;
 
 use crate::edit::Place;
-use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint, value::editable};
 use crate::grid;
 use layout::Zoom;
 use rune::{AppSpec, Key, KeyEvent, Live, Mods, TextEdit, Titlebar, Tx};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -689,9 +690,10 @@ impl Canvas {
         true
     }
 
-    fn raw(&self) -> &str {
+    fn raw(&self) -> Cow<'_, str> {
         let p = self.project();
-        p.tables[p.active.0].sheet.input(p.active.1)
+        let (sheet, at) = (&p.tables[p.active.0].sheet, p.active.1);
+        editable(sheet.input(at), sheet.style(at).format)
     }
 
     fn begin(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
@@ -706,7 +708,8 @@ impl Canvas {
         self.end_rename(true);
         if self.editing.is_none() {
             self.project_mut().far = None;
-            self.input = TextEdit::new(typed.unwrap_or_else(|| self.raw()).to_owned());
+            let text = typed.map_or_else(|| self.raw(), Cow::Borrowed).into_owned();
+            self.input = TextEdit::new(text);
             self.input.set_caret(self.input.text.len());
             self.assist = Default::default();
         }

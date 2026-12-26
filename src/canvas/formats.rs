@@ -41,6 +41,7 @@ pub(super) const DATES: &[Row] = &[
     Do("1/5/2026 7:08 PM", "pattern:m/d/yyyy h:mm am/pm", ""),
     Do("7:08 PM", "pattern:h:mm am/pm", ""),
     Do("19:08", "pattern:hh:mm", ""),
+    Do("9:08", "pattern:h:mm", ""),
     Line,
     Do("Duration 26:05", "pattern:[h]:mm", ""),
     Do("Duration 26:05:09", "pattern:[h]:mm:ss", ""),

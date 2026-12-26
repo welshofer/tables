@@ -96,6 +96,7 @@ impl Project {
             changes: changes.filter_map(|d| d.change).collect(),
             deleted: seen.tables.iter().filter(gone).map(|t| t.id).collect(),
             seen: seen.clone(),
+            new: None,
         })
     }
 }
@@ -274,6 +275,24 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
         (n, m) => format!(
             "{} different here. {m} changed in both places, and this canvas has your versions.",
             cells(n)
+        ),
+    };
+    let p = s.project();
+    let known = p.google.as_ref().and_then(|link| link.baseline.as_ref());
+    let known = known.map_or(&[][..], |base| &base.snapshot.tables);
+    let only = p
+        .tables
+        .iter()
+        .filter(|t| !known.iter().any(|tab| tab.id == t.id));
+    let only: Vec<_> = only.map(|t| format!("“{}”", t.name)).collect();
+    let intro = match only.len() {
+        0 => intro,
+        1 => format!(
+            "{intro} {} has no tab there yet. To add one, select it and choose File → Add Table to Google Sheets.",
+            only[0]
+        ),
+        n => format!(
+            "{intro} {n} tables have no tab there yet. To add one, select it and choose File → Add Table to Google Sheets."
         ),
     };
     let theme = *t;

@@ -13,6 +13,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -61,6 +62,8 @@ pub struct State {
     pub updating: bool,
     // What a send takes along.
     outgoing: Option<Outgoing>,
+    /// The table that a send makes a tab for.
+    pub(super) adding: Option<Uuid>,
     /// What isn't the same in Google, while someone looks at it.
     pub(super) review: Option<Vec<Difference>>,
     account_id: Option<String>,
@@ -340,14 +343,21 @@ fn run(
                     import
                 }
             };
-            check_cancel(cancel)?;
+            // Google has what was sent, whatever goes wrong from here on.
+            let sent = display.sent.is_some();
+            if !sent {
+                check_cancel(cancel)?;
+            }
             display.account = Some(session.email.clone());
             display.account_id = Some(session.id.clone());
             display.selected = Some(import.file.clone());
             display.download = Some(import);
             if session.file_id.as_deref() != Some(id) {
                 session.file_id = Some(id.to_owned());
-                credentials.save(service)?;
+                let saved = credentials.save(service);
+                if !sent {
+                    saved?;
+                }
             }
         }
         Action::SignIn | Action::Pick => {
@@ -466,7 +476,7 @@ impl Canvas {
         self.google_sync(Action::Send, self.project().google_outgoing(), tx);
     }
 
-    fn google_sync(&mut self, action: Action, outgoing: Option<Outgoing>, tx: &mut Tx) {
+    pub(super) fn google_sync(&mut self, action: Action, outgoing: Option<Outgoing>, tx: &mut Tx) {
         let Some(link) = &self.project().google else {
             return;
         };
@@ -604,6 +614,16 @@ impl Canvas {
                 .as_ref()
                 .is_ok_and(|d| d.selected.is_some() && d.warning.is_none());
         let sent = result.as_ref().ok().and_then(|display| display.sent);
+        // Only without an answer can a new tab be there after all.
+        let refused = match (&result, sent) {
+            (Err(error), _) => *error != send::UNSURE,
+            (_, sent) => sent == Some(Sent::Stale),
+        };
+        if let Some(table) = self.google.adding.take_if(|_| action == Action::Send) {
+            for p in self.projects.iter_mut().chain(&mut self.deleted) {
+                p.google_tried(table, refused);
+            }
+        }
         let import = self.google.finish(result);
         if self.google.open {
             if matches!(action, Action::SignIn | Action::Pick) {

@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 mod account;
 #[cfg(target_os = "macos")]
+mod adding;
+#[cfg(target_os = "macos")]
 mod agree;
 #[cfg(target_os = "macos")]
 mod api;
@@ -56,6 +58,8 @@ pub(super) struct Link {
     pub baseline: Option<Baseline>,
     #[serde(default, skip_serializing_if = "Auto::is_off")]
     pub live: Auto,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adding: Vec<Adding>,
     /// How many updates from Google were undone here. Sending waits until they are redone.
     #[serde(skip)]
     pub undone: usize,
@@ -77,6 +81,19 @@ impl Auto {
     pub(super) fn is_off(&self) -> bool {
         *self == Self::Off
     }
+}
+
+/// A table on its way to Google as it was sent, with the number of its new tab. Until Google
+/// shows the tab, nobody knows whether it is there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Adding {
+    pub tab: Tab,
+    /// The request hasn't ended yet. After a restart it has.
+    #[serde(skip)]
+    pub sending: bool,
+    /// When an update first missed the tab after that.
+    #[serde(default)]
+    pub missed_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

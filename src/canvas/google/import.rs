@@ -18,6 +18,8 @@ pub(super) struct Import {
     pub(super) account_id: String,
     pub(super) tabs: Vec<Tab>,
     pub(super) notes: Vec<grid::Notes>,
+    /// When Google's answer was here.
+    pub(super) read_ms: u64,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -100,6 +102,7 @@ impl Import {
             account_id,
             tabs,
             notes,
+            read_ms: now_ms(),
         })
     }
 
@@ -128,6 +131,7 @@ impl Import {
                 snapshot,
             }),
             live: Auto::Off,
+            adding: vec![],
             undone: 0,
         };
         if !link.valid_for(project.id) {

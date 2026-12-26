@@ -76,6 +76,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     let missed: Vec<_> = missed.iter().map(String::as_str).collect();
     let linked = [
         "google",
+        "google-add",
         "google-compare",
         "google-live-both",
         "google-live-off",

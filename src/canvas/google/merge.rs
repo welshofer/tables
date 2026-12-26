@@ -37,6 +37,8 @@ struct Outcome {
     clashes: Vec<(Uuid, Pos)>,
     added: Vec<String>,
     gone: Vec<String>,
+    /// Tables from here that now have a tab.
+    joined: Vec<String>,
 }
 
 impl Outcome {
@@ -514,6 +516,7 @@ impl Project {
     }
 
     fn google_update(&mut self, import: &Import) -> Result<Outcome> {
+        let joined = self.google_adopt(import);
         let link = self.google.as_ref().ok_or(CHANGED)?;
         let base = link.baseline.as_ref().ok_or(CHANGED)?;
         if (&link.spreadsheet_id, &link.account_id) != (&import.file.id, &import.account_id) {
@@ -525,7 +528,10 @@ impl Project {
         let known = &base.snapshot.tables;
         let called = Names::new(&self.tables, known, &import.tabs);
         let here = Snapshot::capture(self);
-        let mut out = Outcome::default();
+        let mut out = Outcome {
+            joined,
+            ..Outcome::default()
+        };
         let mut tables = self.tables.clone();
         for (t, name) in tables.iter_mut().zip(&called.tables) {
             t.name.clone_from(name);
@@ -729,7 +735,16 @@ impl Canvas {
         self.google.updating = false;
         self.changed();
         self.google.review = None;
-        self.say(sent.map_or_else(|| out.message(), Sent::message), tx);
+        let adding = self.projects[i].google.iter().flat_map(|link| &link.adding);
+        let waiting = adding.map(|sent| sent.tab.name.as_str()).next();
+        let said = match (&out.joined[..], waiting) {
+            ([name], _) => format!("Added “{name}” to Google Sheets."),
+            (_, Some(name)) if sent.is_none() => {
+                format!("“{name}” isn’t in Google Sheets yet. Update again in a few minutes.")
+            }
+            _ => sent.map_or_else(|| out.message(), Sent::message),
+        };
+        self.say(said, tx);
         if !out.clashes.is_empty() || sent == Some(Sent::Stale) {
             self.google_compare(&out.clashes, tx);
             self.google_mark_calculated(import);

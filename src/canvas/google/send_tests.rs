@@ -1,5 +1,8 @@
 use super::*;
 use crate::canvas::google::{Auto, Link, live, live::Step};
+use crate::canvas::names;
+use crate::engine::HAlign;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 /// A spreadsheet in memory that takes the same requests as Google.
@@ -39,6 +42,16 @@ impl Google {
         self.version += 1;
     }
 
+    /// Every field that is named is replaced, or cleared if the data doesn't have it.
+    fn fill(&mut self, id: i64, (col, row): (usize, usize), data: &Value, fields: &Value) {
+        let cell = self.cell(id, col, row);
+        for field in fields.as_str().unwrap().split(',') {
+            let path: Vec<_> = field.split('.').collect();
+            let new = path.iter().fold(data, |v, key| &v[*key]).clone();
+            *path.iter().fold(&mut *cell, |v, key| &mut v[*key]) = new;
+        }
+    }
+
     fn write(&mut self, body: &Value) -> Result<()> {
         self.version += 1;
         self.writes += 1;
@@ -52,16 +65,23 @@ impl Google {
                 *size = (size.as_u64().unwrap() + more["length"].as_u64().unwrap()).into();
                 continue;
             }
+            if let Some(repeat) = request.get("repeatCell") {
+                let range = |key: &str| repeat["range"][key].as_u64().unwrap() as usize;
+                let id = repeat["range"]["sheetId"].as_i64().unwrap();
+                for row in range("startRowIndex")..range("endRowIndex") {
+                    for col in range("startColumnIndex")..range("endColumnIndex") {
+                        self.fill(id, (col, row), &repeat["cell"], &repeat["fields"]);
+                    }
+                }
+                continue;
+            }
             let update = &request["updateCells"];
             let start = |key: &str| update["start"][key].as_u64().unwrap() as usize;
             let id = update["start"]["sheetId"].as_i64().unwrap();
             let data = &update["rows"][0]["values"][0];
-            let cell = self.cell(id, start("columnIndex"), start("rowIndex"));
-            for field in update["fields"].as_str().unwrap().split(',') {
-                let path: Vec<_> = field.split('.').collect();
-                let new = path.iter().fold(data, |v, key| &v[*key]).clone();
-                *path.iter().fold(&mut *cell, |v, key| &mut v[*key]) = new;
-            }
+            let at = (start("columnIndex"), start("rowIndex"));
+            self.fill(id, at, data, &update["fields"]);
+            let cell = self.cell(id, at.0, at.1);
             if let Some(n) = shows.filter(|_| !cell["userEnteredValue"]["formulaValue"].is_null()) {
                 cell["effectiveValue"] = json!({ "numberValue": n });
             }
@@ -883,4 +903,206 @@ fn half_of_an_answer_agrees_on_nothing_where_text_became_a_number() {
             "{cell}"
         );
     }
+}
+
+#[test]
+fn how_cells_look_goes_to_google_part_by_part() {
+    let mut sheet = tab(
+        0,
+        "Sales",
+        &[&["Item", "Cost"], &["Rent", "900"], &["Food", "300"]],
+    );
+    let title = &mut sheet["data"][0]["rowData"][0]["values"][0];
+    // A font and a color this app doesn't have exactly.
+    title["userEnteredFormat"] = json!({
+        "textFormat": {"fontFamily": "Lora", "fontSize": 14},
+        "backgroundColorStyle": {"rgbColor": {"red": 1.0, "green": 0.95, "blue": 0.8}}
+    });
+    let (mut s, mut google) = Canvas::linked(&[sheet, tab(9, "Other", &[&["1"]])]);
+    let restyle = |s: &mut Canvas, area: &str, change: fn(&mut Style)| {
+        let area = names::references(&format!("={area}"))[0].reference.rect();
+        s.project_mut().tables[0].sheet.restyle(area, change);
+    };
+    let look =
+        |google: &mut Google, col, row| google.cell(0, col, row)["userEnteredFormat"].clone();
+    restyle(&mut s, "A1:B3", |style| style.bold = true);
+    restyle(&mut s, "A1:B1", |style| style.align = Some(HAlign::Center));
+    restyle(&mut s, "B2", |style| {
+        (style.color, style.fill) = (Some(Tint::Red), Some(Tint::Blue));
+        (style.size, style.wrap) = (Some(20), true);
+    });
+    s.types(0, B3, "310");
+    let out = s.project().google_outgoing().unwrap();
+    let import = book(google.version, &google.sheets);
+    let all: Vec<_> = out.changes.iter().collect();
+    // One for the value, one for each of the areas that look the same.
+    let requests = send::requests(&all, &import).unwrap();
+    assert_eq!(requests.len(), 4, "{requests:#?}");
+    assert_eq!(s.sends(&mut google), done(6, 0));
+    assert_eq!(s.listed(), 0);
+    let title = look(&mut google, 0, 0);
+    // Only what changed was sent: the font, the size and the color there are as they were.
+    assert_eq!(
+        title["textFormat"],
+        json!({"fontFamily": "Lora", "fontSize": 14, "bold": true})
+    );
+    assert_eq!(title["horizontalAlignment"], "CENTER");
+    assert_eq!(title["backgroundColorStyle"]["rgbColor"]["green"], 0.95);
+    let cost = look(&mut google, 1, 1);
+    assert_eq!(
+        (&cost["textFormat"]["fontSize"], &cost["wrapStrategy"]),
+        (&json!(15), &json!("WRAP"))
+    );
+    let blue = json!({"red": 223.0 / 255.0, "green": 236.0 / 255.0, "blue": 1.0});
+    assert_eq!(
+        (
+            &cost["backgroundColorStyle"]["rgbColor"],
+            &cost["backgroundColor"]
+        ),
+        (&blue, &blue)
+    );
+
+    // Nothing changes with the next update. A color someone else picks there arrives, and one
+    // taken away here goes there too.
+    let before = Snapshot::capture(s.project());
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert_eq!(Snapshot::capture(s.project()), before);
+    google.cell(0, 1, 1)["userEnteredFormat"]["backgroundColorStyle"] =
+        json!({"rgbColor": {"red": 1.0}});
+    google.version += 1;
+    restyle(&mut s, "B2", |style| style.color = None);
+    s.arrives(google.version, &google.sheets).unwrap();
+    let style = s.project().tables[0].sheet.style(B2);
+    assert!(style.fill.is_some_and(|fill| fill != Tint::Blue) && style.color.is_none());
+    assert_eq!(s.project().google_differences(&[]).len(), 1);
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    let cost = look(&mut google, 1, 1);
+    assert!(cost["textFormat"]["foregroundColorStyle"].is_null());
+    assert_eq!(cost["backgroundColorStyle"]["rgbColor"]["red"], 1.0);
+}
+
+#[test]
+fn the_same_look_on_both_sides_is_no_clash_and_another_one_is() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    let paint = |s: &mut Canvas, at, tint| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.restyle(Rect::cell(at), |style| style.fill = Some(tint));
+    };
+    paint(&mut s, B2, Tint::Yellow);
+    paint(&mut s, B3, Tint::Yellow);
+    let rgb = |hex: [f64; 3]| {
+        let [red, green, blue] = hex.map(|c| c / 255.0);
+        json!({"rgbColor": {"red": red, "green": green, "blue": blue}})
+    };
+    google.cell(0, 1, 1)["userEnteredFormat"]["backgroundColorStyle"] = rgb([255.0, 244.0, 199.0]);
+    google.cell(0, 1, 2)["userEnteredFormat"]["backgroundColorStyle"] = rgb([0.0, 128.0, 0.0]);
+    google.version += 1;
+    assert_eq!(s.sends(&mut google), STALE);
+    // The yellow one is agreed on. The green one waits for someone to choose.
+    let left = s.project().google_differences(&[]);
+    assert_eq!(left.iter().map(|d| d.at).collect::<Vec<_>>(), [B3]);
+    let clashes = |s: &Canvas| s.google.review.as_ref().map_or(0, Vec::len);
+    assert_eq!(clashes(&s), 1);
+    assert_eq!(
+        s.project().tables[0].sheet.style(B3).fill,
+        Some(Tint::Yellow)
+    );
+}
+
+#[test]
+fn cells_that_look_the_same_are_covered_exactly_once() {
+    let places = |rows: &[&str]| {
+        let rows = (0..).zip(rows);
+        let cells = rows.flat_map(|(r, line)| (0..).zip(line.bytes()).map(move |(c, b)| (r, c, b)));
+        let filled = cells.filter(|(_, _, b)| *b == b'#');
+        filled
+            .map(|(r, c, _)| (r, c))
+            .collect::<BTreeSet<(u32, u32)>>()
+    };
+    for (rows, count) in [
+        (&["###", "###", "###"][..], 1),
+        (&["#.#", "#.#"], 2),
+        (&["##.", "###", "##."], 3),
+        (&["....", ".##.", ".##.", "#..#"], 3),
+    ] {
+        let places = places(rows);
+        let areas = send::areas(&places);
+        assert_eq!(areas.len(), count, "{rows:?} {areas:?}");
+        let covered = areas.iter().flat_map(|&[left, right, top, bottom]| {
+            (top..=bottom).flat_map(move |r| (left..=right).map(move |c| (r, c)))
+        });
+        let covered: Vec<_> = covered.collect();
+        assert_eq!(covered.len(), places.len());
+        assert_eq!(covered.into_iter().collect::<BTreeSet<_>>(), places);
+    }
+}
+
+#[test]
+fn a_color_or_size_that_only_google_tells_apart_is_an_edit_as_well() {
+    let look = |google: &mut Google, rgb: [f64; 3], size: u32, wrap: &str| {
+        let [red, green, blue] = rgb.map(|c| c / 255.0);
+        google.cell(0, 1, 1)["userEnteredFormat"] = json!({
+            "textFormat": {"fontSize": size}, "wrapStrategy": wrap,
+            "backgroundColorStyle": {"rgbColor": {"red": red, "green": green, "blue": blue}}
+        });
+        google.version += 1;
+    };
+    let first = |google: &mut Google| look(google, [0.0, 255.0, 0.0], 80, "OVERFLOW_CELL");
+    for (rgb, size, wrap, change) in [
+        (
+            [0.0, 201.0, 80.0],
+            80,
+            "",
+            (|s| s.fill = Some(Tint::Blue)) as fn(&mut Style),
+        ),
+        ([0.0, 255.0, 0.0], 100, "", |s| s.size = Some(20)),
+        ([0.0, 255.0, 0.0], 80, "CLIP", |s| s.wrap = true),
+    ] {
+        let (_, mut google) = Canvas::linked(&[sales("12", "30")]);
+        first(&mut google);
+        let mut s = Canvas::imports(&google.sheets);
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::cell(B2), change);
+        look(&mut google, rgb, size, wrap);
+        assert_eq!(s.sends(&mut google), STALE);
+        assert_eq!(
+            (google.writes, s.google.review.as_ref().unwrap().len()),
+            (0, 1)
+        );
+        // Whoever chose this version sends it, and then both agree.
+        assert_eq!(s.sends(&mut google), done(1, 0));
+        assert_eq!((s.listed(), s.sends(&mut google)), (0, done(0, 0)));
+        // What wasn't changed here isn't in the way.
+        look(&mut google, [0.0, 254.0, 1.0], 81, "");
+        s.types(0, B3, "31");
+        assert_eq!(s.sends(&mut google), STALE);
+        assert_eq!(s.sends(&mut google), done(1, 0));
+    }
+}
+
+#[test]
+fn the_look_of_a_calculated_cell_is_never_changed_over_an_unseen_one() {
+    let mut sheet = tab(0, "Prices", &[&["=GOOGLEFINANCE()", "4"]]);
+    let price = &mut sheet["data"][0]["rowData"][0]["values"][0];
+    price["effectiveValue"] = json!({"numberValue": 150});
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    let paint = |s: &mut Canvas, tint| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.restyle(Rect::cell(A1), |style| style.fill = Some(tint));
+    };
+    paint(&mut s, Tint::Blue);
+    google.cell(0, 0, 0)["userEnteredFormat"]["backgroundColorStyle"] =
+        json!({"rgbColor": {"red": 1.0}});
+    google.version += 1;
+    assert_eq!(s.sends(&mut google), STALE);
+    assert_eq!(google.writes, 0);
+    // Its value can move all the time, which stops nothing.
+    google.cell(0, 0, 0)["effectiveValue"] = json!({"numberValue": 151});
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(
+        google.value(0, 0, 0),
+        json!({"formulaValue": "=GOOGLEFINANCE()"})
+    );
+    assert_eq!(s.listed(), 0);
 }

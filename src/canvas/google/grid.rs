@@ -1,8 +1,9 @@
 //! Read the used portion of a Sheets grid. Keep coordinates relative to A1
 //! even when Google returns several blocks with different offsets.
 
+use super::looks;
 use super::merge::{Content, words};
-use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
+use super::{DEFAULT_COL_WIDTH, Finer, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
 use crate::canvas::rules::{Rule, Test};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{
@@ -58,6 +59,7 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
     let grid = &props["gridProperties"];
     let mut widths = BTreeMap::new();
     let (mut cells, mut notes) = (Vec::new(), Vec::new());
+    let mut finer = Vec::new();
     let mut colors = HashMap::new();
     let (mut cols, mut rows) = (0, 0);
 
@@ -106,6 +108,10 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
                     }
                     continue;
                 }
+                let exact = looks::exact(&cell["userEnteredFormat"]);
+                if exact != [None; 4] {
+                    finer.push((col, row, exact));
+                }
                 let mut style = style(&cell["userEnteredFormat"], &mut colors);
                 let mut input = if populated {
                     cols = cols.max(col + 1);
@@ -148,6 +154,8 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
     cells.retain(|(c, r, _, _)| *c < cols && *r < rows);
     notes.retain(|(c, r, _)| *c < cols && *r < rows);
     notes.sort_unstable_by_key(|&(c, r, _)| (c, r));
+    finer.retain(|(c, r, _)| *c < cols && *r < rows);
+    finer.sort_unstable_by_key(|&(c, r, _)| (c, r));
     cells.sort_unstable_by_key(|&(c, r, _, _)| (c, r));
     if !cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1)) {
         return Err(INVALID);
@@ -164,6 +172,7 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
         cells,
         rules: rules(&sheet["conditionalFormats"], [cols, rows], &mut colors),
         notes,
+        finer: Finer(Some(finer)),
     })
 }
 
@@ -407,7 +416,7 @@ fn control(condition: &Value) -> Option<Format> {
     }
 }
 
-fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
+pub(super) fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
     if v.is_null() {
         return Style::default();
     }
@@ -428,11 +437,7 @@ fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
         italic: text["italic"] == true,
         underline: text["underline"] == true,
         strike: text["strikethrough"] == true,
-        // Google's usual size is 10, this app's 13.
-        size: text["fontSize"]
-            .as_f64()
-            .filter(|size| *size != 10.0)
-            .map(|size| (size * 1.3).round().clamp(6.0, 96.0) as u8),
+        size: text["fontSize"].as_f64().and_then(looks::from_google),
         align: match v["horizontalAlignment"].as_str() {
             Some("LEFT") => Some(HAlign::Left),
             Some("CENTER") => Some(HAlign::Center),
@@ -497,27 +502,34 @@ pub(super) fn number_format(kind: Option<&str>, pattern: &str) -> (Format, Optio
     known.unwrap_or_else(|| (Format::Custom(Pattern::new(pattern)), None))
 }
 
+/// A color as Google keeps it: red, green and blue.
+pub(super) fn rgb(style: &Value, legacy: &Value) -> Option<[u8; 3]> {
+    let rgb = style.get("rgbColor").unwrap_or(legacy);
+    let there = rgb.is_object() && rgb["alpha"].as_f64() != Some(0.0);
+    let part = |c| (rgb[c].as_f64().unwrap_or(0.0) * 255.0).round() as u8;
+    there.then(|| ["red", "green", "blue"].map(part))
+}
+
+/// The color here that is nearest to one from Google.
+pub(super) fn nearest(rgb: u32) -> Tint {
+    let [_, red, green, blue] = rgb.to_be_bytes();
+    let tints = [Tint::Black, Tint::White].into_iter();
+    let distance = |tint: &Tint| {
+        let [_, r, g, b] = tint.fixed().unwrap().to_be_bytes();
+        let away = [(red, r), (green, g), (blue, b)];
+        away.map(|(a, b)| u32::from(a.abs_diff(b)).pow(2))
+            .iter()
+            .sum::<u32>()
+    };
+    tints.chain(Tint::shades()).min_by_key(distance).unwrap()
+}
+
 // Resolve repeated RGB colors to the nearest Tables palette entry once per tab.
 fn tint(style: &Value, legacy: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Option<Tint> {
-    let rgb = style.get("rgbColor").unwrap_or(legacy);
-    if !rgb.is_object() || rgb["alpha"].as_f64() == Some(0.0) {
-        return None;
-    }
-    let key =
-        ["red", "green", "blue"].map(|c| (rgb[c].as_f64().unwrap_or(0.0) * 255.0).round() as u8);
-    Some(*colors.entry(key).or_insert_with(|| {
-        [Tint::Black, Tint::White]
-            .into_iter()
-            .chain(Tint::shades())
-            .min_by_key(|tint| {
-                let [_, red, green, blue] = tint.fixed().unwrap().to_be_bytes();
-                key.into_iter()
-                    .zip([red, green, blue])
-                    .map(|(a, b)| u32::from(a.abs_diff(b)).pow(2))
-                    .sum::<u32>()
-            })
-            .unwrap()
-    }))
+    let key = rgb(style, legacy)?;
+    let [red, green, blue] = key;
+    let tint = colors.entry(key);
+    Some(*tint.or_insert_with(|| nearest(u32::from_be_bytes([0, red, green, blue]))))
 }
 
 #[cfg(test)]

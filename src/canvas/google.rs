@@ -28,6 +28,8 @@ mod import;
 #[cfg(target_os = "macos")]
 mod live;
 #[cfg(target_os = "macos")]
+mod looks;
+#[cfg(target_os = "macos")]
 mod merge;
 #[cfg(target_os = "macos")]
 mod oauth;
@@ -109,6 +111,25 @@ pub(super) struct Tab {
     /// By column and row, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<(u32, u32, String)>,
+    #[serde(default, skip_serializing_if = "Finer::is_unknown")]
+    pub finer: Finer,
+}
+
+/// The exact fill, text color, size and wrapping of cells in Google, which has more of them.
+/// Two that are one here are still two there. It makes no difference between two copies.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Finer(pub Option<Vec<(u32, u32, [Option<u32>; 4])>>);
+
+impl PartialEq for Finer {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Finer {
+    fn is_unknown(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 impl Snapshot {
@@ -136,6 +157,7 @@ impl Snapshot {
                 cells: sheet.cells,
                 rules: t.rules.clone(),
                 notes: sheet.notes,
+                finer: Finer::default(),
             });
         }
         // Tab order and canvas stacking are independent of content.

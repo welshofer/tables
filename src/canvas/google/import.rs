@@ -104,9 +104,20 @@ impl Import {
     }
 
     fn project(self, name: String) -> Result<Project> {
+        let finer: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|t| (t.sheet_id, t.finer.clone()))
+            .collect();
         let tabs = self.tabs.into_iter().enumerate();
         let tables = tabs.map(|(i, tab)| table(tab, i)).collect();
         let mut project = Project::new(name, tables);
+        let mut snapshot = Snapshot::capture(&project);
+        for tab in &mut snapshot.tables {
+            // Only Google knows its colors exactly.
+            let there = finer.iter().find(|(id, _)| *id == tab.sheet_id);
+            tab.finer = there.map(|(_, finer)| finer.clone()).unwrap_or_default();
+        }
         let link = Link {
             spreadsheet_id: self.file.id,
             account_id: self.account_id,
@@ -114,7 +125,7 @@ impl Import {
             baseline: Some(Baseline {
                 version: self.file.version,
                 synced_at_ms: now_ms(),
-                snapshot: Snapshot::capture(&project),
+                snapshot,
             }),
             live: Auto::Off,
             undone: 0,

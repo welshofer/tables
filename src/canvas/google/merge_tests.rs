@@ -1,6 +1,7 @@
 use super::*;
-use crate::canvas::{Rename, Table, build, google::Snapshot};
-use crate::engine::{Format, Pos, Rect, Sheet, sheet::DEFAULT_COL_WIDTH};
+use crate::canvas::google::{Snapshot, merge};
+use crate::canvas::{Rename, Table, build};
+use crate::engine::{Format, Pos, Rect, Sheet, Style, sheet::DEFAULT_COL_WIDTH};
 use serde_json::{Value, json};
 
 const A1: Pos = Pos::new(0, 0);
@@ -278,6 +279,65 @@ fn a_table_renamed_or_deleted_here_does_not_turn_its_readers_into_edits() {
     s.arrives(5, &[costs("7"), summary("1"), sales("42", "2")])
         .unwrap();
     assert_eq!(s.cell(1, B2), "42");
+}
+
+#[test]
+fn a_format_google_holds_the_same_way_is_not_a_difference() {
+    let cell = |value: f64, kind: &str, pattern: &str| {
+        let format = json!({"numberFormat": {"type": kind, "pattern": pattern}});
+        let value = json!({"numberValue": value});
+        json!({"userEnteredValue": value, "userEnteredFormat": format})
+    };
+    let book = |cells: [Value; 4]| {
+        let rows: Vec<_> = cells.map(|cell| json!({"values": [cell]})).into();
+        json!({"properties": {"sheetId": 0, "title": "Sales"}, "data": [{"rowData": rows}]})
+    };
+    let plain = || json!({"userEnteredValue": {"numberValue": 1}});
+    let mut s = Canvas::imports(&[book([plain(), plain(), plain(), plain()])]);
+    // Typed here, each format leaves its decimals open. Google always holds a number of them.
+    for (r, input) in ["$5", "12.5%", "1,234.25"].into_iter().enumerate() {
+        s.types(0, Pos::new(0, r as u32), input);
+    }
+    let places = |style: &mut Style| style.decimals = Some(1);
+    let t = &mut s.project_mut().tables[0];
+    t.sheet.restyle(Rect::cell(Pos::new(0, 3)), places);
+    let same = [
+        cell(5.0, "CURRENCY", r##""$"#,##0.00"##),
+        cell(0.125, "PERCENT", "0.0%"),
+        cell(1234.25, "NUMBER", "#,##0.00"),
+        cell(1.0, "NUMBER", "#,##0.0"),
+    ];
+    let said = s.arrives(2, &[book(same.clone())]).unwrap();
+    assert_eq!(said, "Already up to date with Google Sheets.");
+    assert_eq!(s.agreed(), (2, false));
+    // The canvas keeps its own way of showing them, now and after the next update.
+    let styles =
+        |s: &Canvas| [0, 1, 2, 3].map(|r| s.project().tables[0].sheet.style(Pos::new(0, r)));
+    let before = styles(&s);
+    assert_eq!(
+        before.map(|style| style.decimals),
+        [None, None, None, Some(1)]
+    );
+    s.arrives(3, &[book(same.clone())]).unwrap();
+    assert_eq!(styles(&s), before);
+
+    // Scientific notation has no fixed number of decimals, so it matches none.
+    let style = Style {
+        format: Format::Number,
+        ..Style::default()
+    };
+    let shown = |input: &str| merge::number(&(input.into(), style)).1;
+    assert_eq!(
+        [shown("1E-8"), shown("1.23456E20"), shown("-1234.5")],
+        [None, None, Some(1)]
+    );
+
+    // A different number of decimals is still an edit.
+    let mut fewer = same;
+    fewer[0] = cell(5.0, "CURRENCY", r##""$"#,##0"##);
+    let said = s.arrives(4, &[book(fewer)]).unwrap();
+    assert_eq!(said, "Updated 1 cell from Google Sheets.");
+    assert_eq!(styles(&s)[0].decimals, Some(0));
 }
 
 #[test]

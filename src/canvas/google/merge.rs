@@ -6,7 +6,8 @@ use super::import::{self, Import};
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
-use crate::engine::{Cell, Format, Pos, Style, Value, value::parse_literal};
+use crate::engine::value::{display, parse_literal};
+use crate::engine::{Cell, Format, Pos, Style, Value};
 use rune::Tx;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -76,10 +77,15 @@ impl Outcome {
 
 /// Takes Google's version unless this side has moved on too. They clash if both did, apart.
 fn either<T: PartialEq>(base: T, here: T, google: T, clash: &mut bool) -> T {
-    if here == base {
-        return google;
+    either_by(base, here, google, T::eq, clash)
+}
+
+fn either_by<T>(base: T, here: T, google: T, same: impl Fn(&T, &T) -> bool, clash: &mut bool) -> T {
+    let theirs = !same(&google, &base);
+    if same(&here, &base) {
+        return if theirs { google } else { here };
     }
-    *clash |= google != base && google != here;
+    *clash |= theirs && !same(&google, &here);
     here
 }
 
@@ -93,6 +99,43 @@ pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
     } else {
         (false, parse_literal(input).0)
     }
+}
+
+/// The number format as Google holds it. There a format always has a number of decimals, where
+/// here it can be left to each value.
+pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
+    let (format, decimals) = (content.1.format, content.1.decimals);
+    match (format, decimals) {
+        (Format::Text | Format::Date | Format::Auto, None) | (Format::Text | Format::Date, _) => {
+            (format, None)
+        }
+        (Format::Auto, places) => (Format::Number, places),
+        (_, Some(_)) => (format, decimals),
+        (Format::Number | Format::Percent, None) => {
+            let (_, value @ Value::Num(_)) = meaning(content) else {
+                return (format, Some(2));
+            };
+            let shown = display(&value, format, None);
+            if shown.contains('E') {
+                // No number of decimals shows it this way.
+                return (format, None);
+            }
+            let decimals = shown.split_once('.').map_or("", |(_, digits)| digits);
+            let places = decimals.bytes().take_while(u8::is_ascii_digit).count();
+            (format, Some(places as u8))
+        }
+        (Format::Currency, None) => (format, Some(2)),
+    }
+}
+
+/// Whether Google would hold the same cell for both.
+pub(super) fn alike(a: &Content, b: &Content) -> bool {
+    let plain = |style: &Style| Style {
+        format: Format::Auto,
+        decimals: None,
+        ..*style
+    };
+    a == b || (meaning(a) == meaning(b) && number(a) == number(b) && plain(&a.1) == plain(&b.1))
 }
 
 #[derive(Default)]
@@ -109,11 +152,12 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> M
     let places = base.keys().chain(here.keys()).chain(google.keys());
     for at in places.copied().collect::<BTreeSet<_>>() {
         let [b, h, g] = [base, here, google].map(|cells| cells.get(&at).unwrap_or(&blank));
-        let number = |c: &Content| (c.1.format, c.1.decimals);
+        let raw = |c: &Content| (c.1.format, c.1.decimals);
+        let shown = |x: &Content, y: &Content| raw(x) == raw(y) || number(x) == number(y);
         // Only its format tells text from a number, so for text the two belong together.
         let text = [b, h, g].iter().any(|c| c.1.format == Format::Text);
         let same = |x: &Content, y: &Content| {
-            x == y || (meaning(x) == meaning(y) && (!text || number(x) == number(y)))
+            x == y || (meaning(x) == meaning(y) && (!text || shown(x, y)))
         };
         // Deleting a tab breaks its readers in Google. Here the table is still around to read.
         let lost = h.0.contains(ONLY_HERE) && broken.contains(&at);
@@ -121,8 +165,8 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> M
         let take = theirs && !mine;
         let mut clash = mine && theirs && !same(h, g);
         let (format, decimals) = match text {
-            true => number(if take { g } else { h }),
-            false => either(number(b), number(h), number(g), &mut clash),
+            true => raw(if take { g } else { h }),
+            false => raw(either_by(b, h, g, |x, y| shown(x, y), &mut clash)),
         };
         let merged = (
             if take { g } else { h }.0.clone(),
@@ -140,8 +184,7 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &[(u32, u32)]) -> M
             out.clashes.push(Pos::new(at.0, at.1));
         }
         // Agree on the spelling here when only that differs, so it isn't an edit to send.
-        let settled = same(&merged, g) && merged.1 == g.1;
-        let agreed = if settled { &merged } else { g };
+        let agreed = if alike(&merged, g) { &merged } else { g };
         if *agreed != blank {
             out.agreed.push((at.0, at.1, agreed.0.clone(), agreed.1));
         }

@@ -1,6 +1,6 @@
 //! What isn't the same here and in Google, cell by cell, and a way to take Google's version.
 
-use super::merge::{Content, Names, Renames, cells, meaning, renamed};
+use super::merge::{Content, Names, Renames, alike, cells, renamed};
 use super::{Snapshot, panel::button};
 use crate::canvas::{Canvas, Project, count};
 use crate::engine::{Cell, Pos};
@@ -46,7 +46,7 @@ impl Project {
             let places: BTreeSet<_> = places.map(|&(c, r)| (r, c)).collect();
             for (r, c) in places {
                 let [h, g] = [&ours, &theirs].map(|cells| cells.get(&(c, r)).unwrap_or(&blank));
-                if h == g || (meaning(h) == meaning(g) && h.1 == g.1) {
+                if alike(h, g) {
                     continue;
                 }
                 let at = Pos::new(c, r);

@@ -355,12 +355,42 @@ fn a_format_google_holds_the_same_way_is_not_a_difference() {
         [None, None, Some(1)]
     );
 
+    // A number typed over one there still has one decimal, and so it does here.
+    let mut later = same;
+    later[1] = cell(0.5, "PERCENT", "0.0%");
+    s.arrives(4, &[book(later.clone())]).unwrap();
+    assert_eq!(s.project().results.display(0, A2), "50.0%");
+    assert_eq!(s.agreed(), (4, false));
+
     // A different number of decimals is still an edit.
-    let mut fewer = same;
+    let mut fewer = later;
     fewer[0] = cell(5.0, "CURRENCY", r##""$"#,##0"##);
-    let said = s.arrives(4, &[book(fewer)]).unwrap();
+    let said = s.arrives(5, &[book(fewer)]).unwrap();
     assert_eq!(said, "Updated 1 cell from Google Sheets.");
     assert_eq!(styles(&s)[0].decimals, Some(0));
+}
+
+#[test]
+fn text_after_an_apostrophe_and_a_row_emptied_here_match_what_google_holds() {
+    let mut code = tab(0, "Codes", &[&["1"], &["x"], &["2"]]);
+    let mut s = Canvas::imports(&[code.clone()]);
+    let mut other = Canvas::imports(&[code.clone()]);
+    s.types(0, A2, "'007");
+    s.types(0, Pos::new(0, 2), "");
+    let rows = code["data"][0]["rowData"].as_array_mut().unwrap();
+    rows.pop();
+    rows[1]["values"][0] = json!({
+        "userEnteredValue": {"stringValue": "007"},
+        "userEnteredFormat": {"numberFormat": {"type": "TEXT", "pattern": "@"}}
+    });
+    for canvas in [&mut s, &mut other] {
+        canvas.arrives(2, &[code.clone()]).unwrap();
+        assert_eq!(canvas.project().results.display(0, A2), "007");
+        assert!(canvas.project().google_differences(&[]).is_empty());
+    }
+    // A row that only Google emptied goes.
+    assert_eq!(s.project().tables[0].rows, 3);
+    assert_eq!(other.project().tables[0].rows, 2);
 }
 
 #[test]

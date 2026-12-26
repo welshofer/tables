@@ -92,7 +92,7 @@ fn either_by<T>(base: T, here: T, google: T, same: impl Fn(&T, &T) -> bool, clas
 /// `$4800` typed here and 4800 in Google are one value. A formula never equals text that only
 /// looks like it.
 pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
-    if style.format == Format::Text {
+    if style.format == Format::Text && !input.is_empty() {
         (false, Value::text(input.as_str()))
     } else if input.starts_with('=') {
         (true, Value::text(crate::edit::tidy(input)))
@@ -104,7 +104,13 @@ pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
 /// The number format as Google holds it. There a format always has a number of decimals, where
 /// here it can be left to each value.
 pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
-    let (format, decimals) = (content.1.format, content.1.decimals);
+    let (mut format, decimals) = (content.1.format, content.1.decimals);
+    // Google has no apostrophe for text like '007. It comes back with the Text format.
+    if let Some(text) = content.0.strip_prefix('\'')
+        && (text.starts_with(['=', '\'']) || !matches!(parse_literal(text).0, Value::Text(_)))
+    {
+        format = Format::Text;
+    }
     match (format, decimals) {
         (Format::Text | Format::Date | Format::Auto, None) | (Format::Text | Format::Date, _) => {
             (format, None)
@@ -144,6 +150,8 @@ struct Merged {
     changes: Vec<(Pos, Content)>,
     agreed: Vec<(u32, u32, String, Style)>,
     clashes: Vec<Pos>,
+    // How many columns and rows hold every edit made here, including emptied cells.
+    edited: (u32, u32),
 }
 
 fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)>) -> Merged {
@@ -162,12 +170,17 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
         // Deleting a tab breaks its readers in Google. Here the table is still around to read.
         let lost = h.0.contains(ONLY_HERE) && broken.contains(&at);
         let (mine, theirs) = (!same(h, b), !same(g, b) && !lost);
+        if mine {
+            out.edited = (out.edited.0.max(at.0 + 1), out.edited.1.max(at.1 + 1));
+        }
         let take = theirs && !mine;
         let mut clash = mine && theirs && !same(h, g);
-        let (format, decimals) = match text {
-            true => raw(if take { g } else { h }),
-            false => raw(either_by(b, h, g, |x, y| shown(x, y), &mut clash)),
-        };
+        // A value brings along how it is shown, unless that was changed here.
+        let (format, decimals) = raw(match take {
+            true if text || shown(h, b) => g,
+            false if text || shown(h, g) => h,
+            _ => either_by(b, h, g, |x, y| shown(x, y), &mut clash),
+        });
         let merged = (
             if take { g } else { h }.0.clone(),
             Style {
@@ -406,13 +419,13 @@ impl Project {
                 let input = renamed(&input, style, &called.local).0.into();
                 t.sheet.put(at, Cell { input, style });
             }
-            // Rows and columns added on either side stay.
-            let size = |base, here, google| match here != base && google != base {
+            // Rows and columns added on either side stay, and so do the ones edited here.
+            let size = |base, here, google, edited: u32| match here != base && google != base {
                 true => u32::max(here, google),
-                false => either(base, here, google, &mut false),
+                false => either(base, here, google, &mut false).max(edited.min(here)),
             };
-            t.cols = size(old.cols, t.cols, new.cols);
-            t.rows = size(old.rows, t.rows, new.rows);
+            t.cols = size(old.cols, t.cols, new.cols, m.edited.0);
+            t.rows = size(old.rows, t.rows, new.rows, m.edited.1);
             let quiet = &mut false;
             t.freeze_row = either(old.freeze_row, t.freeze_row, new.freeze_row, quiet);
             t.freeze_col = either(old.freeze_col, t.freeze_col, new.freeze_col, quiet);

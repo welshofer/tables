@@ -1,18 +1,84 @@
 //! Filtering only changes which rows are drawn. Cell addresses and formulas
 //! continue to use the original row numbers.
+use super::rules::{Test, passes};
 use super::{Project, Table, commands::Target};
-use crate::engine::{Pos, Rect, col_name};
+use crate::engine::{Pos, Rect, Value, col_name};
 use rune::{PopupItem, PopupMenu};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The rows a table shows: those that pass the test of every column that has one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Saved")]
 pub(super) struct Filter {
-    pub(super) col: u32,
-    // None means nonblank. An empty string selects blank cells.
-    value: Option<String>,
+    columns: Vec<(u32, Keep)>,
     #[serde(skip)]
     hidden: Vec<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) enum Keep {
+    /// What the cell shows is one of these. The empty one stands for blank cells.
+    Values(BTreeSet<String>),
+    Rule(Test, Vec<String>),
+}
+
+/// Earlier versions kept one value of one column, where none meant any that isn't blank.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    One { col: u32, value: Option<String> },
+    Many { columns: Vec<(u32, Keep)> },
+}
+
+impl From<Saved> for Filter {
+    fn from(saved: Saved) -> Self {
+        let columns = match saved {
+            Saved::Many { columns } => columns,
+            Saved::One { col, value } => {
+                let rule = || Keep::Rule(Test::Filled, vec![]);
+                vec![(col, value.map_or_else(rule, Keep::only))]
+            }
+        };
+        Self {
+            columns,
+            hidden: vec![],
+        }
+    }
+}
+
+impl Keep {
+    pub(super) fn only(value: String) -> Self {
+        Self::Values(BTreeSet::from([value]))
+    }
+
+    pub(super) fn passes(&self, value: &Value, shown: &str) -> bool {
+        match self {
+            Self::Values(values) => values.contains(shown),
+            Self::Rule(test, with) => passes(*test, with, value, shown),
+        }
+    }
+}
+
+impl Filter {
+    pub(super) fn columns(&self) -> &[(u32, Keep)] {
+        &self.columns
+    }
+
+    pub(super) fn on(&self, col: u32) -> Option<&Keep> {
+        let found = self.columns.iter().find(|(c, _)| *c == col);
+        found.map(|(_, keep)| keep)
+    }
+
+    /// Follows its columns where they went, and is gone once none of them is left.
+    pub(super) fn moved(mut self, to: impl Fn(u32) -> Option<u32>) -> Option<Self> {
+        self.columns.retain_mut(|(col, _)| {
+            let there = to(*col);
+            *col = there.unwrap_or(*col);
+            there.is_some()
+        });
+        (!self.columns.is_empty()).then_some(self)
+    }
 }
 
 impl Table {
@@ -104,22 +170,19 @@ impl Project {
     pub(super) fn refresh_filters(&mut self) {
         let columns = self.whole_columns();
         for (i, t) in self.tables.iter_mut().enumerate() {
+            let cols = t.cols;
+            t.filter = (t.filter.take()).and_then(|f| f.moved(|c| (c < cols).then_some(c)));
             let Some(filter) = &mut t.filter else {
                 continue;
             };
-            if filter.col >= t.cols {
-                t.filter = None;
-                continue;
-            }
             filter.hidden.clear();
             for r in 0..t.rows {
                 let header = r == 0 && (t.sheet.header || t.freeze_row);
                 let kept = header || (t.footer && r > 0 && r + 1 == t.rows);
-                let shown = self.results.display(i, Pos::new(filter.col, r));
-                let keep = filter
-                    .value
-                    .as_ref()
-                    .map_or(!shown.is_empty(), |v| v == &shown);
+                let keep = filter.columns.iter().all(|(col, keep)| {
+                    let at = Pos::new(*col, r);
+                    keep.passes(&self.results.value(i, at), &self.results.display(i, at))
+                });
                 filter.hidden.push(!kept && !keep);
             }
         }
@@ -135,6 +198,34 @@ impl Project {
         } else if self.far.is_some_and(|p| !t.row_visible(p.row)) {
             self.far = None;
         }
+    }
+
+    /// `B (Sales)`, or `Column B` without a header.
+    pub(super) fn column_title(&self, i: usize, col: u32) -> String {
+        let (name, title) = (col_name(col), self.results.display(i, Pos::new(col, 0)));
+        match self.tables[i].sheet.header && !title.is_empty() {
+            true => format!("{name} ({title})"),
+            false => format!("Column {name}"),
+        }
+    }
+
+    /// Changes which rows a column lets through. None lets all of them through.
+    pub(super) fn keep_rows(&mut self, i: usize, col: u32, keep: Option<Keep>) {
+        let columns = self.whole_columns();
+        let mut filter = self.tables[i].filter.take().unwrap_or_default();
+        filter.columns.retain(|(c, _)| *c != col);
+        filter.columns.extend(keep.map(|keep| (col, keep)));
+        filter.columns.sort_by_key(|(c, _)| *c);
+        self.tables[i].filter = (!filter.columns.is_empty()).then_some(filter);
+        if self.active.0 == i {
+            if columns {
+                self.active.1.row = 0;
+            } else {
+                self.active.1.col = col;
+                self.far = None;
+            }
+        }
+        self.refresh_filters();
     }
 
     pub(super) fn filter_menu(&self, menu: PopupMenu, target: Target) -> PopupMenu {
@@ -159,16 +250,12 @@ impl Project {
                 },
             ));
         let values = |col: u32| {
-            let chosen = t.filter.as_ref().filter(|f| f.col == col);
+            let chosen = t.filter.as_ref().and_then(|f| f.on(col));
+            let has = |value: &str| matches!(chosen, Some(Keep::Values(v)) if v.contains(value));
+            let filled = matches!(chosen, Some(Keep::Rule(Test::Filled, _)));
             let mut choices = PopupMenu::new()
-                .item(
-                    PopupItem::new(format!("filter:{col}:filled"), "Nonblank")
-                        .checked(chosen.is_some_and(|f| f.value.is_none())),
-                )
-                .item(
-                    PopupItem::new(format!("filter:{col}:blank"), "Blank")
-                        .checked(chosen.is_some_and(|f| f.value.as_deref() == Some(""))),
-                );
+                .item(PopupItem::new(format!("filter:{col}:filled"), "Nonblank").checked(filled))
+                .item(PopupItem::new(format!("filter:{col}:blank"), "Blank").checked(has("")));
             let mut seen = BTreeSet::new();
             let rows = u32::from(t.sheet.header || t.freeze_row)..t.rows;
             for r in rows.filter(|&r| !t.is_footer(r)) {
@@ -179,7 +266,7 @@ impl Project {
                 if seen.len() == 1 {
                     choices = choices.separator();
                 }
-                let checked = chosen.is_some_and(|f| f.value.as_ref() == Some(&value));
+                let checked = has(&value);
                 let label: String = value
                     .replace(['\t', '\n', '\r'], " ")
                     .chars()
@@ -190,23 +277,14 @@ impl Project {
             }
             choices
         };
-        let label = |col: u32| {
-            let name = col_name(col);
-            let title = self.results.display(i, Pos::new(col, 0));
-            if t.sheet.header && !title.is_empty() {
-                format!("{name} ({title})")
-            } else {
-                format!("Column {name}")
-            }
-        };
         menu = match target {
             Target::Column(c) | Target::Cell(Pos { col: c, .. }) => {
-                menu.submenu(format!("Filter by {}", label(c)), values(c))
+                menu.submenu(format!("Filter by {}", self.column_title(i, c)), values(c))
             }
             Target::Row(_) | Target::All => {
                 let mut by = PopupMenu::new();
                 for c in 0..t.cols {
-                    by = by.submenu(label(c), values(c));
+                    by = by.submenu(self.column_title(i, c), values(c));
                 }
                 menu.submenu("Filter Rows By", by)
             }
@@ -219,7 +297,6 @@ impl Project {
 
     pub(super) fn filter_command(&mut self, id: &str) {
         let i = self.active.0;
-        let columns = self.whole_columns();
         let table = &mut self.tables[i];
         match id {
             "freeze-row" => table.freeze_row = !table.freeze_row,
@@ -234,27 +311,24 @@ impl Project {
                 let Some(col) = col.parse::<u32>().ok().filter(|&c| c < table.cols) else {
                     return;
                 };
-                let value = match which {
-                    "filled" => None,
-                    "blank" => Some(String::new()),
+                let keep = match which {
+                    "filled" => Keep::Rule(Test::Filled, vec![]),
+                    "blank" => Keep::only(String::new()),
                     _ => {
                         let Some(r) = which.parse::<u32>().ok().filter(|&r| r < table.rows) else {
                             return;
                         };
-                        Some(self.results.display(i, Pos::new(col, r)))
+                        Keep::only(self.results.display(i, Pos::new(col, r)))
                     }
                 };
-                table.filter = Some(Filter {
-                    col,
-                    value,
-                    hidden: vec![],
-                });
-                if columns {
-                    self.active.1.row = 0;
-                } else {
-                    self.active.1.col = col;
-                    self.far = None;
-                }
+                // Choosing it again takes it back.
+                let on = self.tables[i].filter.as_ref().and_then(|f| f.on(col));
+                let checked = match (on, &keep) {
+                    (Some(Keep::Values(on)), Keep::Values(value)) => value.is_subset(on),
+                    (on, keep) => on == Some(keep),
+                };
+                let keep = (!checked).then_some(keep);
+                return self.keep_rows(i, col, keep);
             }
         }
         self.refresh_filters();

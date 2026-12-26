@@ -215,8 +215,8 @@ impl Project {
     pub(super) fn minimum_size(&self, i: usize) -> (u32, u32) {
         let target = &self.tables[i];
         let (mut cols, mut rows) = (1, 1);
-        if let Some(filter) = &target.filter {
-            cols = cols.max(filter.col + 1);
+        for (col, _) in target.filter.iter().flat_map(|filter| filter.columns()) {
+            cols = cols.max(col + 1);
         }
         for chart in self.charts.iter().filter(|c| c.table == i && !c.unlinked) {
             cols = cols.max(chart.range.max.col + 1);

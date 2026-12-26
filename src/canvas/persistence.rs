@@ -229,7 +229,7 @@ impl SavedProject {
                 || t.name.trim().is_empty()
                 || tables.iter().any(|other| names::same(&other.name, &t.name))
                 || !t.position.into_iter().all(f32::is_finite)
-                || t.filter.as_ref().is_some_and(|f| f.col >= t.cols)
+                || (t.filter.iter().flat_map(|f| f.columns())).any(|(col, _)| *col >= t.cols)
                 || t.sheet
                     .cells
                     .iter()

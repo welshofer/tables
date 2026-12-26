@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Value;
 
 #[test]
 fn copied_totals_and_csv_ignore_hidden_rows_without_poisoning_the_range_cache() {
@@ -56,7 +57,7 @@ fn filtering_by_formula_result_tracks_recalculation_and_column_edits() {
     assert_eq!(p.active.1.row, 0);
     w.menu("table-0-col-3", "col-left");
     let t = &w.rt.state.project().tables[0];
-    assert_eq!(t.filter.as_ref().unwrap().col, 4);
+    assert_eq!(t.filter.as_ref().unwrap().columns()[0].0, 4);
     assert_eq!(t.visible_rows().count(), 1);
     w.menu("table-0-col-4", "delete-cols");
     let t = &w.rt.state.project().tables[0];
@@ -138,4 +139,54 @@ fn no_matches_without_a_header_keeps_the_menu_but_blocks_hidden_edits() {
     let summary = &w.rt.state.project().tables[1].sheet;
     assert_eq!(summary.input(Pos::new(0, 3)), "$3200");
     assert_eq!(summary.input(Pos::new(0, 4)), "Peak sales");
+}
+
+#[test]
+fn each_column_has_a_filter_of_its_own_and_rows_pass_all_of_them() {
+    let mut w = Window::open();
+    let rows = |w: &Window| {
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>()
+    };
+    let columns = |w: &Window| {
+        let filter = w.rt.state.project().tables[0].filter.clone();
+        filter.map_or(vec![], |f| f.columns().iter().map(|(c, _)| *c).collect())
+    };
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 1), "Retail");
+        p.recalculate();
+    });
+    w.menu("table-0-col-0", "filter:0:1");
+    assert_eq!(rows(&w), [0, 1, 2]);
+    w.menu("table-0-col-1", "filter:1:2");
+    assert_eq!((rows(&w), columns(&w)), (vec![0, 2], vec![0, 1]));
+    // They follow their columns, and choosing the same value again takes one back.
+    w.menu("table-0-col-0", "col-left");
+    assert_eq!((rows(&w), columns(&w)), (vec![0, 2], vec![1, 2]));
+    w.menu("table-0-col-1", "filter:1:1");
+    assert_eq!((rows(&w), columns(&w)), (vec![0, 2], vec![2]));
+    w.menu("table-0-col-2", "delete-cols");
+    assert_eq!((rows(&w).len(), columns(&w)), (6, vec![]));
+    w.shortcut('z');
+    assert_eq!((rows(&w), columns(&w)), (vec![0, 2], vec![2]));
+}
+
+#[test]
+fn filters_saved_by_earlier_versions_still_work() {
+    for (saved, passes) in [
+        (r#"{"col":2,"value":"Rent"}"#, [true, false, false]),
+        (r#"{"col":2,"value":null}"#, [true, true, false]),
+        (r#"{"col":2,"value":""}"#, [false, false, true]),
+    ] {
+        let filter: filters::Filter = serde_json::from_str(saved).unwrap();
+        let again = serde_json::to_string(&filter).unwrap();
+        let filter: filters::Filter = serde_json::from_str(&again).unwrap();
+        let [(2, keep)] = filter.columns() else {
+            panic!("{saved}")
+        };
+        let shown = ["Rent", "Food", ""];
+        assert_eq!(shown.map(|s| keep.passes(&Value::text(s), s)), passes);
+    }
 }

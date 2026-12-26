@@ -931,7 +931,7 @@ fn table(
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
-                let filtered = table.filter.as_ref().is_some_and(|f| f.col == c);
+                let filtered = table.filter.as_ref().is_some_and(|f| f.on(c).is_some());
                 body = body.child(
                     heading(
                         format!("table-{i}-col-{c}"),

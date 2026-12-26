@@ -388,6 +388,35 @@ fn text_after_an_apostrophe_and_a_row_emptied_here_match_what_google_holds() {
         assert_eq!(canvas.project().results.display(0, A2), "007");
         assert!(canvas.project().google_differences(&[]).is_empty());
     }
+    // Nor is another spelling of a formula, or words with the Text format.
+    let mut sums = tab(0, "Codes", &[&["=SUM(Costs!A1)&\"a  B\""], &["x"]]);
+    sums["data"][0]["rowData"][1]["values"][0]["userEnteredFormat"] =
+        json!({"numberFormat": {"type": "TEXT", "pattern": "@"}});
+    let costs = tab(7, "Costs", &[&["5"]]);
+    let mut typed = Canvas::imports(&[tab(0, "Codes", &[&["1"], &["x"]]), costs.clone()]);
+    let formula = "=sum( Costs :: a1 ) & \"a  B\"";
+    typed.types(0, A1, formula);
+    typed.arrives(2, &[sums, costs]).unwrap();
+    assert!(typed.project().google_differences(&[]).is_empty());
+    assert_eq!(typed.cell(0, A1), formula);
+    let meaning = |formula: &str| merge::meaning(&(formula.into(), Style::default()));
+    for (one, other) in [
+        (r#"="a  B""#, r#"="a B""#),
+        (r#"="a""#, r#"="A""#),
+        (r#"='FY "Q 1"'::A1"#, r#"='FY "Q1"'::A1"#),
+        ("=$A1", "=A1"),
+        ("=1 2", "=12"),
+        ("=1Costs::A1", "=1 Costs::A1"),
+        ("=IF(TRUE,7,A1())", "=IF(TRUE,7,A1 ())"),
+        ("=1E -5", "=1E-5"),
+        ("=1 < = 2", "=1 <= 2"),
+        (r#"="a" "b""#, r#"="a""b""#),
+    ] {
+        assert_ne!(meaning(one), meaning(other));
+    }
+    let tidy = meaning(r#"=IF(a1<=2,Costs::b2:C3,"x y")"#);
+    assert_eq!(tidy, meaning(r#"= if( A1 <= 2 , costs :: B2:c3, "x y" )"#));
+
     // A row that only Google emptied goes.
     assert_eq!(s.project().tables[0].rows, 3);
     assert_eq!(other.project().tables[0].rows, 2);
@@ -472,6 +501,16 @@ fn a_wide_tab_deleted_here_leaves_its_columns_to_the_others() {
     s.arrives(3, &tabs(10, 90, "7")).unwrap();
     assert_eq!((s.cell(0, A1), s.cell(0, A2)), ("", ""));
     assert!(s.agreed().1);
+}
+
+#[test]
+fn a_tab_that_arrived_empty_keeps_its_room_to_type_in() {
+    let empty = tab(0, "New", &[]);
+    let mut s = Canvas::imports(&[empty]);
+    let room = |s: &Canvas| (s.project().tables[0].cols, s.project().tables[0].rows);
+    let before = room(&s);
+    s.arrives(2, &[tab(0, "New", &[&["1", "2"]])]).unwrap();
+    assert_eq!((room(&s), s.cell(0, A1)), (before, "1"));
 }
 
 #[test]

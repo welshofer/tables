@@ -29,11 +29,19 @@ fn supported(expr: &Expr, range_argument: bool) -> bool {
         Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => supported(a, false),
         Expr::Binary(_, a, b) => supported(a, false) && supported(b, false),
         Expr::Call(name, args) => {
-            // Some Sheets arguments are silently ignored by the local engine.
+            let Some(f) = FUNCTIONS.iter().find(|f| f.name == name) else {
+                return false;
+            };
+            // The local engine would silently ignore an argument that only Sheets takes.
+            let most = f.args.split_terminator(',').count();
+            if args.len() > most && !f.args.contains('…') {
+                return false;
+            }
             match name.as_str() {
                 "COLUMN" => return false, // Disabled by the canvas evaluator.
-                "FV" | "PV" | "PMT" | "XLOOKUP" if args.len() > 4 => return false,
-                "NETWORKDAYS" if args.len() > 2 => return false,
+                // Sheets has no SPARK, and its CONCAT joins exactly two values.
+                "SPARK" => return false,
+                "CONCAT" if args.len() != 2 => return false,
                 "IFERROR" | "IFNA" if args.len() < 2 => return false,
                 // A trimmed table has fewer trailing blanks than the Google grid.
                 "ROWS" | "COLUMNS" | "COUNTBLANK"
@@ -44,7 +52,7 @@ fn supported(expr: &Expr, range_argument: bool) -> bool {
                 }
                 _ => (),
             }
-            FUNCTIONS.iter().any(|f| f.name == name) && args.iter().all(|arg| supported(arg, true))
+            args.iter().all(|arg| supported(arg, true))
         }
         Expr::Str(_) | Expr::Bool(_) | Expr::Missing => true,
     }
@@ -166,11 +174,25 @@ mod tests {
             "=A1:B3+1",
             "=ROWS(A:A)",
             "=PMT(0.2,10,1000,0,1)",
+            "=NETWORKDAYS(A1,A2,B1:B3)",
+            r#"=SUBSTITUTE("x-x","x","y",1)"#,
+            "=TODAY(1)",
+            r#"=CONCAT("a","b","c")"#,
+            "=SPARK(A1:A3)",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),
         ] {
             assert_eq!(translate(input, &names), None, "{input}");
+        }
+        for input in [
+            "=PMT(0.2,10,1000,0)",
+            r#"=SUBSTITUTE("x-x","x","y")"#,
+            "=TODAY()+PI()",
+            "=SUM(1,2,3,4,5)",
+            r#"=SWITCH(A1,1,"a",2,"b","c")"#,
+        ] {
+            assert_eq!(translate(input, &names).as_deref(), Some(input));
         }
     }
 

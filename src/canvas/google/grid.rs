@@ -136,6 +136,40 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
     })
 }
 
+/// Whether a formula itself holds #REF!, rather than in quoted text or a tab's name.
+fn lost_reference(formula: &str) -> bool {
+    let mut quote = None;
+    let unquoted = formula.chars().filter(|&c| {
+        match quote {
+            Some(end) if c == end => quote = None,
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            state => return state.is_none(),
+        }
+        false
+    });
+    unquoted.collect::<String>().contains("#REF!")
+}
+
+/// Cells whose formula lost a reference in Google, including one that catches the error and
+/// shows something else.
+pub(super) fn broken(sheet: &Value) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for block in sheet["data"].as_array().into_iter().flatten() {
+        let start = |key: &str| block[key].as_u64().unwrap_or(0) as u32;
+        let rows = block["rowData"].as_array().into_iter().flatten();
+        for (r, line) in (start("startRow")..).zip(rows) {
+            let values = line["values"].as_array().into_iter().flatten();
+            for (c, cell) in (start("startColumn")..).zip(values) {
+                let formula = cell["userEnteredValue"]["formulaValue"].as_str();
+                if formula.is_some_and(lost_reference) {
+                    out.push((c, r));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn input(cell: &Value, names: &[(String, String)], style: &mut Style) -> Result<String> {
     let entered = &cell["userEnteredValue"];
     let effective = &cell["effectiveValue"];

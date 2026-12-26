@@ -8,7 +8,7 @@ use crate::engine::refs::MAX_COLS;
 use crate::engine::{Cell, Pos};
 use rune::{Drag, Live, Phase, Tx};
 
-const GAP: f32 = 32.0;
+pub(super) const GAP: f32 = 32.0;
 const DRAG_THRESHOLD: f32 = 4.0;
 const ZOOM_STEPS: &[f32] = &[
     MIN_ZOOM, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.75, 0.9, 1.0,

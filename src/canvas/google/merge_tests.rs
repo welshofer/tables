@@ -13,6 +13,10 @@ const B4: Pos = Pos::new(1, 3);
 fn tab(id: i32, title: &str, rows: &[&[&str]]) -> Value {
     let cell = |v: &&str| match v.parse::<f64>() {
         _ if v.is_empty() => json!({}),
+        _ if v.contains("#REF!") => json!({
+            "userEnteredValue": {"formulaValue": v},
+            "effectiveValue": {"errorValue": {"type": "REF"}}
+        }),
         _ if v.starts_with('=') => json!({"userEnteredValue": {"formulaValue": v}}),
         Ok(n) => json!({"userEnteredValue": {"numberValue": n}}),
         Err(_) => json!({"userEnteredValue": {"stringValue": v}}),
@@ -135,7 +139,7 @@ fn a_cell_changed_in_both_places_keeps_this_version_and_is_only_counted_once() {
     let said = s.arrives(2, &later).unwrap();
     assert!(said.contains("changes of its own"), "{said}");
     let said = s.arrives(4, &[sales("20", "35")]).unwrap();
-    let both = format!("Updated 1 cell from Google Sheets. {kept} there.");
+    let both = format!("Updated 1 cell from Google Sheets. {kept} in Google Sheets.");
     assert_eq!(said, both);
     assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "35"));
     assert_eq!(s.agreed(), (4, true));
@@ -285,19 +289,156 @@ fn an_update_that_cannot_finish_changes_nothing_and_says_why() {
         s.project_mut().order.push(i);
     }
     let before = Snapshot::capture(s.project());
-    let mut renamed = sales("99", "99");
-    renamed["properties"]["title"] = "Revenue".into();
     let wider = tab(0, "Sales", &[&["Item", "Amount", "Tax"]]);
-    for (sheets, reason) in [
-        (vec![renamed], "Tabs were added, renamed or deleted"),
-        (vec![sales("99", "99"), summary("1")], "Tabs were added"),
-        (vec![wider], "The spreadsheet no longer fits"),
-    ] {
+    let added = vec![sales("99", "99"), summary("=Sales!B4")];
+    for sheets in [vec![wider], added] {
         let error = s.arrives(2, &sheets).unwrap_err();
-        assert!(error.starts_with(reason), "{error}");
+        assert!(
+            error.starts_with("The spreadsheet no longer fits"),
+            "{error}"
+        );
         assert_eq!(Snapshot::capture(s.project()), before);
-        assert_eq!(s.agreed().0, 1);
+        assert_eq!((s.agreed().0, s.project().order.len()), (1, 8));
     }
+}
+
+#[test]
+fn tabs_added_renamed_and_deleted_in_google_leave_every_formula_reading_the_right_table() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let path = dir.join("canvases.json");
+    let mut s = Canvas::open(path.clone()).unwrap();
+    let mut tx = Tx::default();
+    let readers = |a: &str, b: &str| tab(9, "Summary", &[&[a], &[b]]);
+    let costs = || tab(7, "Costs", &[&["5"]]);
+    let first = tab(0, "Sales", &[&["12"]]);
+    let first = [first, costs(), readers("=Sales!A1", "=Costs!A1")];
+    s.google_import(book(1, &first), &mut tx).unwrap();
+    s.renaming = Some(Rename::Table(1));
+    s.title = TextEdit::new("Spending");
+    s.end_rename(true);
+
+    let revenue = tab(0, "Revenue", &[&["12"]]);
+    let new = tab(11, "Spending", &[&["=Revenue!A1+Costs!A1"]]);
+    let later = readers("=Revenue!A1", "=Costs!A1*2");
+    let said = s.arrives(2, &[revenue, costs(), later, new]);
+    let expected = "Updated 1 cell and added “Spending (2)” from Google Sheets.";
+    assert_eq!(said.unwrap(), expected);
+    let p = s.project();
+    let names: Vec<_> = p.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Revenue", "Spending", "Summary", "Spending (2)"]);
+    assert_eq!(
+        (s.cell(2, A1), s.cell(2, A2)),
+        ("=Revenue::A1", "=Spending::A1*2")
+    );
+    assert_eq!(s.cell(3, A1), "=Revenue::A1+Spending::A1");
+    let edge = |t: &Table| t.position.get()[0] + t.size()[0];
+    let new_x = p.tables[3].position.get()[0];
+    assert!(p.tables[..3].iter().all(|t| edge(t) < new_x));
+
+    // Google breaks the readers of a tab it deletes. The table is still here to read.
+    let new = tab(11, "Spending", &[&["=#REF!+Costs!A1"]]);
+    let said = s.arrives(3, &[costs(), readers("=#REF!", "=Costs!A1*3"), new]);
+    let expected = "Updated 1 cell from Google Sheets. Kept “Revenue”, no longer in Google Sheets.";
+    assert_eq!(said.unwrap(), expected);
+    assert_eq!(
+        (s.cell(2, A1), s.cell(2, A2)),
+        ("=Revenue::A1", "=Spending::A1*3")
+    );
+    assert_eq!(s.project().tables[0].sheet_id, None);
+    s.leave(&mut tx);
+    drop(s);
+    let s = Canvas::open(path).unwrap();
+    assert_eq!(s.agreed(), (3, true));
+    assert_eq!(s.project().results.display(2, A1), "12");
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_table_deleted_here_stays_deleted_and_undo_never_binds_two_tables_to_one_tab() {
+    let costs = |title, v| tab(7, title, &[&[v]]);
+    let mut s = Canvas::imports(&[costs("Costs", "5"), summary("=Costs!A1")]);
+    let mut tx = Tx::default();
+    s.record();
+    s.project_mut().selected = vec![0];
+    s.delete_tables(&mut tx);
+    s.record();
+    s.arrives(2, &[costs("Spending", "6"), summary("=Spending!A1")])
+        .unwrap();
+    assert_eq!(
+        (s.project().tables.len(), s.cell(0, A1)),
+        (1, "=Spending::A1")
+    );
+    s.undo(false, &mut tx);
+    s.undo(false, &mut tx);
+    let sheets = [costs("Spending", "6"), summary("=Spending!A1")];
+    s.arrives(3, &sheets).unwrap();
+    assert_eq!((s.cell(0, A1), s.cell(1, A1)), ("6", "=Costs::A1"));
+
+    // Both sides delete it, undo returns it, then Google returns it as well.
+    s.record();
+    s.project_mut().selected = vec![0];
+    s.delete_tables(&mut tx);
+    s.record();
+    s.arrives(4, &[summary("=#REF!")]).unwrap();
+    s.undo(false, &mut tx);
+    s.undo(false, &mut tx);
+    s.arrives(5, &sheets).unwrap();
+    let ids: Vec<_> = s.project().tables.iter().map(|t| t.sheet_id).collect();
+    assert_eq!(ids, [None, Some(9), Some(7)]);
+    s.record();
+    // Whichever of the two is on the canvas, the file can be saved.
+    for redo in [false, false, false, false, true, true, true, true] {
+        s.undo(redo, &mut tx);
+        let p = s.project();
+        let link = p.google.as_ref().unwrap();
+        assert!(
+            p.tables
+                .iter()
+                .all(|t| link.matches_table(t.id, t.sheet_id))
+        );
+    }
+}
+
+#[test]
+fn a_stand_in_name_is_never_a_real_table_and_a_caught_error_keeps_its_table() {
+    let mut s = Canvas::imports(&[tab(7, "Costs", &[&["5"]]), summary("")]);
+    let mut tx = Tx::default();
+    s.project_mut().selected = vec![0];
+    s.delete_tables(&mut tx);
+    let taken = "Spending (deleted here)";
+    let numbered = (2..11).map(|n| format!("{taken} ({n})"));
+    let names = ["Spending", taken].map(String::from);
+    for (i, name) in (1..).zip(names.into_iter().chain(numbered)) {
+        s.add_table(&mut tx);
+        s.project_mut().tables[i].name = name;
+        s.types(i, A1, "999");
+    }
+    let sheets = [tab(7, "Spending", &[&["6"]]), summary("=Spending!A1")];
+    s.arrives(2, &sheets).unwrap();
+    assert_eq!(s.cell(0, A1), "='Spending (deleted here) (11)'::A1");
+    assert_eq!(s.project().results.display(0, A1), "#REF!");
+    // Names aren't case sensitive, so this is still the same formula.
+    s.types(0, A1, "='SPENDING (Deleted Here) (11)'::A1");
+    s.arrives(3, &[tab(7, "Spending", &[&["6"]]), summary("4")])
+        .unwrap();
+    assert_eq!(s.cell(0, A1), "4");
+
+    let caught = [tab(0, "Sales", &[&["12"]]), summary("=IFERROR(Sales!A1,0)")];
+    let mut s = Canvas::imports(&caught);
+    let mut broken = summary("=IFERROR(#REF!,0)");
+    let shown = &mut broken["data"][0]["rowData"][0]["values"][0];
+    shown["effectiveValue"] = json!({"numberValue": 0});
+    s.arrives(2, &[broken]).unwrap();
+    assert_eq!(s.cell(1, A1), "=IFERROR(Sales::A1,0)");
+    assert_eq!(s.project().results.display(1, A1), "12");
+    // Text that only mentions the error is an edit like any other.
+    let mut quoted = summary(r##"=IFERROR(COLUMN(),"#REF!")"##);
+    let shown = &mut quoted["data"][0]["rowData"][0]["values"][0];
+    shown["effectiveValue"] = json!({"numberValue": 1});
+    let mut s = Canvas::imports(&caught);
+    s.arrives(2, &[quoted]).unwrap();
+    assert_eq!(s.cell(1, A1), "1");
 }
 
 #[test]
@@ -306,6 +447,9 @@ fn an_update_can_be_cancelled_or_continue_after_signing_in() {
     rt.frame(0.1);
     assert!(!rt.state.available("google-update"));
     rt.update(|s, tx| s.google_import(book(1, &[sales("12", "30")]), tx).unwrap());
+    rt.update(|s, tx| s.act("google-visit", tx));
+    let url = "https://docs.google.com/spreadsheets/d/book/edit#gid=0";
+    assert_eq!(rt.take_url_requests(), [url]);
     rt.update(|s, tx| s.act("google-update", tx));
     rt.frame(0.1);
     assert_eq!(rt.state.google.error, Some(PREVIEW));

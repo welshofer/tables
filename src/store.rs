@@ -92,6 +92,8 @@ pub(crate) struct SheetData {
     bands: Option<Tint>,
     pub(crate) widths: Vec<(u32, f32)>,
     pub(crate) cells: Vec<(u32, u32, String, Style)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) notes: Vec<(u32, u32, String)>,
 }
 
 impl Saved {
@@ -125,7 +127,13 @@ impl SheetData {
             cells: sheet
                 .cells()
                 .iter()
+                .filter(|(_, c)| !c.input.is_empty() || c.style != Style::default())
                 .map(|(p, c)| (p.col, p.row, c.input.to_string(), c.style))
+                .collect(),
+            notes: sheet
+                .cells()
+                .iter()
+                .filter_map(|(p, c)| Some((p.col, p.row, c.note.as_ref()?.to_string())))
                 .collect(),
         }
     }
@@ -143,8 +151,12 @@ impl SheetData {
                 Cell {
                     input: input.into(),
                     style,
+                    note: None,
                 },
             );
+        }
+        for (col, row, note) in self.notes {
+            sheet.set_note(Pos::new(col, row), Some(&note));
         }
         sheet
     }

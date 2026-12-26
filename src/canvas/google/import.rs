@@ -32,7 +32,11 @@ pub(super) fn table(tab: Tab, index: usize) -> Table {
     }
     for (c, r, input, style) in tab.cells {
         let input = input.into();
-        sheet.put(Pos::new(c, r), Cell { input, style });
+        let note = None;
+        sheet.put(Pos::new(c, r), Cell { input, style, note });
+    }
+    for (c, r, note) in tab.notes {
+        sheet.set_note(Pos::new(c, r), Some(&note));
     }
     let mut t = Table::new(&tab.name, sheet);
     t.id = tab.id;

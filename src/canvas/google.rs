@@ -106,6 +106,9 @@ pub(super) struct Tab {
     pub cells: Vec<(u32, u32, String, Style)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<super::rules::Rule>,
+    /// By column and row, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<(u32, u32, String)>,
 }
 
 impl Snapshot {
@@ -120,6 +123,7 @@ impl Snapshot {
             sheet
                 .cells
                 .retain(|(c, r, _, _)| *c < t.cols && *r < t.rows);
+            sheet.notes.retain(|(c, r, _)| *c < t.cols && *r < t.rows);
             tables.push(Tab {
                 id: t.id,
                 sheet_id: t.sheet_id,
@@ -131,6 +135,7 @@ impl Snapshot {
                 widths: sheet.widths,
                 cells: sheet.cells,
                 rules: t.rules.clone(),
+                notes: sheet.notes,
             });
         }
         // Tab order and canvas stacking are independent of content.
@@ -154,6 +159,7 @@ impl Tab {
                 .widths
                 .iter()
                 .all(|&(c, w)| c < self.cols && w != DEFAULT_COL_WIDTH && w == column_width(w))
+            && self.notes.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1))
             && self.cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1))
             && self.cells.iter().all(|(c, r, input, style)| {
                 *c < self.cols

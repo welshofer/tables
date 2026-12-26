@@ -702,7 +702,7 @@ impl App {
                                 value::parse_literal(&cell.input).0
                             }
                         });
-                        s.put(p, constant(v, s.style(p)));
+                        s.put(p, constant(v, s, p));
                         continue;
                     }
                     if cell.is_formula() && !cut {
@@ -870,19 +870,23 @@ impl Clip {
 
 pub(crate) fn paste_input(sheet: &mut Sheet, p: Pos, input: &str, values_only: bool) {
     if values_only && sheet.style(p).format != Format::Text {
-        sheet.put(p, constant(value::parse_literal(input).0, sheet.style(p)));
+        sheet.put(p, constant(value::parse_literal(input).0, sheet, p));
     } else {
         sheet.enter(p, input);
     }
 }
 
-pub(crate) fn constant(v: Value, style: Style) -> Cell {
+/// The cell at a place with another value, which keeps its style and its note.
+pub(crate) fn constant(v: Value, sheet: &Sheet, p: Pos) -> Cell {
+    let mut cell = sheet.cell(p).cloned().unwrap_or_default();
+    let style = cell.style;
     let input = match v {
         Value::Text(s) if style.format != Format::Text => value::literal_text(&s),
         Value::Num(n) => n.to_string(),
         _ => value::display(&v, Format::Auto, None),
     };
-    Cell { input: input.into(), style }
+    cell.input = input.into();
+    cell
 }
 
 /// Adds `(id, title)` pairs to a menu, with a separator at each empty id.

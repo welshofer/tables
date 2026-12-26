@@ -69,7 +69,11 @@ impl Project {
                 out.push(Difference {
                     table: t.id,
                     at,
-                    google: Cell { input, style },
+                    google: Cell {
+                        input,
+                        style,
+                        note: None,
+                    },
                     clash: clashes.contains(&(t.id, at)),
                     calculated: false,
                     // Google doesn't say what empty cells beyond its last value accept.
@@ -139,7 +143,8 @@ impl Canvas {
             let t = &mut p.tables[i];
             t.cols += wider;
             t.rows = t.rows.max(d.at.row + 1);
-            t.sheet.put(d.at, d.google);
+            let note = t.sheet.cell(d.at).and_then(|cell| cell.note.clone());
+            t.sheet.put(d.at, Cell { note, ..d.google });
         }
         p.recalculate();
         let count = count(total - left.len(), "cell");

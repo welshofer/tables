@@ -131,11 +131,13 @@ pub(super) fn agree(tabs: &mut [Tab], notes: &mut [Notes]) {
             notes[i].calculated.insert(place);
             notes[i].differ.insert(place, formula);
             let input_here = input.as_str().into();
+            let note = tables[i].sheet.cell(at).and_then(|cell| cell.note.clone());
             tables[i].sheet.put(
                 at,
                 Cell {
                     input: input_here,
                     style,
+                    note,
                 },
             );
             if let Some(cell) = tabs[i].cells.iter_mut().find(|c| (c.0, c.1) == place) {

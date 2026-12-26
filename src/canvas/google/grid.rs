@@ -57,7 +57,7 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
         .ok_or(INVALID)?;
     let grid = &props["gridProperties"];
     let mut widths = BTreeMap::new();
-    let mut cells = Vec::new();
+    let (mut cells, mut notes) = (Vec::new(), Vec::new());
     let mut colors = HashMap::new();
     let (mut cols, mut rows) = (0, 0);
 
@@ -91,6 +91,10 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
                     return Err(INVALID);
                 }
                 let col = x.saturating_add(dx as u32);
+                if let Some(note) = cell["note"].as_str().filter(|note| !note.is_empty()) {
+                    notes.push((col, row, note.to_owned()));
+                    (cols, rows) = (cols.max(col + 1), rows.max(row + 1));
+                }
                 let populated = has_value(&cell["userEnteredValue"])
                     || has_value(&cell["effectiveValue"])
                     || cell["formattedValue"]
@@ -142,6 +146,8 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
         (cols, rows) = (INITIAL_COLS, INITIAL_ROWS);
     }
     cells.retain(|(c, r, _, _)| *c < cols && *r < rows);
+    notes.retain(|(c, r, _)| *c < cols && *r < rows);
+    notes.sort_unstable_by_key(|&(c, r, _)| (c, r));
     cells.sort_unstable_by_key(|&(c, r, _, _)| (c, r));
     if !cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1)) {
         return Err(INVALID);
@@ -157,6 +163,7 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
         widths: widths.into_iter().filter(|(c, _)| *c < cols).collect(),
         cells,
         rules: rules(&sheet["conditionalFormats"], [cols, rows], &mut colors),
+        notes,
     })
 }
 

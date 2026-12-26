@@ -165,6 +165,7 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 pub struct Cell {
     pub input: Rc<str>,
     pub style: Style,
+    pub note: Option<Rc<str>>,
 }
 
 impl Default for Cell {
@@ -172,13 +173,14 @@ impl Default for Cell {
         Self {
             input: "".into(),
             style: Style::default(),
+            note: None,
         }
     }
 }
 
 impl Cell {
     fn is_blank(&self) -> bool {
-        self.input.is_empty() && self.style == Style::default()
+        self.input.is_empty() && self.style == Style::default() && self.note.is_none()
     }
 
     pub fn is_formula(&self) -> bool {
@@ -349,12 +351,31 @@ impl Sheet {
 
     pub fn clear(&mut self, r: Rect) {
         for p in self.filled(r) {
-            let cell = Cell {
-                input: "".into(),
-                style: self.style(p),
-            };
+            let mut cell = self.cells[&p].clone();
+            cell.input = "".into();
             self.put(p, cell);
         }
+    }
+
+    /// What someone wrote about a cell.
+    pub fn note(&self, p: Pos) -> Option<&str> {
+        self.cells.get(&p)?.note.as_deref()
+    }
+
+    /// Writes or, without text, takes away the note of a cell.
+    pub fn set_note(&mut self, p: Pos, note: Option<&str>) {
+        let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
+        cell.note = note.filter(|note| !note.is_empty()).map(Into::into);
+        self.put(p, cell);
+    }
+
+    /// The cells in a rect that have a note.
+    pub fn noted(&self, r: Rect) -> Vec<Pos> {
+        let noted = self
+            .cells
+            .iter()
+            .filter(|(p, cell)| r.contains(**p) && cell.note.is_some());
+        noted.map(|(p, _)| *p).collect()
     }
 
     /// Positions in a rect that hold a cell.
@@ -597,6 +618,8 @@ impl Sheet {
                 let offset = i64::from(i) - i64::from(s0);
                 let from = offset.rem_euclid(n);
                 let mut cell = cells[from as usize].clone();
+                // A note is about its own cell.
+                cell.note = self.cells.get(&at(i)).and_then(|cell| cell.note.clone());
                 if cell.is_formula() {
                     let d = offset - from;
                     let (dc, dr) = if vertical { (0, d) } else { (d, 0) };

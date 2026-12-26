@@ -7,7 +7,7 @@ use crate::{
     edit::Place,
     engine::{Pos, Rect, Style},
 };
-use rune::{Drag, Phase, PointerPress, Tx};
+use rune::{Drag, Phase, PointerPress, PopupItem, Tx};
 
 /// Where one can go to: the name of a table, its columns and which of its rows are shown.
 struct Spot {
@@ -221,6 +221,14 @@ impl Canvas {
             p.results.display(i, pos)
         });
         let menu = p.filter_menu(menu, target);
+        let sheet = &p.tables[i].sheet;
+        let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.active.1).is_some());
+        let write = PopupItem::new("note", if here { "Edit Note…" } else { "Add Note…" });
+        let menu = menu.separator().item(write);
+        let menu = match noted {
+            true => menu.item(PopupItem::new("delete-notes", "Delete Note")),
+            false => menu,
+        };
         self.changed();
         tx.popup_menu(menu, at, |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
@@ -245,6 +253,8 @@ impl Canvas {
                 }
                 return;
             }
+            "note" => return self.begin_note(tx),
+            "delete-notes" => return self.delete_notes(tx),
             "clear" => self.write(""),
             "clear-style" => self.format(id, tx),
             "freeze-row" | "freeze-col" | "filter-clear" => self.project_mut().filter_command(id),

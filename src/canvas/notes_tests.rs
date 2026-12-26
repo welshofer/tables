@@ -1,0 +1,109 @@
+use super::*;
+
+const B3: Pos = Pos::new(1, 2);
+
+#[test]
+fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
+    let workspace = persistence_tests::Workspace::new();
+    let mut w = workspace.open();
+    let note = |w: &Window, at| {
+        let note = w.rt.state.project().tables[0].sheet.note(at);
+        note.map(str::to_owned)
+    };
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("note", tx));
+    w.rt.frame(FRAME);
+    w.keys("Includes the fair");
+    // The grid doesn't take what is typed, and a click elsewhere keeps the note.
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.rt.click("table-0-A5");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("note-card").is_none());
+    assert_eq!(note(&w, B2).as_deref(), Some("Includes the fair"));
+
+    // Emptying a cell keeps it, filling doesn't copy it, and sorting takes it along.
+    w.rt.click("table-0-B2");
+    w.press(Key::Backspace);
+    assert!(note(&w, B2).is_some() && note(&w, B3).is_none());
+    w.shortcut('z');
+    w.drag(w.at("table-0-B2"), w.at("table-0-B3"));
+    w.rt.update(|s, tx| s.act("fill-down", tx));
+    w.rt.frame(FRAME);
+    assert!(note(&w, B2).is_some() && note(&w, B3).is_none());
+    w.shortcut('z');
+    w.rt.click("table-0-A2");
+    w.rt.update(|s, tx| s.act("sort-up", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(
+        (note(&w, B2), note(&w, B3)),
+        (None, Some("Includes the fair".into()))
+    );
+
+    // Pasting a value or a cell without a note leaves the note where it is.
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    for command in ["paste-values", "paste"] {
+        w.rt.click("table-0-B5");
+        w.rt.update(|s, tx| s.command("copy", tx));
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-B3");
+        w.rt.update(|s, tx| s.command(command, tx));
+        w.rt.frame(FRAME);
+        let p = w.rt.state.project();
+        assert_eq!(
+            p.results.display(0, B3),
+            p.results.display(0, Pos::new(1, 4))
+        );
+        assert!(note(&w, B3).is_some(), "{command}");
+    }
+    // A click beside all tables keeps a note as well, and Undo then takes back only that.
+    w.rt.click("table-0-B4");
+    w.rt.update(|s, tx| s.act("note", tx));
+    w.rt.frame(FRAME);
+    w.keys("Estimate");
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y - 60.0);
+    w.rt.pointer_up(x, y - 60.0);
+    w.rt.frame(FRAME);
+    let b4 = Pos::new(1, 3);
+    assert_eq!(
+        (note(&w, b4), w.rt.state.noting.is_none()),
+        (Some("Estimate".into()), true)
+    );
+    w.rt.update(|s, tx| s.act("note", tx));
+    w.keys("d");
+    w.rt.update(|s, tx| s.undo(false, tx));
+    assert_eq!(note(&w, b4).as_deref(), Some("Estimate"));
+
+    // It is kept with the canvas, on an empty cell as well.
+    w.rt.update(|s, _| {
+        s.project_mut().tables[1]
+            .sheet
+            .set_note(Pos::new(3, 5), Some("Later"))
+    });
+    w.rt.click("table-0-B3");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut w = workspace.open();
+    assert_eq!(note(&w, B3).as_deref(), Some("Includes the fair"));
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.note(Pos::new(3, 5)),
+        Some("Later")
+    );
+    // Escape is done, and a note without text is gone. So is one that is deleted.
+    w.menu("table-0-B3", "note");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.noting.as_ref().unwrap().text.text,
+        "Includes the fair"
+    );
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    w.press(Key::Escape);
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(note(&w, B3), None);
+    w.shortcut('z');
+    assert!(note(&w, B3).is_some());
+    w.menu("table-0-B3", "delete-notes");
+    assert_eq!(note(&w, B3), None);
+}

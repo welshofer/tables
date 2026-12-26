@@ -841,3 +841,49 @@ fn highlighting_comes_from_google_and_stays_when_it_was_changed_here() {
     s.arrives(3, &[sheet]).unwrap();
     assert!(rules(&s)[0].bold);
 }
+
+#[test]
+fn notes_come_from_google_and_change_there_unless_they_were_changed_here() {
+    let noted = |notes: [&str; 4]| {
+        let mut sheet = tab(0, "Costs", &[&["Item", "Cost"], &["Rent", "900"]]);
+        for (n, note) in notes
+            .into_iter()
+            .enumerate()
+            .filter(|(_, note)| !note.is_empty())
+        {
+            sheet["data"][0]["rowData"][n / 2]["values"][n % 2]["note"] = json!(note);
+        }
+        sheet
+    };
+    let mut s = Canvas::imports(&[noted(["Per month", "", "Old", "Gone soon"])]);
+    let notes = |s: &Canvas| {
+        let sheet = &s.project().tables[0].sheet;
+        [A1, Pos::new(1, 0), A2, B2].map(|at| sheet.note(at).unwrap_or("").to_owned())
+    };
+    assert_eq!(notes(&s), ["Per month", "", "Old", "Gone soon"]);
+    let sheet = &mut s.project_mut().tables[0].sheet;
+    sheet.set_note(A2, Some("Mine"));
+    s.arrives(2, &[noted(["Per year", "New", "Theirs", ""])])
+        .unwrap();
+    assert_eq!(notes(&s), ["Per year", "New", "Mine", ""]);
+    // Taking Google's version of a value is about the value.
+    s.types(0, A2, "Rents");
+    s.google_compare(&[], &mut Tx::default());
+    s.google_take(0..1, &mut Tx::default());
+    assert_eq!((s.cell(0, A2), notes(&s)[2].as_str()), ("Rent", "Mine"));
+    // A new value there leaves the note here alone.
+    let mut sheet = noted(["Per year", "New", "Theirs", ""]);
+    sheet["data"][0]["rowData"][1]["values"][0]["userEnteredValue"] =
+        json!({"stringValue": "Flat"});
+    // A note can be on an empty cell below the last value.
+    let rows = sheet["data"][0]["rowData"].as_array_mut().unwrap();
+    rows.push(json!({}));
+    rows.push(json!({"values": [{"note": "More to come"}]}));
+    s.arrives(3, &[sheet]).unwrap();
+    assert_eq!((s.cell(0, A2), notes(&s)[2].as_str()), ("Flat", "Mine"));
+    let t = &s.project().tables[0];
+    assert_eq!(
+        (t.rows, t.sheet.note(Pos::new(0, 3))),
+        (4, Some("More to come"))
+    );
+}

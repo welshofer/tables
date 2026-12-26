@@ -4,7 +4,7 @@ use super::{
     commands::Target,
     controls, files, fill, find, formulas, guides, inspector,
     layout::{GRID_ZOOM, Zoom},
-    names, rows, sidebar, suggest,
+    names, notes, rows, sidebar, suggest,
 };
 use crate::edit::Place;
 use crate::engine::{HAlign, Pos, Rect, Style, TEXT_SIZE, Tint, VAlign, Value, col_name};
@@ -89,6 +89,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     world = world.children(charts::views(s, &t));
     world = world.children(cell_editor(s, &t, &links));
+    world = world.children(notes::card(s, &t));
     world = world.children(guides::views(s, &t));
     let stage = el()
         .key("canvas")
@@ -99,7 +100,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .fill(t.workspace)
         .clip_soft(0.0)
         .cursor(Cursor::Grab)
-        .preserve_focus_on_press(s.editing.is_some())
+        .preserve_focus_on_press(s.editing.is_some() || s.noting.is_some())
         .on_layout_tx(move |s: &mut Canvas, [_, _, width, height], tx| {
             let recenter = s.viewport[0] != 0.0 && s.viewport[0] != width;
             if recenter {
@@ -1052,8 +1053,14 @@ fn table(
                     .cursor(Cursor::Default)
                     .children(label)
                     .children(arrow);
-                if let Some(whole) = whole {
-                    cell = cell.help(whole);
+                let note = table.sheet.note(p);
+                let help = whole.into_iter().chain(note.map(Into::into));
+                let help: Vec<String> = help.collect();
+                if !help.is_empty() {
+                    cell = cell.help(help.join("\n\n"));
+                }
+                if note.is_some() {
+                    cell = cell.child(notes::mark(t, w - gap));
                 }
                 if s.find.marks(i, p) {
                     cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));

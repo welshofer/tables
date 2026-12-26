@@ -21,6 +21,7 @@ mod keys;
 mod layout;
 mod menus;
 mod names;
+mod notes;
 mod objects;
 mod organize;
 mod overflow;
@@ -385,6 +386,7 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
+    noting: Option<notes::Draft>,
     /// The inspector shows its second page.
     organizing: bool,
     draft: rules::Draft,
@@ -471,6 +473,7 @@ impl Canvas {
             find: Default::default(),
             quick: None,
             choice: TextEdit::new(""),
+            noting: None,
             organizing: false,
             draft: Default::default(),
             rule_tint: Tint::Red,
@@ -760,6 +763,7 @@ impl Canvas {
     }
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
+        self.end_note();
         if self.editing.take().is_none() {
             return;
         }
@@ -815,6 +819,7 @@ impl Canvas {
             let id = match c {
                 'i' => "inspector",
                 'f' => "find-replace",
+                'm' => "note",
                 _ => return false,
             };
             self.act(id, tx);

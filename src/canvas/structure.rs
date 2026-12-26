@@ -1,7 +1,7 @@
 //! Row and column edits live on the canvas because other tables can refer to them.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, names};
+use super::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Rect, Splice, Value};
 
 impl Canvas {
@@ -16,6 +16,8 @@ impl Project {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         let (cols, at, count) = match id {
             "row-above" => (false, r.min.row, h),
+            // Nothing goes under a footer.
+            "row-below" if self.tables[self.active.0].is_footer(r.max.row) => (false, r.max.row, h),
             "row-below" => (false, r.max.row + 1, h),
             "col-left" => (true, r.min.col, w),
             "col-right" => (true, r.max.col + 1, w),
@@ -52,8 +54,16 @@ impl Project {
         if !cols && new_length > i64::from(MAX_TABLE_ROWS) {
             return Err("This table would exceed the row limit.");
         }
+        let above_footer = !cols && count > 0 && table.is_footer(at);
+        // The row or column that takes the place of a deleted one is an ordinary one.
+        let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
+        let header_col = table.header_col && (!cols || count > 0 || at > 0);
         self.splice(Splice { cols, at, count });
+        if above_footer {
+            self.stretch_footer(self.active.0, at, count as u32);
+        }
         let table = &mut self.tables[self.active.0];
+        (table.footer, table.header_col) = (footer, header_col);
         if cols {
             table.cols = new_length as u32;
         } else {
@@ -71,6 +81,39 @@ impl Project {
         }
         self.recalculate();
         Ok(())
+    }
+
+    /// Adds rows at the end of a table, or above its footer.
+    pub(super) fn add_rows(&mut self, i: usize, count: u32) {
+        let table = &self.tables[i];
+        let last = table.rows - 1;
+        if table.is_footer(last) {
+            let active = self.active;
+            self.active.0 = i;
+            self.splice(Splice {
+                cols: false,
+                at: last,
+                count: count.into(),
+            });
+            self.active = active;
+            if active.0 == i && active.1.row == last {
+                self.active.1.row += count;
+            }
+            self.stretch_footer(i, last, count);
+        }
+        self.tables[i].rows += count;
+    }
+
+    /// Totals in a footer that moved down from row `at` also cover the rows added above it.
+    fn stretch_footer(&mut self, i: usize, at: u32, count: u32) {
+        let Table { sheet, name, .. } = &mut self.tables[i];
+        let row = (0..sheet.used().0).map(|col| Pos::new(col, at + count));
+        for pos in row.collect::<Vec<_>>() {
+            if let Some(cell) = sheet.cell(pos).filter(|cell| cell.is_formula() && at > 0) {
+                let input = names::stretched(&cell.input, name, at - 1, count);
+                sheet.enter(pos, &input);
+            }
+        }
     }
 
     fn splice(&mut self, edit: Splice) {
@@ -137,7 +180,7 @@ impl Project {
         // Sort on the calculated values before moving any cells. Keep ties
         // stable and blanks last in either direction.
         let visible: Vec<_> = (region.min.row..=region.max.row)
-            .filter(|&r| table.row_visible(r))
+            .filter(|&r| table.row_visible(r) && !table.is_footer(r))
             .collect();
         if visible.len() < 2 {
             return Err("Select at least two visible rows of data to sort.");

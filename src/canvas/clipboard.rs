@@ -232,6 +232,18 @@ impl Canvas {
                 return;
             }
         }
+        // What doesn't fit above a footer moves it down.
+        let footer = target.rows - 1;
+        let over = dest_rows.iter().filter(|&&r| r >= footer).count() as u32;
+        if target.is_footer(footer) && at.row < footer && over > 0 && !tile {
+            // Adding rows would change the formulas about to be moved.
+            let moving = clip.is_some_and(|c| c.cut && c.project == self.current);
+            if moving || target.rows + over > MAX_TABLE_ROWS {
+                self.notice = Some("There isn’t enough room above the footer. Add rows first.");
+                return;
+            }
+            project.add_rows(i, over);
+        }
         let at = Pos::new(at.col, dest_rows[0]);
         let right = if tile {
             selection.max.col

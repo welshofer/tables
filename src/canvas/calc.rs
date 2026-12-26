@@ -46,7 +46,11 @@ impl Results {
         table: &Table,
         range: Rect,
     ) -> crate::engine::sheet::Summary {
-        let r = Rect::new(self.address(i, range.min), self.address(i, range.max));
+        let mut r = Rect::new(self.address(i, range.min), self.address(i, range.max));
+        // A total under its own rows would count them twice.
+        if table.is_footer(r.max.row) && r.rows() > 1 {
+            r.max.row -= 1;
+        }
         if table.filter.is_some() {
             self.calc.summary_where(r, |row| table.row_visible(row))
         } else {

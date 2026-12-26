@@ -201,6 +201,18 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             |t, on| t.sheet.header = on,
         ))
         .child(toggle(
+            "table-header-col",
+            "Header column",
+            |t| t.header_col,
+            |t, on| t.header_col = on,
+        ))
+        .child(toggle(
+            "table-footer",
+            "Footer row",
+            |t| t.footer,
+            |t, on| t.footer = on,
+        ))
+        .child(toggle(
             "table-banded",
             "Alternating rows",
             |t| t.banded,

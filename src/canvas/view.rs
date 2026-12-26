@@ -868,8 +868,10 @@ fn table(
                 };
                 let fill = if let Some(tint) = style.fill {
                     t.fill(tint)
-                } else if table.sheet.header && r == 0 {
+                } else if (table.sheet.header && r == 0) || (table.header_col && c == 0) {
                     t.fill(tint)
+                } else if table.is_footer(r) {
+                    t.bg.mix(t.fill(tint), 0.6)
                 } else if table.banded && slot % 2 == 0 {
                     t.bg.mix(t.fill(tint), 0.42)
                 } else {
@@ -888,6 +890,20 @@ fn table(
                 }
                 body = body.child(selectable(cell, i, Target::Cell(p)));
             }
+        }
+        if let Some(&(slot, _)) = rows
+            .last()
+            .filter(|(_, r)| lines.contains(r) && table.is_footer(*r))
+        {
+            let y = top + slot as f32 * CELL_H - 1.5;
+            let across = columns.iter().filter(|(c, _, _)| cols.contains(c));
+            let end = across.map(|(_, x, w)| x + w).fold(0.0, f32::max);
+            body = body.child(
+                el().absolute(0.0, y)
+                    .size(end, 1.5)
+                    .fill(color.alpha(0.55))
+                    .inert(),
+            );
         }
         // Dividers get a wider hit area than the line itself.
         if lines.start == 0 {

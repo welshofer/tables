@@ -114,12 +114,13 @@ impl Project {
             filter.hidden.clear();
             for r in 0..t.rows {
                 let header = r == 0 && (t.sheet.header || t.freeze_row);
+                let kept = header || (t.footer && r > 0 && r + 1 == t.rows);
                 let shown = self.results.display(i, Pos::new(filter.col, r));
                 let keep = filter
                     .value
                     .as_ref()
                     .map_or(!shown.is_empty(), |v| v == &shown);
-                filter.hidden.push(!header && !keep);
+                filter.hidden.push(!kept && !keep);
             }
         }
         let t = &self.tables[self.active.0];
@@ -169,7 +170,8 @@ impl Project {
                         .checked(chosen.is_some_and(|f| f.value.as_deref() == Some(""))),
                 );
             let mut seen = BTreeSet::new();
-            for r in u32::from(t.sheet.header || t.freeze_row)..t.rows {
+            let rows = u32::from(t.sheet.header || t.freeze_row)..t.rows;
+            for r in rows.filter(|&r| !t.is_footer(r)) {
                 let value = self.results.display(i, Pos::new(col, r));
                 if value.is_empty() || !seen.insert(value.clone()) {
                     continue;

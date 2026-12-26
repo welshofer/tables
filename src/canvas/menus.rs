@@ -89,6 +89,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Clear Filter", "filter-clear", ""),
             Line,
             Do("Header Row", "header", ""),
+            Do("Header Column", "header-col", ""),
+            Do("Footer Row", "footer", ""),
             Do("Alternating Rows", "banded", ""),
             Do("Gridlines", "gridlines", ""),
             Do("Freeze First Row", "freeze-row", ""),
@@ -469,6 +471,8 @@ type Setting = (fn(&Table) -> bool, fn(&mut Table, bool));
 pub(super) fn setting(id: &str) -> Option<Setting> {
     Some(match id {
         "header" => (|t| t.sheet.header, |t, on| t.sheet.header = on),
+        "header-col" => (|t| t.header_col, |t, on| t.header_col = on),
+        "footer" => (|t| t.footer, |t, on| t.footer = on),
         "banded" => (|t| t.banded, |t, on| t.banded = on),
         "gridlines" => (|t| t.gridlines, |t, on| t.gridlines = on),
         "freeze-row" => (|t| t.freeze_row, |t, on| t.freeze_row = on),

@@ -349,6 +349,12 @@ struct Plot<'a> {
     unit: Format,
 }
 
+/// The rows a chart of these cells would show.
+#[cfg(test)]
+pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
+    Plot::new(p, table, range).rows
+}
+
 impl<'a> Plot<'a> {
     fn new(p: &'a Project, table: usize, range: Rect) -> Self {
         let t = &p.tables[table];
@@ -364,7 +370,8 @@ impl<'a> Plot<'a> {
         };
         let mut unit = None;
         let first = range.min.row.max(u32::from(t.sheet.header));
-        for row in (first..=range.max.row).filter(|&r| t.row_visible(r)) {
+        let shown = |r: &u32| t.row_visible(*r) && (!t.is_footer(*r) || range.rows() == 1);
+        for row in (first..=range.max.row).filter(shown) {
             let mut any = false;
             for col in range.min.col..=range.max.col {
                 let at = Pos::new(col, row);

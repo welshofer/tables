@@ -5,7 +5,7 @@ use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{Format, HAlign, Style, Tint, Value as CellValue, value::parse_literal};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
@@ -150,19 +150,37 @@ fn lost_reference(formula: &str) -> bool {
     unquoted.collect::<String>().contains("#REF!")
 }
 
-/// Cells whose formula lost a reference in Google, including one that catches the error and
-/// shows something else.
-pub(super) fn broken(sheet: &Value) -> Vec<(u32, u32)> {
-    let mut out = Vec::new();
+/// Things about cells that their contents don't tell, each as columns and rows.
+#[derive(Default)]
+pub(super) struct Notes {
+    /// The formula lost a reference in Google, even if it catches the error.
+    pub(super) broken: HashSet<(u32, u32)>,
+    /// Google works these out: formulas this app can't calculate, and what they spill into.
+    pub(super) calculated: HashSet<(u32, u32)>,
+}
+
+pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
+    let mut out = Notes::default();
+    // A formula can also return text that starts with an equals sign.
+    let formula = |(_, _, input, style): &&(u32, u32, String, Style)| {
+        style.format != Format::Text && input.starts_with('=')
+    };
+    let formulas = tab.cells.iter().filter(formula);
+    let formulas: HashSet<_> = formulas.map(|cell| (cell.0, cell.1)).collect();
     for block in sheet["data"].as_array().into_iter().flatten() {
         let start = |key: &str| block[key].as_u64().unwrap_or(0) as u32;
         let rows = block["rowData"].as_array().into_iter().flatten();
         for (r, line) in (start("startRow")..).zip(rows) {
             let values = line["values"].as_array().into_iter().flatten();
             for (c, cell) in (start("startColumn")..).zip(values) {
-                let formula = cell["userEnteredValue"]["formulaValue"].as_str();
+                let (entered, at) = (&cell["userEnteredValue"], (c, r));
+                let formula = entered["formulaValue"].as_str();
                 if formula.is_some_and(lost_reference) {
-                    out.push((c, r));
+                    out.broken.insert(at);
+                }
+                let spilled = !has_value(entered) && has_value(&cell["effectiveValue"]);
+                if spilled || (formula.is_some() && !formulas.contains(&at)) {
+                    out.calculated.insert(at);
                 }
             }
         }

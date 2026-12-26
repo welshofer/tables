@@ -212,6 +212,29 @@ fn a_clash_opens_the_comparison_and_either_version_can_be_chosen() {
 }
 
 #[test]
+fn a_cell_google_calculates_says_so_when_it_moves_by_itself() {
+    let price = |value: f64| {
+        let mut sheet = tab(0, "Sales", &[&["=GOOGLEFINANCE()", "4"], &["1"]]);
+        let cell = &mut sheet["data"][0]["rowData"][0]["values"][0];
+        cell["effectiveValue"] = json!({"numberValue": value});
+        sheet
+    };
+    let mut s = Canvas::imports(&[price(150.0)]);
+    s.types(0, A1, "99");
+    s.types(0, A2, "2");
+    s.arrives(2, &[price(151.0)]).unwrap();
+    let rows = s.google.review.as_ref().unwrap();
+    let marks: Vec<_> = rows.iter().map(|d| (d.at, d.calculated)).collect();
+    assert_eq!(marks, [(A1, true), (A2, false)]);
+
+    // What it calculates can look like a formula.
+    let mut sheet = price(150.0);
+    let cell = &mut sheet["data"][0]["rowData"][0]["values"][0];
+    cell["effectiveValue"] = json!({"stringValue": "=B1"});
+    assert_eq!(book(1, &[sheet]).notes[0].calculated, [(0, 0)].into());
+}
+
+#[test]
 fn taking_a_cell_from_a_table_made_smaller_here_makes_room_for_it() {
     let mut s = Canvas::imports(&[sales("12", "30")]);
     let t = &mut s.project_mut().tables[0];

@@ -15,8 +15,7 @@ pub(super) struct Import {
     pub file: Spreadsheet,
     pub(super) account_id: String,
     pub(super) tabs: Vec<Tab>,
-    // For each tab, the cells whose formula lost a reference in Google.
-    pub(super) broken: Vec<Vec<(u32, u32)>>,
+    pub(super) notes: Vec<grid::Notes>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -86,11 +85,12 @@ impl Import {
             }
             free -= tab.cols;
         }
+        let notes = sheets.iter().zip(&tabs).map(|(s, tab)| grid::notes(s, tab));
         Ok(Self {
             file,
             account_id,
+            notes: notes.collect(),
             tabs,
-            broken: sheets.iter().map(grid::broken).collect(),
         })
     }
 

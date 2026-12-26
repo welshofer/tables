@@ -8,6 +8,7 @@ mod columns;
 mod commands;
 mod fill;
 mod filters;
+mod find;
 mod formulas;
 mod google;
 mod history;
@@ -343,7 +344,7 @@ struct Canvas {
     sidebar: bool,
     search: TextEdit,
     search_collapsed: std::collections::HashSet<Uuid>,
-    find: crate::find::Find,
+    find: find::Find,
     quick: Option<crate::quick::Quick>,
     inspector: bool,
     menu: Option<rune::PopupMenuRequest>,
@@ -523,9 +524,6 @@ impl Canvas {
     }
 
     fn raise(&mut self, i: usize) {
-        if i != self.project().active.0 {
-            self.find.last_run = None;
-        }
         self.tab_run = None;
         let p = self.project_mut();
         p.order.retain(|id| *id != i);
@@ -757,15 +755,18 @@ impl Canvas {
             && let Key::Command(c) = ev.key
         {
             // Option gives a letter another meaning.
-            if c == 'i' {
-                self.act("inspector", tx);
-            }
-            return c == 'i';
+            let id = match c {
+                'i' => "inspector",
+                'f' => "find-replace",
+                _ => return false,
+            };
+            self.act(id, tx);
+            return true;
         }
         if let Key::Command(c @ ('f' | 'g' | 'k')) = ev.key {
             self.finish(true, tx);
             match c {
-                'f' => self.show_find(tx),
+                'f' => self.show_find(false, tx),
                 'g' => self.find_next(ev.mods.shift, tx),
                 _ if ev.mods.shift => self.quick_action(Some("add-chart"), tx),
                 _ => self.show_quick(tx),

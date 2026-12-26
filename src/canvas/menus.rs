@@ -44,7 +44,8 @@ const BAR: &[(&str, &[Row])] = &[
             More(
                 "Find",
                 &[
-                    Do("Find in Table…", "find", "cmd+f"),
+                    Do("Find…", "find", "cmd+f"),
+                    Do("Find and Replace…", "find-replace", "cmd+alt+f"),
                     Do("Find Next", "find-next", "cmd+g"),
                     Do("Find Previous", "find-previous", "cmd+shift+g"),
                 ],
@@ -347,16 +348,15 @@ impl Canvas {
         let p = self.project();
         let cells = p.cells_selected() && p.active_visible();
         match id {
-            "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google"
-            | "gather" | "reset" | "sidebar" | "inspector" | "quick" | "zoom-reset" | "fit"
-            | "help" => true,
+            "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
+            | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
+            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" => true,
             "google-update" | "google-compare" | "google-visit" => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
-            "find" | "find-next" | "find-previous" => p.cells_selected() || p.selected.len() == 1,
             "delete" => cells || !p.cells_selected(),
             "delete-tables" => !p.selected.is_empty(),
             "duplicate" => !p.cells_selected(),
@@ -410,7 +410,7 @@ impl Canvas {
                 let opened = url.is_some_and(|url| tx.open_url(&url).is_ok());
                 self.notice = (!opened).then_some("Couldn’t open this spreadsheet.");
             }
-            "find" => self.show_find(tx),
+            "find" | "find-replace" => self.show_find(id == "find-replace", tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "add-table" => self.add_table(tx),
             "add-chart" => self.add_chart(tx),

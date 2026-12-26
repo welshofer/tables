@@ -1,12 +1,12 @@
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    fill, formulas, inspector,
+    fill, find, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
     names, sidebar, suggest,
 };
 use crate::edit::Place;
-use crate::engine::{HAlign, Pos, Rect, Value, col_name};
+use crate::engine::{HAlign, Pos, Rect, Tint, Value, col_name};
 use crate::theme::{Theme, cell_font, font, icons, theme};
 use crate::ui;
 use rune::{Align, Cursor, Cx, El, Icon, Spring, Tx, col, el, icon, row, text, text_input};
@@ -183,22 +183,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             Canvas::quick_action,
         ));
     }
-    if let Some(bar) = crate::find::bar(
-        &s.find,
-        p.active.1,
-        &t,
-        |s: &mut Canvas| &mut s.find,
-        Canvas::find_next,
-    ) {
-        root = root.child(
-            bar.w(450.0)
-                .radius(10.0)
-                .border(1.0, t.edge)
-                .shadow(8.0, 28.0, t.shadow)
-                .anchored("toolbar", rune::Side::Bottom, Align::Center, 5.0)
-                .modal_tx(true, |s: &mut Canvas, tx| s.find.hide(tx)),
-        );
-    }
+    root = root.children(find::bar(s, &t));
     #[cfg(target_os = "macos")]
     {
         root = root.children(super::google::panel::dialog(s, &t));
@@ -885,6 +870,9 @@ fn table(
                     .fill(fill)
                     .cursor(Cursor::Default)
                     .child(label.w_full().h_full().px(9.0));
+                if s.find.marks(i, p) {
+                    cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));
+                }
                 if let Some(ink) = chart_highlight(p) {
                     cell = cell.fill(fill.mix(ink, 0.18)).border(1.5, ink);
                 }

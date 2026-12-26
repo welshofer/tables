@@ -11,7 +11,8 @@ use rune::{Drag, Phase, PointerPress, Tx};
 const ACTIONS: &[crate::quick::Action] = &[
     ("undo", "Undo", "⌘Z"),
     ("redo", "Redo", "⇧⌘Z"),
-    ("find", "Find in Table", "⌘F"),
+    ("find", "Find on This Canvas", "⌘F"),
+    ("find-replace", "Find and Replace", "⌥⌘F"),
     #[cfg(target_os = "macos")]
     ("google", "Google Sheets", ""),
     ("new", "New Canvas", "⌘N"),
@@ -100,51 +101,6 @@ impl Canvas {
         if let Some(id) = id {
             self.act(id, tx);
         }
-    }
-
-    pub(super) fn show_find(&mut self, tx: &mut Tx) {
-        self.notice = None;
-        if let [i] = self.project().selected.as_slice() {
-            self.jump_table(*i, tx);
-        }
-        if !self.project().cells_selected() {
-            self.notice = Some("Select one table to search.");
-            return;
-        }
-        self.find.show(tx);
-    }
-
-    pub(super) fn find_next(&mut self, back: bool, tx: &mut Tx) {
-        if !self.project().cells_selected() {
-            return self.show_find(tx);
-        }
-        // Only the modal search keeps the same table, inputs and visible rows.
-        if !self.find.visible {
-            self.find.matches = None;
-        }
-        let p = &self.projects[self.current];
-        let (i, active) = p.active;
-        let t = &p.tables[i];
-        let visible = t
-            .sheet
-            .cells()
-            .iter()
-            .filter(|(pos, _)| t.row_visible(pos.row));
-        let Some(hit) = self
-            .find
-            .next(active, back, tx, visible, |pos| p.results.display(i, pos))
-        else {
-            return;
-        };
-        self.raise(i);
-        let p = self.project_mut();
-        p.active.1 = hit;
-        p.far = None;
-        if p.zoom < super::layout::GRID_ZOOM {
-            p.zoom = 1.0;
-        }
-        self.reveal_cell(i, hit);
-        tx.instant();
     }
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {

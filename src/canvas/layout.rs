@@ -4,8 +4,8 @@ mod gather;
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, names};
-use crate::engine::Cell;
 use crate::engine::refs::MAX_COLS;
+use crate::engine::{Cell, Pos};
 use rune::{Drag, Live, Phase, Tx};
 
 const GAP: f32 = 32.0;
@@ -252,16 +252,16 @@ impl Canvas {
         self.project().logical(self.viewport)
     }
 
-    pub(super) fn reveal_cell(&self, i: usize, pos: crate::engine::Pos) {
+    // A cell's top left corner in the window, and how much there is covered by frozen headers.
+    fn cell_place(&self, i: usize, pos: Pos) -> ([f32; 2], [f32; 2]) {
         let p = self.project();
         let table = &p.tables[i];
         let [x, y] = table.position.get();
         let [px, py] = p.pan.get();
-        let [w, h] = self.world_viewport();
         let x = x + px + GUTTER + table.x(pos.col);
         let y = y + py + TITLE + HEAD + CELL_H * table.row_slot(pos.row) as f32;
         let left = if table.freeze_col && pos.col != 0 {
-            table.sheet.width(0)
+            GUTTER + table.sheet.width(0)
         } else {
             0.0
         };
@@ -270,6 +270,37 @@ impl Canvas {
         } else {
             0.0
         };
+        ([x, y], [left, top])
+    }
+
+    /// Pans just enough to show a cell the keyboard moved to.
+    pub(super) fn keep_in_view(&self, i: usize, pos: Pos) {
+        const MARGIN: f32 = 16.0;
+        let p = self.project();
+        if p.zoom < GRID_ZOOM {
+            return;
+        }
+        let (at, covered) = self.cell_place(i, pos);
+        let size = [p.tables[i].sheet.width(pos.col), CELL_H];
+        let room = self.world_viewport();
+        let mut pan = p.pan.get();
+        for axis in 0..2 {
+            // When a cell is larger than the window, its start matters most.
+            let past = (at[axis] + size[axis] + MARGIN - room[axis]).max(0.0);
+            let short = (covered[axis] + MARGIN - (at[axis] - past)).max(0.0);
+            pan[axis] += short - past;
+        }
+        if pan != p.pan.get() {
+            p.pan_to(pan);
+        }
+    }
+
+    pub(super) fn reveal_cell(&self, i: usize, pos: Pos) {
+        let p = self.project();
+        let table = &p.tables[i];
+        let [px, py] = p.pan.get();
+        let [w, h] = self.world_viewport();
+        let ([x, y], [left, top]) = self.cell_place(i, pos);
         if x < left || x + table.sheet.width(pos.col) > w || y < top || y + CELL_H > h {
             p.pan_to([
                 px - x + left.max(80.0).min(w / 2.0),

@@ -42,6 +42,7 @@ impl Window {
                 w.rt.click("add-table");
                 w.rt.frame(FRAME);
                 w.shortcut('a');
+                w.shortcut('a');
             }
             "chart" => {
                 w.rt.click("add-chart");

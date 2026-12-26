@@ -14,6 +14,8 @@ mod google_tests;
 mod history_tests;
 #[path = "identity_tests.rs"]
 mod identity_tests;
+#[path = "keys_tests.rs"]
+mod keys_tests;
 #[path = "menus_tests.rs"]
 mod menus_tests;
 #[path = "objects_tests.rs"]
@@ -158,7 +160,8 @@ fn large_tables_render_the_viewport_and_keep_offscreen_edits() {
 
     let w = file.open();
     assert_eq!(w.rt.state.project().tables[0].sheet.input(last), "42");
-    assert!(w.rt.find(&key).is_none());
+    // Return moves on from the cell, which brings it back into view.
+    assert!(w.rt.find(&key).is_some());
 }
 
 #[test]

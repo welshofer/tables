@@ -171,3 +171,68 @@ fn what_is_typed_in_a_text_box_survives_buttons_and_deleting_it() {
     assert!(p.cells_selected() && w.rt.state.chart_data.is_none());
     assert_eq!(words(&w).title.as_deref(), Some("Net"));
 }
+
+#[test]
+fn a_style_goes_from_a_cell_to_others_and_to_a_text_box() {
+    let mut w = Window::open();
+    let alt = |w: &mut Window, c| {
+        let mut ev = rune::KeyEvent::from(Key::Command(c));
+        (ev.mods.cmd, ev.mods.alt) = (true, true);
+        w.rt.key(ev);
+        w.rt.frame(FRAME);
+    };
+    let style = |w: &Window, at| w.rt.state.project().tables[1].sheet.style(at);
+    w.rt.click("table-0-B2");
+    w.act("paste-style");
+    assert!(w.rt.state.notice.is_some());
+    for id in ["bold", "strike", "size:18", "center", "more-decimals"] {
+        w.act(id);
+    }
+    alt(&mut w, 'c');
+    // Every selected cell takes the look and keeps its value and number format.
+    let before = style(&w, B2);
+    w.drag(w.at("table-1-B2"), w.at("table-1-C4"));
+    alt(&mut w, 'v');
+    for at in [B2, Pos::new(2, 3)] {
+        let style = style(&w, at);
+        assert!(
+            style.bold && style.strike && style.align == Some(HAlign::Center),
+            "{at}"
+        );
+        assert_eq!((style.points(), style.format), (18, before.format));
+        assert_eq!(style.decimals, before.decimals);
+    }
+    assert!(!style(&w, D5).bold);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.shortcut('z');
+    assert_eq!(style(&w, B2), before);
+
+    // A text box takes it while someone is typing, and has one to give.
+    w.rt.click("add-text");
+    w.rt.frame(FRAME);
+    w.keys("Total");
+    alt(&mut w, 'v');
+    w.keys("s");
+    w.press(Key::Escape);
+    assert_eq!(words(&w).title.as_deref(), Some("Totals"));
+    assert!(words(&w).style.bold && words(&w).style.points() == 18);
+    w.act("italic");
+    w.act("copy-style");
+    w.rt.click("table-1-D5");
+    w.act("paste-style");
+    assert!(style(&w, D5).italic && style(&w, D5).bold);
+
+    // Tables give theirs to other tables, and to nothing else.
+    w.rt.click("table-0-title");
+    w.act("banded");
+    w.act("copy-style");
+    w.rt.click("table-1-A1");
+    let cell = style(&w, Pos::new(0, 0));
+    w.act("paste-style");
+    assert_eq!(style(&w, Pos::new(0, 0)), cell);
+    w.rt.click("table-1-title");
+    w.act("paste-style");
+    let p = w.rt.state.project();
+    assert!(p.tables[1].banded && p.tables[1].tint == p.tables[0].tint);
+    assert_eq!(p.tables[1].name, "Summary");
+}

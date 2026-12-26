@@ -30,7 +30,8 @@ pub(in crate::canvas) fn styles(id: &str) -> bool {
         "center",
         "right",
     ];
-    known.contains(&id) || id == "clear-style" || id.starts_with("size:")
+    let more = ["clear-style", "copy-style", "paste-style"];
+    known.contains(&id) || more.contains(&id) || id.starts_with("size:")
 }
 
 /// The text box someone is typing in.
@@ -165,15 +166,17 @@ impl Canvas {
     }
 
     fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let style = match ev.key {
-            _ if ev.mods.alt || ev.mods.shift => None,
-            Key::Command('b') => Some("bold"),
-            Key::Command('i') => Some("italic"),
-            Key::Command('u') => Some("underline"),
+        let style = match (&ev.key, ev.mods.alt) {
+            _ if ev.mods.shift => None,
+            (Key::Command('b'), false) => Some("bold"),
+            (Key::Command('i'), false) => Some("italic"),
+            (Key::Command('u'), false) => Some("underline"),
+            (Key::Command('c'), true) => Some("copy-style"),
+            (Key::Command('v'), true) => Some("paste-style"),
             _ => None,
         };
         if let Some(style) = style {
-            self.format(style, tx);
+            self.act(style, tx);
             return true;
         }
         let done = match ev.key {

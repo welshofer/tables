@@ -25,6 +25,7 @@ mod notes;
 mod objects;
 mod organize;
 mod overflow;
+mod painter;
 mod persistence;
 mod rows;
 mod rules;
@@ -390,6 +391,8 @@ struct Canvas {
     choice: TextEdit,
     noting: Option<notes::Draft>,
     wording: Option<charts::words::Draft>,
+    /// What Copy Style took.
+    look: Option<painter::Look>,
     /// The inspector shows its second page.
     organizing: bool,
     draft: rules::Draft,
@@ -478,6 +481,7 @@ impl Canvas {
             choice: TextEdit::new(""),
             noting: None,
             wording: None,
+            look: None,
             organizing: false,
             draft: Default::default(),
             rule_tint: Tint::Red,
@@ -844,6 +848,8 @@ impl Canvas {
                 'i' => "inspector",
                 'f' => "find-replace",
                 'm' => "note",
+                'c' => "copy-style",
+                'v' => "paste-style",
                 _ => return false,
             };
             self.act(id, tx);

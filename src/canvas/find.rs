@@ -1,6 +1,6 @@
 //! Finds text in every table of the canvas, and can put other text in its place.
 
-use super::{Canvas, count, layout::GRID_ZOOM};
+use super::{Canvas, count};
 use crate::engine::{Cell, Pos};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -158,9 +158,7 @@ impl Canvas {
         p.selected.clear();
         p.active = (table, at);
         p.far = None;
-        if p.zoom < GRID_ZOOM {
-            p.zoom = 1.0;
-        }
+        p.leave_overview();
         self.reveal_cell(table, at);
         self.find.last = Some(words);
         tx.instant();

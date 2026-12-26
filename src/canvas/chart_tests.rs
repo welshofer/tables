@@ -14,7 +14,7 @@ fn every_chart_edge_and_corner_anchors_the_opposite_side() {
     ] {
         let mut w = Window::open();
         w.rt.click("add-chart");
-        w.rt.frame(FRAME); // Let the viewport recenter after the inspector opens.
+        w.rt.frame(FRAME);
         let p = w.rt.state.project();
         let [x, y] = p.charts[0].position.get();
         let [width, height] = p.charts[0].size;
@@ -49,6 +49,7 @@ fn resize_reflows_live_and_escape_restores_geometry_after_clamping() {
     w.rt.click("table-0-title");
     w.rt.click("add-chart");
     w.rt.click("chart-type-line");
+    w.inland();
     let nw = w.at("chart-0-resize-nw");
     let se = w.at("chart-0-resize-se");
     let point = w.at("chart-0-point-B2");
@@ -83,6 +84,7 @@ fn dragging_an_unselected_chart_border_resizes_only_that_axis() {
     let mut w = Window::open();
     w.rt.click("add-chart");
     w.keys("\x1b");
+    w.inland();
     assert!(w.rt.state.project().chart.is_none());
     let (x, y) = w.at("chart-0-resize-w");
     let right = w.at("chart-0-resize-e");
@@ -97,7 +99,7 @@ fn chart_type_switches_in_place_and_preserves_the_full_source() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
     w.rt.click("add-chart");
-    w.rt.frame(FRAME);
+    w.inland();
     let (x, y) = w.at("chart-0-resize-nw");
     w.drag((x, y), (x - 80.0, y - 30.0));
     let position = w.rt.state.project().charts[0].position.get();
@@ -341,6 +343,39 @@ fn escape_cancels_chart_movement_and_delete_leaves_the_source_intact() {
     let p = w.rt.state.project();
     assert!(p.charts.is_empty());
     assert_eq!(p.tables[1].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn escape_while_resizing_a_chart_puts_it_back_exactly_and_keeps_what_can_be_redone() {
+    let mut w = Window::open();
+    w.rt.click("add-chart");
+    // At 75%, a point on screen isn't a whole one on the canvas.
+    w.rt.click("zoom-out");
+    w.rt.click("zoom-out");
+    w.rt.frame(FRAME);
+    let place = |w: &Window| {
+        let chart = &w.rt.state.project().charts[0];
+        (chart.position.get(), chart.size)
+    };
+    let moved = [31.0, 22.0].map(|by| {
+        let (x, y) = w.at("chart-0-title");
+        w.drag((x, y), (x + by, y + by));
+        place(&w)
+    });
+    w.shortcut('z');
+    assert_eq!(place(&w), moved[0]);
+    let (x, y) = w.at("chart-0-resize-nw");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x - 20.0, y - 10.0);
+    w.rt.frame(FRAME);
+    assert_ne!(place(&w), moved[0]);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x - 20.0, y - 10.0);
+    w.rt.frame(FRAME);
+    assert_eq!(place(&w), moved[0]);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(place(&w), moved[1]);
 }
 
 #[test]

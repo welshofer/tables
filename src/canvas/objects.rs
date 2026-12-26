@@ -1,8 +1,8 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
-use super::{Canvas, Project, Rename, Table, count, files, names};
+use super::{Canvas, Project, Rename, Table, count, files, layout::held, names};
 use crate::engine::{Pos, Sheet, delimited};
-use rune::{PointerPress, PopupItem, PopupMenu, Tx};
+use rune::{Live, PointerPress, PopupItem, PopupMenu, Tx};
 use uuid::Uuid;
 
 const OFFSET: f32 = 24.0;
@@ -323,10 +323,12 @@ impl Canvas {
     pub(super) fn nudge_tables(&mut self, (dx, dy): (i32, i32), far: bool) {
         let step = if far { 10.0 } else { 1.0 };
         let p = self.project_mut();
-        for &i in &p.selected {
-            let position = &p.tables[i].position;
+        let places = p.selected.iter().map(|&i| &p.tables[i].position);
+        let by = [dx as f32 * step, dy as f32 * step];
+        let [dx, dy] = held(places.clone().map(Live::get), by);
+        for position in places {
             let [x, y] = position.get();
-            position.set([x + dx as f32 * step, y + dy as f32 * step]);
+            position.set([x + dx, y + dy]);
         }
     }
 

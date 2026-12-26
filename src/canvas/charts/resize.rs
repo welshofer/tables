@@ -115,10 +115,17 @@ impl Canvas {
                 if edges[axis] == 0 {
                     continue;
                 }
+                // To the left and up it can grow as far as the edge of the canvas.
+                let most = match edges[axis] < 0 {
+                    true => MAX_SIZE[axis].min(before + at[axis]),
+                    false => MAX_SIZE[axis],
+                };
                 size[axis] = (before + f32::from(edges[axis]) * delta[axis])
-                    .clamp(least[axis], MAX_SIZE[axis]);
-                if edges[axis] < 0 {
-                    at[axis] += before - size[axis];
+                    .min(most)
+                    .max(least[axis]);
+                // The other side stays. Without a change, so does this one, to the last digit.
+                if edges[axis] < 0 && size[axis] != before {
+                    at[axis] = (at[axis] + before - size[axis]).max(0.0);
                 }
             }
         } else {
@@ -126,7 +133,7 @@ impl Canvas {
             d.data = d.data.max(d.dx.hypot(d.dy));
             let moved = d.data > crate::canvas::layout::DRAG_THRESHOLD;
             if moved {
-                at = [x + delta[0], y + delta[1]];
+                at = [x + delta[0], y + delta[1]].map(|v| v.max(0.0));
             }
             let others = self.areas(&[], Some(i));
             let free = d.cancelled() || !moved || tx.mods().cmd;

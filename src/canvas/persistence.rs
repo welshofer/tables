@@ -18,8 +18,9 @@ use uuid::Uuid;
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
 const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Older builds would silently drop what they don't know: identities and the last sync baseline
-// before 4, and notes, hidden rows, row heights, footers, rules and more before 5.
-const VERSION: u32 = 5;
+// before 4, and notes, hidden rows, row heights, footers, rules and more before 5. Before 6 a
+// canvas had no edges, and its objects could be anywhere.
+const VERSION: u32 = 6;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -231,6 +232,22 @@ fn invalid(reason: &str) -> Error {
 }
 
 impl SavedProject {
+    /// Moves everything together so that the first and the topmost object are at the edges of the
+    /// canvas. The camera goes along and still shows the same.
+    fn move_to_corner(&mut self) {
+        let tables = self.tables.iter_mut().map(|t| &mut t.position);
+        let charts = self.charts.iter_mut().map(|c| &mut c.position);
+        let mut places: Vec<_> = tables.chain(charts).collect();
+        for axis in 0..2 {
+            let first = places
+                .iter()
+                .map(|at| at[axis])
+                .fold(f32::INFINITY, f32::min);
+            places.iter_mut().for_each(|at| at[axis] -= first);
+            self.pan[axis] += first;
+        }
+    }
+
     fn restore(self) -> io::Result<Project> {
         let len = self.tables.len();
         let (i, col, row) = self.active;
@@ -284,7 +301,8 @@ impl SavedProject {
                 sheet: t.sheet.sheet(),
                 cols: t.cols,
                 rows: t.rows,
-                position: Live::new(t.position),
+                // Past the edge nobody could reach it.
+                position: Live::new(t.position.map(|v| v.max(0.0))),
                 tint: t.tint,
                 header_col: t.header_col,
                 footer: t.footer,
@@ -322,7 +340,7 @@ impl SavedProject {
             {
                 return Err(invalid("Invalid chart series column."));
             }
-            let mut chart = Chart::new(table, range, c.position);
+            let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
             chart.size = c.size;
             chart.unlinked = c.unlinked;
             chart.kind = c.kind;
@@ -344,8 +362,7 @@ impl Workspace {
     fn migrate(&mut self) -> io::Result<Option<u32>> {
         match self.version {
             VERSION => return Ok(None),
-            4 => return Ok(Some(std::mem::replace(&mut self.version, VERSION))),
-            1..=3 => (),
+            1..VERSION => (),
             _ => {
                 return Err(invalid(
                     "This version of Tables can’t read the saved canvas format.",
@@ -353,6 +370,10 @@ impl Workspace {
             }
         }
         for p in self.projects.iter_mut().chain(&mut self.deleted) {
+            p.move_to_corner();
+            if self.version > 3 {
+                continue;
+            }
             if p.google.is_some() || p.tables.iter().any(|t| t.sheet_id.is_some()) {
                 return Err(invalid("Unexpected Google link in a legacy workspace."));
             }

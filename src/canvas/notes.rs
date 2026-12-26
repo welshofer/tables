@@ -1,8 +1,8 @@
 //! Notes on cells, as in Google Sheets: a mark in the corner, the text when the pointer rests on
 //! it, and a card to write it.
 
+use super::Canvas;
 use super::view::{GUTTER, HEAD, TITLE};
-use super::{Canvas, layout::GRID_ZOOM};
 use crate::engine::{Pos, Tint};
 use crate::theme::{Theme, font};
 use rune::{
@@ -29,11 +29,8 @@ impl Canvas {
     pub(super) fn begin_note(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        if self.project().zoom < GRID_ZOOM {
-            // Cells can't be read at this size, so there is no place for a card either.
-            self.project_mut().zoom = 1.0;
-        }
         let p = self.project_mut();
+        p.leave_overview();
         if !p.cells_selected() || !p.active_visible() {
             return;
         }
@@ -115,11 +112,11 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
     let y = TITLE + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
     let [width, height] = s.world_viewport();
-    // Beside the cell, on the side that has room.
+    // Beside the cell, on the side that has room, and never past the left edge of the window.
     let beside = x + table.sheet.width(at.col) + 6.0;
     let x = match pan[0] + left + beside + WIDTH + 8.0 <= width {
         true => beside,
-        false => x - WIDTH - 6.0,
+        false => (x - WIDTH - 6.0).max(8.0 - pan[0] - left),
     };
     let lowest = height - pan[1] - top - HEIGHT - 8.0;
     let button = |key: &'static str, label: &'static str, ink| {

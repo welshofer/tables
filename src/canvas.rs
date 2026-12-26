@@ -317,6 +317,7 @@ impl Project {
             charts: vec![],
             chart: None,
         };
+        project.pan_to([layout::EDGE; 2]);
         project.recalculate();
         project
     }

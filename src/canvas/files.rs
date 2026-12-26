@@ -87,7 +87,7 @@ impl Canvas {
         self.deselect_chart();
         let p = self.project();
         let ([x, y], [px, py]) = (p.logical(dropped.unwrap_or_default()), p.pan.get());
-        let mut next = dropped.map(|_| [x - px, y - py]);
+        let mut next = dropped.map(|_| [x - px, y - py].map(|v| v.max(0.0)));
         let (first, mut failed) = (p.tables.len(), None);
         let viewport = self.world_viewport();
         for path in paths {

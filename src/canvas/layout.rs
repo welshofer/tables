@@ -1,4 +1,7 @@
 //! Table positions are in canvas points. Only the camera moves when panning.
+//!
+//! A canvas begins in its top left corner, at zero, and goes on without end to the right and down.
+//! Nothing can be moved past that corner, and the camera stops there.
 
 mod gather;
 
@@ -9,6 +12,9 @@ use crate::engine::{Cell, Pos};
 use rune::{Drag, Live, Phase, Tx};
 
 pub(super) const GAP: f32 = 32.0;
+/// How far the first table is from the window's edges in the corner of the canvas, in points on
+/// screen at any zoom: a quarter of an inch.
+pub(super) const EDGE: f32 = 18.0;
 pub(super) const DRAG_THRESHOLD: f32 = 4.0;
 const ZOOM_STEPS: &[f32] = &[
     MIN_ZOOM, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.75, 0.9, 1.0,
@@ -56,6 +62,11 @@ impl Arrange {
     }
 }
 
+/// How far objects at these places can move: the first of them stops at the edge of the canvas.
+pub(super) fn held(places: impl Iterator<Item = [f32; 2]>, by: [f32; 2]) -> [f32; 2] {
+    places.fold(by, |[dx, dy], [x, y]| [dx.max(-x), dy.max(-y)])
+}
+
 impl Table {
     pub(super) fn size(&self) -> [f32; 2] {
         // Without a visible row, one stays blank.
@@ -75,7 +86,8 @@ impl Project {
     }
 
     pub(super) fn redraw_on_pan(&self) -> bool {
-        self.has_frozen() || self.culls_cells()
+        // In the overview, names have room as far as the edge of the window.
+        self.zoom < GRID_ZOOM || self.has_frozen() || self.culls_cells()
     }
 
     pub(super) fn free_columns(&self) -> u32 {
@@ -83,9 +95,19 @@ impl Project {
     }
 
     pub(super) fn pan_to(&self, pos: [f32; 2]) {
+        let pos = pos.map(|v| v.min(EDGE / self.zoom));
         self.pan.set(pos);
         self.dot_offset
             .set(pos.map(|v| (v * self.zoom).rem_euclid(PITCH)));
+    }
+
+    /// Goes to 100% from the overview, where cells can't be read.
+    pub(super) fn leave_overview(&mut self) {
+        if self.zoom < GRID_ZOOM {
+            self.zoom = 1.0;
+            // At this size, the camera stops closer to the corner.
+            self.pan_to(self.pan.get());
+        }
     }
 
     // Geometry, including pan, stays in canvas points. Rune supplies pointer
@@ -114,10 +136,11 @@ impl Project {
         [left, top, right, bottom]
     }
 
-    pub(super) fn arrange(&self, [w, h]: [f32; 2]) {
-        let (mut x, mut y, mut row_h, mut width) = (0.0_f32, 0.0, 0.0_f32, 0.0_f32);
+    pub(super) fn arrange(&self, [w, _]: [f32; 2]) {
+        let (mut x, mut y, mut row_h) = (0.0_f32, 0.0, 0.0_f32);
+        let edge = EDGE / self.zoom;
         for (position, [tw, th]) in self.objects() {
-            if x > 0.0 && x + tw > w - GAP {
+            if x > 0.0 && x + tw > w - 2.0 * edge {
                 x = 0.0;
                 y += row_h + GAP;
                 row_h = 0.0;
@@ -125,10 +148,8 @@ impl Project {
             position.set([x, y]);
             x += tw + GAP;
             row_h = row_h.max(th);
-            width = width.max(x - GAP);
         }
-        let center = |room: f32| (room / 2.0).round().max(GAP / 2.0);
-        self.pan_to([center(w - width), center(h - y - row_h)]);
+        self.pan_to([edge; 2]);
     }
 
     pub(super) fn arrange_selected(&self, action: Arrange) {
@@ -179,7 +200,7 @@ impl Project {
     // free spot that takes the least panning to bring fully into view.
     pub(super) fn place_object(&self, [nw, nh]: [f32; 2], [w, h]: [f32; 2]) -> [f32; 2] {
         let [px, py] = self.pan.get();
-        let center = [(w - nw) / 2.0 - px, (h - nh) / 2.0 - py];
+        let center = [(w - nw) / 2.0 - px, (h - nh) / 2.0 - py].map(|v| v.max(0.0));
         let candidates = self.objects().flat_map(|(position, [tw, th])| {
             let [x, y] = position.get();
             [[x, y + th + GAP], [x + tw + GAP, y]]
@@ -193,16 +214,16 @@ impl Project {
                     || ly + th + 12.0 <= y
             })
         };
-        let reveal = |v: f32, room: f32| {
-            v.clamp(48.0_f32.min(room / 2.0), (room - 48.0).max(room / 2.0)) - v
-        };
+        let edge = EDGE / self.zoom;
+        let reveal =
+            |v: f32, room: f32| v.clamp(edge.min(room / 2.0), (room - edge).max(room / 2.0)) - v;
         let places = std::iter::once(center)
             .chain(candidates)
             .filter(available)
             .map(|[x, y]| {
-                let dx = reveal(x + px, w - nw);
-                let dy = reveal(y + py, h - nh);
-                (dx.abs() + dy.abs(), [x, y], [px + dx, py + dy])
+                let to_x = (px + reveal(x + px, w - nw)).min(edge);
+                let to_y = (py + reveal(y + py, h - nh)).min(edge);
+                ((to_x - px).abs() + (to_y - py).abs(), [x, y], [to_x, to_y])
             });
         // The space to the right of the rightmost edge is always available.
         let (_, position, pan) = places.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
@@ -315,9 +336,29 @@ impl Canvas {
         }
     }
 
-    // Leave a 24-point margin for shadows and resize handles on each edge.
+    /// The inspector or the sidebar took room from the canvas. Pans just enough to keep what is
+    /// selected in view, if all of it was and still can be.
+    pub(super) fn make_way(&self, before: f32) {
+        let p = self.project();
+        let [px, py] = p.pan.get();
+        let (start, width) = match (p.chart, p.selected.last()) {
+            (Some(i), _) => (p.charts[i].position.get()[0] + px, p.charts[i].size[0]),
+            (_, Some(&i)) => (p.tables[i].position.get()[0] + px, p.tables[i].size()[0]),
+            _ => {
+                let (i, at) = p.active;
+                (self.cell_place(i, at).0[0], p.tables[i].width(at.col))
+            }
+        };
+        let [room, before] = [self.viewport[0], before].map(|v| v / p.zoom);
+        let hidden = start + width + EDGE / p.zoom - room;
+        if hidden > 0.0 && start >= hidden && start + width <= before {
+            p.pan_to([px - hidden, py]);
+        }
+    }
+
+    // Leave the same margin on every side. Shadows and resize handles fit in it.
     fn fit_room(&self) -> [f32; 2] {
-        self.viewport.map(|v| (v - 48.0).max(1.0))
+        self.viewport.map(|v| (v - 2.0 * EDGE).max(1.0))
     }
 
     pub(super) fn zoom_at(&mut self, next: f32, [x, y]: [f32; 2], tx: &mut Tx) {
@@ -326,7 +367,7 @@ impl Canvas {
         if !next.is_finite() || next == old {
             return;
         }
-        // Keep the canvas point under the pointer (or viewport center) still.
+        // Keep the canvas point under the pointer still, as far as the corner allows.
         let [px, py] = self.project().pan.get();
         let delta = next.recip() - old.recip();
         self.set_camera(next, [px + x * delta, py + y * delta], tx);
@@ -365,15 +406,22 @@ impl Canvas {
                 let scale = (w / (right - left))
                     .min(h / (bottom - top))
                     .clamp(MIN_ZOOM, 1.0);
-                let [w, h] = self.viewport;
-                let pan = [
-                    (w / scale - left - right) / 2.0,
-                    (h / scale - top - bottom) / 2.0,
-                ];
-                return self.set_camera(scale, pan, tx);
+                // From the corner, unless empty space there would push something out of view.
+                let start = |first: f32, last: f32, room: f32| match last * scale <= room {
+                    true => 0.0,
+                    false => first,
+                };
+                let start = [start(left, right, w), start(top, bottom, h)];
+                return self.set_camera(scale, start.map(|v| EDGE / scale - v), tx);
             }
         };
-        self.zoom_at(next, self.viewport.map(|v| v / 2.0), tx);
+        // About the middle of the window, but what is at an edge of the canvas stays there.
+        let pan = p.pan.get();
+        let middle = [0, 1].map(|axis| match pan[axis] * p.zoom > EDGE - 0.5 {
+            true => EDGE,
+            false => self.viewport[axis] / 2.0,
+        });
+        self.zoom_at(next, middle, tx);
     }
 
     pub(super) fn reset_layout(&mut self) {
@@ -411,15 +459,12 @@ impl Canvas {
         let moved = d.data > DRAG_THRESHOLD;
         let mut redraw = self.project().redraw_on_pan();
         if moved {
-            let [dx, dy] = self.project().logical([d.dx, d.dy]);
-            let translate = |[x, y]: [f32; 2]| {
-                if d.cancelled() {
-                    [x, y]
-                } else {
-                    [x + dx, y + dy]
-                }
+            let by = match d.cancelled() {
+                true => [0.0; 2],
+                false => self.project().logical([d.dx, d.dy]),
             };
             if table.is_some() {
+                let [dx, dy] = held(self.drag_origins.iter().map(|(_, at)| *at), by);
                 let p = self.project();
                 let mut ends = [
                     f32::INFINITY,
@@ -427,8 +472,8 @@ impl Canvas {
                     f32::NEG_INFINITY,
                     f32::NEG_INFINITY,
                 ];
-                for &(i, at) in &self.drag_origins {
-                    let ([x, y], [w, h]) = (translate(at), p.tables[i].size());
+                for &(i, [x, y]) in &self.drag_origins {
+                    let ([x, y], [w, h]) = ([x + dx, y + dy], p.tables[i].size());
                     ends = [
                         ends[0].min(x),
                         ends[1].min(y),
@@ -443,13 +488,13 @@ impl Canvas {
                 let area = [x, y, right - x, bottom - y];
                 let (by, changed) = self.line_up(area, &others, free);
                 redraw |= changed;
-                for &(i, at) in &self.drag_origins {
-                    let [x, y] = translate(at);
+                for &(i, [x, y]) in &self.drag_origins {
                     let position = &self.project().tables[i].position;
-                    position.set([x + by[0], y + by[1]]);
+                    position.set([x + dx + by[0], y + dy + by[1]]);
                 }
             } else {
-                self.project().pan_to(translate(d.data_xy));
+                let [x, y] = d.data_xy;
+                self.project().pan_to([x + by[0], y + by[1]]);
             }
         }
         if d.phase != Phase::Up {
@@ -582,26 +627,26 @@ mod tests {
         s.tables[1].cols += 1;
         s.tables[1].rows += 2;
         s.tables.push(Table::new("Other", Sheet::default()));
-        s.tables[2].position.set([-900.0, 900.0]);
+        s.tables[2].position.set([100.0, 1900.0]);
         s.selected = vec![1, 0];
-        s.pan_to([17.0, 42.0]);
+        s.pan_to([-17.0, -42.0]);
         for (axis, actions) in [[Left, Center, Right], [Top, Middle, Bottom]]
             .into_iter()
             .enumerate()
         {
             for (action, fraction) in actions.into_iter().zip([0.0, 0.5, 1.0]) {
-                s.tables[0].position.set([-200.0; 2]);
-                s.tables[1].position.set([300.0; 2]);
-                let hi = 300.0 + s.tables[1].size()[axis];
+                s.tables[0].position.set([800.0; 2]);
+                s.tables[1].position.set([1300.0; 2]);
+                let hi = 1300.0 + s.tables[1].size()[axis];
                 s.arrange_selected(action);
                 for t in &s.tables[..2] {
                     let edge = t.position.get()[axis] + t.size()[axis] * fraction;
-                    assert_eq!(edge, -200.0 + (hi + 200.0) * fraction);
+                    assert_eq!(edge, 800.0 + (hi - 800.0) * fraction);
                 }
-                assert_eq!(s.tables[0].position.get()[1 - axis], -200.0);
-                assert_eq!(s.tables[1].position.get()[1 - axis], 300.0);
-                assert_eq!(s.tables[2].position.get(), [-900.0, 900.0]);
-                assert_eq!(s.pan.get(), [17.0, 42.0]);
+                assert_eq!(s.tables[0].position.get()[1 - axis], 800.0);
+                assert_eq!(s.tables[1].position.get()[1 - axis], 1300.0);
+                assert_eq!(s.tables[2].position.get(), [100.0, 1900.0]);
+                assert_eq!(s.pan.get(), [-17.0, -42.0]);
             }
         }
     }

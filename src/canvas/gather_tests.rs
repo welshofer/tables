@@ -10,11 +10,13 @@ fn rectangles(p: &Project) -> Vec<([f32; 2], [f32; 2])> {
 
 fn check_packing(p: &Project, viewport: [f32; 2]) {
     let all = rectangles(p);
+    let edge = layout::EDGE;
+    let mut first = [f32::INFINITY; 2];
     for (i, &(pos, size)) in all.iter().enumerate() {
         for axis in 0..2 {
             let screen = (pos[axis] + p.pan.get()[axis]) * p.zoom;
-            assert!(screen >= 23.99);
-            assert!(screen + size[axis] * p.zoom <= viewport[axis] - 23.99);
+            first[axis] = first[axis].min(screen);
+            assert!(screen + size[axis] * p.zoom <= viewport[axis] - edge + 0.01);
         }
         for &(other, extent) in &all[..i] {
             assert!(
@@ -25,6 +27,8 @@ fn check_packing(p: &Project, viewport: [f32; 2]) {
             );
         }
     }
+    // They begin in the corner of the canvas.
+    assert!(first.iter().all(|v| (v - edge).abs() < 0.01), "{first:?}");
 }
 
 #[test]

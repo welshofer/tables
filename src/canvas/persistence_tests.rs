@@ -41,6 +41,7 @@ impl Drop for Workspace {
 fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     let file = Workspace::new();
     let mut w = file.open();
+    w.inland();
     w.rt.click("table-0-rename");
     w.keys("Net sales\n");
     w.rt.click("table-0-B2");
@@ -180,7 +181,7 @@ fn reopening_restores_each_canvas_zoom_and_logical_pan() {
     assert_eq!(w.rt.state.project().zoom, 1.0);
     let p = w.rt.state.project_mut();
     p.zoom = MAX_ZOOM;
-    p.pan_to([-8.0, 16.0]);
+    p.pan_to([-8.0, -16.0]);
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
     drop(w);
@@ -192,7 +193,7 @@ fn reopening_restores_each_canvas_zoom_and_logical_pan() {
     assert_eq!(google::Snapshot::capture(p), contents);
     let p = w.rt.state.project();
     assert_eq!(p.zoom, MAX_ZOOM);
-    assert_eq!(p.pan.get(), [-8.0, 16.0]);
+    assert_eq!(p.pan.get(), [-8.0, -16.0]);
 }
 
 #[test]
@@ -431,7 +432,7 @@ fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_fi
 
     let mut json: serde_json::Value =
         serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
     json["projects"][0]["charts"][0]
         .as_object_mut()
         .unwrap()

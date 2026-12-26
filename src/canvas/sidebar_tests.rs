@@ -82,7 +82,7 @@ fn a_table_in_another_canvas_commits_the_draft_and_reveals_the_grid() {
     let mut rt = window();
     choose(&mut rt, "project-0", "duplicate");
     let p = &mut rt.state.projects[0];
-    p.tables[0].position.set([45_000.0, -8000.0]);
+    p.tables[0].position.set([45_000.0, 8000.0]);
     p.zoom = 0.05;
     p.selected = vec![1];
     rt.click("table-0-B2");
@@ -100,7 +100,7 @@ fn a_table_in_another_canvas_commits_the_draft_and_reveals_the_grid() {
     assert!(p.selected.is_empty());
     assert_eq!(p.order.last(), Some(&0));
     assert_eq!(p.zoom, 1.0);
-    assert_eq!(p.tables[0].position.get(), [45_000.0, -8000.0]);
+    assert_eq!(p.tables[0].position.get(), [45_000.0, 8000.0]);
     let (x, y) = rt.find("table-0-A1").unwrap();
     assert!((WIDTH..1330.0).contains(&x) && (view::BAR..740.0).contains(&y));
 

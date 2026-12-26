@@ -13,6 +13,7 @@ impl Window {
 #[test]
 fn selected_tables_move_together_and_a_cell_click_resumes_editing() {
     let mut w = Window::open();
+    w.inland();
     w.rt.click("table-0-title");
     w.modified_click("table-1-title", Mods::SHIFT);
     assert_eq!(w.rt.state.project().selected.len(), 2);

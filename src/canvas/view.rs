@@ -2,9 +2,11 @@ use super::overflow::{self, Fit};
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    controls, files, fill, find, formulas, guides, inspector,
+    controls, files, fill, find, formulas, guides, hidden, inspector,
     layout::{GRID_ZOOM, Zoom},
-    names, notes, rows, sidebar, suggest,
+    names, notes, rows, sidebar,
+    spoken::{self, At},
+    suggest,
 };
 use crate::edit::Place;
 use crate::engine::{HAlign, Pos, Rect, Style, TEXT_SIZE, Tint, VAlign, Value, col_name};
@@ -105,6 +107,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .clip_soft(0.0)
         .cursor(Cursor::Grab)
         .preserve_focus_on_press(s.is_typing())
+        .on_a11y_action(Canvas::press_named)
         .on_layout_tx(move |s: &mut Canvas, [_, _, width, height], tx| {
             let recenter = s.viewport[0] != 0.0 && s.viewport[0] != width;
             if recenter {
@@ -334,10 +337,14 @@ fn footer(s: &Canvas, t: &Theme) -> El {
 
 fn zoom_controls(zoom: f32, t: &Theme) -> El {
     let button = |key: &'static str, help: &'static str, action, label: &str, width, size| {
+        let name = match action {
+            Zoom::Actual => format!("{label}, {help}"),
+            _ => help.to_owned(),
+        };
         let button = el()
             .key(key)
             .role("button")
-            .label(help)
+            .label(name)
             .help(help)
             .size(width, 24.0)
             .radius(5.0)
@@ -409,6 +416,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
     text_input(&s.input, font)
         .key(place.key())
         .label("Edit cell")
+        .active_descendant(s.suggested())
         .color(t.text)
         .caret(t.accent, t.accent.alpha(0.25))
         .align_y(Align::Center)
@@ -505,6 +513,9 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
             .child(
                 text("Select all tables")
                     .key("select-tables")
+                    .role("button")
+                    .h(24.0)
+                    .align_y(Align::Center)
                     .font(font(12.0, 550.0))
                     .color(t.accent)
                     .cursor(Cursor::Pointer)
@@ -619,13 +630,13 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
     if !compact {
         gather = gather.child(text("Gather").font(font(13.0, 500.0)).color(t.text));
     }
-    let mut reset = ui::icon_button(t, "reset", "Reset layout", &icons::RECOVER, false)
+    let mut reset = ui::icon_button(t, "reset", "Reset Layout", &icons::RECOVER, false)
         .help("Reset layout to rows at the current zoom")
         .preserve_focus_on_press(s.is_typing())
         .gap(5.0)
         .px(6.0);
     if width - lights >= 1000.0 {
-        reset = reset.child(text("Reset layout").font(font(13.0, 500.0)).color(t.text));
+        reset = reset.child(text("Reset Layout").font(font(13.0, 500.0)).color(t.text));
     }
     bar.child(if p.free_columns() >= INITIAL_COLS {
         add.on_press(Canvas::add_table).cursor(Cursor::Pointer)
@@ -711,9 +722,10 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
     if s.renaming == Some(Rename::Table(i)) {
         return base.child(name_field(s, t, Rename::Table(i)));
     }
-    let mut title = base
+    let title = base
         .key(format!("table-{i}-title"))
-        .label(format!("Move {name}"))
+        .role("button")
+        .label(format!("Table {name}, {} × {}", table.cols, table.rows))
         .hover(t.header)
         .cursor(Cursor::Grab)
         .preserve_focus_on_press(s.editing.is_some())
@@ -728,6 +740,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
         )
         .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx))
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx));
+    let mut title = s.reachable(title, At::Table(i));
     if width >= 220.0 && table.filter.is_some() {
         title = title.child(
             text("Clear filter")
@@ -840,21 +853,30 @@ fn table(
     let mut body = el()
         .role("grid")
         .label(table.name.clone())
+        .row_count(table.rows as usize)
+        .column_count(table.cols as usize)
         .size(width, height)
         .fill(t.edge)
         .clip_rounded(10.0)
         .child(title(s, i, t, width));
     let marked = t.heading(tint);
     let heading = |key: String, label: String, on: bool, target: Target| {
+        let (role, name) = match target {
+            Target::Column(c) => ("columnheader", project.column_name(i, c)),
+            Target::Row(r) => ("rowheader", format!("Row {}", r + 1)),
+            _ => ("button", "Select all cells".into()),
+        };
         let heading = text(label)
             .key(key)
+            .role(role)
+            .label(name)
             .font(font(11.0, if on { 650.0 } else { 500.0 }))
             .align(Align::Center)
             .align_y(Align::Center)
             .fill(if on { marked } else { t.header })
             .color(if on { color } else { t.muted })
             .cursor(Cursor::Default);
-        selectable(heading, i, target)
+        selectable(spoken::pressable(heading), i, target)
     };
     let top = TITLE + HEAD;
     // Cull in canvas coordinates, but keep original slots for filtered rows
@@ -908,31 +930,39 @@ fn table(
         }
     };
     let gap = if table.gridlines { 1.0 } else { 0.0 };
+    // What is in a row is kept together, as VoiceOver moves in a table by its rows.
+    let together = |key: String, y: f32, h: f32, inside: Vec<El>| {
+        let row = el().key(key).role("row").absolute(0.0, y).size(width, h);
+        row.children(inside)
+    };
     let draw = |mut body: El, cols: std::ops::Range<u32>, lines: std::ops::Range<u32>| {
+        let lined = || rows.iter().filter(|line| lines.contains(&line.r));
+        let mut heads = Vec::new();
+        let mut cells: Vec<_> = lined().map(|_| Vec::new()).collect();
         if cols.start == 0 {
             if lines.start == 0 {
-                body = body.child(
+                heads.push(
                     heading(
                         format!("table-{i}-corner"),
                         String::new(),
                         false,
                         Target::All,
                     )
-                    .label("Select all cells")
-                    .absolute(0.0, TITLE)
+                    .absolute(0.0, 0.0)
                     .size(GUTTER - 1.0, HEAD - 1.0),
                 );
             }
-            for &Line { r, y, h, .. } in rows.iter().filter(|line| lines.contains(&line.r)) {
+            for (&Line { r, h, .. }, cells) in lined().zip(&mut cells) {
                 let on = range.is_some_and(|rect| (rect.min.row..=rect.max.row).contains(&r));
-                body = body.child(
+                cells.push(
                     heading(
                         format!("table-{i}-row-{r}"),
                         (r + 1).to_string(),
                         on,
                         Target::Row(r),
                     )
-                    .absolute(0.0, y)
+                    .row_index(r as usize + 1)
+                    .absolute(0.0, 0.0)
                     .size(GUTTER - 1.0, h - 1.0),
                 );
             }
@@ -942,7 +972,7 @@ fn table(
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
                 let filtered = table.filter.as_ref().is_some_and(|f| f.on(c).is_some());
-                body = body.child(
+                heads.push(
                     heading(
                         format!("table-{i}-col-{c}"),
                         if filtered {
@@ -953,11 +983,12 @@ fn table(
                         on || filtered,
                         Target::Column(c),
                     )
-                    .absolute(x, TITLE)
+                    .column_index(c as usize + 1)
+                    .absolute(x, 0.0)
                     .size(w - 1.0, HEAD - 1.0),
                 );
             }
-            for &Line { slot, r, y, h } in rows.iter().filter(|line| lines.contains(&line.r)) {
+            for (&Line { slot, r, y, h }, cells) in lined().zip(&mut cells) {
                 let p = Pos::new(c, r);
                 let chosen = range.is_some() && p == project.active.1;
                 let mut style = table.sheet.style(p);
@@ -1056,12 +1087,20 @@ fn table(
                 };
                 let mut cell = el()
                     .key(format!("table-{i}-{p}"))
-                    .absolute(x, y)
+                    .role("gridcell")
+                    .label(project.cell_name(i, p, &value))
+                    .row_index(r as usize + 1)
+                    .column_index(c as usize + 1)
+                    .a11y_selected(range.is_some_and(|range| range.contains(p)))
+                    .absolute(x, 0.0)
                     .size(w - gap, h - gap)
                     .fill(fill)
                     .cursor(Cursor::Default)
                     .children(label)
                     .children(arrow);
+                if chosen {
+                    cell = s.reachable(cell, At::Cell(i, p));
+                }
                 let note = table.sheet.note(p);
                 let help = whole.into_iter().chain(note.map(Into::into));
                 let help: Vec<String> = help.collect();
@@ -1077,8 +1116,14 @@ fn table(
                 if let Some(ink) = chart_highlight(p) {
                     cell = cell.fill(fill.mix(ink, 0.18)).border(1.5, ink);
                 }
-                body = body.child(selectable(cell, i, Target::Cell(p)));
+                cells.push(selectable(cell, i, Target::Cell(p)));
             }
+        }
+        if lines.start == 0 {
+            body = body.child(together(format!("table-{i}-heads"), TITLE, HEAD, heads));
+        }
+        for (&Line { r, y, h, .. }, cells) in lined().zip(cells) {
+            body = body.child(together(format!("table-{i}-line-{r}"), y, h, cells));
         }
         body = body.children(over);
         if let Some(line) = rows
@@ -1114,6 +1159,8 @@ fn table(
                                 .group_opacity(0.0, 1.0),
                         ),
                 );
+                let (edges, last) = ([y, y + h], y + h == bottom);
+                body = body.children(hidden::marks(t, i, table, false, r, edges, last));
             }
         }
         // Dividers get a wider hit area than the line itself.
@@ -1137,6 +1184,8 @@ fn table(
                                 .group_opacity(0.0, 1.0),
                         ),
                 );
+                let last = c == table.last_col();
+                body = body.children(hidden::marks(t, i, table, true, c, [x, right], last));
             }
         }
         let overlay = |rect: Rect| {
@@ -1282,6 +1331,6 @@ pub(super) fn alignment(align: Option<HAlign>, value: &Value) -> HAlign {
 }
 
 fn selectable(e: El, i: usize, target: Target) -> El {
-    e.on_drag(move |s: &mut Canvas, d, tx| s.pointer(i, target, d, tx))
+    e.on_drag(move |s: &mut Canvas, d, tx| s.pointer(i, target, d.into(), tx))
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.context_menu(i, target, at, tx))
 }

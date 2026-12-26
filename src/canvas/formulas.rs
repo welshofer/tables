@@ -284,6 +284,10 @@ pub(super) fn browser(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     let search = text_input(&browser.search, font(13.0, 400.0))
         .key("function-search")
         .label("Search functions")
+        .active_descendant(
+            hits.get(browser.selected)
+                .map_or_else(String::new, |f| format!("function-{}", f.name)),
+        )
         .placeholder("Search by name or description", t.muted)
         .single_line()
         .color(t.text)
@@ -327,7 +331,8 @@ pub(super) fn browser(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         let item = col()
             .key(format!("function-{}", f.name))
             .role("option")
-            .label(format!("Insert {signature}. {}", f.help))
+            .label(format!("{signature}. {}", f.help))
+            .checked(selected)
             .help(format!("{signature}\n{}", f.help))
             .w_full()
             .h(48.0)

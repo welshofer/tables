@@ -25,6 +25,7 @@ pub(super) fn tabs(s: &Canvas, t: &Theme) -> El {
             .role("radio")
             .label(label)
             .checked(on)
+            .focusable(true)
             .grow(1.0)
             .h(24.0)
             .center()
@@ -155,7 +156,7 @@ fn sort(s: &Canvas, t: &Theme) -> El {
             } else {
                 "From A to Z, smallest first"
             })
-            .h(20.0)
+            .h(24.0)
             .px(5.0)
             .items_center()
             .radius(4.0)
@@ -193,6 +194,8 @@ fn sort(s: &Canvas, t: &Theme) -> El {
         .key("sort-add")
         .role("button")
         .label("Add a column to sort by")
+        .h(24.0)
+        .center()
         .cursor(Cursor::Pointer)
         .child(text("Add Column").font(font(12.0, 500.0)).color(t.accent))
         .on_press(|s: &mut Canvas, tx: &mut Tx| {
@@ -292,12 +295,14 @@ fn filter(s: &Canvas, t: &Theme) -> El {
             .build(&kit)
             .key(format!("filter-is-{n}"))
             .w_full()
-            .h(23.0)
+            .h(24.0)
     });
     let all = el()
         .key("filter-all")
         .role("button")
         .label(if every { "Deselect All" } else { "Select All" })
+        .h(24.0)
+        .center()
         .cursor(Cursor::Pointer)
         .child(
             text(if every { "Deselect All" } else { "Select All" })

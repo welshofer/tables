@@ -64,6 +64,21 @@ pub(super) fn handles(
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn select_chart(&mut self, i: usize, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        self.notice = None;
+        if self.project().chart != Some(i) {
+            self.chart_data = None;
+        }
+        let p = self.project_mut();
+        p.far = None;
+        p.selected.clear();
+        p.chart = Some(i);
+        tx.blur();
+        tx.instant();
+    }
+
     pub(super) fn drag_chart(
         &mut self,
         i: usize,
@@ -72,22 +87,12 @@ impl Canvas {
         tx: &mut Tx,
     ) {
         if d.phase == Phase::Down {
-            self.end_rename(true);
-            self.finish(true, tx);
-            self.notice = None;
-            if self.project().chart != Some(i) {
-                self.chart_data = None;
-            }
-            let p = self.project_mut();
-            p.far = None;
-            p.selected.clear();
-            p.chart = Some(i);
+            self.select_chart(i, tx);
+            let p = self.project();
             let [x, y] = p.charts[i].position.get();
             let [w, h] = p.charts[i].size;
             d.data_rect = [x, y, w, h];
             self.drag_origins.push((i, [x, y]));
-            tx.blur();
-            tx.instant();
             return;
         }
 

@@ -186,7 +186,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             .build(&kit)
             .key(key)
             .w_full()
-            .h(23.0)
+            .h(24.0)
     };
     col()
         .w_full()

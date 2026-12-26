@@ -254,7 +254,7 @@ fn disclosure(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         .expanded(expanded)
         .focusable(true)
         .preserve_focus_on_press(true)
-        .size(22.0, 28.0)
+        .size(24.0, 28.0)
         .center()
         .radius(5.0)
         .cursor(Cursor::Pointer)

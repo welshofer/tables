@@ -48,6 +48,28 @@ pub(super) enum Target {
     All,
 }
 
+/// A click or drag on a cell or heading, or a press by VoiceOver, which has no pointer.
+#[derive(Clone, Copy)]
+pub(super) struct Press {
+    pub(super) phase: Phase,
+    pub(super) at: Option<[f32; 2]>,
+    pub(super) clicks: u32,
+    pub(super) shift: bool,
+    pub(super) cancelled: bool,
+}
+
+impl From<&mut Drag> for Press {
+    fn from(d: &mut Drag) -> Self {
+        Self {
+            phase: d.phase,
+            at: Some([d.x, d.y]),
+            clicks: d.clicks,
+            shift: d.press_mods.shift,
+            cancelled: d.cancelled(),
+        }
+    }
+}
+
 impl Target {
     fn far(self, start: Pos, end: Pos) -> Option<Pos> {
         (start != end || matches!(self, Self::Column(_) | Self::All)).then_some(end)
@@ -137,9 +159,9 @@ impl Canvas {
         self.changed();
     }
 
-    pub(super) fn pointer(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
+    pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
         let p = self.project();
-        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), Some([d.x, d.y]));
+        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
         if self.pick_chart_data(i, start, end, d, tx) {
             return;
         }
@@ -159,7 +181,7 @@ impl Canvas {
                 self.raise(i);
                 let p = self.project_mut();
                 p.selected.clear();
-                let at = if d.press_mods.shift && p.active.0 == i {
+                let at = if d.shift && p.active.0 == i {
                     match target {
                         Target::Row(_) => Pos::new(start.col, p.active.1.row),
                         Target::Column(_) => Pos::new(p.active.1.col, start.row),
@@ -180,7 +202,7 @@ impl Canvas {
         let project = &mut self.projects[self.current];
         let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
             if self.editing.is_none() {
-                project.far = target.far(project.active.1, end).filter(|_| !d.cancelled());
+                project.far = target.far(project.active.1, end).filter(|_| !d.cancelled);
                 if d.phase == Phase::Up {
                     self.changed();
                 }

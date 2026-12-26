@@ -1,7 +1,7 @@
 use super::*;
 
 impl Window {
-    fn run(&mut self, id: &str) {
+    pub(super) fn run(&mut self, id: &str) {
         self.rt.update(|s, tx| s.act(id, tx));
         self.rt.frame(FRAME);
     }
@@ -25,7 +25,7 @@ impl Window {
 }
 
 /// `B12` as a position.
-fn pos(at: &str) -> Pos {
+pub(super) fn pos(at: &str) -> Pos {
     let col = u32::from(at.as_bytes()[0] - b'A');
     Pos::new(col, at[1..].parse::<u32>().unwrap() - 1)
 }
@@ -251,4 +251,81 @@ fn fitting_filling_and_charts_only_look_at_what_can_be_seen() {
     assert_eq!(t.alongside(from), from);
     let from = Rect::cell(pos("C4"));
     assert_eq!(t.alongside(from), Rect::new(pos("C4"), pos("C6")));
+}
+
+#[test]
+fn a_mark_shows_what_is_hidden_beside_it_again() {
+    let mut w = Window::open();
+    let marks = |w: &Window| {
+        let all = w.rt.elements();
+        let keys = all.iter().filter_map(|e| e.key.clone());
+        let mut keys: Vec<_> = keys.filter(|key| key.contains("-hidden-")).collect();
+        keys.sort();
+        keys.join(" ")
+    };
+    w.drag(w.at("table-0-col-1"), w.at("table-0-col-2"));
+    w.run("hide-cols");
+    w.menu("table-0-row-5", "hide-rows");
+    w.menu("table-0-row-2", "hide-rows");
+    let all = "table-0-hidden-column-1 table-0-hidden-row-2 table-0-hidden-row-5";
+    assert_eq!(marks(&w), all);
+    let e = w.rt.elements();
+    let e = e
+        .iter()
+        .find(|e| e.key.as_deref() == Some("table-0-hidden-column-1"));
+    assert_eq!(
+        e.unwrap().accessible_name.as_deref(),
+        Some("Show columns B to C")
+    );
+    // A table with frozen parts has each of them once.
+    for frozen in ["freeze-row", "freeze-col"] {
+        w.run(frozen);
+        assert_eq!(marks(&w), all);
+    }
+    // What is being typed stays.
+    w.rt.click("table-0-A2");
+    w.keys("Web");
+    w.rt.click("table-0-hidden-column-1");
+    w.rt.click("table-0-hidden-row-5");
+    w.rt.frame(FRAME);
+    let t = w.revenue();
+    assert_eq!(
+        (t.hidden_cols.len(), t.hidden_rows.clone()),
+        (0, [2].into())
+    );
+    assert_eq!(t.sheet.input(pos("A2")), "Web");
+    assert_eq!(marks(&w), "table-0-hidden-row-2");
+    w.shortcut('z');
+    assert!(w.revenue().hidden_rows.contains(&5));
+    // In the lowest row and the narrowest column, the middle of a heading still selects, and all
+    // that is seen of two marks belongs to the right one.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.heights.insert(3, 20.0);
+        t.hidden_rows = [2, 4, 5].into();
+        t.sheet.set_width(1, 0.0);
+        t.hidden_cols = [0, 2, 3].into();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-row-3");
+    w.rt.click("table-0-col-1");
+    for (key, left) in [("row-2", 5), ("row-4", 3), ("column-0", 2), ("column-2", 0)] {
+        let (all, key) = (w.rt.elements(), format!("table-0-hidden-{key}"));
+        let mark = all.iter().position(|e| e.key.as_ref() == Some(&key));
+        let seen = all.iter().find(|e| e.parent == mark).unwrap().rect;
+        let (x, y) = (seen[0] + seen[2] - 0.5, seen[1] + seen[3] - 0.5);
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_up(x, y);
+        w.rt.frame(FRAME);
+        let t = w.revenue();
+        assert_eq!(t.hidden_rows.len() + t.hidden_cols.len(), left, "{key}");
+    }
+    assert_eq!(w.revenue().sheet.width(1), 32.0);
+    // A long table only has those that can be seen.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[1];
+        (t.rows, t.hidden_rows) = (5000, (0..2500).map(|n| 2 * n + 1).collect());
+    });
+    w.rt.frame(FRAME);
+    assert!((9..60).contains(&marks(&w).split(' ').count()));
 }

@@ -105,6 +105,14 @@ impl Canvas {
         tx.instant();
     }
 
+    /// The row that Return takes. VoiceOver is there while the list is open.
+    pub(super) fn suggested(&self) -> String {
+        match self.choices().len() {
+            0 => String::new(),
+            n => format!("suggest-{}", self.assist.pick.min(n - 1)),
+        }
+    }
+
     /// Keys that work the list while it is open.
     pub(super) fn suggest_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let choices = self.choices();
@@ -178,6 +186,7 @@ pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
             .key(format!("suggest-{i}"))
             .role("option")
             .label(format!("{name}. {help}"))
+            .checked(on)
             .w_full()
             .h(27.0)
             .px(8.0)

@@ -31,6 +31,7 @@ mod persistence;
 mod rows;
 mod rules;
 mod sidebar;
+mod spoken;
 mod structure;
 mod suggest;
 mod table_controls;
@@ -404,6 +405,10 @@ struct Canvas {
     wording: Option<charts::words::Draft>,
     /// What Copy Style took.
     look: Option<painter::Look>,
+    /// What VoiceOver was told is selected.
+    heard: Option<String>,
+    /// Whether something else than a cell has the keyboard, like a search field or a button.
+    elsewhere: bool,
     /// The inspector shows its second page.
     organizing: bool,
     draft: rules::Draft,
@@ -495,6 +500,8 @@ impl Canvas {
             noting: None,
             wording: None,
             look: None,
+            heard: None,
+            elsewhere: false,
             organizing: false,
             draft: Default::default(),
             rule_tint: Tint::Red,

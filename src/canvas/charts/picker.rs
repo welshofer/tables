@@ -105,7 +105,7 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
             .build(&kit)
             .key(key)
             .w_full()
-            .h(23.0)
+            .h(24.0)
     };
     let rename = |s: &mut Canvas, tx: &mut Tx| {
         if let Some(i) = s.project().chart {

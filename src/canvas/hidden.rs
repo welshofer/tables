@@ -1,9 +1,13 @@
 //! Rows and columns that someone hid. They keep their addresses, and formulas go on reading them.
 //! As with rows a filter leaves out, nothing done to a selection reaches what can't be seen.
 
-use super::{Project, Table};
-use crate::engine::{Pos, Rect};
+use super::view::{GUTTER, HEAD, TITLE};
+use super::{Canvas, Project, Table};
+use crate::engine::{Pos, Rect, Tint, col_name};
+use crate::theme::{Theme, font};
+use rune::{Cursor, El, Tx, el, text};
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 impl Table {
     pub(super) fn col_visible(&self, col: u32) -> bool {
@@ -146,4 +150,84 @@ impl Project {
         hidden.clear();
         self.recalculate();
     }
+}
+
+impl Table {
+    /// What someone hid between `n` and the row or column before it that can be seen.
+    fn hidden_before(&self, cols: bool, n: u32) -> Option<Range<u32>> {
+        let (hidden, seen): (_, &dyn Fn(u32) -> bool) = match cols {
+            true => (&self.hidden_cols, &|n| self.col_visible(n)),
+            false => (&self.hidden_rows, &|n| self.row_visible(n)),
+        };
+        let from = (0..n).rev().find(|&n| seen(n)).map_or(0, |n| n + 1);
+        let mut between = hidden.range(from..n);
+        let first = *between.next()?;
+        Some(first..between.next_back().unwrap_or(&first) + 1)
+    }
+}
+
+/// Marks in the heading of `n`, which goes from `start` to `end`: where something is hidden before
+/// it, and after it if it is the last. A click shows that again.
+pub(super) fn marks(
+    t: &Theme,
+    i: usize,
+    table: &Table,
+    cols: bool,
+    n: u32,
+    [start, end]: [f32; 2],
+    last: bool,
+) -> Vec<El> {
+    // They stay in the corner of a heading, clear of its middle, where a click selects, and of the
+    // grips that resize columns. Two of them share the room there is.
+    let (from, to, long, all) = match cols {
+        true => (start + 4.0, end - 9.0, 24.0, table.cols),
+        false => (start, end, 11.0, table.rows),
+    };
+    let first = table.hidden_before(cols, n);
+    let more = last.then(|| table.hidden_before(cols, all)).flatten();
+    let count = first.iter().chain(&more).count().max(1);
+    let long = ((to - from) / count as f32).clamp(1.0, long);
+    let first = first.map(|which| mark(t, i, cols, which, from, long));
+    let more = more.map(|which| mark(t, i, cols, which, to - long, long));
+    first.into_iter().chain(more).collect()
+}
+
+fn mark(t: &Theme, i: usize, cols: bool, which: Range<u32>, from: f32, long: f32) -> El {
+    let (kind, [x, y, w, h]) = match cols {
+        true => ("column", [from, TITLE + HEAD - 12.0, long, 11.0]),
+        false => ("row", [0.0, from, GUTTER / 2.0 - 1.0, long]),
+    };
+    let [first, last] = [which.start, which.end - 1].map(|n| match cols {
+        true => col_name(n),
+        false => (n + 1).to_string(),
+    });
+    let what = match first == last {
+        true => format!("Show {kind} {first}"),
+        false => format!("Show {kind}s {first} to {last}"),
+    };
+    let wide = w.min(15.0);
+    let dots = text("⋯").font(font(wide * 0.73, 700.0)).color(t.accent);
+    let dots = el().size(wide, 9.0).center().radius(4.5).child(dots);
+    el().key(format!("table-{i}-hidden-{kind}-{}", which.start))
+        .role("button")
+        .label(what.clone())
+        .help(what)
+        .absolute(x, y)
+        .size(w, h)
+        .center()
+        .cursor(Cursor::Pointer)
+        .child(dots.fill(t.fill(Tint::Green)).inert())
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.finish(true, tx);
+            let p = s.project_mut();
+            let t = &mut p.tables[i];
+            let hidden = match cols {
+                true => &mut t.hidden_cols,
+                false => &mut t.hidden_rows,
+            };
+            hidden.retain(|n| !which.contains(n));
+            p.recalculate();
+            s.changed();
+            tx.instant();
+        })
 }

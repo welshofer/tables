@@ -7,11 +7,11 @@ mod radial;
 mod resize;
 pub(super) mod words;
 
-use super::{Canvas, Project, Rename, Table, inspector, names, view};
+use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At, view};
 use crate::engine::refs::{Axis, Corner, Reference};
 use crate::engine::{Format, Pos, Rect, Splice, Style, Value, col_name, value};
 use crate::theme::{Theme, font};
-use rune::{Align, Color, Cursor, Drag, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
+use rune::{Align, Color, Cursor, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
 
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
@@ -37,7 +37,7 @@ impl ChartKind {
         matches!(self, Self::Pie | Self::Donut)
     }
 
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::Column => "Column chart",
             Self::Bar => "Bar chart",
@@ -264,7 +264,7 @@ impl Canvas {
         i: usize,
         start: Pos,
         end: Pos,
-        d: &mut Drag,
+        d: Press,
         tx: &mut Tx,
     ) -> bool {
         if self.chart_data.is_none() {
@@ -273,7 +273,7 @@ impl Canvas {
             }
             return false;
         }
-        self.chart_data = (!d.cancelled()).then(|| (i, Rect::new(start, end)));
+        self.chart_data = (!d.cancelled).then(|| (i, Rect::new(start, end)));
         self.changed();
         tx.instant();
         true
@@ -573,6 +573,11 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
             let selected = p.chart == Some(i);
             let card = el()
                 .key(format!("chart-{i}"))
+                .role("group")
+                .label(match source {
+                    Some(_) => format!("{}, {title}", chart.kind.title()),
+                    None => format!("{title}, source deleted"),
+                })
                 .absolute(0.0, 0.0)
                 .live_offset(&chart.position)
                 .size(w, h)
@@ -585,6 +590,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     if selected { t.accent } else { t.edge },
                 )
                 .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx));
+            let card = s.reachable(card, At::Chart(i));
             let card = card.child(match s.renaming == Some(Rename::Chart(i)) {
                 true => view::name_field(s, t, Rename::Chart(i))
                     .absolute(9.0, 7.0)

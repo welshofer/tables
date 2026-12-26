@@ -152,3 +152,61 @@ fn a_height_follows_its_row_when_sorting_and_nonsense_in_a_file_is_put_right() {
     (t.rows, t.heights) = (1, [(0, 20.0)].into());
     assert_eq!(t.size()[1], bottom + 20.0);
 }
+
+#[test]
+fn the_editor_grows_with_its_text_and_option_return_adds_a_line() {
+    let mut w = Window::open();
+    let editor = |w: &Window| w.rt.presented(Place::Cell.key()).unwrap().0;
+    let option_return = |w: &mut Window| {
+        let mut ev = rune::KeyEvent::from(Key::Enter);
+        ev.mods.alt = true;
+        w.rt.key(ev);
+        w.rt.frame(FRAME);
+    };
+    w.rt.click("table-0-A3");
+    w.keys("Rent");
+    let [x, y, own, high] = editor(&w);
+    let [left, top, wide, _] = w.rect("A3");
+    assert!((x - left).abs() < 1.0 && (y - top).abs() < 1.0 && (own - wide).abs() < 1.0);
+    // It stays over its cell while the table is dragged.
+    let from = w.at("table-0-title");
+    w.rt.pointer_down(from.0, from.1);
+    w.rt.pointer_move(from.0 + 31.0, from.1 - 37.0);
+    let ([x, y, ..], [left, top, ..]) = (editor(&w), w.rect("A3"));
+    assert!(
+        (x - left).abs() < 1.0 && (y - top).abs() < 1.0,
+        "{x} {left} {y} {top}"
+    );
+    w.rt.pointer_up(from.0 + 31.0, from.1 - 37.0);
+    w.rt.frame(FRAME);
+    // Longer text gets room to the right, and then more lines.
+    w.keys(" for the flat in Lisbon");
+    let grown = editor(&w);
+    assert!(grown[2] > own + 50.0 && grown[3] == high, "{grown:?}");
+    w.keys(&format!(" and {LONG} and {LONG}"));
+    assert!(editor(&w)[3] > high + 15.0);
+    w.press(Key::Escape);
+
+    w.keys("One");
+    option_return(&mut w);
+    w.keys("Two\n");
+    let at = Pos::new(0, 2);
+    let input = |w: &Window| w.rt.state.project().tables[0].sheet.input(at).to_owned();
+    assert_eq!(input(&w), "One\nTwo");
+    assert_eq!(w.rows()[2], 51.0);
+    // It survives the formula bar, which has one line.
+    w.rt.click("table-0-A3");
+    w.rt.click("formula");
+    w.press(Key::End);
+    w.keys("!");
+    option_return(&mut w);
+    w.keys("Three\n");
+    assert_eq!(input(&w).lines().count(), 3, "{:?}", input(&w));
+
+    // A formula stays as small as its cell, so that others can be clicked.
+    w.rt.click("table-0-A4");
+    w.keys("=SUM(B2:B3)+SUM(B2:B3)+SUM(B2:B3)");
+    assert_eq!(editor(&w)[2], own);
+    option_return(&mut w);
+    assert_eq!(w.rt.state.editing, None);
+}

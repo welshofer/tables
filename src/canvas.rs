@@ -908,6 +908,11 @@ impl Canvas {
         }
         match ev.key {
             Key::Escape => self.finish(false, tx),
+            // A new line within the cell.
+            Key::Enter if (ev.mods.alt || ev.mods.cmd) && !self.input.text.starts_with('=') => {
+                self.input.insert("\n");
+                self.fresh = false;
+            }
             Key::Enter => self.enter(ev.mods.shift, tx),
             Key::Tab => self.tab(ev.mods.shift, tx),
             _ => return false,

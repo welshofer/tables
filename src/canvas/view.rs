@@ -7,7 +7,7 @@ use super::{
     names, rows, sidebar, suggest,
 };
 use crate::edit::Place;
-use crate::engine::{HAlign, Pos, Rect, Style, Tint, VAlign, Value, col_name};
+use crate::engine::{HAlign, Pos, Rect, Style, TEXT_SIZE, Tint, VAlign, Value, col_name};
 use crate::theme::{Theme, font, icons, styled_font, styled_width, theme};
 use crate::ui;
 use rune::{
@@ -88,6 +88,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
     }
     world = world.children(charts::views(s, &t));
+    world = world.children(cell_editor(s, &t, &links));
     let stage = el()
         .key("canvas")
         .h_full()
@@ -225,8 +226,10 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Drag to resize    ·    Esc to cancel"
     } else if s.filling.is_some() {
         "Drag over the cells to fill    ·    Esc to cancel"
+    } else if s.editing.is_some() && !s.input.text.starts_with('=') {
+        "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {
-        "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference in a formula"
+        "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference"
     } else if let Some(said) = said {
         said
     } else if s.project().zoom < GRID_ZOOM {
@@ -373,10 +376,15 @@ fn zoom_controls(zoom: f32, t: &Theme) -> El {
 
 fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> El {
     let style = s.project().style();
-    text_input(&s.input, styled_font(&style))
+    let mut font = styled_font(&style);
+    if place == Place::Bar {
+        font.size = f32::from(TEXT_SIZE);
+    } else {
+        font.line_height = rows::line(&style);
+    }
+    text_input(&s.input, font)
         .key(place.key())
         .label("Edit cell")
-        .single_line()
         .color(t.text)
         .caret(t.accent, t.accent.alpha(0.25))
         .align_y(Align::Center)
@@ -385,6 +393,54 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
         .on_input_key(Canvas::edit_key)
         .on_pressing_change(|s: &mut Canvas, on, _| s.fresh &= !on)
         .text_highlights(links.editing_chips())
+}
+
+/// The cell someone types in, above all others. It grows with its text, but not with a formula,
+/// which would cover the cells to point at.
+fn cell_editor(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> Option<El> {
+    s.editing.filter(|place| *place == Place::Cell)?;
+    let p = s.project();
+    let (i, at) = p.active;
+    let table = &p.tables[i];
+    let style = p.style();
+    let pan = p.pan.get();
+    let [left, _] = table.position.get();
+    let [dx, dy] = table.pinned(pan);
+    let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
+    let y = TITLE + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
+    let (own, high) = (table.sheet.width(at.col) - 1.0, table.height(at.row) - 1.0);
+    let text = &*s.input.text;
+    let field = editor(s, t, Place::Cell, links);
+    let (field, width, height) = if text.starts_with('=') {
+        (field.single_line(), own, high)
+    } else {
+        // Room for the padding and the caret.
+        let around = 24.0;
+        let longest = text.split('\n').map(|line| styled_width(line, &style));
+        let room = s.world_viewport()[0] - pan[0] - left - x - 8.0;
+        let width = longest.fold(0.0, f32::max) + around;
+        let width = width.clamp(own, room.clamp(own, own.max(460.0)));
+        let lines = rows::lines(text, &style, width - around);
+        (field, width, high.max(rows::height(lines, &style)))
+    };
+    let ink = t.ink(table.tint);
+    let field = el()
+        .absolute(x, y)
+        .size(width, height)
+        .fill(t.bg)
+        .child(field.w_full().h_full().px(9.0))
+        .child(
+            el().absolute(-1.0, -1.0)
+                .size(width + 2.0, height + 2.0)
+                .border(2.0, ink)
+                .inert(),
+        );
+    // It stays with its table when that is dragged.
+    Some(
+        el().absolute(0.0, 0.0)
+            .live_offset(&table.position)
+            .child(field),
+    )
 }
 
 fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
@@ -444,7 +500,7 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
         p.range()
     );
     let field = if s.editing == Some(Place::Bar) {
-        editor(s, t, Place::Bar, links)
+        editor(s, t, Place::Bar, links).single_line()
     } else {
         links
             .preview(t)
@@ -886,7 +942,7 @@ fn table(
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
                 let (mut fits, mut whole) = (Fit::Whole, None);
                 let label = if chosen && s.editing == Some(Place::Cell) {
-                    editor(s, t, Place::Cell, links)
+                    el()
                 } else if let Some(control) = control.filter(|_| !typing) {
                     control
                 } else {

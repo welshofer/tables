@@ -478,10 +478,10 @@ impl Sheet {
         if r.min.row >= r.max.row {
             return None;
         }
-        let filled = self.filled(r);
-        r.max.row = (filled.iter().filter(|p| !self.input(**p).is_empty()))
-            .map(|p| p.row)
-            .max()?;
+        let filled = |row: &u32| {
+            (r.min.col..=r.max.col).any(|col| !self.input(Pos::new(col, *row)).is_empty())
+        };
+        r.max.row = (r.min.row..=r.max.row).rev().find(filled)?;
         // In a column of running totals the row above has one too, and those rows do sort.
         let closes = |col: u32| {
             r.max.row > r.min.row

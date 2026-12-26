@@ -1,4 +1,6 @@
-//! Keyboard access to frequently used commands without leaving the table.
+//! Keyboard access to every command without leaving the table.
+
+use std::borrow::Cow;
 
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, icon, row, text, text_input};
 
@@ -6,9 +8,21 @@ use crate::app::App;
 use crate::theme::{Theme, font, icons};
 use crate::ui::panel;
 
-const ROWS: usize = 6;
-pub(crate) type Action = (&'static str, &'static str, &'static str);
-const ACTIONS: &[Action] = &[
+const ROWS: usize = 8;
+
+/// A command by its id, with its title, its shortcut and the menu it is in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Action {
+    pub(crate) id: Cow<'static, str>,
+    pub(crate) title: Cow<'static, str>,
+    pub(crate) keys: String,
+    pub(crate) menu: &'static str,
+}
+
+/// Turns what was typed into an action of its own, such as going to a cell.
+pub(crate) type Typed = Box<dyn Fn(&str) -> Option<Action>>;
+
+const ACTIONS: &[(&str, &str, &str)] = &[
     ("find", "Find in Table", "⌘F"),
     ("go-to", "Go to Cell", "⌘L"),
     ("chart", "Show or Hide Chart", "⇧⌘K"),
@@ -37,21 +51,29 @@ const ACTIONS: &[Action] = &[
 pub struct Quick {
     query: TextEdit,
     cursor: Option<(String, usize)>,
-    actions: &'static [Action],
+    actions: Vec<Action>,
+    typed: Typed,
 }
 
 impl Default for Quick {
     fn default() -> Self {
-        Self::new(ACTIONS)
+        let action = |&(id, title, keys): &(&'static str, &'static str, &str)| Action {
+            id: id.into(),
+            title: title.into(),
+            keys: keys.into(),
+            menu: "",
+        };
+        Self::new(ACTIONS.iter().map(action).collect(), Box::new(|_| None))
     }
 }
 
 impl Quick {
-    pub(crate) fn new(actions: &'static [Action]) -> Self {
+    pub(crate) fn new(actions: Vec<Action>, typed: Typed) -> Self {
         Self {
             query: TextEdit::new(""),
             cursor: None,
             actions,
+            typed,
         }
     }
 
@@ -64,19 +86,16 @@ impl Quick {
 
     fn matches(&self) -> Vec<Action> {
         let query = self.query.text.to_lowercase();
-        let mut matches: Vec<_> = self
-            .actions
-            .iter()
-            .copied()
-            .filter(|(_, title, _)| {
-                let title = title.to_lowercase();
-                query.split_whitespace().all(|word| title.contains(word))
-            })
-            .collect();
+        let fits = |action: &&Action| {
+            let title = format!("{} {}", action.title, action.menu).to_lowercase();
+            query.split_whitespace().all(|word| title.contains(word))
+        };
+        let mut matches: Vec<_> = self.actions.iter().filter(fits).cloned().collect();
         if !query.is_empty() {
-            matches.sort_by_key(|(_, title, _)| !title.to_lowercase().starts_with(query.trim()));
+            matches.sort_by_key(|a| !a.title.to_lowercase().starts_with(query.trim()));
         }
-        matches
+        let typed = (self.typed)(self.query.text.trim());
+        typed.into_iter().chain(matches).collect()
     }
 }
 
@@ -113,8 +132,8 @@ pub(crate) fn palette<S: 'static>(
         match event.key {
             Key::Escape => run(s, None, tx),
             Key::Enter => {
-                if let Some(&(id, _, _)) = matches.get(quick.pick()) {
-                    run(s, Some(id), tx);
+                if let Some(action) = matches.get(quick.pick()) {
+                    run(s, Some(&action.id), tx);
                 }
             }
             Key::Up | Key::Down | Key::Tab if count > 0 => {
@@ -122,7 +141,7 @@ pub(crate) fn palette<S: 'static>(
                 let step = if back { count - 1 } else { 1 };
                 let index = (quick.pick() + step) % count;
                 quick.cursor = Some((quick.query.text.clone(), index));
-                tx.announce(matches[index].1, rune::LiveRegion::Polite);
+                tx.announce(&*matches[index].title, rune::LiveRegion::Polite);
             }
             _ => return false,
         }
@@ -140,12 +159,14 @@ pub(crate) fn palette<S: 'static>(
             .enumerate()
             .skip(first)
             .take(ROWS)
-            .map(|(i, (id, title, shortcut))| {
+            .map(|(i, action)| {
                 let on = i == pick;
+                let Action { id, title, keys, menu } = action;
+                let aside = if keys.is_empty() { menu.to_owned() } else { keys };
                 row()
                     .key(format!("quick-{id}"))
                     .role("option")
-                    .label(title)
+                    .label(title.clone())
                     .checked(on)
                     .w_full()
                     .h(32.0)
@@ -164,14 +185,16 @@ pub(crate) fn palette<S: 'static>(
                         text(title)
                             .font(font(13.0, 500.0))
                             .color(if on { t.on_accent } else { t.text })
+                            .truncate_fade()
+                            .min_w(0.0)
                             .grow(1.0),
                     )
-                    .child(text(shortcut).font(font(12.0, 500.0)).color(if on {
+                    .child(text(aside).font(font(12.0, 500.0)).color(if on {
                         t.on_accent
                     } else {
                         t.muted
                     }))
-                    .on_press(move |s: &mut S, tx: &mut Tx| run(s, Some(id), tx))
+                    .on_press(move |s: &mut S, tx: &mut Tx| run(s, Some(&id), tx))
             });
     let search = row()
         .w_full()

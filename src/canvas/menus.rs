@@ -6,6 +6,7 @@ use super::google::Auto;
 use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, formats, view};
 use crate::engine::{Format, HAlign, VAlign};
+use crate::quick::Action;
 use rune::{AppHandle, LiveRegion, MenuItem, Tx};
 
 pub(super) enum Row {
@@ -242,6 +243,24 @@ fn live(id: &str) -> Option<Auto> {
     })
 }
 
+/// `cmd+shift+k` as it stands in a menu: ⇧⌘K.
+fn keycaps(keys: &str) -> String {
+    let mut out = String::new();
+    for (name, sign) in [("ctrl", '⌃'), ("alt", '⌥'), ("shift", '⇧'), ("cmd", '⌘')] {
+        out.extend(keys.split('+').any(|key| key == name).then_some(sign));
+    }
+    let last = match keys.rsplit('+').next().unwrap_or_default() {
+        "up" => "↑".into(),
+        "down" => "↓".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "=" => "+".into(),
+        "-" => "−".into(),
+        key => key.to_uppercase(),
+    };
+    out + &last
+}
+
 fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<MenuItem<Canvas>> {
     rows.iter()
         .map(|row| match *row {
@@ -399,6 +418,62 @@ impl Canvas {
         }
     }
 
+    /// Every command that applies right now, for Quick Actions, and every table to go to.
+    pub(super) fn actions(&self) -> Vec<Action> {
+        let mut out = Vec::new();
+        let mut add = |title: String, id: &'static str, keys: &str, menu: &'static str| {
+            if id != "quick" && self.available(id) {
+                let (id, title, keys) = (id.into(), title.into(), keycaps(keys));
+                out.push(Action {
+                    id,
+                    title,
+                    keys,
+                    menu,
+                });
+            }
+        };
+        add("Undo".into(), "undo", "cmd+z", "Edit");
+        add("Redo".into(), "redo", "cmd+shift+z", "Edit");
+        for &(menu, rows) in BAR {
+            let named = |title: &str| match menu {
+                "Insert" => format!("Add {title}"),
+                _ => title.to_owned(),
+            };
+            for row in rows {
+                match *row {
+                    Do(title, id, keys) => {
+                        let title = self.menu_title(id).unwrap_or_else(|| named(title));
+                        add(title, id, keys, menu);
+                    }
+                    More(group, rows) => {
+                        for row in rows {
+                            if let Do(title, id, keys) = *row {
+                                let title = match title.starts_with(group) {
+                                    true => title.to_owned(),
+                                    false => format!("{}: {title}", named(group)),
+                                };
+                                add(title, id, keys, menu);
+                            }
+                        }
+                    }
+                    Line => {}
+                }
+            }
+        }
+        for (i, table) in self.project().tables.iter().enumerate() {
+            let title = format!("Go to {}", table.name).into();
+            let id = format!("table:{i}").into();
+            let menu = "Table";
+            out.push(Action {
+                id,
+                title,
+                keys: String::new(),
+                menu,
+            });
+        }
+        out
+    }
+
     pub(super) fn available(&self, id: &str) -> bool {
         #[cfg(target_os = "macos")]
         if self.google.open {
@@ -431,14 +506,16 @@ impl Canvas {
             _ if id.starts_with("align-") => p.selected.len() >= 2,
             _ if id.starts_with("distribute-") => p.selected.len() >= 3,
             _ if setting(id).is_some() => p.chart.is_none(),
-            _ => cells,
+            _ => cells && p.restructuring(id).is_ok(),
         }
     }
 
     /// Runs one command, wherever it was chosen.
     pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
         if !self.available(id) {
-            let message = "This action isn’t available for the current selection.";
+            let reason = self.project().restructuring(id).err();
+            let message =
+                reason.unwrap_or("This action isn’t available for the current selection.");
             self.notice = Some(message);
             tx.announce(message, LiveRegion::Assertive);
             return;

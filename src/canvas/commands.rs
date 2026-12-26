@@ -1,6 +1,7 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
 use super::{Canvas, Table, names};
+use crate::quick::{Action, Quick};
 use crate::{
     actions,
     edit::Place,
@@ -8,38 +9,34 @@ use crate::{
 };
 use rune::{Drag, Phase, PointerPress, Tx};
 
-const ACTIONS: &[crate::quick::Action] = &[
-    ("undo", "Undo", "⌘Z"),
-    ("redo", "Redo", "⇧⌘Z"),
-    ("find", "Find on This Canvas", "⌘F"),
-    ("find-replace", "Find and Replace", "⌥⌘F"),
-    #[cfg(target_os = "macos")]
-    ("google", "Google Sheets", ""),
-    ("new", "New Canvas", "⌘N"),
-    ("add-table", "Add Table", ""),
-    ("add-chart", "Add Chart", "⇧⌘K"),
-    ("duplicate", "Duplicate Selected Tables or Chart", "⌘D"),
-    ("delete-tables", "Delete Selected Tables", "⌫"),
-    ("fit-columns", "Fit Selected Columns", ""),
-    ("fit-rows", "Fit Selected Rows", ""),
-    ("wrap", "Wrap Text", ""),
-    ("highlight", "Highlight Cells", ""),
-    ("fit", "Fit All Tables and Charts", "⌘9"),
-    ("gather", "Gather Tables and Charts", ""),
-    ("sidebar", "Show or Hide Sidebar", "⌘\\"),
-    ("inspector", "Show or Hide Inspector", "⌥⌘I"),
-    ("reset", "Reset Layout", ""),
-    ("bold", "Bold", "⌘B"),
-    ("italic", "Italic", "⌘I"),
-    ("underline", "Underline", "⌘U"),
-    ("strike", "Strikethrough", "⇧⌘X"),
-    ("currency", "Format as Currency", ""),
-    ("percent", "Format as Percent", ""),
-    ("date", "Format as Date", ""),
-    ("zoom-in", "Zoom In", "⌘+"),
-    ("zoom-out", "Zoom Out", "⌘−"),
-    ("zoom-reset", "Zoom: Actual Size", "⌘0"),
-];
+/// Where one can go to: the name of a table, its columns and which of its rows are shown.
+struct Spot {
+    name: String,
+    cols: u32,
+    shown: Vec<bool>,
+}
+
+/// The table and the cells `B12`, `B2:D5` or `Summary::C4` stands for, without rows a filter hides.
+fn located(address: &str, spots: &[Spot], here: usize) -> Option<(usize, Rect)> {
+    let input = format!("={address}");
+    let [found] = &names::references(&input)[..] else {
+        return None;
+    };
+    let i = match &found.name {
+        Some(name) => spots.iter().position(|t| names::same(&t.name, name))?,
+        None => here,
+    };
+    let (table, r) = (&spots[i], found.reference.rect());
+    let mut rows = (r.min.row..=r.max.row.min(table.shown.len() as u32 - 1))
+        .filter(|&row| table.shown[row as usize]);
+    let first = rows.next()?;
+    let last = Pos::new(
+        r.max.col.min(table.cols - 1),
+        rows.next_back().unwrap_or(first),
+    );
+    let there = r.min.col < table.cols && found.span == (1..input.len());
+    there.then(|| (i, Rect::new(Pos::new(r.min.col, first), last)))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -90,15 +87,52 @@ impl Canvas {
     pub(super) fn show_quick(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        self.quick = Some(crate::quick::Quick::new(ACTIONS));
+        let (spots, here) = (self.spots(), self.project().active.0);
+        let go = move |typed: &str| {
+            located(typed, &spots, here).map(|_| Action {
+                title: format!("Go to {typed}").into(),
+                id: format!("go:{typed}").into(),
+                ..Action::default()
+            })
+        };
+        self.quick = Some(Quick::new(self.actions(), Box::new(go)));
         tx.focus("quick-query", false);
     }
 
     pub(super) fn quick_action(&mut self, id: Option<&str>, tx: &mut Tx) {
         self.quick = None;
-        if let Some(id) = id {
-            self.act(id, tx);
+        let Some(id) = id else { return };
+        match id.split_once(':') {
+            Some(("go", address)) => self.go_to_place(address, tx),
+            Some(("table", i)) => {
+                let i = i.parse().ok().filter(|&i| i < self.project().tables.len());
+                i.into_iter().for_each(|i| self.jump_table(i, tx));
+            }
+            _ => self.act(id, tx),
         }
+    }
+
+    fn spots(&self) -> Vec<Spot> {
+        let spot = |t: &Table| Spot {
+            name: t.name.clone(),
+            cols: t.cols,
+            shown: (0..t.rows).map(|row| t.row_visible(row)).collect(),
+        };
+        self.project().tables.iter().map(spot).collect()
+    }
+
+    fn go_to_place(&mut self, address: &str, tx: &mut Tx) {
+        let here = self.project().active.0;
+        let Some((i, range)) = located(address, &self.spots(), here) else {
+            self.notice = Some("This cell isn’t there any more.");
+            return;
+        };
+        self.jump_table(i, tx);
+        let p = self.project_mut();
+        p.selected.clear();
+        (p.active, p.far) = ((i, range.min), (!range.is_single()).then_some(range.max));
+        self.reveal_cell(i, range.min);
+        self.changed();
     }
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {

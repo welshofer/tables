@@ -818,3 +818,65 @@ fn range_totals_include_live_formulas_and_only_visible_rows() {
     assert_eq!((totals.filled, totals.sum), (2, 4850.0));
     assert_eq!(p.results.display(1, B2), "$12,000.00");
 }
+
+#[test]
+fn quick_actions_know_every_command_and_go_to_a_cell() {
+    let mut w = Window::open();
+    let quick = |w: &mut Window, typed: &str| {
+        w.shortcut('k');
+        w.keys(typed);
+    };
+    // Rows that a filter hides are nowhere to go to.
+    w.menu("table-0-col-0", "filter:0:2");
+    quick(&mut w, "Revenue::B2\n");
+    assert!(w.rt.state.quick.is_some());
+    w.press(Key::Escape);
+    quick(&mut w, "Revenue::B2:C5\n");
+    let p = w.rt.state.project();
+    assert_eq!(
+        (p.active, p.far),
+        ((0, Pos::new(1, 2)), Some(Pos::new(2, 2)))
+    );
+    w.rt.click("table-0-clear-filter");
+    quick(&mut w, "summary::d5\n");
+    assert_eq!(w.rt.state.project().active, (1, Pos::new(3, 4)));
+    quick(&mut w, "b2:c3\n");
+    let p = w.rt.state.project();
+    assert_eq!((p.active, p.range().to_string()), ((1, B2), "B2:C3".into()));
+    // Beyond the table there is nothing to go to.
+    quick(&mut w, "z900\n");
+    assert_eq!(
+        (w.rt.state.quick.is_some(), w.rt.state.project().active),
+        (true, (1, B2))
+    );
+    w.press(Key::Escape);
+    assert!(w.rt.state.quick.is_none());
+    // What would be refused isn't offered. A row can't be sorted by itself.
+    let offered = |w: &Window, id: &str| w.rt.state.actions().iter().any(|a| a.id == id);
+    assert!(offered(&w, "delete-rows") && offered(&w, "sort-up"));
+    w.rt.update(|s, _| s.project_mut().tables[1].rows = 8);
+    quick(&mut w, "d8\n");
+    assert!(!offered(&w, "sort-up"));
+    w.shortcut('a');
+    assert!(!offered(&w, "delete-rows") && offered(&w, "row-below"));
+    quick(&mut w, "summary::b2\n");
+
+    quick(&mut w, "size 20\n");
+    assert_eq!(w.rt.state.project().tables[1].sheet.style(B2).points(), 20);
+    quick(&mut w, "go revenue\n");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 0)));
+    quick(&mut w, "chart: bar\n");
+    assert_eq!(w.rt.state.project().charts[0].kind, charts::ChartKind::Bar);
+
+    // Only what applies is offered, with its shortcut.
+    quick(&mut w, "b2\n");
+    let actions = w.rt.state.actions();
+    let has = |id: &str| actions.iter().any(|a| a.id == id);
+    assert!(has("undo") && !has("redo") && !has("distribute-vertical"));
+    let find = |id: &str| actions.iter().find(|a| a.id == id).unwrap();
+    assert_eq!(find("find-replace").keys, "⌥⌘F");
+    assert_eq!(
+        (&*find("add-chart-pie").title, find("add-chart-pie").menu),
+        ("Add Chart: Pie", "Insert")
+    );
+}

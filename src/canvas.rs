@@ -48,6 +48,10 @@ struct Table {
     rows: u32,
     position: Live<[f32; 2]>,
     tint: Tint,
+    /// The first column names its rows. Whether the first row names its columns is in the sheet.
+    header_col: bool,
+    /// The last row closes the table, as totals do: it stays last and is never sorted or hidden.
+    footer: bool,
     banded: bool,
     gridlines: bool,
     freeze_row: bool,
@@ -78,12 +82,18 @@ impl Table {
             rows: INITIAL_ROWS,
             position: Live::new([0.0; 2]),
             tint: Tint::Blue,
+            header_col: false,
+            footer: false,
             banded: false,
             gridlines: true,
             freeze_row: false,
             freeze_col: false,
             filter: None,
         }
+    }
+
+    fn is_footer(&self, row: u32) -> bool {
+        self.footer && row > 0 && row + 1 == self.rows
     }
 
     fn clamp(&self, p: Pos) -> Pos {
@@ -101,6 +111,8 @@ impl Table {
             rows,
             position,
             tint,
+            header_col,
+            footer,
             banded,
             gridlines,
             freeze_row,
@@ -113,6 +125,7 @@ impl Table {
             && (*cols, *rows) == (other.cols, other.rows)
             && position.get() == other.position.get()
             && *tint == other.tint
+            && (*header_col, *footer) == (other.header_col, other.footer)
             && (*banded, *gridlines) == (other.banded, other.gridlines)
             && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
             && *filter == other.filter
@@ -131,6 +144,8 @@ impl Clone for Table {
             rows: self.rows,
             position: Live::new(self.position.get()),
             tint: self.tint,
+            header_col: self.header_col,
+            footer: self.footer,
             banded: self.banded,
             gridlines: self.gridlines,
             freeze_row: self.freeze_row,

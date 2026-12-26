@@ -6,6 +6,8 @@ mod chart_tests;
 mod fill_tests;
 #[path = "filter_tests.rs"]
 mod filter_tests;
+#[path = "footer_tests.rs"]
+mod footer_tests;
 #[path = "formula_tests.rs"]
 mod formula_tests;
 #[path = "gather_tests.rs"]

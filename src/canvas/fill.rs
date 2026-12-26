@@ -45,8 +45,9 @@ fn source(selection: Rect, right: bool) -> Option<(Rect, Rect)> {
 
 impl Table {
     /// As far down as the column beside these cells goes on.
-    fn alongside(&self, from: Rect) -> Rect {
-        let full = |col, row| row < self.rows && !self.sheet.input(Pos::new(col, row)).is_empty();
+    pub(super) fn alongside(&self, from: Rect) -> Rect {
+        let body = |row| row < self.rows && !self.is_footer(row);
+        let full = |col, row| body(row) && !self.sheet.input(Pos::new(col, row)).is_empty();
         let mut to = from;
         let cols = [from.min.col.checked_sub(1), Some(from.max.col + 1)];
         let mut cols = cols.into_iter().flatten().filter(|&c| c < self.cols);

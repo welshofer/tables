@@ -142,6 +142,7 @@ impl Canvas {
         if at.row + 1 == t.rows
             && t.rows < MAX_TABLE_ROWS
             && t.filter.is_none()
+            && !t.footer
             && (0..t.cols).any(|c| !input(c).is_empty())
             && !(0..t.cols).any(total)
         {

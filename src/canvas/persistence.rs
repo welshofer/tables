@@ -121,6 +121,10 @@ struct SavedTable {
     rows: u32,
     position: [f32; 2],
     tint: Tint,
+    #[serde(default)]
+    header_col: bool,
+    #[serde(default)]
+    footer: bool,
     banded: bool,
     gridlines: bool,
     #[serde(default)]
@@ -144,6 +148,8 @@ impl From<&Project> for SavedProject {
                 rows: t.rows,
                 position: t.position.get(),
                 tint: t.tint,
+                header_col: t.header_col,
+                footer: t.footer,
                 banded: t.banded,
                 gridlines: t.gridlines,
                 freeze_row: t.freeze_row,
@@ -241,6 +247,8 @@ impl SavedProject {
                 rows: t.rows,
                 position: Live::new(t.position),
                 tint: t.tint,
+                header_col: t.header_col,
+                footer: t.footer,
                 banded: t.banded,
                 gridlines: t.gridlines,
                 freeze_row: t.freeze_row,

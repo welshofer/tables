@@ -243,7 +243,9 @@ impl Project {
                 }
             }
         }
-        (cols, rows)
+        // The row above an empty footer doesn't take its place.
+        let footer = u32::from(target.footer);
+        (cols, (rows + footer).min(target.rows))
     }
 }
 
@@ -506,8 +508,14 @@ impl Canvas {
                     t.sheet.put(p, Cell::default());
                 }
             }
+            let added = t.rows.saturating_sub(y as u32);
+            if t.footer && added > 0 {
+                t.rows -= added;
+                p.add_rows(i, added);
+                p.recalculate();
+            }
             if i == p.active.0 {
-                p.active.1 = t.clamp(p.active.1);
+                p.active.1 = p.tables[i].clamp(p.active.1);
             }
         }
         if changed {

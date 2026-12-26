@@ -562,7 +562,9 @@ fn a_wide_tab_deleted_here_leaves_its_columns_to_the_others() {
     s.arrives(2, &tabs(10, 100, "7")).unwrap();
     assert_eq!((s.project().tables[5].cols, s.agreed().0), (100, 2));
     // Undo brings it back with the cell someone had cleared. That is still their edit.
-    s.undo(false, &mut Tx::default());
+    for _ in 0..2 {
+        s.undo(false, &mut Tx::default());
+    }
     assert_eq!(s.project().tables.len(), 8);
     s.arrives(3, &tabs(10, 90, "7")).unwrap();
     assert_eq!((s.cell(0, A1), s.cell(0, A2)), ("", ""));

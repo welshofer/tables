@@ -1,7 +1,9 @@
 //! A Google file becomes a separate canvas. Decode and validate every tab
 //! before changing the workspace or publishing a new local baseline.
 
-use super::{Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, agree, formula, grid, names};
+use super::{
+    Auto, Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, agree, formula, grid, names,
+};
 use crate::canvas::{Canvas, Project, Table};
 use crate::engine::{Cell, Pos, Sheet};
 use rune::Tx;
@@ -110,6 +112,7 @@ impl Import {
                 synced_at_ms: now_ms(),
                 snapshot: Snapshot::capture(&project),
             }),
+            live: Auto::Off,
         };
         if !link.valid_for(project.id) {
             return Err(INVALID);

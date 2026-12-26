@@ -1,4 +1,6 @@
 use super::*;
+use crate::canvas::google::{Auto, Link, live, live::Step};
+use std::time::{Duration, Instant};
 
 /// A spreadsheet in memory that takes the same requests as Google.
 struct Google {
@@ -552,4 +554,124 @@ fn what_an_empty_cell_or_text_in_a_checkbox_holds_settles_after_sending() {
     s.types(0, below, "Yes");
     assert_eq!(s.sends(&mut google), done(1, 0));
     assert_eq!(s.listed(), 0);
+}
+
+impl Canvas {
+    /// One round of automatic sync, as its worker does it, with whatever someone does meanwhile.
+    /// False if there was nothing to do now.
+    fn round_with(&mut self, google: &Google, meanwhile: impl FnOnce(&mut Self)) -> bool {
+        let Step::Go(request) = self.live_step(Instant::now(), &mut Tx::default()) else {
+            return false;
+        };
+        let read = || Ok(book(google.version, &google.sheets));
+        let news = live::round(&request, || Ok(google.version), read);
+        let project = self.project().id;
+        meanwhile(self);
+        self.live_news(project, news, Instant::now(), &mut Tx::default());
+        true
+    }
+
+    fn round(&mut self, google: &Google) -> bool {
+        self.round_with(google, |_| {})
+    }
+
+    fn syncs(&mut self, live: Auto) {
+        self.choose_live(live, &mut Tx::default());
+    }
+
+    fn footer(&self) -> Option<&str> {
+        self.live_status().map(|(status, _)| status)
+    }
+}
+
+#[test]
+fn updates_arrive_by_themselves_only_where_wanted_and_interrupt_nobody() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.types(0, B2, "15");
+    google.types(0, 1, 2, 31.0);
+    assert!(!s.round(&google));
+    assert_eq!((s.cell(0, B3), s.footer()), ("30", None));
+
+    s.syncs(Auto::Updates);
+    assert_eq!(s.footer(), Some("Syncing…"));
+    assert!(s.round(&google));
+    assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "31"));
+    assert_eq!((google.writes, s.footer()), (0, Some("Synced")));
+    // The same version again brings nothing, and undo takes back only what came.
+    s.said = None;
+    assert!(s.round(&google));
+    assert!(s.said.is_none());
+    s.undo(false, &mut Tx::default());
+    assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "30"));
+    s.undo(true, &mut Tx::default());
+
+    let place = crate::edit::Place::Cell;
+    s.editing = Some(place);
+    google.types(0, 1, 2, 32.0);
+    assert!(!s.round(&google));
+    s.editing = None;
+    s.google.open = true;
+    assert!(!s.round(&google));
+    s.google.open = false;
+    // Someone starts typing or resizing while the answer is on its way: it waits.
+    s.round_with(&google, |s| s.editing = Some(place));
+    assert_eq!(s.cell(0, B3), "31");
+    s.editing = None;
+    s.live_step(Instant::now(), &mut Tx::default());
+    assert_eq!(s.cell(0, B3), "32");
+    google.types(0, 1, 2, 33.0);
+    s.round_with(&google, |s| s.resizing = Some(0));
+    assert_eq!(s.cell(0, B3), "32");
+    s.project_mut().tables[0].rows += 1;
+    s.resizing = None;
+    s.record();
+    s.live_step(Instant::now(), &mut Tx::default());
+    assert_eq!(s.cell(0, B3), "33");
+    // A cell changed on both sides keeps this version and stays in the comparison.
+    s.types(0, B2, "16");
+    google.types(0, 1, 1, 17.0);
+    s.round(&google);
+    assert_eq!((s.cell(0, B2), s.google.open, s.listed()), ("16", false, 1));
+}
+
+#[test]
+fn trouble_is_said_once_and_tried_again_later_and_again_later_still() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Updates);
+    let start = Instant::now();
+    let (project, mut tx) = (s.project().id, Tx::default());
+    s.live_start();
+    s.live_news(project, Err("No connection."), start, &mut tx);
+    let said = "Automatic sync will try again later. No connection.";
+    assert_eq!((s.message(), s.footer()), (said, Some("Not synced")));
+    let goes = |s: &mut Canvas, seconds| {
+        let now = start + Duration::from_secs(seconds);
+        matches!(s.live_step(now, &mut Tx::default()), Step::Go(_))
+    };
+    assert!(!goes(&mut s, 30) && goes(&mut s, 41));
+    s.said = None;
+    s.live_news(project, Err("No connection."), start, &mut tx);
+    assert!(s.said.is_none());
+    assert!(!goes(&mut s, 41) && goes(&mut s, 81));
+    s.google.rounds = live::Rounds::default();
+    s.round(&google);
+    assert_eq!(s.footer(), Some("Synced"));
+
+    // An answer for a canvas that is gone is left alone.
+    google.types(0, 1, 1, 14.0);
+    let news = Ok(Some(book(google.version, &google.sheets)));
+    s.live_news(uuid::Uuid::new_v4(), news, start, &mut tx);
+    assert_eq!(s.cell(0, B2), "12");
+}
+
+#[test]
+fn whether_a_canvas_syncs_is_kept_and_an_older_file_does_not() {
+    let (mut s, _) = Canvas::linked(&[sales("12", "30")]);
+    let link = |s: &Canvas| serde_json::to_value(s.project().google.as_ref()).unwrap();
+    let before = link(&s);
+    assert!(before.get("live").is_none());
+    s.syncs(Auto::Updates);
+    let after = link(&s);
+    let live = |v: Value| serde_json::from_value::<Link>(v).unwrap().live;
+    assert_eq!((live(before), live(after)), (Auto::Off, Auto::Updates));
 }

@@ -74,7 +74,14 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
         }
     }
     let missed: Vec<_> = missed.iter().map(String::as_str).collect();
-    let linked = ["google", "google-compare", "google-update", "google-visit"];
+    let linked = [
+        "google",
+        "google-compare",
+        "google-live-off",
+        "google-live-updates",
+        "google-update",
+        "google-visit",
+    ];
     let expected = [&["filter-clear"][..], &linked, &["help"]].concat();
     assert_eq!(missed, expected);
 }

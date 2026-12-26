@@ -260,6 +260,10 @@ fn footer(s: &Canvas, t: &Theme) -> El {
             .truncate_fade()
     };
     let (status, detail, failed) = s.save_status();
+    #[cfg(target_os = "macos")]
+    let live = s.live_status();
+    #[cfg(not(target_os = "macos"))]
+    let live = None::<(&str, &str)>;
     row()
         .w_full()
         .h(FOOT)
@@ -272,6 +276,13 @@ fn footer(s: &Canvas, t: &Theme) -> El {
             text(format!("{w:.0} × {h:.0}"))
                 .key("chart-dimensions")
                 .help("Chart width and height in points")
+                .font(font(12.0, 500.0))
+                .color(t.muted)
+        }))
+        .children(live.map(|(status, detail)| {
+            text(status)
+                .key("live-status")
+                .help(detail)
                 .font(font(12.0, 500.0))
                 .color(t.muted)
         }))

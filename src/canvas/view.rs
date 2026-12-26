@@ -2,7 +2,7 @@ use super::overflow::{self, Fit};
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    controls, fill, find, formulas, inspector,
+    controls, fill, find, formulas, guides, inspector,
     layout::{GRID_ZOOM, Zoom},
     names, rows, sidebar, suggest,
 };
@@ -89,6 +89,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     world = world.children(charts::views(s, &t));
     world = world.children(cell_editor(s, &t, &links));
+    world = world.children(guides::views(s, &t));
     let stage = el()
         .key("canvas")
         .h_full()

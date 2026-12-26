@@ -231,8 +231,8 @@ fn chart_follows_data_and_moves_independently() {
     assert_eq!(p.charts[0].range.to_string(), "A1:C4");
     let table_at = p.tables[0].position.get();
     let (x, y) = w.at("chart-0-title");
-    w.drag((x, y), (x + 12.0, y - 20.0));
-    assert_eq!(w.at("chart-0-title"), (x + 12.0, y - 20.0));
+    w.drag((x, y), (x + 33.0, y - 20.0));
+    assert_eq!(w.at("chart-0-title"), (x + 33.0, y - 20.0));
     assert_eq!(w.rt.state.project().tables[0].position.get(), table_at);
     let (_, y) = w.at("chart-0-bar-B3");
     w.rt.click("table-0-B3");

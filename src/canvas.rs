@@ -13,6 +13,7 @@ mod find;
 mod formats;
 mod formulas;
 mod google;
+mod guides;
 mod history;
 mod inspector;
 mod keys;
@@ -221,7 +222,8 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
     .on_quit_request(Canvas::confirm_quit)
     .on_close(Canvas::leave)
     .on_quit(Canvas::leave)
-    .on_popup_menu(|s: &mut Canvas, request, _| s.menu = Some(request));
+    .on_popup_menu(|s: &mut Canvas, request, _| s.menu = Some(request))
+    .on_modifiers(Canvas::modifiers);
     menus::initial().into_iter().fold(app, rune::App::menu_item)
 }
 
@@ -377,6 +379,9 @@ struct Canvas {
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
     drag_origins: Vec<(usize, [f32; 2])>,
+    guides: Vec<guides::Guide>,
+    /// How far what is dragged was moved to meet them.
+    snapped: [f32; 2],
     viewport: [f32; 2],
     resizing: Option<usize>,
     /// The cells the selection would cover if it were let go now.
@@ -455,6 +460,8 @@ impl Canvas {
             menu: None,
             menus: Default::default(),
             drag_origins: vec![],
+            guides: vec![],
+            snapped: [0.0; 2],
             viewport: [0.0; 2],
             resizing: None,
             filling: None,

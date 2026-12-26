@@ -182,8 +182,8 @@ fn chart_move_and_resize_follow_the_pointer_at_half_size() {
     w.rt.click("add-chart");
     w.rt.frame(FRAME);
     let (x, y) = w.at("chart-0-title");
-    w.drag((x, y), (x - 16.0, y - 10.0));
-    assert_eq!(w.at("chart-0-title"), (x - 16.0, y - 10.0));
+    w.drag((x, y), (x - 24.0, y - 24.0));
+    assert_eq!(w.at("chart-0-title"), (x - 24.0, y - 24.0));
     let nw = w.at("chart-0-resize-nw");
     let (x, y) = w.at("chart-0-resize-se");
     let end = (x + 24.0, y + 16.0);

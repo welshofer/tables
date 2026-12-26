@@ -9,7 +9,7 @@ use crate::engine::{Cell, Pos};
 use rune::{Drag, Live, Phase, Tx};
 
 pub(super) const GAP: f32 = 32.0;
-const DRAG_THRESHOLD: f32 = 4.0;
+pub(super) const DRAG_THRESHOLD: f32 = 4.0;
 const ZOOM_STEPS: &[f32] = &[
     MIN_ZOOM, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.75, 0.9, 1.0,
     1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, MAX_ZOOM,
@@ -409,6 +409,7 @@ impl Canvas {
         // A drag that comes back to its origin is still a drag.
         d.data = d.data.max(d.dx.hypot(d.dy));
         let moved = d.data > DRAG_THRESHOLD;
+        let mut redraw = self.project().redraw_on_pan();
         if moved {
             let [dx, dy] = self.project().logical([d.dx, d.dy]);
             let translate = |[x, y]: [f32; 2]| {
@@ -419,19 +420,45 @@ impl Canvas {
                 }
             };
             if table.is_some() {
+                let p = self.project();
+                let mut ends = [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ];
                 for &(i, at) in &self.drag_origins {
-                    self.project().tables[i].position.set(translate(at));
+                    let ([x, y], [w, h]) = (translate(at), p.tables[i].size());
+                    ends = [
+                        ends[0].min(x),
+                        ends[1].min(y),
+                        ends[2].max(x + w),
+                        ends[3].max(y + h),
+                    ];
+                }
+                let [x, y, right, bottom] = ends;
+                let moving: Vec<_> = self.drag_origins.iter().map(|(i, _)| *i).collect();
+                let others = self.areas(&moving, None);
+                let free = d.cancelled() || tx.mods().cmd;
+                let area = [x, y, right - x, bottom - y];
+                let (by, changed) = self.line_up(area, &others, free);
+                redraw |= changed;
+                for &(i, at) in &self.drag_origins {
+                    let [x, y] = translate(at);
+                    let position = &self.project().tables[i].position;
+                    position.set([x + by[0], y + by[1]]);
                 }
             } else {
                 self.project().pan_to(translate(d.data_xy));
             }
         }
         if d.phase != Phase::Up {
-            if !self.project().redraw_on_pan() {
+            if !redraw {
                 tx.live_only();
             }
             return;
         }
+        self.let_go();
         if !d.cancelled() && !moved {
             self.deselect_chart();
             if table.is_some() {

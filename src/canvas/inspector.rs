@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, controls, formats, rules, table_controls, view};
+use super::{Canvas, charts, controls, formats, organize, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -128,9 +128,12 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     } else if p.selected.is_empty() {
         (
             "cell-inspector",
-            "Cell format",
+            "",
             format!("{}  ·  {}", p.tables[p.active.0].name, p.range()),
-            cells(s, t),
+            match s.organizing {
+                true => organize::page(s, t),
+                false => cells(s, t),
+            },
         )
     } else {
         let name = match p.selected.as_slice() {
@@ -156,7 +159,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 .h_full()
                 .px(16.0)
                 .py(18.0)
-                .child(text(title).font(font(16.0, 650.0)).color(t.text))
+                .child(match title {
+                    "" => organize::tabs(s, t),
+                    _ => text(title).font(font(16.0, 650.0)).color(t.text),
+                })
                 .child(
                     text(description)
                         .w_full()
@@ -319,7 +325,4 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .child(button("underline", "Underline", 88.0, style.underline))
                 .child(button("strike", "Strikethrough", 110.0, style.strike)),
         )
-        .child(rule())
-        .child(section("Highlight cells"))
-        .child(rules::section(s, t))
 }

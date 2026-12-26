@@ -1,11 +1,11 @@
 //! Filtering only changes which rows are drawn. Cell addresses and formulas
 //! continue to use the original row numbers.
-use super::rules::{Test, passes};
+use super::rules::{Test, describe, passes};
 use super::{Project, Table, commands::Target};
 use crate::engine::{Pos, Rect, Value, col_name};
 use rune::{PopupItem, PopupMenu};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The rows a table shows: those that pass the test of every column that has one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +20,8 @@ pub(super) struct Filter {
 pub(super) enum Keep {
     /// What the cell shows is one of these. The empty one stands for blank cells.
     Values(BTreeSet<String>),
+    /// It is none of these.
+    Without(BTreeSet<String>),
     Rule(Test, Vec<String>),
 }
 
@@ -55,8 +57,66 @@ impl Keep {
     pub(super) fn passes(&self, value: &Value, shown: &str) -> bool {
         match self {
             Self::Values(values) => values.contains(shown),
+            Self::Without(values) => !values.contains(shown),
             Self::Rule(test, with) => passes(*test, with, value, shown),
         }
+    }
+
+    pub(super) fn describe(&self) -> String {
+        match self {
+            Self::Values(values) | Self::Without(values) => {
+                let named = |v: &String| match &**v {
+                    "" => "(Blank)".to_owned(),
+                    v => v.replace(['\t', '\n', '\r'], " "),
+                };
+                let first: Vec<_> = values.iter().take(3).map(named).collect();
+                let names = match values.len() {
+                    0 => "Nothing".into(),
+                    n if n > 3 => format!("{} and {} more", first.join(", "), n - 3),
+                    _ => first.join(", "),
+                };
+                match self {
+                    Self::Without(_) => format!("Not {names}"),
+                    _ => names,
+                }
+            }
+            Self::Rule(test, with) => describe(*test, with),
+        }
+    }
+}
+
+impl Keep {
+    /// Lets the rows with one value through, or no longer. None once every row goes through.
+    pub(super) fn toggled(
+        keep: Option<&Self>,
+        value: String,
+        all: &[(String, Value)],
+    ) -> Option<Self> {
+        let toggle = |mut set: BTreeSet<String>| {
+            if !set.remove(&value) {
+                set.insert(value);
+            }
+            set
+        };
+        if let Some(Self::Values(values)) = keep {
+            let values = toggle(values.clone());
+            let every = all.iter().all(|(shown, _)| values.contains(shown));
+            return (!every).then_some(Self::Values(values));
+        }
+        // What is left out is kept, so that a value typed later shows up, and one that is left
+        // out stays that way while no cell has it.
+        let out = match keep {
+            Some(Self::Without(out)) => out.clone(),
+            keep => {
+                let hides = |value: &Value, shown: &str| {
+                    keep.is_some_and(|keep| !keep.passes(value, shown))
+                };
+                let out = all.iter().filter(|(shown, value)| hides(value, shown));
+                out.map(|(shown, _)| shown.clone()).collect()
+            }
+        };
+        let out = toggle(out);
+        (!out.is_empty()).then_some(Self::Without(out))
     }
 }
 
@@ -209,6 +269,24 @@ impl Project {
         }
     }
 
+    /// What the cells of a column show, each once and in order.
+    pub(super) fn column_values(&self, i: usize, col: u32) -> Vec<(String, Value)> {
+        let t = &self.tables[i];
+        let rows = u32::from(t.sheet.header || t.freeze_row)..t.rows;
+        let mut values: BTreeMap<String, Value> = BTreeMap::new();
+        for at in rows.filter(|&r| !t.is_footer(r)).map(|r| Pos::new(col, r)) {
+            let shown = self.results.display(i, at);
+            values
+                .entry(shown)
+                .or_insert_with(|| self.results.value(i, at));
+        }
+        let mut values: Vec<_> = values.into_iter().collect();
+        // Blank cells come last, as they do when sorting.
+        values
+            .sort_by(|(a, x), (b, y)| (a.is_empty().cmp(&b.is_empty())).then_with(|| x.compare(y)));
+        values
+    }
+
     /// Changes which rows a column lets through. None lets all of them through.
     pub(super) fn keep_rows(&mut self, i: usize, col: u32, keep: Option<Keep>) {
         let columns = self.whole_columns();
@@ -254,6 +332,11 @@ impl Project {
             let has = |value: &str| matches!(chosen, Some(Keep::Values(v)) if v.contains(value));
             let filled = matches!(chosen, Some(Keep::Rule(Test::Filled, _)));
             let mut choices = PopupMenu::new()
+                .item(PopupItem::new(
+                    format!("filter-more:{col}"),
+                    "Several Values or a Rule…",
+                ))
+                .separator()
                 .item(PopupItem::new(format!("filter:{col}:filled"), "Nonblank").checked(filled))
                 .item(PopupItem::new(format!("filter:{col}:blank"), "Blank").checked(has("")));
             let mut seen = BTreeSet::new();

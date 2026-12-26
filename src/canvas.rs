@@ -22,6 +22,7 @@ mod layout;
 mod menus;
 mod names;
 mod objects;
+mod organize;
 mod overflow;
 mod persistence;
 mod rows;
@@ -378,7 +379,11 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
+    /// The inspector shows its second page.
+    organizing: bool,
     draft: rules::Draft,
+    rule_tint: Tint,
+    sift: rules::Draft,
     inspector: bool,
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
@@ -460,7 +465,10 @@ impl Canvas {
             find: Default::default(),
             quick: None,
             choice: TextEdit::new(""),
+            organizing: false,
             draft: Default::default(),
+            rule_tint: Tint::Red,
+            sift: Default::default(),
             inspector: false,
             menu: None,
             menus: Default::default(),

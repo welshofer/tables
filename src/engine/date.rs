@@ -124,6 +124,17 @@ pub fn parse(s: &str) -> Option<f64> {
     }
 }
 
+/// The day, the seconds since midnight, and what is left of the next one in tenths, hundredths
+/// and so on. A hair before midnight belongs to the day after.
+fn split(serial: f64, places: u32) -> (f64, i64, i64) {
+    let unit = 10i64.pow(places);
+    let units = (serial.rem_euclid(1.0) * 86_400.0 * unit as f64).round() as i64;
+    match units == 86_400 * unit {
+        true => (serial.floor() + 1.0, 0, 0),
+        false => (serial.floor(), units / unit, units % unit),
+    }
+}
+
 /// Seconds since midnight. A time such as 2:30 PM can lie a hair before its second.
 fn seconds(serial: f64) -> i64 {
     ((serial.rem_euclid(1.0) * 86_400.0 + 1e-3).floor() as i64).min(86_399)
@@ -144,6 +155,8 @@ enum Part {
     Code(char, usize),
     /// `[h]`: all hours, not only those of the last day.
     Whole(char, usize),
+    /// `.00` behind the seconds.
+    Fraction(usize),
     /// `AM/PM`, or `A/P` for only the first letter.
     Half(bool),
     Text(char),
@@ -193,6 +206,12 @@ fn parts(pat: &str) -> Vec<Part> {
         } else if "ymdhs".contains(lower) {
             out.push(Part::Code(lower, run));
             run
+        } else if starts(".0")
+            && matches!(out.last(), Some(Part::Code('s', _) | Part::Whole('s', _)))
+        {
+            let zeros = rest[1..].bytes().take_while(|b| *b == b'0').count();
+            out.push(Part::Fraction(zeros.min(6)));
+            1 + zeros
         } else {
             out.push(Part::Text(c));
             c.len_utf8()
@@ -205,9 +224,16 @@ fn parts(pat: &str) -> Vec<Part> {
 /// Formats with a `TEXT` pattern of dates and times: `yyyy`, `mmmm`, `mmm`, `m`, `dddd`, `ddd`,
 /// `d`, `h`, `m` beside hours or seconds, `s`, `AM/PM` and `[h]`. Twice a letter pads with a zero.
 pub fn pattern(serial: f64, pat: &str) -> Option<String> {
-    let (y, m, d) = civil(serial)?;
-    let time = seconds(serial);
     let parts = parts(pat);
+    let places = parts.iter().find_map(|p| match p {
+        Part::Fraction(places) => Some(*places),
+        _ => None,
+    });
+    let (serial, time, left) = match places {
+        Some(places) => split(serial, places as u32),
+        None => (serial, seconds(serial), 0),
+    };
+    let (y, m, d) = civil(serial)?;
     let half = parts.iter().any(|p| matches!(p, Part::Half(_)));
     let code = |i: Option<usize>, want: char| {
         let mut near = i.into_iter().filter_map(|i| parts.get(i));
@@ -230,6 +256,7 @@ pub fn pattern(serial: f64, pat: &str) -> Option<String> {
         };
         out += &match *part {
             Part::Text(c) => c.into(),
+            Part::Fraction(places) => format!(".{left:0places$}"),
             Part::Half(short) => {
                 let name = if time < 43_200 { "AM" } else { "PM" };
                 name[..if short { 1 } else { 2 }].into()

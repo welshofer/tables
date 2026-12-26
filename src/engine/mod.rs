@@ -8,7 +8,7 @@ pub mod functions;
 mod maths;
 mod money;
 pub mod parse;
-mod pattern;
+pub mod pattern;
 pub mod refs;
 pub mod sheet;
 pub mod tailwind;

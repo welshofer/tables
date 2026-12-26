@@ -287,16 +287,22 @@ impl Sheet {
         let mut input = input.to_string();
         if cell.style.format != Format::Text && !input.starts_with('=') {
             let (value, format) = value::parse_literal(&input);
-            if cell.style.format == Format::Percent
+            if cell.style.format.kind() == Format::Percent
                 && format == Format::Auto
                 && matches!(value, Value::Num(_))
             {
                 input.push('%');
             }
             if cell.style.format == Format::Auto
-                || (format == Format::Date && cell.style.format != Format::Date)
+                || (format == Format::Date && cell.style.format.kind() != Format::Date)
             {
                 cell.style.format = format;
+            }
+            // Euros typed over dollars stay euros. $5 in a cell for CA$ stays Canadian.
+            let (typed, held) = (format.currency(), cell.style.format.currency());
+            if !held.is_empty() && !held.contains(&typed) {
+                cell.style.format = format;
+                cell.style.decimals = None;
             }
         }
         cell.input = input.into();
@@ -335,9 +341,16 @@ impl Sheet {
         } else {
             (edge, Pos::new(at.col, at.row - 1))
         };
-        let mut cells = self.cells.range(lo..=hi).filter(|(_, c)| !c.input.is_empty());
+        let mut cells = self
+            .cells
+            .range(lo..=hi)
+            .filter(|(_, c)| !c.input.is_empty());
         let mut next = || {
-            let item = if down { cells.next() } else { cells.next_back() };
+            let item = if down {
+                cells.next()
+            } else {
+                cells.next_back()
+            };
             item.map(|(&p, _)| p)
         };
         let Some(mut p) = next() else { return edge };

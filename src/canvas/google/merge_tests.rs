@@ -394,7 +394,7 @@ fn a_format_google_holds_the_same_way_is_not_a_difference() {
         cell(5.0, "CURRENCY", r##""$"#,##0.00"##),
         cell(0.125, "PERCENT", "0.0%"),
         cell(1234.25, "NUMBER", "#,##0.00"),
-        cell(1.0, "NUMBER", "#,##0.0"),
+        cell(1.0, "NUMBER", "0.0"),
     ];
     let said = s.arrives(2, &[book(same.clone())]).unwrap();
     assert_eq!(said, "Already up to date with Google Sheets.");

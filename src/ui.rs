@@ -880,13 +880,14 @@ fn when(ms: i64, today: f64) -> String {
 // The toolbar
 
 pub(crate) fn format_button(t: &Theme, format: Format, compact: bool) -> El {
-    let format_name = match format {
+    let format_name = match format.kind() {
         Format::Auto => "Automatic",
         Format::Number => "Number",
         Format::Currency => "Currency",
         Format::Percent => "Percent",
         Format::Date => "Date",
         Format::Text => "Plain Text",
+        Format::Custom(_) => "Custom",
     };
     button(t, "format", "Number Format")
         .pl(10.0)

@@ -4,6 +4,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
+use crate::engine::pattern::Pattern;
 use crate::engine::sheet::Summary;
 use crate::engine::{
     Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, delimited, value,
@@ -56,7 +57,10 @@ pub(crate) fn style_change(
             let next = places.saturating_add_signed(by).min(10) as u8;
             Box::new(move |st| st.decimals = Some(next))
         }
-        _ => return None,
+        _ => {
+            let own = Pattern::new(id.strip_prefix("pattern:")?);
+            Box::new(format(Format::Custom(own)))
+        }
     })
 }
 
@@ -998,7 +1002,7 @@ pub(crate) fn selection_menu(
 }
 
 pub(crate) fn format_menu(now: Format) -> PopupMenu {
-    let item = |id: &str, title: &str, f: Format| PopupItem::new(id, title).checked(now == f);
+    let item = |id: &str, title: &str, f: Format| PopupItem::new(id, title).checked(now.kind() == f);
     PopupMenu::new()
         .item(item("auto", "Automatic", Format::Auto))
         .item(item("number", "Number", Format::Number))

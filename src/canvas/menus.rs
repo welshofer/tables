@@ -2,11 +2,11 @@
 //! Quick Actions asks the same questions and runs the same commands.
 
 use super::layout::{Arrange, Zoom};
-use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, view};
+use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, formats, view};
 use crate::engine::{Format, HAlign};
 use rune::{AppHandle, LiveRegion, MenuItem, Tx};
 
-enum Row {
+pub(super) enum Row {
     /// Title, command and shortcut.
     Do(&'static str, &'static str, &'static str),
     More(&'static str, &'static [Row]),
@@ -112,17 +112,12 @@ const BAR: &[(&str, &[Row])] = &[
                 ],
             ),
             Line,
-            More(
-                "Data Format",
-                &[
-                    Do("Automatic", "auto", ""),
-                    Do("Number", "number", ""),
-                    Do("Currency", "currency", ""),
-                    Do("Percent", "percent", ""),
-                    Do("Date", "date", ""),
-                    Do("Text", "text", ""),
-                ],
-            ),
+            Do("Automatic Format", "auto", ""),
+            More("Number", formats::NUMBERS),
+            More("Currency", formats::MONEY),
+            Do("Percent", "percent", ""),
+            More("Date and Time", formats::DATES),
+            Do("Plain Text", "text", ""),
             Do("More Decimals", "more-decimals", ""),
             Do("Fewer Decimals", "fewer-decimals", ""),
             Line,
@@ -328,6 +323,9 @@ impl Canvas {
             "percent" => format(Format::Percent),
             "date" => format(Format::Date),
             "text" => format(Format::Text),
+            _ if id.starts_with("pattern:") => {
+                Some(cells && formats::is(p.results.format(i, pos), id))
+            }
             _ => {
                 let (get, _) = setting(id)?;
                 Some(p.chart.is_none() && self.styled_tables().iter().all(|&i| get(&p.tables[i])))
@@ -445,6 +443,7 @@ impl Canvas {
             "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
             | "delete-cols" | "fit-columns" | "sort-up" | "sort-down" | "filter-clear"
             | "paste-values" => self.command(id, tx),
+            _ if id.starts_with("pattern:") => self.format(id, tx),
             _ => {
                 if let Some(action) = Arrange::named(id) {
                     self.project_mut().arrange_selected(action);

@@ -49,7 +49,7 @@ fn bars(app: &App, r: Rect) -> Result<Vec<Bar>, &'static str> {
         .flat_map(|c| values.range(Pos::new(c, from.row)..=Pos::new(c, r.max.row)));
     for (&pos, cell) in positions {
         let amount = match cell.value {
-            Value::Num(n) if cell.format != Format::Date => n,
+            Value::Num(n) if cell.format.kind() != Format::Date => n,
             Value::Text(_) if pos == from => continue,
             _ => return Err("Select numbers without dates, text or errors in the value range."),
         };

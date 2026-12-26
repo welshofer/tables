@@ -79,7 +79,7 @@ fn the_first_rule_that_fits_wins_and_a_click_takes_one_away() {
             rule(Test::Starts, "ret", Tint::Green),
             rule(Test::Contains, "e", Tint::Blue),
         ];
-        s.inspector = true;
+        (s.inspector, s.organizing) = (true, true);
     });
     w.rt.frame(FRAME);
     let channel = |row| Pos::new(0, row);

@@ -190,3 +190,112 @@ fn filters_saved_by_earlier_versions_still_work() {
         assert_eq!(shown.map(|s| keep.passes(&Value::text(s), s)), passes);
     }
 }
+
+#[test]
+fn columns_filter_together_by_values_and_by_a_rule() {
+    let mut w = Window::open();
+    let rows = |w: &Window| {
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>()
+    };
+    w.menu("table-0-col-0", "filter-more:0");
+    assert!(w.rt.state.organizing && w.rt.find("cell-inspector").is_some());
+    // Online, Retail, Wholesale, Events and Total are there in order, all checked.
+    let names: Vec<_> = w.rt.state.project().column_values(0, 0);
+    let names: Vec<_> = names.iter().map(|(shown, _)| &**shown).collect();
+    assert_eq!(names, ["Events", "Online", "Retail", "Total", "Wholesale"]);
+    w.rt.click("filter-is-1");
+    w.rt.frame(FRAME);
+    assert_eq!(rows(&w), [0, 2, 3, 4, 5]);
+    // What is typed later shows up, since only Online is left out.
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .enter(Pos::new(0, 1), "Mail");
+        s.project_mut().recalculate();
+    });
+    assert_eq!(rows(&w), [0, 1, 2, 3, 4, 5]);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .enter(Pos::new(0, 1), "Online");
+        s.project_mut().recalculate();
+    });
+
+    // It stays left out while no cell has it.
+    let on = w.rt.state.project().tables[0].filter.as_ref();
+    let on = on.and_then(|f| f.on(0)).cloned();
+    let without = filters::Keep::toggled(on.as_ref(), "Retail".into(), &[]).unwrap();
+    assert_eq!(without.describe(), "Not Online, Retail");
+    // What is being typed goes into its cell before the row is hidden.
+    w.rt.click("table-0-A3");
+    w.keys("Shop");
+    w.rt.click("filter-is-2");
+    w.rt.frame(FRAME);
+    let input = |w: &Window, row| {
+        let p = w.rt.state.project();
+        p.tables[0].sheet.input(Pos::new(0, row)).to_owned()
+    };
+    assert_eq!([input(&w, 0), input(&w, 2)], ["Channel", "Shop"]);
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(
+        (input(&w, 2), rows(&w)),
+        ("Retail".into(), vec![0, 2, 3, 4, 5])
+    );
+
+    // A rule on another column narrows it further.
+    w.menu("table-0-col-1", "filter-more:1");
+    w.rt.click("filter-test");
+    w.pick("Between");
+    w.rt.frame(FRAME);
+    w.keys("$2000");
+    w.rt.click("filter-value-1");
+    w.keys("5000\n");
+    assert_eq!(rows(&w), [0, 2, 3]);
+    let filter = w.rt.state.project().tables[0].filter.clone().unwrap();
+    let told: Vec<_> = filter
+        .columns()
+        .iter()
+        .map(|(c, keep)| (*c, keep.describe()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (0, "Not Online".into()),
+            (1, "Between $2000 and 5000".into())
+        ]
+    );
+    // The rule is there again when the page is opened for that column.
+    w.menu("table-0-col-0", "filter-more:0");
+    w.menu("table-0-col-1", "filter-more:1");
+    assert!(w.rt.state.sift.read().unwrap().1 == ["$2000", "5000"]);
+
+    // They follow their columns, are kept with the canvas, and go away one by one.
+    w.menu("table-0-col-0", "col-left");
+    let columns = |w: &Window| {
+        let filter = w.rt.state.project().tables[0].filter.clone();
+        filter.map(|f| f.columns().iter().map(|(c, _)| *c).collect::<Vec<_>>())
+    };
+    assert_eq!((columns(&w), rows(&w)), (Some(vec![1, 2]), vec![0, 2, 3]));
+    let saved = serde_json::to_string(&w.rt.state.project().tables[0].filter).unwrap();
+    let back: Option<filters::Filter> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(back.unwrap().columns().len(), 2);
+    w.rt.click("filter-remove-1");
+    w.rt.frame(FRAME);
+    assert_eq!((columns(&w), rows(&w)), (Some(vec![2]), vec![0, 1, 2, 3]));
+    w.rt.click("filter-remove-2");
+    w.rt.frame(FRAME);
+    assert_eq!((columns(&w), rows(&w).len()), (None, 6));
+
+    // Nothing checked shows no rows but the header, and the menu shows just one value.
+    w.rt.click("filter-all");
+    w.rt.frame(FRAME);
+    assert_eq!(rows(&w), [0]);
+    w.rt.click("filter-all");
+    w.rt.frame(FRAME);
+    assert_eq!(rows(&w).len(), 6);
+    w.shortcut('z');
+    assert_eq!(rows(&w), [0]);
+}

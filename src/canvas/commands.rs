@@ -249,6 +249,9 @@ impl Canvas {
             "clear-style" => self.format(id, tx),
             "freeze-row" | "freeze-col" | "filter-clear" => self.project_mut().filter_command(id),
             _ if id.starts_with("filter:") => self.project_mut().filter_command(id),
+            _ if id.starts_with("filter-more:") => {
+                return self.show_filter(id["filter-more:".len()..].parse().ok(), tx);
+            }
             _ => self.structure(id),
         }
         self.changed();

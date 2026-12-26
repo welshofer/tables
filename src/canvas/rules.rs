@@ -7,8 +7,8 @@ use crate::engine::{Pos, Rect, Splice, Style, Tint, Value};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
 use rune::{
-    Align, Cursor, El, Key, KeyEvent, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row, text,
-    text_input,
+    Align, Color, Cursor, El, Key, KeyEvent, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon,
+    row, text, text_input,
 };
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +133,12 @@ pub(super) fn passes(test: Test, values: &[String], value: &Value, shown: &str) 
     }
 }
 
+pub(super) fn describe(test: Test, values: &[String]) -> String {
+    format!("{} {}", test.title(), values.join(" and "))
+        .trim()
+        .into()
+}
+
 impl Rule {
     fn rect(&self) -> Rect {
         let [left, right, top, bottom] = self.area;
@@ -144,7 +150,7 @@ impl Rule {
     }
 
     fn describe(&self) -> String {
-        format!("{} {}", self.test.title(), self.values.join(" and "))
+        describe(self.test, &self.values)
     }
 }
 
@@ -170,11 +176,10 @@ impl Table {
     }
 }
 
-/// A rule being made.
+/// A comparison someone is making, for a rule that colors cells or one that filters rows.
 pub(super) struct Draft {
     test: Test,
     values: [TextEdit; 2],
-    tint: Tint,
 }
 
 impl Default for Draft {
@@ -182,33 +187,152 @@ impl Default for Draft {
         Self {
             test: Test::default(),
             values: ["", ""].map(TextEdit::new),
-            tint: Tint::Red,
         }
     }
 }
 
+impl Draft {
+    pub(super) fn of(test: Test, values: &[String]) -> Self {
+        let value = |i: usize| TextEdit::new(values.get(i).cloned().unwrap_or_default());
+        Self {
+            test,
+            values: [0, 1].map(value),
+        }
+    }
+
+    /// The test and its values, or what is missing.
+    pub(super) fn read(&self) -> Result<(Test, Vec<String>), &'static str> {
+        let values = self.values.iter().take(self.test.values());
+        let values: Vec<_> = values.map(|v| v.text.trim().to_owned()).collect();
+        if values.iter().any(String::is_empty) {
+            return Err("Type what to compare the cells with.");
+        }
+        if self.test.numeric() && values.iter().any(|v| number(v).is_none()) {
+            return Err("Type a number, an amount or a date.");
+        }
+        Ok((self.test, values))
+    }
+
+    /// The menu of tests and the fields for its values. Return in a field is `done`.
+    pub(super) fn fields(
+        &self,
+        t: &Theme,
+        name: &'static str,
+        about: &str,
+        of: fn(&mut Canvas) -> &mut Self,
+        done: fn(&mut Canvas, &mut Tx),
+    ) -> [El; 2] {
+        let test = self.test;
+        let choose = row()
+            .key(format!("{name}-test"))
+            .role("button")
+            .label(format!("{about}: {}", test.title()))
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .items_center()
+            .radius(6.0)
+            .fill(t.field)
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .child(small(test.title().into(), t.text).grow(1.0))
+            .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
+            .on_press(move |_: &mut Canvas, tx: &mut Tx| {
+                let menu = Test::ALL.iter().enumerate();
+                let menu = menu.fold(PopupMenu::new(), |menu, (n, &(kind, title))| {
+                    let menu = match n {
+                        8 | 12 => menu.separator(),
+                        _ => menu,
+                    };
+                    menu.item(PopupItem::new(title, title).checked(kind == test))
+                });
+                tx.popup_menu(
+                    menu,
+                    format!("{name}-test"),
+                    move |s: &mut Canvas, id, tx| {
+                        let chosen = Test::ALL.iter().find(|(_, title)| Some(*title) == id);
+                        if let Some((test, _)) = chosen {
+                            of(s).test = *test;
+                            tx.focus(format!("{name}-value-0"), false);
+                            tx.instant();
+                        }
+                    },
+                );
+            });
+        let fields = (0..test.values()).map(|n| {
+            let label = if n == 0 { "Value" } else { "And" };
+            text_input(&self.values[n], font(12.0, 400.0))
+                .key(format!("{name}-value-{n}"))
+                .label(label)
+                .placeholder(label, t.muted)
+                .single_line()
+                .align_y(Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(28.0)
+                .px(8.0)
+                .radius(6.0)
+                .fill(t.field)
+                .color(t.text)
+                .on_edit(move |s: &mut Canvas| &mut of(s).values[n])
+                .on_input_key(move |s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx| {
+                    if ev.key == Key::Enter {
+                        done(s, tx);
+                    }
+                    ev.key == Key::Enter
+                })
+        });
+        [choose, row().w_full().gap(6.0).children(fields)]
+    }
+}
+
+pub(super) fn small(label: String, ink: Color) -> El {
+    text(label).font(font(12.0, 500.0)).color(ink).truncate()
+}
+
+/// A wide button that finishes what is above it.
+pub(super) fn finish(t: &Theme, key: &'static str, label: &'static str) -> El {
+    el().key(key)
+        .role("button")
+        .label(label)
+        .w_full()
+        .h(28.0)
+        .center()
+        .radius(6.0)
+        .fill(t.field)
+        .hover(t.hover)
+        .press(t.press)
+        .cursor(Cursor::Pointer)
+        .child(small(label.into(), t.text))
+}
+
+/// The button that takes a rule away.
+pub(super) fn remove(t: &Theme, key: String, what: &str, ink: Color) -> El {
+    el().key(key)
+        .role("button")
+        .label(format!("Remove {what}"))
+        .size(20.0, 20.0)
+        .radius(4.0)
+        .center()
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .child(icon(&icons::CLOSE, 12.0).color(ink))
+}
+
 impl Canvas {
     pub(super) fn show_rules(&mut self, tx: &mut Tx) {
-        self.inspector = true;
-        // The rules are the last thing in a long inspector.
+        (self.inspector, self.organizing) = (true, true);
         tx.scroll_into_view("rule-add");
         tx.focus("rule-value-0", false);
         tx.instant();
     }
 
     fn add_rule(&mut self, tx: &mut Tx) {
-        let Draft { test, values, tint } = &self.draft;
-        let values = values.iter().take(test.values());
-        let values: Vec<_> = values.map(|v| v.text.trim().to_owned()).collect();
-        if values.iter().any(String::is_empty) {
-            self.notice = Some("Type what to compare the cells with.");
-            return;
-        }
-        if test.numeric() && values.iter().any(|v| number(v).is_none()) {
-            self.notice = Some("Type a number, an amount or a date.");
-            return;
-        }
-        let (test, fill) = (*test, Some(*tint));
+        let (test, values) = match self.draft.read() {
+            Ok(rule) => rule,
+            Err(missing) => return self.notice = Some(missing),
+        };
+        let fill = Some(self.rule_tint);
         let p = self.project_mut();
         let Rect { min, max } = p.range();
         p.tables[p.active.0].rules.push(Rule {
@@ -219,17 +343,10 @@ impl Canvas {
             color: None,
             bold: false,
         });
-        self.draft.values = ["", ""].map(TextEdit::new);
+        self.draft = Draft::of(test, &[]);
         self.notice = None;
         self.changed();
         tx.instant();
-    }
-
-    fn rule_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if ev.key == Key::Enter {
-            self.add_rule(tx);
-        }
-        ev.key == Key::Enter
     }
 }
 
@@ -237,7 +354,6 @@ impl Canvas {
 pub(super) fn section(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     let (i, range) = (p.active.0, p.range());
-    let small = |label: String, ink| text(label).font(font(12.0, 500.0)).color(ink).truncate();
     let meets = |r: Rect| {
         let across = r.min.col <= range.max.col && range.min.col <= r.max.col;
         across && r.min.row <= range.max.row && range.min.row <= r.max.row
@@ -249,21 +365,14 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
             let ink = rule
                 .color
                 .map_or_else(|| t.text_on(rule.fill), |c| t.ink(c));
-            let remove = el()
-                .key(format!("rule-remove-{n}"))
-                .role("button")
-                .label(format!("Remove rule {}", rule.describe()))
-                .size(20.0, 20.0)
-                .radius(4.0)
-                .center()
-                .hover(t.hover)
-                .cursor(Cursor::Pointer)
-                .child(icon(&icons::CLOSE, 12.0).color(ink))
-                .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            let what = format!("rule {}", rule.describe());
+            let remove = remove(t, format!("rule-remove-{n}"), &what, ink).on_press(
+                move |s: &mut Canvas, tx: &mut Tx| {
                     s.project_mut().tables[i].rules.remove(n);
                     s.changed();
                     tx.instant();
-                });
+                },
+            );
             row()
                 .key(format!("rule-{n}"))
                 .help(format!("Applies to {}", rule.rect()))
@@ -277,58 +386,10 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
                 .child(small(rule.describe(), ink).grow(1.0))
                 .child(remove)
         });
-    let test = s.draft.test;
-    let choose = row()
-        .key("rule-test")
-        .role("button")
-        .label(format!("Highlight cells: {}", test.title()))
-        .w_full()
-        .h(28.0)
-        .px(8.0)
-        .items_center()
-        .radius(6.0)
-        .fill(t.field)
-        .hover(t.hover)
-        .cursor(Cursor::Pointer)
-        .child(small(test.title().into(), t.text).grow(1.0))
-        .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
-        .on_press(move |_: &mut Canvas, tx: &mut Tx| {
-            let menu = Test::ALL.iter().enumerate();
-            let menu = menu.fold(PopupMenu::new(), |menu, (n, &(kind, title))| {
-                let menu = if n == 8 || n == 12 {
-                    menu.separator()
-                } else {
-                    menu
-                };
-                menu.item(PopupItem::new(title, title).checked(kind == test))
-            });
-            tx.popup_menu(menu, "rule-test", |s: &mut Canvas, id, tx| {
-                let chosen = Test::ALL.iter().find(|(_, title)| Some(*title) == id);
-                if let Some((test, _)) = chosen {
-                    s.draft.test = *test;
-                    tx.focus("rule-value-0", false);
-                    tx.instant();
-                }
-            });
-        });
-    let fields = (0..test.values()).map(|n| {
-        let label = if n == 0 { "Value" } else { "And" };
-        text_input(&s.draft.values[n], font(12.0, 400.0))
-            .key(format!("rule-value-{n}"))
-            .label(label)
-            .placeholder(label, t.muted)
-            .single_line()
-            .align_y(Align::Center)
-            .grow(1.0)
-            .min_w(0.0)
-            .h(28.0)
-            .px(8.0)
-            .radius(6.0)
-            .fill(t.field)
-            .color(t.text)
-            .on_edit(move |s: &mut Canvas| &mut s.draft.values[n])
-            .on_input_key(Canvas::rule_key)
-    });
+    let of: fn(&mut Canvas) -> &mut Draft = |s| &mut s.draft;
+    let [choose, fields] = s
+        .draft
+        .fields(t, "rule", "Highlight cells", of, Canvas::add_rule);
     let tints = [
         Tint::Red,
         Tint::Orange,
@@ -338,35 +399,22 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
         Tint::Purple,
     ];
     let tints = tints.map(|tint| {
-        ui::tint_button(t, true, Some(s.draft.tint), Some(tint))
+        ui::tint_button(t, true, Some(s.rule_tint), Some(tint))
             .key(format!("rule-tint-{}", tint.name()))
             .size(24.0, 24.0)
             .radius(12.0)
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
-                s.draft.tint = tint;
+                s.rule_tint = tint;
                 tx.instant();
             })
     });
-    let add = el()
-        .key("rule-add")
-        .role("button")
-        .label("Add rule")
-        .w_full()
-        .h(28.0)
-        .center()
-        .radius(6.0)
-        .fill(t.field)
-        .hover(t.hover)
-        .press(t.press)
-        .cursor(Cursor::Pointer)
-        .child(small("Add Rule".into(), t.text))
-        .on_press(Canvas::add_rule);
+    let add = finish(t, "rule-add", "Add Rule").on_press(Canvas::add_rule);
     col()
         .w_full()
         .gap(6.0)
         .children(rules)
         .child(choose)
-        .child(row().w_full().gap(6.0).children(fields))
+        .child(fields)
         .child(row().w_full().gap(12.0).children(tints))
         .child(add)
 }

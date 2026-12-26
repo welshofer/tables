@@ -197,7 +197,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 - **Format → Highlight Cells…** colors cells by their value, such as amounts below zero, dates before a day, or text that contains a word. The first rule that fits wins. Rules from Google Sheets come along. Rules you make here stay here.
 - Right-click a selection to copy it as CSV or paste just the values (Shift-Command-V). Regular paste carries formulas and styles. A cut pasted into another canvas leaves the original cells intact.
 - **Table → Header Row**, **Header Column** and **Footer Row** mark the first row, the first column and the last row. A footer stays last when you sort, filter, paste or add rows, and its totals take in the rows added above it. Charts and the totals of a selection leave it out.
-- Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single displayed value, blanks or nonblanks. Rows have to pass the filters of all columns. Choose the checked value again to take the filter off its column, or click **Clear filter** in the title to restore all rows. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
+- Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single value, blanks or nonblanks. For more, open **Organize** in the inspector: check the values to show, or make a rule such as *Greater than 100*. Rows have to pass the filters of all columns. Click **Clear filter** in the title to restore all rows. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
 
 ### Linked charts
 

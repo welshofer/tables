@@ -5,7 +5,7 @@ use super::merge::Content;
 use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{
-    Format, HAlign, Style, Tint, Value as CellValue, pattern::Pattern, value::parse_literal,
+    Format, HAlign, Style, Tint, VAlign, Value as CellValue, pattern::Pattern, value::parse_literal,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -304,6 +304,13 @@ fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
         },
         color,
         fill,
+        wrap: v["wrapStrategy"] == "WRAP",
+        valign: match v["verticalAlignment"].as_str() {
+            Some("TOP") => Some(VAlign::Top),
+            Some("MIDDLE") => Some(VAlign::Middle),
+            Some("BOTTOM") => Some(VAlign::Bottom),
+            _ => None,
+        },
     }
 }
 
@@ -418,6 +425,7 @@ mod tests {
             align: Some(HAlign::Right),
             color: Some(Tint::Black),
             fill: Some(Tint::White),
+            ..Style::default()
         };
         assert_eq!(t.cells[2], (2, 7, "0.15".into(), expected));
     }

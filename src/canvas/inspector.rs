@@ -1,6 +1,6 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
 use super::{Canvas, charts, formats, table_controls, view};
-use crate::engine::{Format, HAlign, Tint};
+use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
 use rune::{El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
@@ -252,6 +252,29 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .child(section("Decimals").grow(1.0))
                 .child(button("fewer-decimals", "−", 34.0, false).help("Fewer Decimals"))
                 .child(button("more-decimals", "+", 34.0, false).help("More Decimals")),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .child(button(
+                    "top",
+                    "Top",
+                    40.0,
+                    style.valign == Some(VAlign::Top),
+                ))
+                .child(button(
+                    "middle",
+                    "Middle",
+                    52.0,
+                    style.valign.unwrap_or(VAlign::Middle) == VAlign::Middle,
+                ))
+                .child(button(
+                    "bottom",
+                    "Bottom",
+                    52.0,
+                    style.valign == Some(VAlign::Bottom),
+                ))
+                .child(button("wrap", "Wrap", 42.0, style.wrap).help("Wrap Text")),
         )
         .child(rule())
         .child(section("Text color"))

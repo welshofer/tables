@@ -30,6 +30,8 @@ mod objects_tests;
 mod persistence_tests;
 #[path = "project_tests.rs"]
 mod project_tests;
+#[path = "rows_tests.rs"]
+mod rows_tests;
 #[path = "suggest_tests.rs"]
 mod suggest_tests;
 #[path = "zoom_tests.rs"]

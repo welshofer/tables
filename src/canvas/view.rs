@@ -3,10 +3,12 @@ use super::{
     commands::Target,
     fill, find, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
-    names, sidebar, suggest,
+    names,
+    rows::LINE,
+    sidebar, suggest,
 };
 use crate::edit::Place;
-use crate::engine::{HAlign, Pos, Rect, Tint, Value, col_name};
+use crate::engine::{HAlign, Pos, Rect, Tint, VAlign, Value, col_name};
 use crate::theme::{Theme, cell_font, font, icons, theme};
 use crate::ui;
 use rune::{Align, Cursor, Cx, El, Icon, Spring, Tx, col, el, icon, row, text, text_input};
@@ -706,6 +708,14 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, left: f32) -> El {
     card
 }
 
+/// A visible row: how many are above it, its number, and where it is.
+struct Line {
+    slot: usize,
+    r: u32,
+    y: f32,
+    h: f32,
+}
+
 fn table(
     s: &Canvas,
     i: usize,
@@ -755,14 +765,16 @@ fn table(
     };
     let editing =
         (s.editing == Some(Place::Cell) && project.active.0 == i).then_some(project.active.1);
-    let rows: Vec<_> = table
-        .visible_rows()
-        .enumerate()
-        .filter(|&(slot, r)| {
-            let y = top + slot as f32 * CELL_H + if r == 0 { dy } else { 0.0 };
-            visible(0.0, y, width, CELL_H) || editing.is_some_and(|p| p.row == r)
-        })
-        .collect();
+    let mut bottom = top;
+    let mut rows = Vec::new();
+    for (slot, r) in table.visible_rows().enumerate() {
+        let (y, h) = (bottom, table.height(r));
+        let shown = y + if r == 0 { dy } else { 0.0 };
+        if visible(0.0, shown, width, h) || editing.is_some_and(|p| p.row == r) {
+            rows.push(Line { slot, r, y, h });
+        }
+        bottom += h;
+    }
     let mut x = GUTTER;
     let mut columns = Vec::new();
     for c in 0..table.cols {
@@ -788,7 +800,7 @@ fn table(
                     .size(GUTTER - 1.0, HEAD - 1.0),
                 );
             }
-            for &(slot, r) in rows.iter().filter(|(_, r)| lines.contains(r)) {
+            for &Line { r, y, h, .. } in rows.iter().filter(|line| lines.contains(&line.r)) {
                 let on = range.is_some_and(|rect| (rect.min.row..=rect.max.row).contains(&r));
                 body = body.child(
                     heading(
@@ -797,8 +809,8 @@ fn table(
                         on,
                         Target::Row(r),
                     )
-                    .absolute(0.0, top + slot as f32 * CELL_H)
-                    .size(GUTTER - 1.0, CELL_H - 1.0),
+                    .absolute(0.0, y)
+                    .size(GUTTER - 1.0, h - 1.0),
                 );
             }
         }
@@ -821,7 +833,7 @@ fn table(
                     .size(w - 1.0, HEAD - 1.0),
                 );
             }
-            for &(slot, r) in rows.iter().filter(|(_, r)| lines.contains(r)) {
+            for &Line { slot, r, y, h } in rows.iter().filter(|line| lines.contains(&line.r)) {
                 let p = Pos::new(c, r);
                 let chosen = range.is_some() && p == project.active.1;
                 let style = table.sheet.style(p);
@@ -839,11 +851,22 @@ fn table(
                         (_, Some(tint)) => t.ink(tint),
                         _ => t.text_on(style.fill),
                     };
-                    text(shown)
-                        .font(cell_font(style.bold, style.italic))
-                        .color(ink)
-                        .truncate_fade()
-                        .align_y(Align::Center)
+                    // As many lines as fit. A row someone made lower shows fewer.
+                    let fit = ((h - CELL_H) / LINE).round().max(0.0) as usize + 1;
+                    let wraps = style.wrap || table.sheet.input(p).contains('\n');
+                    let mut font = cell_font(style.bold, style.italic);
+                    font.line_height = LINE;
+                    let label = text(shown).font(font).color(ink);
+                    let label = match wraps && fit > 1 {
+                        true => label.max_lines(fit),
+                        false => label.truncate_fade(),
+                    };
+                    label
+                        .align_y(match style.valign {
+                            Some(VAlign::Top) => Align::Start,
+                            Some(VAlign::Bottom) => Align::End,
+                            _ => Align::Center,
+                        })
                         .align(match alignment(style.align, &value) {
                             HAlign::Left => Align::Start,
                             HAlign::Center => Align::Center,
@@ -863,13 +886,17 @@ fn table(
                     t.bg
                 };
                 let gap = if table.gridlines { 1.0 } else { 0.0 };
-                let mut cell = el()
-                    .key(format!("table-{i}-{p}"))
-                    .absolute(x, top + slot as f32 * CELL_H)
-                    .size(w - gap, CELL_H - gap)
-                    .fill(fill)
-                    .cursor(Cursor::Default)
-                    .child(label.w_full().h_full().px(9.0));
+                let mut cell =
+                    el().key(format!("table-{i}-{p}"))
+                        .absolute(x, y)
+                        .size(w - gap, h - gap)
+                        .fill(fill)
+                        .cursor(Cursor::Default)
+                        .child(label.w_full().h_full().px(9.0).py(if h > CELL_H {
+                            8.0
+                        } else {
+                            0.0
+                        }));
                 if s.find.marks(i, p) {
                     cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));
                 }
@@ -879,11 +906,11 @@ fn table(
                 body = body.child(selectable(cell, i, Target::Cell(p)));
             }
         }
-        if let Some(&(slot, _)) = rows
+        if let Some(line) = rows
             .last()
-            .filter(|(_, r)| lines.contains(r) && table.is_footer(*r))
+            .filter(|line| lines.contains(&line.r) && table.is_footer(line.r))
         {
-            let y = top + slot as f32 * CELL_H - 1.5;
+            let y = line.y - 1.5;
             let across = columns.iter().filter(|(c, _, _)| cols.contains(c));
             let end = across.map(|(_, x, w)| x + w).fold(0.0, f32::max);
             body = body.child(
@@ -892,6 +919,27 @@ fn table(
                     .fill(color.alpha(0.55))
                     .inert(),
             );
+        }
+        if cols.start == 0 {
+            for &Line { r, y, h, .. } in rows.iter().filter(|line| lines.contains(&line.r)) {
+                body = body.child(
+                    el().key(format!("table-{i}-resize-row-{r}"))
+                        .label(format!("Resize row {}", r + 1))
+                        .help("Drag to resize or double-click to fit")
+                        .absolute(0.0, (y + h - 4.0).min(height - 7.0))
+                        .size(GUTTER, 7.0)
+                        .center()
+                        .cursor(Cursor::ResizeRow)
+                        .hover_group()
+                        .on_drag(move |s: &mut Canvas, d, tx| s.resize_row(i, r, d, tx))
+                        .child(
+                            el().size(GUTTER - 7.0, 2.0)
+                                .radius(1.0)
+                                .fill(t.accent)
+                                .group_opacity(0.0, 1.0),
+                        ),
+                );
+            }
         }
         // Dividers get a wider hit area than the line itself.
         if lines.start == 0 {
@@ -918,10 +966,10 @@ fn table(
         }
         let overlay = |rect: Rect| {
             let x = table.x(rect.min.col);
-            let y = table.row_slot(rect.min.row);
-            let h = table.row_slot(rect.max.row + 1) - y;
-            el().absolute(GUTTER + x, top + y as f32 * CELL_H)
-                .size(table.x(rect.max.col + 1) - x, h as f32 * CELL_H)
+            let y = table.y(rect.min.row);
+            let h = table.y(rect.max.row + 1) - y;
+            el().absolute(GUTTER + x, top + y)
+                .size(table.x(rect.max.col + 1) - x, h)
                 .inert()
         };
         if let Some(r) = range {
@@ -951,7 +999,7 @@ fn table(
         // Split a frozen axis into two clipped panes. Keep the original
         // coordinates inside each pane so ranges and hit tests still agree.
         let across = GUTTER + table.sheet.width(0);
-        let down = top + CELL_H;
+        let down = top + table.height(0);
         let panes = |frozen: bool, shift: f32, first: f32, length: f32, count: u32| {
             let split = u32::from(frozen);
             let edge = if frozen { first + shift } else { 0.0 };

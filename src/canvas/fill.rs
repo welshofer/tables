@@ -98,7 +98,7 @@ impl Canvas {
         let slack = CELL_H / 2.0;
         let at = [
             t.sheet.width(from.max.col) - slack + dx,
-            CELL_H - slack + dy,
+            t.height(from.max.row) - slack + dy,
         ];
         let (_, at) = Target::Cell(from.max).endpoints(t, p.pan.get(), Some(at));
         let mut to = reach(from, at);
@@ -136,8 +136,8 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> Option<[f32; 2]> {
     };
     let ([width, height], top) = (t.size(), TITLE + HEAD);
     let right = GUTTER + t.x(end.col + 1);
-    let bottom = top + (t.row_slot(end.row) + 1) as f32 * CELL_H;
-    let first = [GUTTER + t.sheet.width(0), top + CELL_H];
+    let bottom = top + t.y(end.row + 1);
+    let first = [GUTTER + t.sheet.width(0), top + t.height(0)];
     let mut x = along(right, t.freeze_col, end.col, first[0], shift[0])? - 1.0;
     let y = along(bottom, t.freeze_row, end.row, first[1], shift[1])? - 1.0;
     // Keep clear of the grip that resizes the table.

@@ -119,6 +119,11 @@ impl Project {
     fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
         self.splice_charts(target, edit);
+        if !edit.cols {
+            let heights = std::mem::take(&mut self.tables[target].heights).into_iter();
+            let moved = heights.filter_map(|(row, h)| Some((edit.moved(row)?, h)));
+            self.tables[target].heights = moved.collect();
+        }
         if edit.cols {
             let table = &mut self.tables[target];
             table.filter = table.filter.take().and_then(|mut filter| {
@@ -200,10 +205,24 @@ impl Project {
             })
         });
         let before = sheet.clone();
-        let sheet = &mut self.tables[i].sheet;
+        // Nothing of these rows stays behind.
+        let rows = Rect::new(
+            Pos::new(0, region.min.row),
+            Pos::new(table.cols - 1, region.max.row),
+        );
+        let whole = sheet.filled(rows).iter().all(|at| region.contains(*at));
+        let heights = table.heights.clone();
+        let table = &mut self.tables[i];
         for (to, (from, _)) in visible.into_iter().zip(order) {
             if from == to {
                 continue;
+            }
+            // A row that moves as a whole keeps its height.
+            if whole {
+                match heights.get(&from) {
+                    Some(height) => table.heights.insert(to, *height),
+                    None => table.heights.remove(&to),
+                };
             }
             for c in region.min.col..=region.max.col {
                 let mut cell = before.cell(Pos::new(c, from)).cloned().unwrap_or_default();
@@ -211,7 +230,7 @@ impl Project {
                     cell.input =
                         names::shifted(&cell.input, 0, i64::from(to) - i64::from(from)).into();
                 }
-                sheet.put(Pos::new(c, to), cell);
+                table.sheet.put(Pos::new(c, to), cell);
             }
         }
         self.recalculate();

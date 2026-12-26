@@ -238,6 +238,8 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
                 align: either(b.1.align, h.1.align, g.1.align, &mut clash),
                 color: either(b.1.color, h.1.color, g.1.color, &mut clash),
                 fill: either(b.1.fill, h.1.fill, g.1.fill, &mut clash),
+                wrap: either(b.1.wrap, h.1.wrap, g.1.wrap, &mut clash),
+                valign: either(b.1.valign, h.1.valign, g.1.valign, &mut clash),
                 format,
                 decimals,
             },

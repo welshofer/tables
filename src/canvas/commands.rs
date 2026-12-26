@@ -1,6 +1,6 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
-use super::{Canvas, Table, names, view::CELL_H};
+use super::{Canvas, Table, names};
 use crate::{
     actions,
     edit::Place,
@@ -21,6 +21,8 @@ const ACTIONS: &[crate::quick::Action] = &[
     ("duplicate", "Duplicate Selected Tables or Chart", "⌘D"),
     ("delete-tables", "Delete Selected Tables", "⌫"),
     ("fit-columns", "Fit Selected Columns", ""),
+    ("fit-rows", "Fit Selected Rows", ""),
+    ("wrap", "Wrap Text", ""),
     ("fit", "Fit All Tables and Charts", "⌘9"),
     ("gather", "Gather Tables and Charts", ""),
     ("sidebar", "Show or Hide Sidebar", "⌘\\"),
@@ -64,20 +66,13 @@ impl Target {
         };
         let row = |r: u32| {
             let Some([_, y]) = drag else { return r };
-            let at = if r == 0 {
-                dy
+            let at = if r == 0 { dy } else { t.y(r) } + y;
+            let first = t.first_row();
+            if at < dy + t.height(first) {
+                first
             } else {
-                t.row_slot(r) as f32 * CELL_H
-            } + y;
-            let slot = if at < dy + CELL_H {
-                0
-            } else {
-                (at / CELL_H).floor() as usize
-            };
-            t.visible_rows()
-                .nth(slot)
-                .or_else(|| t.visible_rows().next_back())
-                .unwrap_or(0)
+                t.row_at(at)
+            }
         };
         match self {
             Self::Cell(p) => (p, Pos::new(col(p.col), row(p.row))),
@@ -205,6 +200,7 @@ impl Canvas {
             "paste" => return tx.request_paste(),
             "paste-values" => return self.paste_values(tx),
             "fit-columns" => self.fit_columns(),
+            "fit-rows" => self.fit_selected_rows(),
             _ if id.starts_with("copy-stat-") => {
                 if actions::copy_calculation(self.project().summary(), id, tx) {
                     self.clip = None;

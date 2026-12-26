@@ -111,6 +111,13 @@ pub enum HAlign {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VAlign {
+    Top,
+    Middle,
+    Bottom,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
@@ -128,6 +135,10 @@ pub struct Style {
     pub format: Format,
     #[serde(skip_serializing_if = "is_default")]
     pub decimals: Option<u8>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub wrap: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub valign: Option<VAlign>,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {

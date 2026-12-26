@@ -62,6 +62,7 @@ impl Canvas {
             let width = self.fitted_width(i, col);
             self.project_mut().tables[i].sheet.set_width(col, width);
         }
+        self.project_mut().fit_rows();
     }
 
     pub(super) fn resize_column(&mut self, i: usize, c: u32, d: &mut Drag, tx: &mut Tx) {
@@ -89,6 +90,7 @@ impl Canvas {
         let sheet = &mut self.project_mut().tables[i].sheet;
         if width != sheet.width(c) {
             sheet.set_width(c, width);
+            self.project_mut().fit_rows();
         }
         tx.instant();
     }

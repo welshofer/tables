@@ -3,12 +3,12 @@
 
 use super::charts::{self, Chart, ChartKind};
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names};
+use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, rows};
 use crate::engine::{Pos, Rect, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -132,6 +132,8 @@ struct SavedTable {
     #[serde(default)]
     freeze_col: bool,
     filter: Option<Filter>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    heights: BTreeMap<u32, f32>,
 }
 
 impl From<&Project> for SavedProject {
@@ -155,6 +157,7 @@ impl From<&Project> for SavedProject {
                 freeze_row: t.freeze_row,
                 freeze_col: t.freeze_col,
                 filter: t.filter.clone(),
+                heights: t.heights.clone(),
             })
             .collect();
         let (i, cell) = p.active;
@@ -254,6 +257,8 @@ impl SavedProject {
                 freeze_row: t.freeze_row,
                 freeze_col: t.freeze_col,
                 filter: t.filter,
+                heights: rows::sound(t.heights, t.rows),
+                fitted: BTreeMap::new(),
             });
         }
         // Rebuild calculation bands from raw inputs only after every table is present.

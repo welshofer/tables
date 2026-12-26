@@ -1,6 +1,6 @@
 //! Filtering only changes which rows are drawn. Cell addresses and formulas
 //! continue to use the original row numbers.
-use super::{Project, Table, commands::Target, view::CELL_H};
+use super::{Project, Table, commands::Target};
 use crate::engine::{Pos, Rect, col_name};
 use rune::{PopupItem, PopupMenu};
 use serde::{Deserialize, Serialize};
@@ -65,8 +65,8 @@ impl Table {
             0.0
         };
         let dy = if self.freeze_row {
-            let last = self.row_slot(self.rows).saturating_sub(1);
-            (-y - pan[1] - super::view::TITLE).clamp(0.0, last as f32 * CELL_H)
+            let most = (self.y(self.rows) - self.height(0)).max(0.0);
+            (-y - pan[1] - super::view::TITLE).clamp(0.0, most)
         } else {
             0.0
         };

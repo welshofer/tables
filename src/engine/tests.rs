@@ -269,6 +269,13 @@ fn typed_text_becomes_the_value_it_looks_like() {
     for (input, want) in [
         ("$1,200", "$1,200.00"),
         ("-$5.5", "-$5.50"),
+        ("€1,200", "€1,200.00"),
+        ("-£5.5", "-£5.50"),
+        ("12.5 €", "12.50 €"),
+        ("¥900", "¥900"),
+        ("€", "€"),
+        ("5€6", "5€6"),
+        ("€5€", "€5€"),
         ("12.5%", "12.5%"),
         ("1,234.5", "1,234.5"),
         ("007", "7"),
@@ -298,6 +305,18 @@ fn typed_text_becomes_the_value_it_looks_like() {
         "5%",
         "a bare number in a percent cell is a percentage"
     );
+    for (held, typed, want) in [
+        ("$1", "€5", "€5.00"),
+        ("€1", "$5", "$5.00"),
+        ("€1", "5", "€5.00"),
+        ("5 €", "€7", "7.00 €"),
+    ] {
+        s.enter(pos("C1"), "");
+        s.restyle(rect("C1"), |st| *st = Style::default());
+        s.enter(pos("C1"), held);
+        s.enter(pos("C1"), typed);
+        assert_eq!(shown(&s, "C1"), want, "{typed} over {held}");
+    }
     s.restyle(rect("B1"), |st| st.format = Format::Text);
     s.enter(pos("B1"), "00501");
     assert_eq!(
@@ -328,6 +347,18 @@ fn results_take_the_format_of_what_they_total() {
         "dollars over dollars is a ratio"
     );
     assert_eq!(shown(&s, "A6"), "2");
+    let s = sheet(&[
+        ("A1", "€10"),
+        ("A2", "€30"),
+        ("A3", "=SUM(A1:A2)*2"),
+        ("A4", "=A1/A2*A3"),
+        ("A5", "60 €"),
+        ("A6", "=A5/A2"),
+    ]);
+    assert_eq!(shown(&s, "A6"), "2");
+    assert_eq!(shown(&s, "A3"), "€80.00");
+    assert_eq!(shown(&s, "A4"), "€26.67");
+    let s = sheet(&[("B1", "2026-12-25"), ("B2", "=B1+7"), ("B3", "=B2-B1")]);
     assert_eq!(shown(&s, "B2"), "Jan 1, 2027");
     assert_eq!(shown(&s, "B3"), "7");
 }

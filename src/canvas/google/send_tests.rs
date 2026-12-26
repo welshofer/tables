@@ -315,3 +315,64 @@ fn a_cell_someone_replaces_right_after_a_send_is_not_counted_as_sent() {
     let sent = send::send(&out, read, write).map(|(_, sent)| sent);
     assert_eq!(sent, done(0, 0));
 }
+
+#[test]
+fn a_number_looks_like_in_google_and_more_decimals_keep_its_currency() {
+    let cell = |value: f64, kind: &str, pattern: &str| {
+        let format = json!({"numberFormat": {"type": kind, "pattern": pattern}});
+        json!({"userEnteredValue": {"numberValue": value}, "userEnteredFormat": format})
+    };
+    let cells = [
+        (cell(4.5, "CURRENCY", "[$€-407]#,##0.00"), "€4.50"),
+        (
+            cell(-4.5, "CURRENCY", "\"$\"#,##0.00_);(\"$\"#,##0.00)"),
+            "($4.50)",
+        ),
+        (cell(2026.0, "NUMBER", "0"), "2026"),
+        (cell(1234.5, "NUMBER", "#,##0.0"), "1,234.5"),
+        (cell(46_090.0, "DATE", "yyyy-mm-dd"), "2026-03-09"),
+        (cell(0.75, "TIME", "h:mm am/pm"), "6:00 PM"),
+        (cell(0.75, "TIME", ""), "6:00:00 PM"),
+        (cell(0.75, "TIME", "hh:mm:ss.000"), "18:00:00.000"),
+    ];
+    let rows: Vec<_> = cells
+        .iter()
+        .map(|(cell, _)| json!({"values": [cell]}))
+        .collect();
+    let mut sheet = tab(0, "Sales", &[&["1"]]);
+    sheet["data"][0]["rowData"] = rows.into();
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    let at = |row: usize| Pos::new(0, row as u32);
+    for (row, (_, shown)) in cells.iter().enumerate() {
+        assert_eq!(s.project().results.display(0, at(row)), *shown);
+    }
+    s.project_mut().active = (0, at(0));
+    s.format("more-decimals", &mut Tx::default());
+    s.project_mut().active = (0, at(4));
+    s.format("pattern:h:mm am/pm", &mut Tx::default());
+    s.project_mut().active = (0, at(2));
+    s.format("more-decimals", &mut Tx::default());
+    // One of this app's own formats that Google sees as a common one.
+    s.project_mut().active = (0, at(3));
+    s.format("pattern:\"$\"#,##0", &mut Tx::default());
+    assert_eq!(s.project().results.display(0, at(0)), "€4.500");
+    assert_eq!(s.sends(&mut google), done(4, 0));
+    let mut held = |row| {
+        let format = &google.cell(0, 0, row)["userEnteredFormat"]["numberFormat"];
+        [&format["type"], &format["pattern"]].map(|v| v.as_str().unwrap().to_owned())
+    };
+    assert_eq!(held(0), ["CURRENCY", "[$€-407]#,##0.000"]);
+    assert_eq!(held(4), ["TIME", "h:mm am/pm"]);
+    assert_eq!(held(2), ["NUMBER", "0.0"]);
+    assert_eq!(held(3), ["CURRENCY", "\"$\"#,##0"]);
+    // A format that was chosen stays, also for what reads a percentage.
+    s.types(0, at(1), "50%");
+    s.types(0, at(2), "=A2");
+    assert_eq!(s.project().results.display(0, at(2)), "0.5");
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    // Nothing is left to send, also after the canvas was saved and opened again.
+    let saved = serde_json::to_string(&s.project().tables[0].sheet.style(at(4))).unwrap();
+    let read: crate::engine::Style = serde_json::from_str(&saved).unwrap();
+    assert_eq!(read, s.project().tables[0].sheet.style(at(4)));
+    assert_eq!(s.listed(), 0);
+}

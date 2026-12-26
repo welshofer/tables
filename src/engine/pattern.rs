@@ -1,8 +1,132 @@
-//! The patterns `TEXT` writes numbers by: `0.00`, `#,##0`, `$`, `%`, `0.0E+00`, `(000) 000-0000`,
+//! The patterns that `TEXT`, and cells with a format of their own, write numbers by: `0.00`, `#,##0`, `$`, `%`, `0.0E+00`, `(000) 000-0000`,
 //! `# ?/?`, up to three of them for positive, negative and zero, and those for dates and times.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::date;
 use super::value::{Format, Value, display, grouped, round_half_up};
+
+/// A cell's own pattern. A canvas uses only a handful, so each is kept until the app quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pattern(&'static str);
+
+impl Pattern {
+    pub fn new(pat: &str) -> Self {
+        thread_local!(static KNOWN: RefCell<HashSet<&'static str>> = RefCell::default());
+        KNOWN.with_borrow_mut(|known| {
+            let kept = known.get(pat).copied().unwrap_or_else(|| {
+                let kept: &'static str = Box::leak(pat.into());
+                known.insert(kept);
+                kept
+            });
+            Self(kept)
+        })
+    }
+
+    pub fn text(self) -> &'static str {
+        self.0
+    }
+
+    /// The common format that this one is a variety of.
+    pub fn kind(self) -> Format {
+        let first = signs(sections(self.0)[0]);
+        let has = |signs: &str| first.iter().any(|&(c, plain)| !plain && signs.contains(c));
+        // "CHF " or " kr".
+        let named = |(before, after): &(String, String)| {
+            let code = [before.trim(), after.trim()].concat();
+            let letters = code.bytes().all(|b| b.is_ascii_uppercase());
+            (code.len() == 3 && letters) || ["kr", "zł", "Kč", "Ft", "R"].contains(&&*code)
+        };
+        let money = |c: char| {
+            "$\u{a2}\u{a3}\u{a4}\u{a5}\u{e3f}".contains(c) || ('\u{20a0}'..='\u{20cf}').contains(&c)
+        };
+        if dated(&first) {
+            Format::Date
+        } else if has("%") {
+            Format::Percent
+        } else if first.iter().any(|s| money(s.0)) || named(&self.around()) {
+            Format::Currency
+        } else {
+            Format::Number
+        }
+    }
+
+    /// What it writes before and after a number.
+    pub fn around(self) -> (String, String) {
+        let first = signs(sections(self.0)[0]);
+        let digit = |&(c, plain): &Sign| !plain && "0#?.,".contains(c);
+        let start = first.iter().position(digit).unwrap_or(first.len());
+        let end = first.iter().rposition(digit).map_or(start, |i| i + 1);
+        let shown = |signs: &[Sign]| signs.iter().map(|s| s.0).collect::<String>();
+        (shown(&first[..start]), shown(&first[end..]))
+    }
+
+    /// The same with this many decimals. A date has none.
+    pub fn with_decimals(self, places: u8) -> Self {
+        if self.kind() == Format::Date {
+            return self;
+        }
+        let zeros = "0".repeat(places.into());
+        let mut out = String::new();
+        let mut quoted = false;
+        let mut chars = self.0.chars().peekable();
+        // Whether this section still waits for its decimals.
+        let mut waits = true;
+        while let Some(c) = chars.next() {
+            out.push(c);
+            match c {
+                '"' => quoted = !quoted,
+                _ if quoted => {}
+                '\\' | '_' | '*' => out.extend(chars.next()),
+                '[' => out.extend(chars.by_ref().take_while(|c| *c != ']').chain([']'])),
+                ';' => waits = true,
+                '.' if waits && !chars.peek().is_some_and(|c| "0#?".contains(*c)) => {}
+                '0' | '#' | '?' | '.' if waits => {
+                    let whole = |c: &char| "0#?,".contains(*c);
+                    // A comma at the end of the digits scales them and stays behind the decimals.
+                    let mut commas = 0;
+                    if c == '.' {
+                        // .00 has no place before its decimals.
+                        out.pop();
+                        out.extend((places == 0).then_some('0'));
+                    } else {
+                        while let Some(c) = chars.next_if(whole) {
+                            commas = if c == ',' { commas + 1 } else { 0 };
+                            out.push(c);
+                        }
+                        out.truncate(out.len() - commas);
+                    }
+                    if c == '.' || chars.next_if_eq(&'.').is_some() {
+                        while chars.next_if(|c| "0#?".contains(*c)).is_some() {}
+                    }
+                    if places > 0 {
+                        out.push('.');
+                        out.push_str(&zeros);
+                    }
+                    out.extend(std::iter::repeat_n(',', commas));
+                    waits = false;
+                }
+                _ => {}
+            }
+        }
+        Self::new(&out)
+    }
+}
+
+impl Serialize for Pattern {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Pattern {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        String::deserialize(from).map(|s| Self::new(&s))
+    }
+}
 
 /// A sign of the pattern, and whether it stands for itself.
 type Sign = (char, bool);
@@ -96,6 +220,15 @@ fn place(&(c, itself): &Sign) -> bool {
     !itself && matches!(c, '0' | '#' | '?')
 }
 
+/// Whether this is about dates and times. Their only digits are parts of a second, as in `ss.00`.
+fn dated(signs: &[Sign]) -> bool {
+    let code = |s: &Sign, codes: &str| !s.1 && codes.contains(s.0);
+    let second = |i: usize| i > 0 && code(&signs[i - 1], "sS");
+    let point = (0..signs.len()).find(|&i| signs[i] == ('.', false) && second(i));
+    let whole = &signs[..point.unwrap_or(signs.len())];
+    signs.iter().any(|s| code(s, "ymdhsYMDHS")) && !whole.iter().any(place)
+}
+
 fn shown(signs: &[Sign]) -> String {
     signs.iter().map(|s| s.0).collect()
 }
@@ -118,6 +251,9 @@ pub fn text(n: f64, pat: &str) -> String {
         n
     };
     let signs = signs(section);
+    if dated(&signs) {
+        return date::pattern(n, section).unwrap_or_else(|| plain(n));
+    }
     if signs.iter().any(place) {
         return number(n, &signs);
     }
@@ -131,9 +267,6 @@ pub fn text(n: f64, pat: &str) -> String {
         Some((from, to)) => {
             let (before, after) = (shown(&signs[..from]), shown(&signs[to..]));
             format!("{minus}{before}{}{after}", plain(n.abs()))
-        }
-        None if signs.iter().any(|s| !s.1 && "ymdhsYMDHS".contains(s.0)) => {
-            date::pattern(n, section).unwrap_or_else(|| plain(n))
         }
         // `[Red]` says nothing about the number, `""` hides it.
         None if signs.is_empty() && !section.contains('"') && meets(n, section).is_none() => {
@@ -318,7 +451,8 @@ fn fraction(n: f64, signs: &[Sign], slash: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::text;
+    use super::{Pattern, text};
+    use crate::engine::Format;
     use crate::engine::date::serial;
 
     #[test]
@@ -395,6 +529,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_knows_its_kind_and_takes_another_number_of_decimals() {
+        use Format::{Currency, Date, Number, Percent};
+        for (pat, kind, three, none) in [
+            ("#,##0.00 \"€\"", Currency, "#,##0.000 \"€\"", "#,##0 \"€\""),
+            (
+                "[$€-407]#,##0",
+                Currency,
+                "[$€-407]#,##0.000",
+                "[$€-407]#,##0",
+            ),
+            ("\"CHF \"0", Currency, "\"CHF \"0.000", "\"CHF \"0"),
+            ("0.0#;(0.0#)", Number, "0.000;(0.000)", "0;(0)"),
+            ("0.0,,\"M\"", Number, "0.000,,\"M\"", "0,,\"M\""),
+            (".00", Number, ".000", "0"),
+            ("mm:ss.00", Date, "mm:ss.00", "mm:ss.00"),
+            ("#,##0.0%", Percent, "#,##0.000%", "#,##0%"),
+            ("0.00E+00", Number, "0.000E+00", "0E+00"),
+            ("yyyy-mm-dd", Date, "yyyy-mm-dd", "yyyy-mm-dd"),
+            ("[h]:mm", Date, "[h]:mm", "[h]:mm"),
+        ] {
+            let own = Pattern::new(pat);
+            assert_eq!(own.kind(), kind, "{pat}");
+            assert_eq!(own.with_decimals(3).text(), three);
+            assert_eq!(own.with_decimals(0).text(), none);
+        }
+        let around = |pat| Pattern::new(pat).around();
+        assert_eq!(around("[$€-407] #,##0"), ("€ ".into(), String::new()));
+        assert_eq!(around("0.0\" kr\""), (String::new(), " kr".into()));
+        assert_eq!(text(-3.5, "[Red]0.0\\ [$€-407]"), "-3.5 €");
+    }
+
+    #[test]
     fn m_means_minutes_beside_hours_and_seconds() {
         let at = |h: f64, m: f64, s: f64| (h * 3600.0 + m * 60.0 + s) / 86_400.0;
         let day = serial(2026, 3, 9);
@@ -403,6 +569,14 @@ mod tests {
             (at(0.0, 5.0, 0.0), "h:mm a/p", "12:05 A"),
             (at(14.0, 5.0, 9.0), "hh:mm:ss", "14:05:09"),
             (at(14.0, 5.0, 9.0), "mm:ss", "05:09"),
+            (at(14.0, 5.0, 9.256), "h:mm:ss.00", "14:05:09.26"),
+            (at(0.0, 0.0, 59.999), "[s].0 \"s\"", "60.0 s"),
+            (
+                day + 0.999_999_999,
+                "d h:mm:ss.00 am/pm",
+                "10 12:00:00.00 AM",
+            ),
+            (0.999_999_999, "[h]:mm:ss.0", "24:00:00.0"),
             (
                 day + at(8.0, 7.0, 0.0),
                 "yyyy-mm-dd hh:mm",

@@ -2,11 +2,13 @@
 //! both sides last agreed on, the one here, and the one Google has now. An edit made here is
 //! never replaced, and nothing here writes to Google.
 
+use super::grid;
 use super::import::{self, Import};
 use super::send::Sent;
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
 use crate::engine::parse;
+use crate::engine::pattern::Pattern;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{display, parse_literal};
 use crate::engine::{Cell, Format, Pos, Style, Value};
@@ -147,11 +149,22 @@ pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
         (format, _) => format,
     };
     let decimals = content.1.decimals;
+    let own = match (format, decimals) {
+        (Format::Custom(own), Some(places)) => Some(own.with_decimals(places)),
+        (Format::Custom(own), None) => Some(own),
+        // In Google only a format can say how many decimals to show.
+        (Format::Auto, Some(places)) => Some(Pattern::new("0").with_decimals(places)),
+        _ => None,
+    };
+    if let Some(own) = own {
+        // It may look like one of the common formats, and is one then.
+        return grid::number_format(Some("NUMBER"), own.text());
+    }
     match (format, decimals) {
         (Format::Text | Format::Date | Format::Auto, None) | (Format::Text | Format::Date, _) => {
             (format, None)
         }
-        (Format::Auto, places) => (Format::Number, places),
+        (Format::Custom(_), _) => (format, None),
         (_, Some(_)) => (format, decimals),
         (Format::Number | Format::Percent, None) => {
             let (_, value @ Value::Num(_)) = meaning(content) else {

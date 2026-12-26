@@ -4,7 +4,9 @@
 use super::merge::Content;
 use super::{DEFAULT_COL_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, column_width, formula};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
-use crate::engine::{Format, HAlign, Style, Tint, Value as CellValue, value::parse_literal};
+use crate::engine::{
+    Format, HAlign, Style, Tint, Value as CellValue, pattern::Pattern, value::parse_literal,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -280,26 +282,8 @@ fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
         return Style::default();
     }
     let number = &v["numberFormat"];
-    let format = match number["type"].as_str() {
-        Some("NUMBER") => Format::Number,
-        Some("CURRENCY") => Format::Currency,
-        Some("PERCENT") => Format::Percent,
-        Some("DATE" | "DATE_TIME") => Format::Date,
-        Some("TEXT") => Format::Text,
-        _ => Format::Auto,
-    };
-    let decimals = match format {
-        Format::Number | Format::Currency | Format::Percent => {
-            number["pattern"].as_str().and_then(|p| {
-                let positive = p.split(';').next()?;
-                let fraction = positive.split_once('.').map_or("", |(_, s)| s);
-                let digits = fraction.bytes().take_while(|&b| b == b'0').count();
-                (positive.contains('0') && !fraction[digits..].starts_with(['#', '?']))
-                    .then_some(digits.min(10) as u8)
-            })
-        }
-        _ => None,
-    };
+    let pattern = number["pattern"].as_str().unwrap_or_default();
+    let (format, decimals) = number_format(number["type"].as_str(), pattern);
     let text = &v["textFormat"];
     let fill = tint(&v["backgroundColorStyle"], &v["backgroundColor"], colors);
     let color = tint(
@@ -321,6 +305,52 @@ fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
         color,
         fill,
     }
+}
+
+/// A number format with its decimals: a common one if it looks the same, or else the pattern.
+pub(super) fn number_format(kind: Option<&str>, pattern: &str) -> (Format, Option<u8>) {
+    let common = match kind {
+        Some("NUMBER") => Format::Number,
+        Some("CURRENCY") => Format::Currency,
+        Some("PERCENT") => Format::Percent,
+        Some("DATE" | "DATE_TIME") => Format::Date,
+        Some("TEXT") => return (Format::Text, None),
+        Some("TIME") if pattern.is_empty() => {
+            return (Format::Custom(Pattern::new("h:mm:ss am/pm")), None);
+        }
+        _ => Format::Auto,
+    };
+    if pattern.is_empty() || kind.is_none() {
+        return (common, None);
+    }
+    if ["mmm d, yyyy", "mmm d, yyyy h:mm am/pm"].contains(&pattern) {
+        return (Format::Date, None);
+    }
+    // 0.00 has two decimals, 0.0# has a way of its own.
+    let places = |number: &str, start: &str| {
+        let rest = number.strip_prefix(start)?;
+        let zeros = rest.strip_prefix('.').filter(|zeros| !zeros.is_empty());
+        let zeros = zeros.or(rest.is_empty().then_some(""))?;
+        let few = zeros.len() <= 10 && zeros.bytes().all(|b| b == b'0');
+        few.then_some(zeros.len() as u8)
+    };
+    let dollars = ["\"$\"", "[$$]", "[$$-409]", "\\$", "$"];
+    let dollars = dollars.iter().find_map(|sign| pattern.strip_prefix(sign));
+    let shapes = [
+        (Format::Number, places(pattern, "#,##0")),
+        (
+            Format::Currency,
+            dollars.and_then(|number| places(number, "#,##0")),
+        ),
+        (
+            Format::Percent,
+            pattern
+                .strip_suffix('%')
+                .and_then(|number| places(number, "0")),
+        ),
+    ];
+    let known = shapes.into_iter().find(|(_, places)| places.is_some());
+    known.unwrap_or_else(|| (Format::Custom(Pattern::new(pattern)), None))
 }
 
 // Resolve repeated RGB colors to the nearest Tables palette entry once per tab.

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use super::date;
+use super::pattern::{self, Pattern};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -161,6 +162,30 @@ pub enum Format {
     Percent,
     Date,
     Text,
+    /// As a pattern of its own says.
+    Custom(Pattern),
+}
+
+impl Format {
+    /// The common format this is a variety of.
+    pub fn kind(self) -> Self {
+        match self {
+            Self::Custom(pattern) => pattern.kind(),
+            format => format,
+        }
+    }
+
+    /// The sign or letters of its currency, or nothing.
+    pub fn currency(self) -> String {
+        match self {
+            Self::Currency => "$".into(),
+            Self::Custom(own) if self.kind() == Self::Currency => {
+                let (before, after) = own.around();
+                (before + &after).trim().into()
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 /// Escape strings that would otherwise change type when read back as cell input.
@@ -220,6 +245,22 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
     }
     if let Some(serial) = date::parse(s) {
         return (Value::Num(serial), Format::Date);
+    }
+    // `€1,200`, `-£5` or `12.50 €`.
+    let signs = "€£¥₹₩₽₺₪₫₴₦₱฿";
+    let ahead = rest.chars().next().filter(|c| signs.contains(*c));
+    let behind = rest.chars().next_back().filter(|c| signs.contains(*c));
+    if let Some(sign) = ahead.or(behind)
+        && let Some(n) = parse_number(rest.trim_matches(sign).trim())
+        && rest.matches(sign).count() == 1
+    {
+        let cents = if "¥₩₫".contains(sign) { "" } else { ".00" };
+        let own = match ahead {
+            Some(_) => format!("\"{sign}\"#,##0{cents}"),
+            None => format!("#,##0{cents} \"{sign}\""),
+        };
+        let n = if neg { -n } else { n };
+        return (Value::Num(n), Format::Custom(Pattern::new(&own)));
     }
     (Value::text(input), Format::Auto)
 }
@@ -383,5 +424,9 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
             }
         }
         Format::Date => date::display(n).unwrap_or_else(|| general(n, 10)),
+        Format::Custom(own) => {
+            let own = decimals.map_or(own, |places| own.with_decimals(places));
+            pattern::text(n, own.text())
+        }
     }
 }

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use super::functions;
 use super::parse::{Expr, Op};
+use super::pattern::Pattern;
 use super::refs::{Pos, Rect};
 use super::value::{ErrorKind, Format, Value};
 
@@ -144,13 +145,15 @@ impl Env<'_> {
             Expr::Binary(op, a, b) => {
                 let (a, b) = (self.format_of(a), self.format_of(b));
                 match op {
-                    Op::Sub if a == Date && b == Date => Auto,
+                    Op::Sub if a.kind() == Date && b.kind() == Date => Auto,
                     Op::Add | Op::Sub => or(a, b),
-                    Op::Mul if a == Currency || b == Currency => Currency,
-                    Op::Mul if a == Percent => b,
-                    Op::Mul if b == Percent => a,
+                    Op::Mul if a.kind() == Currency => a,
+                    Op::Mul if b.kind() == Currency => b,
+                    Op::Mul if a.kind() == Percent => b,
+                    Op::Mul if b.kind() == Percent => a,
                     Op::Mul => or(a, b),
-                    Op::Div if a == b => Auto,
+                    // Euros in euros are a number, however they are written.
+                    Op::Div if a.kind() == b.kind() => Auto,
                     Op::Div | Op::Pow => a,
                     _ => Auto,
                 }
@@ -173,12 +176,8 @@ impl Env<'_> {
                     | "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" | "INDEX" => first(0, 1),
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
                     "SUMPRODUCT" if first(0, args.len()) != Auto => {
-                        let all: Vec<_> = args.iter().map(|a| self.format_of(a)).collect();
-                        if all.contains(&Currency) {
-                            Currency
-                        } else {
-                            Auto
-                        }
+                        let mut all = args.iter().map(|a| self.format_of(a));
+                        all.find(|f| f.kind() == Currency).unwrap_or(Auto)
                     }
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
@@ -197,6 +196,8 @@ impl Env<'_> {
                     "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY" => {
                         Date
                     }
+
+                    "TIME" | "TIMEVALUE" => Format::Custom(Pattern::new("h:mm am/pm")),
                     "PMT" | "FV" | "PV" | "NPV" | "IPMT" | "PPMT" | "CUMIPMT" | "CUMPRINC"
                     | "XNPV" | "SLN" | "SYD" | "DB" | "DDB" => Currency,
                     "RATE" | "IRR" | "XIRR" | "EFFECT" | "NOMINAL" => Percent,

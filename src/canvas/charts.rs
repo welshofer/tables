@@ -402,7 +402,7 @@ impl<'a> Plot<'a> {
         // spreadsheet date serials alongside measurements.
         if at.col == self.range.min.col
             && self.range.cols() > 1
-            && self.p.results.format(self.table, at) == Format::Date
+            && self.p.results.format(self.table, at).kind() == Format::Date
         {
             return None;
         }
@@ -434,13 +434,13 @@ impl<'a> Plot<'a> {
     }
 
     fn tick(&self, n: f64) -> String {
-        if self.unit == Format::Percent && (n * 100.0).is_finite() {
+        if self.unit.kind() == Format::Percent && (n * 100.0).is_finite() {
             return format!("{}%", value::general(n * 100.0, 3));
         }
-        let prefix = if self.unit == Format::Currency {
-            "$"
-        } else {
-            ""
+        let (before, after) = match self.unit {
+            Format::Currency => ("$".into(), String::new()),
+            Format::Custom(own) if own.kind() == Format::Currency => own.around(),
+            _ => Default::default(),
         };
         let (digits, suffix) = match n.abs() {
             x if x >= 1e9 => (n / 1e9, "B"),
@@ -448,7 +448,7 @@ impl<'a> Plot<'a> {
             x if x >= 1e3 => (n / 1e3, "k"),
             _ => (n, ""),
         };
-        format!("{prefix}{}{suffix}", value::general(digits, 3))
+        format!("{before}{}{suffix}{after}", value::general(digits, 3))
     }
 
     fn radial_column(&self, chart: &Chart) -> Option<u32> {

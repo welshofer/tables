@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, table_controls, view};
+use super::{Canvas, charts, formats, table_controls, view};
 use crate::engine::{Format, HAlign, Tint};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -211,7 +211,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         row().gap(6.0).children(
             group
                 .iter()
-                .map(|&(id, name, f)| button(id, name, 64.0, f == current)),
+                .map(|&(id, name, f)| button(id, name, 64.0, f == current.kind())),
         )
     });
     let swatches = |fill| {
@@ -243,6 +243,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .gap(8.0)
         .child(section("Data format"))
         .children(options)
+        .children(formats::style(current, t))
         .child(
             row()
                 .items_center()

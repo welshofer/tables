@@ -45,11 +45,11 @@ impl Change {
     // shows no format, and past the last value Google wouldn't say it has one.
     fn format(&self) -> bool {
         let (format, places) = number(&self.to);
-        let fixed = matches!(format, Format::Auto | Format::Text | Format::Date);
+        let open = matches!(format, Format::Number | Format::Currency | Format::Percent);
         // Only its format says that something like 007 is text.
         let text = self.value() && format == Format::Text;
         !self.to.0.is_empty()
-            && (fixed || places.is_some())
+            && (!open || places.is_some())
             && (text || number(&self.from) != number(&self.to))
     }
 
@@ -279,6 +279,18 @@ fn pattern(content: &Content) -> Option<(&'static str, String)> {
             CellValue::Num(n) if n.fract() != 0.0 => ("DATE_TIME", "mmm d, yyyy h:mm am/pm".into()),
             _ => ("DATE", "mmm d, yyyy".into()),
         },
+        Format::Custom(own) => {
+            let codes = own.text().to_lowercase();
+            let kind = match own.kind() {
+                Format::Currency => "CURRENCY",
+                Format::Percent => "PERCENT",
+                Format::Date if !codes.contains(['y', 'd']) && codes.contains(['h', 's']) => "TIME",
+                Format::Date if codes.contains(['h', 's']) => "DATE_TIME",
+                Format::Date => "DATE",
+                _ => "NUMBER",
+            };
+            (kind, own.text().into())
+        }
     })
 }
 

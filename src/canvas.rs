@@ -9,6 +9,7 @@ mod commands;
 mod fill;
 mod filters;
 mod find;
+mod formats;
 mod formulas;
 mod google;
 mod history;

@@ -5,6 +5,7 @@
 use super::import::{self, Import};
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
+use crate::engine::parse;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{display, parse_literal};
 use crate::engine::{Cell, Format, Pos, Style, Value};
@@ -89,28 +90,62 @@ fn either_by<T>(base: T, here: T, google: T, same: impl Fn(&T, &T) -> bool, clas
     here
 }
 
+/// The same for two formulas when they read the same: as the same numbers, names, cells, signs
+/// and quoted text. Spaces and capitals outside quotes don't count. What can't be read stays as
+/// it was typed.
+fn spelled(input: &str) -> String {
+    let plain = |text: &str| match parse::tokenize(text) {
+        (tokens, true) => format!(
+            "{:?}",
+            tokens.into_iter().map(|t| t.tok).collect::<Vec<_>>()
+        ),
+        _ => text.to_owned(),
+    };
+    let mut out = String::new();
+    let mut last = 0;
+    for r in names::references(input) {
+        if let Some((name, (_, address))) = r.name.zip(input[r.span.clone()].rsplit_once("::")) {
+            let before = &input[last..r.span.start];
+            if before.ends_with(|c: char| c.is_alphanumeric() || "_.".contains(c)) {
+                // Nothing separates 1 from the name in =1Costs::A1.
+                return input.to_owned();
+            }
+            out += &plain(before);
+            out += &names::qualifier(&name).to_uppercase();
+            last = r.span.end - address.len();
+        }
+    }
+    out + &plain(&input[last..])
+}
+
 /// `$4800` typed here and 4800 in Google are one value. A formula never equals text that only
 /// looks like it.
 pub(super) fn meaning((input, style): &Content) -> (bool, Value) {
     if style.format == Format::Text && !input.is_empty() {
         (false, Value::text(input.as_str()))
     } else if input.starts_with('=') {
-        (true, Value::text(crate::edit::tidy(input)))
+        (true, Value::text(spelled(input)))
     } else {
         (false, parse_literal(input).0)
     }
 }
 
+/// Whether this stays text by itself, without an apostrophe or the Text format.
+fn words(text: &str) -> bool {
+    !text.starts_with(['=', '\'']) && matches!(parse_literal(text).0, Value::Text(_))
+}
+
 /// The number format as Google holds it. There a format always has a number of decimals, where
 /// here it can be left to each value.
 pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
-    let (mut format, decimals) = (content.1.format, content.1.decimals);
-    // Google has no apostrophe for text like '007. It comes back with the Text format.
-    if let Some(text) = content.0.strip_prefix('\'')
-        && (text.starts_with(['=', '\'']) || !matches!(parse_literal(text).0, Value::Text(_)))
-    {
-        format = Format::Text;
-    }
+    // Google has no apostrophe for text like '007. It comes back with the Text format, which
+    // makes no difference to words.
+    let format = match (content.1.format, content.0.strip_prefix('\'')) {
+        (Format::Text, _) if words(&content.0) => Format::Auto,
+        (format, Some(text)) if format != Format::Text && !words(text) => Format::Text,
+        (format, _) => format,
+    };
+    let decimals = content.1.decimals;
     match (format, decimals) {
         (Format::Text | Format::Date | Format::Auto, None) | (Format::Text | Format::Date, _) => {
             (format, None)
@@ -419,13 +454,22 @@ impl Project {
                 let input = renamed(&input, style, &called.local).0.into();
                 t.sheet.put(at, Cell { input, style });
             }
-            // Rows and columns added on either side stay, and so do the ones edited here.
-            let size = |base, here, google, edited: u32| match here != base && google != base {
-                true => u32::max(here, google),
-                false => either(base, here, google, &mut false).max(edited.min(here)),
+            // Rows and columns go when the contents end sooner in Google, unless they were added or
+            // edited here.
+            let ends = |tab: &Tab| {
+                let used = tab.cells.iter().filter(|cell| !cell.2.is_empty());
+                used.fold((0, 0), |(c, r), cell| {
+                    (c.max(cell.0 + 1), r.max(cell.1 + 1))
+                })
             };
-            t.cols = size(old.cols, t.cols, new.cols, m.edited.0);
-            t.rows = size(old.rows, t.rows, new.rows, m.edited.1);
+            let (was, is) = (ends(old), ends(new));
+            let size = |base, here: u32, google: u32, edited: u32, sooner| match google == base {
+                true => here,
+                false if sooner && here == base => google.max(edited.min(here)),
+                false => google.max(here),
+            };
+            t.cols = size(old.cols, t.cols, new.cols, m.edited.0, is.0 < was.0);
+            t.rows = size(old.rows, t.rows, new.rows, m.edited.1, is.1 < was.1);
             let quiet = &mut false;
             t.freeze_row = either(old.freeze_row, t.freeze_row, new.freeze_row, quiet);
             t.freeze_col = either(old.freeze_col, t.freeze_col, new.freeze_col, quiet);

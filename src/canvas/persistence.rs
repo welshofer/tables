@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
@@ -20,6 +21,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 const VERSION: u32 = 4;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
+const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Serialize, Deserialize)]
 struct Workspace {
@@ -415,6 +417,26 @@ pub(super) struct Autosave {
     error: Option<String>,
 }
 
+// A window that just closed can hold the lock a moment longer: a process it
+// started keeps the open file until it finishes launching.
+fn acquire(lock: &File) -> io::Result<()> {
+    let give_up = Instant::now() + LOCK_WAIT;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < give_up => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(Error::other(
+                    "Your canvases are already open in another window.",
+                ));
+            }
+            Err(fs::TryLockError::Error(err)) => return Err(err),
+        }
+    }
+}
+
 // The atomic rename below leaves the original file intact at this second
 // name. Never overwrite an existing backup, including on a retry.
 fn keep_original(path: &Path, version: u32) -> io::Result<()> {
@@ -473,12 +495,7 @@ impl Canvas {
             .create(true)
             .truncate(false)
             .open(path.with_extension("lock"))?;
-        lock.try_lock().map_err(|e| match e {
-            fs::TryLockError::WouldBlock => {
-                Error::other("Your canvases are already open in another window.")
-            }
-            fs::TryLockError::Error(err) => err,
-        })?;
+        acquire(&lock)?;
         // Only a missing workspace starts the sample. Never replace unreadable user data.
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {

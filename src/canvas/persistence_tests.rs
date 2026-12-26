@@ -241,6 +241,19 @@ fn a_second_instance_cannot_stomp_the_workspace() {
 }
 
 #[test]
+fn a_lock_released_a_moment_later_still_opens_the_workspace() {
+    let file = Workspace::new();
+    let held = fs::File::create(file.path().with_extension("lock")).unwrap();
+    held.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        drop(held);
+    });
+    assert!(Canvas::open(file.path()).is_ok());
+    release.join().unwrap();
+}
+
+#[test]
 fn bad_or_future_workspaces_are_never_replaced_with_samples() {
     let file = Workspace::new();
     let mut w = file.open();

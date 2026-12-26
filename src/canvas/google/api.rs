@@ -25,7 +25,7 @@ const GRID_FIELDS: &str = concat!(
     "data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(",
     "userEnteredValue,effectiveValue,formattedValue,",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,foregroundColorStyle,foregroundColor),",
-    "horizontalAlignment,backgroundColorStyle,backgroundColor)))))"
+    "horizontalAlignment,verticalAlignment,wrapStrategy,backgroundColorStyle,backgroundColor)))))"
 );
 
 static HTTP: LazyLock<Agent> = LazyLock::new(|| {

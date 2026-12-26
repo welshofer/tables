@@ -7,7 +7,8 @@ use crate::edit::Place;
 use crate::engine::pattern::Pattern;
 use crate::engine::sheet::Summary;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, delimited, value,
+    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, VAlign, Value, col_name, delimited,
+    value,
 };
 use crate::grid;
 use crate::store::Selection;
@@ -42,6 +43,15 @@ pub(crate) fn style_change(
         "left" => Box::new(align(HAlign::Left)),
         "center" => Box::new(align(HAlign::Center)),
         "right" => Box::new(align(HAlign::Right)),
+        "wrap" => Box::new(move |st| st.wrap = !active.wrap),
+        "top" | "middle" | "bottom" => {
+            let at = match id {
+                "top" => VAlign::Top,
+                "middle" => VAlign::Middle,
+                _ => VAlign::Bottom,
+            };
+            Box::new(move |st| st.valign = (active.valign != Some(at)).then_some(at))
+        }
         "auto" => Box::new(format(Format::Auto)),
         "number" => Box::new(format(Format::Number)),
         "currency" => Box::new(format(Format::Currency)),

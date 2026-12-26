@@ -58,9 +58,11 @@ impl Arrange {
 
 impl Table {
     pub(super) fn size(&self) -> [f32; 2] {
+        // Without a visible row, one stays blank.
+        let rows = Some(self.y(self.rows)).filter(|h| *h > 0.0);
         [
             GUTTER + self.x(self.cols),
-            TITLE + HEAD + self.row_slot(self.rows).max(1) as f32 * CELL_H,
+            TITLE + HEAD + rows.unwrap_or(CELL_H),
         ]
     }
 }
@@ -261,14 +263,14 @@ impl Canvas {
         let [x, y] = table.position.get();
         let [px, py] = p.pan.get();
         let x = x + px + GUTTER + table.x(pos.col);
-        let y = y + py + TITLE + HEAD + CELL_H * table.row_slot(pos.row) as f32;
+        let y = y + py + TITLE + HEAD + table.y(pos.row);
         let left = if table.freeze_col && pos.col != 0 {
             GUTTER + table.sheet.width(0)
         } else {
             0.0
         };
         let top = if table.freeze_row && pos.row != 0 {
-            HEAD + CELL_H
+            HEAD + table.height(0)
         } else {
             0.0
         };
@@ -283,7 +285,8 @@ impl Canvas {
             return;
         }
         let (at, covered) = self.cell_place(i, pos);
-        let size = [p.tables[i].sheet.width(pos.col), CELL_H];
+        let table = &p.tables[i];
+        let size = [table.sheet.width(pos.col), table.height(pos.row)];
         let room = self.world_viewport();
         let mut pan = p.pan.get();
         for axis in 0..2 {
@@ -303,7 +306,8 @@ impl Canvas {
         let [px, py] = p.pan.get();
         let [w, h] = self.world_viewport();
         let ([x, y], [left, top]) = self.cell_place(i, pos);
-        if x < left || x + table.sheet.width(pos.col) > w || y < top || y + CELL_H > h {
+        let (right, bottom) = (x + table.sheet.width(pos.col), y + table.height(pos.row));
+        if x < left || right > w || y < top || bottom > h {
             p.pan_to([
                 px - x + left.max(80.0).min(w / 2.0),
                 py - y + top.max(96.0).min(h / 2.0),
@@ -484,7 +488,10 @@ impl Canvas {
         } else {
             (
                 t.cols_for_width(d.data + dx, limit),
-                (y + dy / CELL_H).round() as u32,
+                t.rows_for_height(
+                    (0..y as u32).map(|r| t.height(r)).sum::<f32>() + dy,
+                    MAX_TABLE_ROWS,
+                ),
             )
         };
         let size = (

@@ -1,0 +1,197 @@
+//! Row geometry in table-local points, starting just below the column letters. A row is as high as
+//! someone made it, or else as its wrapped text needs. Hidden rows take no room.
+
+use super::view::CELL_H;
+use super::{Canvas, Project, Table};
+use crate::theme::text_width;
+use rune::{Drag, Phase, Tx};
+use std::collections::BTreeMap;
+
+/// How much one more line of text adds.
+pub(super) const LINE: f32 = 17.0;
+const LOWEST: f32 = 20.0;
+const HIGHEST: f32 = 1_000.0;
+
+/// How many lines text takes at this width, broken between words where it can be.
+fn lines(text: &str, bold: bool, width: f32) -> usize {
+    let mut lines = 0;
+    for paragraph in text.split('\n') {
+        lines += 1;
+        let mut used = 0.0;
+        for word in paragraph.split_inclusive(' ') {
+            let long = text_width(word, bold);
+            // A space at the end of a line may hang over.
+            if used > 0.0 && used + text_width(word.trim_end(), bold) > width {
+                lines += 1;
+                used = 0.0;
+            }
+            let more = ((long / width.max(1.0)).ceil() - 1.0).max(0.0);
+            lines += more as usize;
+            used += long - more * width;
+        }
+    }
+    lines
+}
+
+/// Heights from a file, without those that no one could have made.
+pub(super) fn sound(heights: BTreeMap<u32, f32>, rows: u32) -> BTreeMap<u32, f32> {
+    let heights = heights.into_iter().filter(|(row, _)| *row < rows);
+    heights
+        .map(|(row, h)| (row, h.clamp(LOWEST, HIGHEST)))
+        .collect()
+}
+
+impl Table {
+    pub(super) fn height(&self, row: u32) -> f32 {
+        let height = self.heights.get(&row).or_else(|| self.fitted.get(&row));
+        height.copied().unwrap_or(CELL_H)
+    }
+
+    /// The top of a row, or the bottom of the table for the one past its end.
+    pub(super) fn y(&self, row: u32) -> f32 {
+        let fitted = self.fitted.keys().filter(|r| !self.heights.contains_key(r));
+        let unusual = self.heights.keys().chain(fitted).copied();
+        let unusual = unusual.filter(|&r| r < row && self.row_visible(r));
+        let more: f32 = unusual.map(|r| self.height(r) - CELL_H).sum();
+        self.row_slot(row) as f32 * CELL_H + more
+    }
+
+    /// The row at this height, or the nearest one.
+    pub(super) fn row_at(&self, y: f32) -> u32 {
+        let mut bottom = 0.0;
+        let mut last = 0;
+        for row in self.visible_rows() {
+            bottom += self.height(row);
+            last = row;
+            if y < bottom {
+                break;
+            }
+        }
+        last
+    }
+
+    // The corner handle snaps to the nearest row line, hidden rows included.
+    pub(super) fn rows_for_height(&self, height: f32, limit: u32) -> u32 {
+        let mut bottom = self.height(0);
+        for row in 1..limit {
+            let more = self.height(row);
+            if height < bottom + more / 2.0 {
+                return row;
+            }
+            bottom += more;
+        }
+        limit.max(1)
+    }
+}
+
+impl Project {
+    /// Makes rows as high as their wrapped text needs.
+    pub(super) fn fit_rows(&mut self) {
+        for i in 0..self.tables.len() {
+            let table = &self.tables[i];
+            let mut fitted = BTreeMap::new();
+            for (&at, cell) in table.sheet.cells() {
+                let wraps = cell.style.wrap || cell.input.contains('\n');
+                if !wraps || at.col >= table.cols || at.row >= table.rows {
+                    continue;
+                }
+                let width = table.sheet.width(at.col) - 2.0 * 9.0 - 1.0;
+                let lines = lines(&self.results.display(i, at), cell.style.bold, width);
+                if lines > 1 {
+                    let needs = (CELL_H + (lines - 1) as f32 * LINE).min(HIGHEST);
+                    let height = fitted.entry(at.row).or_insert(needs);
+                    *height = height.max(needs);
+                }
+            }
+            self.tables[i].fitted = fitted;
+        }
+    }
+}
+
+impl Canvas {
+    /// Gives the selected rows the height that their contents need.
+    pub(super) fn fit_selected_rows(&mut self) {
+        let p = self.project_mut();
+        let range = p.range();
+        let heights = &mut p.tables[p.active.0].heights;
+        heights.retain(|row, _| !(range.min.row..=range.max.row).contains(row));
+    }
+
+    pub(super) fn resize_row(&mut self, i: usize, row: u32, d: &mut Drag, tx: &mut Tx) {
+        if d.phase == Phase::Down {
+            self.deselect_chart();
+            self.end_rename(true);
+            self.finish(true, tx);
+            self.raise(i);
+            self.resizing = Some(i);
+            let table = &self.project().tables[i];
+            d.data = table.height(row);
+            d.data_rect[0] = f32::from(u8::from(table.heights.contains_key(&row)));
+            tx.instant();
+            return;
+        }
+        let had = d.data_rect[0] > 0.0;
+        let height = if d.cancelled() {
+            had.then_some(d.data)
+        } else if d.clicks == 2 {
+            None
+        } else if d.dy == 0.0 {
+            had.then_some(d.data)
+        } else {
+            let height = d.data + d.dy / self.project().zoom;
+            Some(height.round().clamp(LOWEST, HIGHEST))
+        };
+        let heights = &mut self.project_mut().tables[i].heights;
+        match height {
+            Some(height) => heights.insert(row, height),
+            None => heights.remove(&row),
+        };
+        if d.phase == Phase::Up {
+            self.resizing = None;
+            self.changed();
+        }
+        tx.instant();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Sheet;
+
+    #[test]
+    fn rows_of_different_heights_are_found_where_they_are_drawn() {
+        let mut t = Table::new("Test", Sheet::default());
+        t.rows = 5;
+        t.fitted = [(1, 68.0), (3, 51.0)].into();
+        t.heights = [(3, 20.0)].into();
+        let tops: Vec<_> = (0..=5).map(|row| t.y(row)).collect();
+        assert_eq!(tops, [0.0, 34.0, 102.0, 136.0, 156.0, 190.0]);
+        for row in 0..5 {
+            assert_eq!(t.row_at(t.y(row)), row);
+            assert_eq!(t.row_at(t.y(row + 1) - 0.1), row);
+            assert_eq!(t.rows_for_height(t.y(row + 1), 9), row + 1);
+        }
+        assert_eq!((t.row_at(-9.0), t.row_at(900.0)), (0, 4));
+        assert_eq!(t.rows_for_height(190.0 + 34.0 * 2.0, 9), 7);
+        assert_eq!(t.rows_for_height(900.0, 6), 6);
+    }
+
+    #[test]
+    fn text_breaks_between_words_and_inside_long_ones() {
+        let width = text_width("aaaa aaaa", false) + 1.0;
+        for (text, expected) in [
+            ("", 1),
+            ("aaaa aaaa", 1),
+            ("aaaa aaaa aaaa", 2),
+            ("aaaa aaaa ", 1),
+            ("a\nb\n", 3),
+            ("aaaaaaaaaaaaaaaaaaaaaaaa", 3),
+            ("aaaaaaaaaaaaaaaaaaaaaaaa a", 3),
+            ("aaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaa", 5),
+        ] {
+            assert_eq!(lines(text, false, width), expected, "{text:?}");
+        }
+        assert!(lines("wide", false, 0.0) > 0);
+    }
+}

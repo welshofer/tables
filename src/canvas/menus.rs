@@ -3,7 +3,7 @@
 
 use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, formats, view};
-use crate::engine::{Format, HAlign};
+use crate::engine::{Format, HAlign, VAlign};
 use rune::{AppHandle, LiveRegion, MenuItem, Tx};
 
 pub(super) enum Row {
@@ -81,6 +81,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Rows", "delete-rows", ""),
             Do("Delete Columns", "delete-cols", ""),
             Do("Fit Selected Columns", "fit-columns", ""),
+            Do("Fit Selected Rows", "fit-rows", ""),
             Line,
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
@@ -109,8 +110,13 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Left", "left", ""),
                     Do("Center", "center", ""),
                     Do("Right", "right", ""),
+                    Line,
+                    Do("Top", "top", ""),
+                    Do("Middle", "middle", ""),
+                    Do("Bottom", "bottom", ""),
                 ],
             ),
+            Do("Wrap Text", "wrap", ""),
             Line,
             Do("Automatic Format", "auto", ""),
             More("Number", formats::NUMBERS),
@@ -317,6 +323,10 @@ impl Canvas {
             "left" => align(HAlign::Left),
             "center" => align(HAlign::Center),
             "right" => align(HAlign::Right),
+            "wrap" => Some(cells && style.wrap),
+            "top" => Some(cells && style.valign == Some(VAlign::Top)),
+            "middle" => Some(cells && matches!(style.valign, None | Some(VAlign::Middle))),
+            "bottom" => Some(cells && style.valign == Some(VAlign::Bottom)),
             "auto" => format(Format::Auto),
             "number" => format(Format::Number),
             "currency" => format(Format::Currency),
@@ -436,13 +446,14 @@ impl Canvas {
             "zoom-reset" => self.zoom(Zoom::Actual, tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
+            "wrap" | "top" | "middle" | "bottom" => self.format(id, tx),
             "bold" | "italic" | "left" | "center" | "right" | "auto" | "number" | "currency"
             | "percent" | "date" | "text" | "more-decimals" | "fewer-decimals" | "clear-style" => {
                 self.format(id, tx)
             }
             "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
-            | "delete-cols" | "fit-columns" | "sort-up" | "sort-down" | "filter-clear"
-            | "paste-values" => self.command(id, tx),
+            | "delete-cols" | "fit-columns" | "fit-rows" | "sort-up" | "sort-down"
+            | "filter-clear" | "paste-values" => self.command(id, tx),
             _ if id.starts_with("pattern:") => self.format(id, tx),
             _ => {
                 if let Some(action) = Arrange::named(id) {

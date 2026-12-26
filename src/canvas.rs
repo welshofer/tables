@@ -20,6 +20,7 @@ mod menus;
 mod names;
 mod objects;
 mod persistence;
+mod rows;
 mod sidebar;
 mod structure;
 mod suggest;
@@ -33,6 +34,7 @@ use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
 use crate::grid;
 use layout::Zoom;
 use rune::{AppSpec, Key, KeyEvent, Live, Mods, TextEdit, Titlebar, Tx};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const INITIAL_COLS: u32 = 4;
@@ -59,6 +61,10 @@ struct Table {
     freeze_row: bool,
     freeze_col: bool,
     filter: Option<filters::Filter>,
+    /// Rows that someone gave a height.
+    heights: BTreeMap<u32, f32>,
+    /// Rows that wrapped text makes higher, worked out again with every change.
+    fitted: BTreeMap<u32, f32>,
 }
 
 impl Table {
@@ -91,6 +97,8 @@ impl Table {
             freeze_row: false,
             freeze_col: false,
             filter: None,
+            heights: BTreeMap::new(),
+            fitted: BTreeMap::new(),
         }
     }
 
@@ -120,6 +128,8 @@ impl Table {
             freeze_row,
             freeze_col,
             filter,
+            heights,
+            fitted: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -131,6 +141,7 @@ impl Table {
             && (*banded, *gridlines) == (other.banded, other.gridlines)
             && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
             && *filter == other.filter
+            && *heights == other.heights
     }
 }
 
@@ -153,6 +164,8 @@ impl Clone for Table {
             freeze_row: self.freeze_row,
             freeze_col: self.freeze_col,
             filter: self.filter.clone(),
+            heights: self.heights.clone(),
+            fitted: self.fitted.clone(),
         }
     }
 }
@@ -291,6 +304,7 @@ impl Project {
     fn recalculate(&mut self) {
         self.results.run(&self.tables);
         self.refresh_filters();
+        self.fit_rows();
     }
 
     fn cells_selected(&self) -> bool {

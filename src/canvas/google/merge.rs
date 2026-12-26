@@ -623,7 +623,9 @@ impl Canvas {
         tx: &mut Tx,
     ) -> Result<()> {
         let i = self.google_existing(&import.file.id)?.ok_or(CHANGED)?;
+        self.record();
         let out = self.projects[i].google_update(import)?;
+        self.record();
         self.chart_data = None;
         self.tab_run = None;
         self.find = Default::default();
@@ -635,6 +637,24 @@ impl Canvas {
         if !out.clashes.is_empty() || sent == Some(Sent::Stale) {
             self.google_compare(&out.clashes, tx);
             self.google_mark_calculated(import);
+        }
+        Ok(())
+    }
+
+    /// The same without a dialog, for automatic sync. A cell that was changed on both sides keeps
+    /// this version, and stays in the comparison.
+    pub(super) fn google_merge_quietly(&mut self, import: &Import, tx: &mut Tx) -> Result<()> {
+        let i = self.google_existing(&import.file.id)?.ok_or(CHANGED)?;
+        self.record();
+        let out = self.projects[i].google_update(import)?;
+        self.record();
+        self.changed();
+        if out.changed && i == self.current {
+            self.chart_data = None;
+            self.tab_run = None;
+        }
+        if out.changed || !out.clashes.is_empty() {
+            self.say(out.message(), tx);
         }
         Ok(())
     }

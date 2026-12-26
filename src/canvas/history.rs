@@ -257,10 +257,15 @@ impl Canvas {
         }
     }
 
+    /// Whether a change made now can be a step of its own.
+    pub(super) fn settled(&self) -> bool {
+        !self.initial_layout && self.resizing.is_none() && self.drag_origins.is_empty()
+    }
+
     /// Turns whatever changed since the last call into one step. Runs after every handled
     /// event, but waits for a drag to finish so that a whole gesture is a single step.
     pub(super) fn record(&mut self) {
-        if self.initial_layout || self.resizing.is_some() || !self.drag_origins.is_empty() {
+        if !self.settled() {
             return;
         }
         let after = self.state();

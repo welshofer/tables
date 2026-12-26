@@ -324,6 +324,11 @@ fn status(access_token: &str, file_id: &str) -> Result<(u64, bool)> {
     file_info(&file, file_id)
 }
 
+/// Only the version, which is cheap to ask for.
+pub(super) fn version(access_token: &str, file_id: &str) -> Result<u64> {
+    status(access_token, file_id).map(|(version, _)| version)
+}
+
 pub(super) fn spreadsheet(access_token: &str, file_id: &str) -> Result<Spreadsheet> {
     let (version, editable) = status(access_token, file_id)?;
     let book = get(

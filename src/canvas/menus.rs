@@ -1,6 +1,8 @@
 //! The Mac menu bar: every command, dimmed when it doesn't apply and checked when it is on.
 //! Quick Actions asks the same questions and runs the same commands.
 
+#[cfg(target_os = "macos")]
+use super::google::Auto;
 use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, charts::ChartKind, formats, view};
 use crate::engine::{Format, HAlign, VAlign};
@@ -32,6 +34,14 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Compare with Google Sheets…", "google-compare", ""),
             #[cfg(target_os = "macos")]
             Do("Open in Google Sheets", "google-visit", ""),
+            #[cfg(target_os = "macos")]
+            More(
+                "Sync Automatically",
+                &[
+                    Do("Off", "google-live-off", ""),
+                    Do("Get Updates", "google-live-updates", ""),
+                ],
+            ),
         ],
     ),
     (
@@ -205,6 +215,15 @@ fn each(rows: &'static [Row], visit: &mut impl FnMut(&'static str)) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn live(id: &str) -> Option<Auto> {
+    Some(match id {
+        "google-live-off" => Auto::Off,
+        "google-live-updates" => Auto::Updates,
+        _ => return None,
+    })
+}
+
 fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<MenuItem<Canvas>> {
     rows.iter()
         .map(|row| match *row {
@@ -343,6 +362,10 @@ impl Canvas {
             "checkbox" => format(Format::Checkbox),
             "rating" => format(Format::Rating),
             "choices" => Some(cells && menu),
+            #[cfg(target_os = "macos")]
+            _ if live(id).is_some() => {
+                Some(p.google.is_some() && live(id).is_some_and(|live| self.live_is(live)))
+            }
             _ if id.starts_with("pattern:") => {
                 Some(cells && formats::is(p.results.format(i, pos), id))
             }
@@ -369,7 +392,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" => true,
-            "google-update" | "google-compare" | "google-visit" => p.google.is_some(),
+            _ if id.starts_with("google-") => p.google.is_some(),
             "undo" => self.history.can_undo(),
             "redo" => self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
@@ -422,6 +445,10 @@ impl Canvas {
             "google-update" => self.google_update(tx),
             #[cfg(target_os = "macos")]
             "google-compare" => self.google_compare(&[], tx),
+            #[cfg(target_os = "macos")]
+            "google-live-off" | "google-live-updates" => {
+                self.choose_live(live(id).unwrap_or_default(), tx);
+            }
             #[cfg(target_os = "macos")]
             "google-visit" => {
                 let url = self.google_address();

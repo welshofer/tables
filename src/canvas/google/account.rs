@@ -16,12 +16,12 @@ use std::sync::{
 use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, &'static str>;
-const SERVICE: &str = "app.tables.google.sheets";
+pub(super) const SERVICE: &str = "app.tables.google.sheets";
 const ACCOUNT: &str = "desktop";
 const KEYCHAIN_ERROR: &str =
     "Couldn’t access the Google Sheets entry in Keychain. Check Keychain access and try again.";
 const CLIENT_ERROR: &str = "Choose the JSON file for a Google Desktop app OAuth client.";
-const SETUP: &str = "Set up a Google Desktop client first.";
+pub(super) const SETUP: &str = "Set up a Google Desktop client first.";
 pub(super) const OTHER_ACCOUNT: &str =
     "Sign in with the Google account this canvas came from to update it.";
 const PREVIEW: &str = "Google Sheets is unavailable in a temporary preview.";
@@ -67,6 +67,14 @@ pub struct State {
     handle: Option<AppHandle<Canvas>>,
     cancel: Arc<AtomicBool>,
     loaded: bool,
+    /// How automatic sync is doing.
+    pub(super) rounds: super::live::Rounds,
+}
+
+impl State {
+    pub(super) fn handle(&self) -> Option<AppHandle<Canvas>> {
+        self.handle.clone()
+    }
 }
 
 // Drive's list endpoint returns only file metadata. Load the tabs and cells
@@ -104,7 +112,7 @@ struct Session {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Credentials {
+pub(super) struct Credentials {
     client: Client,
     session: Option<Session>,
 }
@@ -153,7 +161,7 @@ impl Credentials {
             .transpose()
     }
 
-    fn read(service: &str) -> Result<Option<Self>> {
+    pub(super) fn read(service: &str) -> Result<Option<Self>> {
         let options = PasswordOptions::new_generic_password(service, ACCOUNT);
         match generic_password(options) {
             Ok(data) => serde_json::from_slice(&Zeroizing::new(data))
@@ -195,7 +203,11 @@ impl Credentials {
         }
     }
 
-    fn access(&mut self, service: &str) -> Result<String> {
+    pub(super) fn account(&self) -> Option<&String> {
+        self.session.as_ref().map(|session| &session.id)
+    }
+
+    pub(super) fn access(&mut self, service: &str) -> Result<String> {
         let session = self.session.as_ref().ok_or("Sign in to Google first.")?;
         let tokens = api::refresh(&self.client, &session.refresh_token)?;
         let user = api::user(&tokens.access_token)?;
@@ -410,6 +422,7 @@ impl Canvas {
             _ => (),
         }
         self.google.handle = Some(handle);
+        self.live_start();
         self
     }
 
@@ -700,6 +713,7 @@ impl Canvas {
             .filter_map(|p| p.google.as_ref().map(|link| link.spreadsheet_id.clone()))
             .collect();
         std::thread::spawn(move || {
+            let _turn = super::live::turn();
             let result = run(
                 SERVICE,
                 action,

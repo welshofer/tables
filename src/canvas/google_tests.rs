@@ -1,3 +1,4 @@
+use super::google::Auto;
 use super::google::{Baseline, Link, Snapshot};
 use super::persistence_tests::Workspace;
 use super::*;
@@ -77,6 +78,7 @@ fn linked(p: &mut Project) -> Link {
             synced_at_ms: 1_700_000_000_000,
             snapshot: Snapshot::capture(p),
         }),
+        live: Auto::Off,
     };
     p.google = Some(link.clone());
     link

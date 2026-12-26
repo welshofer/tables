@@ -26,6 +26,8 @@ mod grid;
 #[cfg(target_os = "macos")]
 mod import;
 #[cfg(target_os = "macos")]
+mod live;
+#[cfg(target_os = "macos")]
 mod merge;
 #[cfg(target_os = "macos")]
 mod oauth;
@@ -50,6 +52,22 @@ pub(super) struct Link {
     pub account_id: String,
     pub last_seen_version: Option<u64>,
     pub baseline: Option<Baseline>,
+    #[serde(default, skip_serializing_if = "Auto::is_off")]
+    pub live: Auto,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::canvas) enum Auto {
+    #[default]
+    Off,
+    /// Takes what is new in Google.
+    Updates,
+}
+
+impl Auto {
+    pub(super) fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -5,10 +5,11 @@ mod cartesian;
 mod picker;
 mod radial;
 mod resize;
+pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, inspector, names, view};
 use crate::engine::refs::{Axis, Corner, Reference};
-use crate::engine::{Format, Pos, Rect, Splice, Value, col_name, value};
+use crate::engine::{Format, Pos, Rect, Splice, Style, Value, col_name, value};
 use crate::theme::{Theme, font};
 use rune::{Align, Color, Cursor, Drag, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub(super) enum ChartKind {
     Area,
     Pie,
     Donut,
+    /// No chart at all, but words that are placed like one.
+    Text,
 }
 
 impl ChartKind {
@@ -42,6 +45,7 @@ impl ChartKind {
             Self::Area => "Area chart",
             Self::Pie => "Pie chart",
             Self::Donut => "Donut chart",
+            Self::Text => "Text",
         }
     }
 }
@@ -56,8 +60,10 @@ pub(super) struct Chart {
     pub(super) position: Live<[f32; 2]>,
     pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
-    /// Its own title. Without one it has the name of its table.
+    /// Its own title. Without one it has the name of its table. The words of a text box.
     pub(super) title: Option<String>,
+    /// How the words of a text box look.
+    pub(super) style: Style,
     /// The series stand on top of each other.
     pub(super) stacked: bool,
     pub(super) legend: bool,
@@ -76,6 +82,7 @@ impl Chart {
             size: SIZE,
             unlinked: false,
             title: None,
+            style: Style::default(),
             stacked: false,
             legend: true,
             values: false,
@@ -102,6 +109,7 @@ impl Chart {
             size,
             unlinked,
             title,
+            style,
             stacked,
             legend,
             values,
@@ -112,6 +120,7 @@ impl Chart {
             && *size == other.size
             && *unlinked == other.unlinked
             && *title == other.title
+            && *style == other.style
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
     }
 
@@ -295,6 +304,8 @@ impl Canvas {
     }
 
     pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
+        // Undo brings back what was typed until now.
+        self.end_text();
         self.chart_data = None;
         let p = self.project_mut();
         if let Some(i) = p.chart.take() {
@@ -311,6 +322,7 @@ impl Canvas {
             return false;
         }
         match ev.key {
+            Key::Enter if self.project().words().is_some() => self.edit_text(tx),
             Key::Escape if self.chart_data.is_some() => self.cancel_chart_preview(tx),
             Key::Escape => self.deselect_chart(),
             Key::Enter if self.chart_data.is_some() => self.apply_chart(tx),
@@ -549,6 +561,9 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
         .filter(|&i| p.chart != Some(i))
         .chain(p.chart)
         .map(|i| {
+            if p.charts[i].kind == ChartKind::Text {
+                return words::view(s, t, i);
+            }
             let source = source(s, i);
             let chart = &p.charts[i];
             let [w, h] = chart.size;
@@ -590,7 +605,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     "Source deleted. Choose a new data range.",
                 ),
             };
-            resize::handles(card, t, i, chart.size, selected)
+            resize::handles(card, t, i, chart.size, selected, false)
         })
         .collect()
 }
@@ -612,6 +627,18 @@ fn button(t: &Theme, key: &'static str, label: &'static str, ink: Color) -> El {
 
 pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
+    if p.words().is_some() {
+        let hint = match s.wording {
+            Some(_) => "Press Esc when you are done",
+            None => "Double-click the text or press Return to edit it",
+        };
+        let hint = text(hint).font(font(13.0, 450.0)).color(t.muted);
+        let bar = row().w_full().h(36.0).px(14.0).items_center().gap(12.0);
+        return bar
+            .child(text("Text").font(font(12.0, 550.0)).color(t.accent))
+            .child(el().size(1.0, 16.0).fill(t.edge))
+            .child(hint);
+    }
     let description = source(s, p.chart.unwrap()).map_or_else(
         || "Choose a new data range".to_owned(),
         |(i, r)| format!("{}{r}", names::qualifier(&p.tables[i].name)),
@@ -653,6 +680,9 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
 
 pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
+    if p.words().is_some() {
+        return words::controls(s, t);
+    }
     let chart = &p.charts[p.chart.unwrap()];
     let mut section = col().w_full().gap(10.0).child(picker::types(chart.kind, t));
     if s.chart_data.is_some() {

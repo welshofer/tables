@@ -76,7 +76,7 @@ impl Canvas {
         tx.instant();
     }
 
-    fn note_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    pub(super) fn note_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let done = match ev.key {
             Key::Escape => true,
             Key::Enter => ev.mods == Mods::CMD,

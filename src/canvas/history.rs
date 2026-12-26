@@ -302,6 +302,7 @@ impl Canvas {
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
         self.end_note();
+        self.end_text();
         self.record();
         let step = if redo {
             self.history.redo.pop()

@@ -269,16 +269,22 @@ impl Canvas {
     }
 
     pub(super) fn format(&mut self, id: &str, tx: &mut Tx) {
-        self.finish(true, tx);
+        if self.wording.is_none() {
+            self.finish(true, tx);
+        }
         let p = self.project();
         let (i, pos) = p.active;
-        if let Some(change) = actions::style_change(id, p.style(), || p.results.display(i, pos)) {
+        let style = p.words().map_or_else(|| p.style(), |i| p.charts[i].style);
+        if let Some(change) = actions::style_change(id, style, || p.results.display(i, pos)) {
             self.restyle(change, tx);
         }
     }
 
     pub(super) fn restyle(&mut self, change: impl Fn(&mut Style), tx: &mut Tx) {
         self.end_rename(true);
+        if self.project().words().is_some() {
+            return self.restyle_words(change, tx);
+        }
         self.finish(true, tx);
         let p = self.project_mut();
         if !p.cells_selected() {

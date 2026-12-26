@@ -224,10 +224,7 @@ impl Canvas {
     }
 
     fn in_use(&self) -> bool {
-        self.editing.is_some()
-            || self.command_blocked()
-            || self.google.open
-            || self.google.busy.is_some()
+        self.is_typing() || self.command_blocked() || self.google.open || self.google.busy.is_some()
     }
 
     pub(super) fn live_step(&mut self, now: Instant, tx: &mut Tx) -> Step {

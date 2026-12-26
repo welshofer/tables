@@ -13,7 +13,9 @@ static RIGHT_PANE: Icon = Icon::svg(
 );
 
 pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
-    let name = if s.project().chart.is_some() {
+    let name = if s.project().words().is_some() {
+        "Text"
+    } else if s.project().chart.is_some() {
         "Chart"
     } else if s.project().selected.is_empty() {
         "Format"
@@ -38,7 +40,7 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
         .radius(7.0)
         .hover(t.hover)
         .press(t.press)
-        .preserve_focus_on_press(s.editing.is_some())
+        .preserve_focus_on_press(s.is_typing())
         .child(icon(&RIGHT_PANE, 19.0).color(ink))
         .on_press(Canvas::toggle_inspector);
     if s.inspector {
@@ -53,6 +55,7 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
 impl Canvas {
     pub(super) fn toggle_inspector(&mut self, tx: &mut Tx) {
         self.inspector = !self.inspector;
+        self.go_on_typing(tx);
         self.changed();
         tx.instant();
     }
@@ -115,7 +118,10 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (key, title, description, controls) = if let Some(j) = p.chart {
+    let (key, title, description, controls) = if p.words().is_some() {
+        let hint = "Words beside your tables".to_owned();
+        ("text-inspector", "Text", hint, charts::controls(s, t))
+    } else if let Some(j) = p.chart {
         (
             "chart-inspector",
             "Chart",

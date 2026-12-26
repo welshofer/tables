@@ -1,4 +1,4 @@
-use super::{Canvas, Project, Rename, Table, names, view};
+use super::{Canvas, Project, Rename, Table, charts::ChartKind, names, view};
 use crate::engine::{Pos, Sheet};
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
@@ -282,7 +282,8 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         1 => "1 table".to_string(),
         n => format!("{n} tables"),
     };
-    match project.charts.len() {
+    let words = ChartKind::Text;
+    match project.charts.iter().filter(|c| c.kind != words).count() {
         0 => {}
         1 => count.push_str(" · 1 chart"),
         n => count.push_str(&format!(" · {n} charts")),

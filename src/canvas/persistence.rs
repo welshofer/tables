@@ -4,7 +4,7 @@
 use super::charts::{self, Chart, ChartKind};
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, rows};
-use crate::engine::{Pos, Rect, Tint, refs::MAX_COLS};
+use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
@@ -74,6 +74,8 @@ struct SavedChart {
     series: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    #[serde(default, skip_serializing_if = "is_plain")]
+    style: Style,
     #[serde(default)]
     stacked: bool,
     #[serde(default = "shown")]
@@ -84,6 +86,10 @@ struct SavedChart {
 
 fn shown() -> bool {
     true
+}
+
+fn is_plain(style: &Style) -> bool {
+    *style == Style::default()
 }
 
 fn default_chart_size() -> [f32; 2] {
@@ -202,6 +208,7 @@ impl From<&Project> for SavedProject {
                     kind: c.kind,
                     series: c.series,
                     title: c.title.clone(),
+                    style: c.style,
                     stacked: c.stacked,
                     legend: c.legend,
                     values: c.values,
@@ -312,7 +319,9 @@ impl SavedProject {
             chart.kind = c.kind;
             chart.series = c.series;
             chart.title = c.title.filter(|title| !title.trim().is_empty());
+            chart.style = c.style;
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
+            chart.fit();
             p.charts.push(chart);
         }
         p.chart = self.chart;
@@ -381,7 +390,13 @@ impl Workspace {
             }
             for c in &p.charts {
                 for (axis, value) in c.size.iter().enumerate() {
-                    if !(charts::MIN_SIZE[axis]..=charts::MAX_SIZE[axis]).contains(value) {
+                    let least = match c.kind {
+                        // As high as its words are, which is worked out again when it opens.
+                        ChartKind::Text if axis == 1 && value.is_finite() => continue,
+                        ChartKind::Text => charts::words::LEAST,
+                        _ => charts::MIN_SIZE[axis],
+                    };
+                    if !(least..=charts::MAX_SIZE[axis]).contains(value) {
                         return Err(invalid("Invalid chart dimensions."));
                     }
                 }

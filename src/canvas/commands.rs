@@ -49,12 +49,12 @@ impl Target {
     }
 
     // Drag coordinates are local to the originally pressed cell or header.
-    fn endpoints(self, t: &Table, pan: [f32; 2], drag: Option<&Drag>) -> (Pos, Pos) {
+    pub(super) fn endpoints(self, t: &Table, pan: [f32; 2], drag: Option<[f32; 2]>) -> (Pos, Pos) {
         let last = Pos::new(t.cols - 1, t.rows - 1);
         let [dx, dy] = t.pinned(pan);
         let col = |c| {
-            let Some(d) = drag else { return c };
-            let at = if c == 0 { dx } else { t.x(c) } + d.x;
+            let Some([x, _]) = drag else { return c };
+            let at = if c == 0 { dx } else { t.x(c) } + x;
             if at < dx + t.sheet.width(0) {
                 0
             } else {
@@ -62,12 +62,12 @@ impl Target {
             }
         };
         let row = |r: u32| {
-            let Some(d) = drag else { return r };
+            let Some([_, y]) = drag else { return r };
             let at = if r == 0 {
                 dy
             } else {
                 t.row_slot(r) as f32 * CELL_H
-            } + d.y;
+            } + y;
             let slot = if at < dy + CELL_H {
                 0
             } else {
@@ -149,7 +149,7 @@ impl Canvas {
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
         let p = self.project();
-        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), Some(d));
+        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), Some([d.x, d.y]));
         if self.pick_chart_data(i, start, end, d, tx) {
             return;
         }

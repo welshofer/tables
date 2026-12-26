@@ -1,7 +1,7 @@
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    formulas, inspector,
+    fill, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
     names, sidebar,
 };
@@ -220,7 +220,8 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
 
 fn footer(s: &Canvas, t: &Theme) -> El {
     let error = s.name_error().or(s.notice);
-    let busy = s.renaming.is_some() || s.resizing.is_some() || s.editing.is_some();
+    let dragging = s.resizing.is_some() || s.filling.is_some();
+    let busy = s.renaming.is_some() || dragging || s.editing.is_some();
     let quiet = error.is_some() || busy || s.chart_data.is_some();
     let said = s.said.as_ref().filter(|_| !quiet);
     let said = said.map(|said| said.message.as_str());
@@ -232,6 +233,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Return to rename    ·    Esc to cancel    ·    Formulas will follow the new name"
     } else if s.resizing.is_some() {
         "Drag to resize    ·    Esc to cancel"
+    } else if s.filling.is_some() {
+        "Drag over the cells to fill    ·    Esc to cancel"
     } else if s.editing.is_some() {
         "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference in a formula"
     } else if let Some(said) = said {
@@ -922,6 +925,9 @@ fn table(
                 body = body.child(overlay(Rect::cell(project.active.1)).border(1.5, color));
             }
             body = body.child(mark);
+            if let Some(to) = s.filling.filter(|&to| to != r) {
+                body = body.child(overlay(to).border(1.5, color.alpha(0.6)));
+            }
         }
         for &(r, ink) in &highlights {
             body = body.child(
@@ -984,6 +990,11 @@ fn table(
                     .inert(),
             );
         }
+    }
+    // Over the frozen panes, which would cut off half of it.
+    let dot = range.filter(|_| s.can_fill());
+    if let Some(at) = dot.and_then(|r| fill::corner(table, r.max, [dx, dy])) {
+        body = body.child(fill::handle(i, t, color, at));
     }
     if rows.is_empty() && table.visible_rows().next().is_none() {
         body = body.child(

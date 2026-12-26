@@ -503,6 +503,18 @@ impl Sheet {
     /// Extends `src` over `dst` (which contains it) as dragging the fill handle does: formulas
     /// shift, sequences continue, and anything else repeats.
     pub fn fill(&mut self, src: Rect, dst: Rect) {
+        self.fill_with(src, dst, true, parse::shift_input);
+    }
+
+    /// [`Self::fill`] with sequences only if asked for, and with the caller's way to shift a
+    /// formula.
+    pub fn fill_with(
+        &mut self,
+        src: Rect,
+        dst: Rect,
+        series: bool,
+        shift: impl Fn(&str, i64, i64) -> String,
+    ) {
         let vertical = dst.min.col == src.min.col && dst.max.col == src.max.col;
         let lanes = if vertical {
             src.min.col..=src.max.col
@@ -528,7 +540,7 @@ impl Sheet {
             let cells: Vec<Cell> = (s0..=s1)
                 .map(|i| self.cells.get(&at(i)).cloned().unwrap_or_default())
                 .collect();
-            let series = Series::detect(&cells);
+            let series = series.then(|| Series::detect(&cells)).flatten();
             let n = i64::from(s1 - s0 + 1);
             for i in (d0..=d1).filter(|i| !(s0..=s1).contains(i)) {
                 let offset = i64::from(i) - i64::from(s0);
@@ -537,7 +549,7 @@ impl Sheet {
                 if cell.is_formula() {
                     let d = offset - from;
                     let (dc, dr) = if vertical { (0, d) } else { (d, 0) };
-                    cell.input = parse::shift_input(&cell.input, dc, dr).into();
+                    cell.input = shift(&cell.input, dc, dr).into();
                 } else if let Some(s) = &series {
                     cell.input = s.at(offset, cell.style.format).into();
                 }

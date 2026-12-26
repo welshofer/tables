@@ -1,0 +1,163 @@
+use super::*;
+
+const A1: Pos = Pos::new(0, 0);
+
+impl Window {
+    /// A blank third table with these cells down its first column.
+    fn column(&mut self, inputs: &[&str]) {
+        self.rt.click("add-table");
+        for (row, input) in (1..).zip(inputs) {
+            self.enter(&format!("A{row}"), input);
+        }
+    }
+
+    fn enter(&mut self, at: &str, input: &str) {
+        self.rt.click(&format!("table-2-{at}"));
+        self.keys(&format!("{input}\n"));
+        // A second click on the same cell would edit it.
+        self.rt.click("table-2-D2");
+    }
+
+    fn select(&mut self, from: &str, to: &str) {
+        let [from, to] = [from, to].map(|at| self.at(&format!("table-2-{at}")));
+        self.drag(from, to);
+    }
+
+    fn pull(&mut self, to: &str) {
+        self.drag(self.at("table-2-fill"), self.at(&format!("table-2-{to}")));
+    }
+
+    fn shown(&self, range: &str) -> Vec<String> {
+        let range = names::references(&format!("={range}"))[0].reference.rect();
+        let p = self.rt.state.project();
+        range.iter().map(|at| p.results.display(2, at)).collect()
+    }
+}
+
+#[test]
+fn pulling_the_dot_continues_a_series_and_one_undo_takes_it_back() {
+    let mut w = Window::open();
+    w.column(&["1", "3"]);
+    w.select("A1", "A2");
+    w.pull("A5");
+    assert_eq!(w.shown("A1:A6"), ["1", "3", "5", "7", "9", ""]);
+    assert_eq!(w.rt.state.project().range().to_string(), "A1:A5");
+    w.rt.update(|s, tx| s.act("undo", tx));
+    assert_eq!(w.shown("A1:A3"), ["1", "3", ""]);
+    // Sideways it repeats, as there is nothing to continue across.
+    w.select("A1", "A2");
+    w.pull("C2");
+    assert_eq!(w.shown("A1:C2"), ["1", "1", "1", "3", "3", "3"]);
+}
+
+#[test]
+fn formulas_follow_their_cells_also_into_other_tables() {
+    let mut w = Window::open();
+    w.column(&["=Revenue::B2", "=A1*$A$1"]);
+    w.rt.click("table-2-A1");
+    w.pull("C1");
+    assert_eq!(w.shown("A1:C1"), ["$4,800.00", "$1,900.00", "$2,900.00"]);
+    w.rt.click("table-2-A2");
+    w.pull("A3");
+    let sheet = &w.rt.state.project().tables[2].sheet;
+    assert_eq!(sheet.input(Pos::new(0, 2)), "=A2*$A$1");
+}
+
+#[test]
+fn the_dot_stays_usable_in_the_last_cell_and_away_while_it_would_mislead() {
+    let mut w = Window::open();
+    w.column(&["Week 9"]);
+    w.rt.click("table-2-A1");
+    w.pull("D1");
+    assert_eq!(
+        w.shown("A1:D1"),
+        ["Week 9", "Week 10", "Week 11", "Week 12"]
+    );
+    // Up from the last cell, beside the grip that resizes the table.
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].sheet.enter(Pos::new(3, 5), "Week 12");
+        p.recalculate();
+    });
+    w.rt.click("table-2-D6");
+    w.pull("D4");
+    assert_eq!(w.shown("D4:D6"), ["Week 10", "Week 11", "Week 12"]);
+    let p = w.rt.state.project();
+    assert_eq!((p.tables[2].cols, p.tables[2].rows), (4, 6));
+
+    let (x, y) = w.at("table-2-fill");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y - 120.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.filling.is_some());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y - 120.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.filling.is_none());
+    assert_eq!(w.shown("D2:D4"), ["", "", "Week 10"]);
+
+    w.keys("5");
+    assert!(w.rt.find("table-2-fill").is_none());
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| s.command("filter:3:5", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[2].filter.is_some());
+    assert!(w.rt.find("table-2-fill").is_none());
+    assert!(!w.rt.state.available("fill-right"));
+}
+
+#[test]
+fn the_dot_follows_a_frozen_column_and_hides_under_it() {
+    let mut w = Window::open();
+    w.column(&["1"]);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[2];
+        t.freeze_col = true;
+        t.sheet.enter(Pos::new(0, 5), "6");
+        // As far as the frozen column goes: to the right edge, beside the resize grip.
+        let far = t.x(t.cols) - t.sheet.width(0);
+        let [x, _] = t.position.get();
+        let [_, y] = p.pan.get();
+        p.pan.set([-x - far, y]);
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-2-A6");
+    w.pull("A4");
+    assert_eq!(w.shown("A1:A6"), ["1", "", "", "6", "6", "6"]);
+    let p = w.rt.state.project();
+    assert_eq!((p.tables[2].cols, p.tables[2].rows), (4, 6));
+
+    // B is behind the frozen column by now.
+    w.rt.update(|s, _| {
+        s.project_mut().active.1 = Pos::new(1, 1);
+        s.project_mut().far = None;
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-2-fill").is_none());
+}
+
+#[test]
+fn fill_down_and_right_copy_the_first_cells_and_a_double_click_follows_the_next_column() {
+    let mut w = Window::open();
+    w.column(&["Week 1", "b", "c", "d"]);
+    w.select("A1", "A3");
+    w.rt.update(|s, tx| s.act("fill-down", tx));
+    assert_eq!(w.shown("A1:A4"), ["Week 1", "Week 1", "Week 1", "d"]);
+    // A single cell takes the one before it.
+    w.rt.click("table-2-B1");
+    w.rt.update(|s, tx| s.act("fill-right", tx));
+    assert_eq!(w.shown("A1:B2"), ["Week 1", "Week 1", "Week 1", ""]);
+    w.rt.click("table-2-A1");
+    assert!(!w.rt.state.available("fill-down") && !w.rt.state.available("fill-right"));
+
+    w.enter("B1", "=ROW()");
+    w.rt.click("table-2-B1");
+    let at = w.at("table-2-fill");
+    w.drag(at, at);
+    w.drag(at, at);
+    assert_eq!(w.shown("B1:B6"), ["1", "2", "3", "4", "", ""]);
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(1, 0)));
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(A1), "Week 1");
+}

@@ -180,6 +180,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 
 ### Selection and formatting
 
+- Drag the dot at the corner of a selection to fill more cells. Numbers, dates and names such as *Week 1* or *Mon* go on, formulas follow their cells, and anything else repeats. Double-click the dot to fill down beside the next column. **Table → Fill Down** (Control-D) and **Fill Right** (Control-R) copy instead.
 - Every command is in the menu bar, dimmed when it doesn’t apply to what’s selected. Press Command-K for **Quick Actions** to find the same commands by typing. Option with an arrow key adds a row or column on that side of the selection.
 - Arrow keys, Return and Tab move between cells and keep the active one in view. Return in the last row adds a row, and so does Tab from the last cell, unless that row holds totals. After a run of Tabs, Return goes back to the column where you began. Command with an arrow jumps to the edge of the data, and Shift extends the selection. Command-A selects the table’s cells, and pressed again selects every table.
 - Command-F searches visible cells in the active table by input, formula or displayed result. Return and Shift-Return move between hits.

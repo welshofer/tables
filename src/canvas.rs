@@ -20,16 +20,17 @@ mod objects;
 mod persistence;
 mod sidebar;
 mod structure;
+mod suggest;
 mod table_controls;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use crate::edit::Place;
-use crate::engine::{HAlign, Pos, Rect, Sheet, Style, Tint};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
 use crate::grid;
 use layout::Zoom;
-use rune::{AppSpec, Key, KeyEvent, Live, TextEdit, Titlebar, Tx};
+use rune::{AppSpec, Key, KeyEvent, Live, Mods, TextEdit, Titlebar, Tx};
 use uuid::Uuid;
 
 const INITIAL_COLS: u32 = 4;
@@ -342,6 +343,10 @@ struct Canvas {
     dots: rune::Pixels,
     editing: Option<Place>,
     input: TextEdit,
+    /// Started by typing over the cell, so the arrow keys finish it instead of moving the caret.
+    /// A click into the text ends that.
+    fresh: bool,
+    assist: suggest::Assist,
     functions: Option<formulas::Browser>,
     chart_data: Option<(usize, Rect)>,
     // A reference being picked with the pointer, and where it starts in the editor.
@@ -413,6 +418,8 @@ impl Canvas {
             dots: view::dot_tile(),
             editing: None,
             input: TextEdit::new(""),
+            fresh: false,
+            assist: Default::default(),
             functions: None,
             chart_data: None,
             picking: None,
@@ -652,7 +659,9 @@ impl Canvas {
             self.project_mut().far = None;
             self.input = TextEdit::new(typed.unwrap_or_else(|| self.raw()).to_owned());
             self.input.set_caret(self.input.text.len());
+            self.assist = Default::default();
         }
+        self.fresh = typed.is_some();
         self.editing = Some(place);
         tx.focus(place.key(), false);
         tx.instant();
@@ -685,7 +694,12 @@ impl Canvas {
             return;
         }
         if commit && self.raw() != self.input.text {
-            self.write(&crate::edit::tidy(&self.input.text));
+            let plain = self.project().style().format == Format::Text;
+            let text = match self.input.text.as_str() {
+                text if plain => text.into(),
+                text => names::tidy(text),
+            };
+            self.write(&text);
             // An action that also finishes an edit is a separate step.
             self.record();
         }
@@ -831,6 +845,15 @@ impl Canvas {
     }
 
     fn edit_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.suggest_key(ev, tx) {
+            return true;
+        }
+        let entry = self.fresh && !self.input.text.starts_with('=');
+        if let Some(delta) = grid::arrow(&ev.key).filter(|_| entry && ev.mods == Mods::default()) {
+            self.finish(true, tx);
+            self.step(delta, false);
+            return true;
+        }
         match ev.key {
             Key::Escape => self.finish(false, tx),
             Key::Enter => self.enter(ev.mods.shift, tx),

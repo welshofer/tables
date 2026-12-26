@@ -174,6 +174,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 ### Selection and formatting
 
 - Every command is in the menu bar, dimmed when it doesn’t apply to what’s selected. Press Command-K for **Quick Actions** to find the same commands by typing. Option with an arrow key adds a row or column on that side of the selection.
+- Arrow keys, Return and Tab move between cells and keep the active one in view. Return in the last row adds a row, and so does Tab from the last cell, unless that row holds totals. After a run of Tabs, Return goes back to the column where you began. Command with an arrow jumps to the edge of the data, and Shift extends the selection. Command-A selects the table’s cells, and pressed again selects every table.
 - Command-F searches visible cells in the active table by input, formula or displayed result. Return and Shift-Return move between hits.
 - Drag across cells, row numbers or column letters to select a range. Shift-click to extend it. Click the top-left grid corner to select all cells in a table. Click a footer total to copy it.
 - Drag the divider between column letters to resize a column. Double-click the divider to fit its contents, or right-click a selection and choose **Fit Selected Columns**.

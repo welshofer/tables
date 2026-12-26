@@ -11,6 +11,7 @@ mod formulas;
 mod google;
 mod history;
 mod inspector;
+mod keys;
 mod layout;
 mod menus;
 mod names;
@@ -330,6 +331,7 @@ struct Canvas {
     chart_data: Option<(usize, Rect)>,
     // A reference being picked with the pointer, and where it starts in the editor.
     picking: Option<(usize, Rect, usize)>,
+    tab_run: Option<keys::TabRun>,
 }
 
 impl Canvas {
@@ -397,6 +399,7 @@ impl Canvas {
             functions: None,
             chart_data: None,
             picking: None,
+            tab_run: None,
         }
     }
 
@@ -432,6 +435,7 @@ impl Canvas {
         self.finish(true, tx);
         self.find = Default::default();
         self.chart_data = None;
+        self.tab_run = None;
         self.current = index;
         self.changed();
         self.notice = None;
@@ -461,6 +465,7 @@ impl Canvas {
         if i != self.project().active.0 {
             self.find.last_run = None;
         }
+        self.tab_run = None;
         let p = self.project_mut();
         p.order.retain(|id| *id != i);
         p.order.push(i);
@@ -661,24 +666,6 @@ impl Canvas {
         tx.instant();
     }
 
-    fn step(&mut self, (dx, dy): (i32, i32), extend: bool) {
-        let project = self.project_mut();
-        let (i, anchor) = project.active;
-        let p = if extend {
-            project.far.unwrap_or(anchor)
-        } else {
-            anchor
-        };
-        let end = project.tables[i].clamp(Pos::new(
-            p.col.saturating_add_signed(dx),
-            project.tables[i].next_row(p.row, dy),
-        ));
-        project.far = extend.then_some(end);
-        if !extend {
-            project.active.1 = end;
-        }
-    }
-
     fn select_all_tables(&mut self, tx: &mut Tx) {
         self.deselect_chart();
         self.end_rename(true);
@@ -736,7 +723,7 @@ impl Canvas {
         if let Key::Command(c) = ev.key {
             match c {
                 'z' => self.undo(ev.mods.shift, tx),
-                'a' => self.select_all_tables(tx),
+                'a' => self.select_all(tx),
                 'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
                 'c' | 'x' if !self.project().selected.is_empty() => self.copy_tables(c == 'x', tx),
                 'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
@@ -752,6 +739,13 @@ impl Canvas {
                 '\\' => self.toggle_sidebar(tx),
                 _ => return false,
             }
+            return true;
+        }
+        if ev.mods.cmd
+            && self.project().cells_selected()
+            && let Some(delta) = grid::arrow(&ev.key)
+        {
+            self.jump(delta, ev.mods.shift);
             return true;
         }
         if ev.mods.cmd || ev.mods.ctrl {
@@ -798,7 +792,7 @@ impl Canvas {
             }
             Key::Enter | Key::Function(2) => self.begin(Place::Cell, None, tx),
             Key::Backspace | Key::Delete => self.write(""),
-            Key::Tab => self.step((if ev.mods.shift { -1 } else { 1 }, 0), false),
+            Key::Tab => self.tab(ev.mods.shift, tx),
             _ => match grid::arrow(&ev.key) {
                 Some(delta) => self.step(delta, ev.mods.shift),
                 None => return false,
@@ -808,20 +802,10 @@ impl Canvas {
     }
 
     fn edit_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let step = if ev.mods.shift { -1 } else { 1 };
         match ev.key {
             Key::Escape => self.finish(false, tx),
-            Key::Enter | Key::Tab => {
-                self.finish(true, tx);
-                self.step(
-                    if ev.key == Key::Tab {
-                        (step, 0)
-                    } else {
-                        (0, step)
-                    },
-                    false,
-                );
-            }
+            Key::Enter => self.enter(ev.mods.shift, tx),
+            Key::Tab => self.tab(ev.mods.shift, tx),
             _ => return false,
         }
         true

@@ -43,6 +43,7 @@ fn deleting_a_table_breaks_only_what_read_it_and_undo_restores_everything() {
 fn deleting_every_table_leaves_a_blank_one_that_can_be_saved() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();
+    w.rt.click("table-0-title");
     w.shortcut('a');
     w.press(Key::Delete);
     assert_eq!(w.names(), ["Table1"]);
@@ -103,10 +104,11 @@ fn tables_copied_together_keep_reading_each_other_under_new_names() {
     w.keys("99\n");
     w.keys("5\n");
     w.rt.click("project-0");
+    w.rt.click("table-0-title");
     w.shortcut('a');
     w.shortcut('c');
     w.rt.click("project-1");
-    w.shortcut('a');
+    w.rt.click("table-0-title");
     w.shortcut('v');
     assert_eq!(w.names(), ["Revenue", "Revenue copy", "Summary"]);
     assert_eq!(w.nth(2).sheet.input(B2), "=SUM('Revenue copy'::B2:B5)");

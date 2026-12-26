@@ -294,6 +294,7 @@ impl Canvas {
         }
         self.chart_data = None;
         self.picking = None;
+        self.tab_run = None;
         self.notice = None;
         self.find = Default::default();
         self.history.now = None;

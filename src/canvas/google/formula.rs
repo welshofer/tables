@@ -10,7 +10,7 @@ use crate::engine::{
 };
 
 // A whole column needs its horizontal extent only, and vice versa.
-fn extent(r: &Reference) -> (u32, u32) {
+pub(super) fn extent(r: &Reference) -> (u32, u32) {
     let max = r.rect().max;
     (
         r.start.col.map_or(0, |_| max.col + 1),
@@ -42,6 +42,8 @@ fn supported(expr: &Expr, range_argument: bool) -> bool {
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
                 "SPARK" => return false,
                 "CONCAT" if args.len() != 2 => return false,
+                // Here it skips empty cells even when told not to.
+                "TEXTJOIN" if !matches!(args.get(1), Some(Expr::Bool(true))) => return false,
                 "IFERROR" | "IFNA" if args.len() < 2 => return false,
                 // A trimmed table has fewer trailing blanks than the Google grid.
                 "ROWS" | "COLUMNS" | "COUNTBLANK"
@@ -179,6 +181,7 @@ mod tests {
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
             "=SPARK(A1:A3)",
+            r#"=TEXTJOIN("-",FALSE,A1:A3)"#,
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),
@@ -190,6 +193,7 @@ mod tests {
             r#"=SUBSTITUTE("x-x","x","y")"#,
             "=TODAY()+PI()",
             "=SUM(1,2,3,4,5)",
+            r#"=TEXTJOIN("-",TRUE,A1:A3)"#,
             r#"=SWITCH(A1,1,"a",2,"b","c")"#,
         ] {
             assert_eq!(translate(input, &names).as_deref(), Some(input));

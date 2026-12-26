@@ -350,7 +350,7 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
                             icon(&icons::CLOUD, 14.0)
                                 .key(format!("project-google-{i}"))
                                 .label("Imported from Google Sheets")
-                                .help("Linked to Google Sheets. Your edits stay on this Mac.")
+                                .help("Linked to Google Sheets. Your edits stay on this Mac until you send them.")
                                 .color(t.muted)
                         }))
                         .child(

@@ -21,16 +21,20 @@ open "dist/Tables Canvas.app"
 
 | Window | Storage | Google Sheets |
 | --- | --- | --- |
-| **Canvas** (default) | The Tables Canvas v4 workspace, including table layouts, charts and Google links | Import a spreadsheet as one canvas with a table per tab, then bring in later edits. Your own edits stay local. |
+| **Canvas** (default) | The Tables Canvas v4 workspace, including table layouts, charts and Google links | Import a spreadsheet as one canvas with a table per tab, bring in later edits, and send yours when you choose. |
 | **Classic** (`--classic`) | The independent Tables Local library and its optional sync folder | [Open, refresh or send changes to a single tab](#google-sheets-in-classic). The session link ends at quit. |
 
 ## Google Sheets
 
 Click **Google Sheets** at the bottom of the Canvas sidebar, or choose **File → Google Sheets** if the sidebar is hidden. Choose **Sign in with Google** if prompted. No account is needed to work locally.
 
-Search files you’ve already shared with the app, or choose a file from Drive. **Import** creates a canvas, marked with a cloud in the sidebar. **Open Canvas** returns to the existing local copy without overwriting edits. **Refresh** refreshes the file list, not the cells. A saved link identifies the spreadsheet and tabs; it does **not** enable two-way sync.
+Search files you’ve already shared with the app, or choose a file from Drive. **Import** creates a canvas, marked with a cloud in the sidebar. **Open Canvas** returns to the existing local copy without overwriting edits. **Refresh** refreshes the file list, not the cells. A saved link identifies the spreadsheet and tabs; nothing is sent until you ask.
 
-**Bring in later edits.** Choose **File → Update from Google Sheets**, or right-click the canvas in the sidebar. Tables takes what changed in Google and keeps what you changed here. When the same cell changed in both places, your version stays and a list opens with both versions side by side. **Use Google’s** takes the other one. A new tab becomes a table at the right, a renamed tab renames its table, and a table whose tab was deleted stays on this Mac, unlinked. One Undo reverses the whole update. Nothing is sent to Google. **Compare with Google Sheets** lists every cell that is different here since the last update. Click one to go to it, or take Google's version. **Open in Google Sheets** shows the current table's tab in your browser.
+**Bring in later edits.** Choose **File → Update from Google Sheets**, or right-click the canvas in the sidebar. Tables takes what changed in Google and keeps what you changed here. When the same cell changed in both places, your version stays and a list opens with both versions side by side. **Use Google’s** takes the other one. A new tab becomes a table at the right, a renamed tab renames its table, and a table whose tab was deleted stays on this Mac, unlinked. One Undo reverses the whole update. An update never sends anything. **Compare with Google Sheets** lists every cell that is different here since the last update. Click one to go to it, or take Google's version. **Open in Google Sheets** shows the current table's tab in your browser.
+
+**Send your edits.** Choose **File → Compare with Google Sheets**, check the list, and click **Send**. Tables reads the spreadsheet first. If anyone changed it since your last update, nothing is sent, and the list shows what is new. Afterwards it reads the spreadsheet again and only counts cells Google confirms. Values, formulas and number formats are sent. Text styles, colors, column widths, table names and new tables stay on this Mac. So does a formula that reads a table Google doesn't have. Cells that Google calculates with functions Tables doesn't support are never replaced.
+
+Google Sheets has no way to lock a spreadsheet, so an edit someone makes in the second between reading and sending could be replaced.
 
 Canvas imports values, supported formulas, cross-tab references and basic formatting. Unsupported formulas use Google's calculated values. Merged regions, Google charts and advanced formatting aren't recreated.
 

@@ -1,0 +1,261 @@
+use super::*;
+
+/// A spreadsheet in memory that takes the same requests as Google.
+struct Google {
+    sheets: Vec<Value>,
+    version: u64,
+    writes: usize,
+}
+
+impl Google {
+    fn sheet(&mut self, id: i64) -> &mut Value {
+        let mut sheets = self.sheets.iter_mut();
+        sheets.find(|s| s["properties"]["sheetId"] == id).unwrap()
+    }
+
+    fn cell(&mut self, id: i64, col: usize, row: usize) -> &mut Value {
+        let rows = self.sheet(id)["data"][0]["rowData"].as_array_mut().unwrap();
+        while rows.len() <= row {
+            rows.push(json!({"values": []}));
+        }
+        let cells = rows[row]["values"].as_array_mut().unwrap();
+        while cells.len() <= col {
+            cells.push(json!({}));
+        }
+        &mut cells[col]
+    }
+
+    fn value(&mut self, id: i64, col: usize, row: usize) -> Value {
+        self.cell(id, col, row)["userEnteredValue"].clone()
+    }
+
+    /// Someone else types a number.
+    fn types(&mut self, id: i64, col: usize, row: usize, n: f64) {
+        self.cell(id, col, row)["userEnteredValue"] = json!({ "numberValue": n });
+        self.version += 1;
+    }
+
+    fn write(&mut self, body: &Value) -> Result<()> {
+        self.version += 1;
+        self.writes += 1;
+        for request in body["requests"].as_array().unwrap() {
+            if let Some(more) = request.get("appendDimension") {
+                let rows = more["dimension"] == "ROWS";
+                let key = if rows { "rowCount" } else { "columnCount" };
+                let sheet = self.sheet(more["sheetId"].as_i64().unwrap());
+                let size = &mut sheet["properties"]["gridProperties"][key];
+                *size = (size.as_u64().unwrap() + more["length"].as_u64().unwrap()).into();
+                continue;
+            }
+            let update = &request["updateCells"];
+            let start = |key: &str| update["start"][key].as_u64().unwrap() as usize;
+            let id = update["start"]["sheetId"].as_i64().unwrap();
+            let data = &update["rows"][0]["values"][0];
+            let cell = self.cell(id, start("columnIndex"), start("rowIndex"));
+            for field in update["fields"].as_str().unwrap().split(',') {
+                let path: Vec<_> = field.split('.').collect();
+                let new = path.iter().fold(data, |v, key| &v[*key]).clone();
+                *path.iter().fold(&mut *cell, |v, key| &mut v[*key]) = new;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Canvas {
+    fn linked(sheets: &[Value]) -> (Self, Google) {
+        let sheets = sheets.to_vec();
+        let (version, writes) = (1, 0);
+        let google = Google {
+            sheets,
+            version,
+            writes,
+        };
+        (Self::imports(&google.sheets), google)
+    }
+
+    /// Sends to the spreadsheet in memory, as the worker does with the real one.
+    fn sends(&mut self, google: &mut Google) -> Result<Sent> {
+        let out = self.project().google_outgoing().unwrap();
+        let google = std::cell::RefCell::new(google);
+        let read = || {
+            let google = google.borrow();
+            Ok(book(google.version, &google.sheets))
+        };
+        let (import, sent) = send::send(&out, read, |body| google.borrow_mut().write(body))?;
+        self.google_merge(&import, Some(sent), &mut Tx::default())?;
+        Ok(sent)
+    }
+
+    fn listed(&self) -> usize {
+        self.project().google_differences(&[]).len()
+    }
+
+    fn message(&self) -> &str {
+        &self.said.as_ref().unwrap().message
+    }
+}
+
+const STALE: Result<Sent> = Ok(Sent::Stale);
+const fn done(sent: usize, calculated: usize) -> Result<Sent> {
+    Ok(Sent::Done { sent, calculated })
+}
+
+#[test]
+fn edits_reach_google_in_its_own_terms_and_both_sides_agree_afterwards() {
+    let costs = tab(7, "Bob's costs", &[&["5"]]);
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30"), costs]);
+    s.renaming = Some(Rename::Table(1));
+    s.title = TextEdit::new("Spending");
+    s.end_rename(true);
+    let t = &mut s.project_mut().tables[0];
+    t.cols = 4;
+    t.sheet
+        .restyle(Rect::cell(A2), |style| style.format = Format::Text);
+    let typed = [
+        (0, 1, "007"),
+        (1, 1, "$15.5"),
+        (1, 2, ""),
+        (2, 0, r#"= Spending :: A1*2&"Spending::A1""#),
+        (2, 1, "12.5%"),
+        (2, 2, "2026-03-01"),
+        (2, 3, "true"),
+        (3, 0, "Notes"),
+        (3, 1, "'42"),
+        (3, 2, r#"=CONCAT(A1,"!")"#),
+    ];
+    for (c, r, input) in typed {
+        s.types(0, Pos::new(c, r), input);
+    }
+    assert_eq!(s.sends(&mut google), done(10, 0));
+    assert_eq!(s.listed(), 0);
+    let formula = r#"= 'Bob''s costs'!A1*2&"Spending::A1""#;
+    assert_eq!(google.value(0, 2, 0), json!({ "formulaValue": formula }));
+    assert_eq!(google.value(0, 0, 1), json!({"stringValue": "007"}));
+    assert_eq!(google.value(0, 3, 1), json!({"stringValue": "42"}));
+    assert_eq!(google.value(0, 1, 1), json!({"numberValue": 15.5}));
+    assert!(google.value(0, 1, 2).is_null());
+
+    // Nothing is left to send, and the next update finds nothing new.
+    let before = Snapshot::capture(s.project());
+    assert_eq!(s.sends(&mut google), done(0, 0));
+    assert_eq!(google.writes, 1);
+    s.arrives(3, &google.sheets).unwrap();
+    assert_eq!(Snapshot::capture(s.project()), before);
+    // A number typed over 12.5% there still has one decimal, and so it does here.
+    google.types(0, 2, 1, 0.3);
+    s.arrives(4, &google.sheets).unwrap();
+    assert_eq!(s.listed(), 0);
+}
+
+#[test]
+fn nothing_is_written_over_an_edit_this_canvas_has_not_seen() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30"), summary("1")]);
+    s.types(0, B2, "15");
+    s.types(1, A1, "2");
+    google.types(0, 1, 2, 31.0);
+    assert_eq!(s.sends(&mut google), STALE);
+    assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "31"));
+    assert!(s.message().contains("nothing was sent"));
+    assert_eq!(s.google.review.as_ref().unwrap().len(), 2);
+    // Another number format or a new tab stops it too.
+    let format = json!({"numberFormat": {"type": "PERCENT", "pattern": "0%"}});
+    google.cell(0, 1, 1)["userEnteredFormat"] = format;
+    google.version += 1;
+    assert_eq!(s.sends(&mut google), STALE);
+    google.sheets.push(tab(11, "New", &[&["1"]]));
+    google.version += 1;
+    assert_eq!(s.sends(&mut google), STALE);
+    assert_eq!(google.writes, 0);
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    assert_eq!((google.writes, s.agreed().1), (1, false));
+}
+
+#[test]
+fn what_google_calculates_or_could_not_stays_as_it_is() {
+    let mut sheet = tab(0, "Sales", &[&["1", "2"], &["=GOOGLEFINANCE()", "4"]]);
+    let price = &mut sheet["data"][0]["rowData"][1]["values"][0];
+    price["effectiveValue"] = json!({"numberValue": 150});
+    let (mut s, mut google) = Canvas::linked(&[sheet, summary("1")]);
+    s.add_table(&mut Tx::default());
+    s.types(0, A1, "=Table1::A1");
+    s.types(0, A2, "99");
+    s.types(0, B2, "5");
+    s.types(0, B3, r#"=IF(TRUE,concat("a","b","c"),1)"#);
+    // A table deleted here no longer follows its tab, so edits to that don't matter.
+    s.project_mut().selected = vec![1];
+    s.delete_tables(&mut Tx::default());
+    google.types(9, 0, 0, 5.0);
+    // The price moves by itself, which isn't an edit to stop for either.
+    google.cell(0, 0, 1)["effectiveValue"] = json!({"numberValue": 151});
+    assert_eq!(s.sends(&mut google), done(1, 1));
+    let message = "Sent 1 cell to Google Sheets. Skipped 1 cell that Google calculates.";
+    assert_eq!(s.message(), message);
+    assert_eq!(google.value(0, 0, 0), json!({"numberValue": 1.0}));
+    let price = json!({"formulaValue": "=GOOGLEFINANCE()"});
+    assert_eq!(google.value(0, 0, 1), price);
+    assert_eq!(google.value(9, 0, 0), json!({"numberValue": 5.0}));
+    assert_eq!(s.listed(), 3);
+}
+
+#[test]
+fn a_grid_grows_for_what_is_written_and_read_and_a_failed_send_keeps_every_edit() {
+    let mut sheets = [sales("12", "30"), summary("1")];
+    let size = |cols: u32, rows: u32| json!({"rowCount": rows, "columnCount": cols});
+    sheets[0]["properties"]["gridProperties"] = size(2, 5);
+    sheets[1]["properties"]["gridProperties"] = size(1, 1);
+    let (mut s, mut google) = Canvas::linked(&sheets);
+    s.project_mut().tables[0].rows = 9;
+    s.types(0, Pos::new(0, 8), "=SUM(Summary::C:C, Summary::A3)");
+    let out = s.project().google_outgoing().unwrap();
+    let read = || Ok(book(1, &google.sheets));
+    let failed = send::send(&out, read, |_| Err(send::UNSURE));
+    assert_eq!(failed.err(), Some(send::UNSURE));
+    assert_eq!((s.listed(), s.agreed()), (1, (1, true)));
+
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    let mut grid = |id| google.sheet(id)["properties"]["gridProperties"].clone();
+    assert_eq!([grid(0), grid(9)], [size(2, 9), size(3, 3)]);
+    // An emptied last row stays here, though Google's copy now ends before it.
+    s.types(0, Pos::new(0, 8), "");
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!((s.project().tables[0].rows, s.agreed()), (9, (3, true)));
+    // A new tab arrives with room to type in, and keeps it too.
+    google.sheets.push(tab(11, "New", &[]));
+    google.version += 1;
+    s.arrives(google.version, &google.sheets).unwrap();
+    let rows = s.project().tables[2].rows;
+    s.types(2, A1, "hello");
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(s.project().tables[2].rows, rows);
+}
+
+#[test]
+fn return_never_sends_and_the_sheet_stays_until_a_send_is_over() {
+    let mut rt = build().headless_runtime((740.0, 440.0), rune::Env::new(false, 2.0));
+    rt.frame(0.1);
+    rt.update(|s, tx| s.google_import(book(1, &[sales("12", "30")]), tx).unwrap());
+    for click in [false, true] {
+        rt.update(|s, tx| s.google_compare(&[], tx));
+        rt.frame(0.1);
+        assert_eq!(rt.find("google-send").is_some(), click);
+        rt.update(|s, tx| {
+            s.types(0, B2, "15");
+            s.google_compare(&[], tx);
+        });
+        rt.frame(0.1);
+        match click {
+            true => _ = rt.click("google-send"),
+            false => _ = rt.key(rune::Key::Enter.into()),
+        }
+        rt.frame(0.1);
+        assert_eq!(rt.state.google.error, click.then_some(PREVIEW));
+        assert_eq!(rt.state.google.open, click);
+    }
+    rt.update(|s, _| s.google.busy = Some(Action::Send));
+    rt.frame(0.1);
+    assert!(rt.find("google-cancel").is_none());
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.1);
+    assert!(rt.state.google.open);
+}

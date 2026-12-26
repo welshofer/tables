@@ -24,9 +24,9 @@ static GRID: Icon = Icon::svg(
 
 fn import_summary(tabs: usize) -> String {
     if tabs == 1 {
-        "Import this tab as one table on one canvas. Edits stay on this Mac.".into()
+        "Import this tab as one table on one canvas.".into()
     } else {
-        format!("Import all {tabs} tabs as {tabs} tables on one canvas. Edits stay on this Mac.")
+        format!("Import all {tabs} tabs as {tabs} tables on one canvas.")
     }
 }
 
@@ -35,6 +35,7 @@ pub(in crate::canvas) fn sidebar(s: &Canvas, t: &Theme) -> El {
     let status = match s.google.busy {
         Some(Action::Import) => Some("Importing…"),
         Some(Action::Update) => Some("Updating…"),
+        Some(Action::Send) => Some("Sending…"),
         _ if s.google.error == Some(api::SIGN_IN) => Some("Sign in again"),
         _ if s.google.error.is_some() => Some("Needs attention"),
         _ if account.is_some() => Some("Browse spreadsheets"),
@@ -274,7 +275,7 @@ fn file_row(s: &Canvas, t: &Theme, entry: Entry, current: bool) -> El {
                 .as_ref()
                 .filter(|f| f.id == *id)
                 .map_or_else(
-                    || "Import all tabs onto one canvas. Edits stay on this Mac.".into(),
+                    || "Import all tabs onto one canvas.".into(),
                     |f| import_summary(f.tabs.len()),
                 );
             ("Import", access.into(), help)
@@ -465,10 +466,11 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
             Action::Pick => "Choose a spreadsheet in Google Picker.",
             Action::Import => "Importing all tabs onto one canvas, one table per tab…",
             Action::Update => "Checking Google Sheets for changes…",
+            Action::Send => "Sending your changes to Google Sheets…",
             Action::Disconnect => "Disconnecting your account…",
         };
         panel = panel.child(line(message).key("google-status").role("status"));
-        if !matches!(busy, Action::Configure | Action::Disconnect) {
+        if busy.can_stop() {
             actions = actions
                 .child(button(t, "google-cancel", "Cancel", false).on_press(Canvas::google_cancel));
         }
@@ -490,7 +492,7 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
             .child(search(s, t))
             .child(browser(s, t));
         actions = actions.child(
-            text("One canvas per spreadsheet, one table per tab.\nEdits stay on this Mac.")
+            text("One canvas per spreadsheet, one table per tab.\nEdits stay on this Mac until you send them.")
                 .key("google-local-edits")
                 .grow(1.0)
                 .min_w(0.0)
@@ -513,7 +515,7 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
             );
         }
     } else if g.configured {
-        panel = panel.child(line("Browse the spreadsheets you’ve shared with Tables. Each spreadsheet opens on one canvas, with one table per tab. Edits stay on this Mac."));
+        panel = panel.child(line("Browse the spreadsheets you’ve shared with Tables. Each spreadsheet opens on one canvas, with one table per tab. Your edits stay on this Mac until you send them."));
         actions = actions
             .child(
                 action(

@@ -4,6 +4,9 @@ use crate::canvas::{Rename, Table, build};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, sheet::DEFAULT_COL_WIDTH};
 use serde_json::{Value, json};
 
+#[path = "send_tests.rs"]
+mod send_tests;
+
 const A1: Pos = Pos::new(0, 0);
 const A2: Pos = Pos::new(0, 1);
 const B2: Pos = Pos::new(1, 1);

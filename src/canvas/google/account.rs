@@ -1,5 +1,6 @@
 //! The sidebar holds only display data. A single background operation at a
 //! time owns the Keychain record and any short-lived OAuth credentials.
+use super::send::{self, Outgoing, Sent};
 use super::{api, import::Import, oauth, review::Difference};
 use crate::canvas::Canvas;
 use rune::{AppHandle, FileDialogOptions, MessageButton, MessageDialog, TextEdit, Tx};
@@ -34,7 +35,15 @@ pub enum Action {
     Pick,
     Import,
     Update,
+    Send,
     Disconnect,
+}
+
+impl Action {
+    /// Setup and disconnecting are over in a moment, and what has been sent can't be called back.
+    pub(super) fn can_stop(self) -> bool {
+        !matches!(self, Self::Configure | Self::Disconnect | Self::Send)
+    }
 }
 
 #[derive(Default)]
@@ -50,6 +59,8 @@ pub struct State {
     pub error: Option<&'static str>,
     /// The open canvas is being updated, or something has to be fixed before it can be.
     pub updating: bool,
+    // What a send takes along.
+    outgoing: Option<Outgoing>,
     /// What isn't the same in Google, while someone looks at it.
     pub(super) review: Option<Vec<Difference>>,
     account_id: Option<String>,
@@ -220,6 +231,7 @@ struct Display {
     selected: Option<Spreadsheet>,
     warning: Option<&'static str>,
     download: Option<Import>,
+    sent: Option<Sent>,
 }
 
 fn configure(path: &Path) -> Result<Credentials> {
@@ -247,6 +259,7 @@ fn run(
     action: Action,
     path: Option<PathBuf>,
     selection: Option<(&str, &str)>,
+    outgoing: Option<&Outgoing>,
     cancel: &AtomicBool,
     begin_import: impl FnOnce(&str) -> bool,
 ) -> Result<Display> {
@@ -288,7 +301,7 @@ fn run(
                 }
             }
         }
-        Action::Import | Action::Update => {
+        Action::Import | Action::Update | Action::Send => {
             let (account_id, id) = selection.ok_or("Choose a spreadsheet to import.")?;
             if credentials
                 .session
@@ -296,14 +309,25 @@ fn run(
                 .is_none_or(|s| s.id != account_id)
             {
                 return Err(match action {
-                    Action::Update => OTHER_ACCOUNT,
-                    _ => "The connected account changed. Refresh your spreadsheet list.",
+                    Action::Import => {
+                        "The connected account changed. Refresh your spreadsheet list."
+                    }
+                    _ => OTHER_ACCOUNT,
                 });
             }
             let access = credentials.access(service)?;
             check_cancel(cancel)?;
             let session = credentials.session.as_mut().ok_or(api::SIGN_IN)?;
-            let import = api::download(&access, id, session.id.clone())?;
+            let read = || api::download(&access, id, session.id.clone());
+            let import = match outgoing {
+                None => read()?,
+                Some(out) => {
+                    let write = |body: &_| api::write(&access, id, body);
+                    let (import, sent) = send::send(out, read, write)?;
+                    display.sent = Some(sent);
+                    import
+                }
+            };
             check_cancel(cancel)?;
             display.account = Some(session.email.clone());
             display.account_id = Some(session.id.clone());
@@ -406,6 +430,10 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn google_close(&mut self, tx: &mut Tx) {
+        // Google may already have the changes. Stay to say so.
+        if self.google.busy == Some(Action::Send) {
+            return;
+        }
         self.google_cancel(tx);
         self.google.open = false;
         self.google.review = None;
@@ -414,13 +442,22 @@ impl Canvas {
 
     /// Brings in what changed in Google since this canvas last agreed with it.
     pub(in crate::canvas) fn google_update(&mut self, tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        tx.blur();
+        self.google_sync(Action::Update, None, tx);
+    }
+
+    /// Sends every edit in the comparison that can be sent.
+    pub(super) fn google_send(&mut self, tx: &mut Tx) {
+        self.google_sync(Action::Send, self.project().google_outgoing(), tx);
+    }
+
+    fn google_sync(&mut self, action: Action, outgoing: Option<Outgoing>, tx: &mut Tx) {
         let Some(link) = &self.project().google else {
             return;
         };
         let selection = (link.account_id.clone(), link.spreadsheet_id.clone());
-        self.end_rename(true);
-        self.finish(true, tx);
-        tx.blur();
         let g = &mut self.google;
         g.open = true;
         g.updating = true;
@@ -429,9 +466,10 @@ impl Canvas {
         if g.handle.is_none() {
             g.error = Some(PREVIEW);
         } else if g.busy.is_none() {
-            // One request at a time. Otherwise this starts when the last one ends.
-            g.busy = Some(Action::Update);
-            self.google_start(Action::Update, None, Some(selection));
+            // One request at a time. Otherwise an update starts when the last one ends.
+            g.busy = Some(action);
+            g.outgoing = outgoing;
+            self.google_start(action, None, Some(selection));
         }
         tx.instant();
     }
@@ -453,9 +491,7 @@ impl Canvas {
             self.google.open = false;
         }
         self.google.updating = false;
-        // Setup and disconnecting are over in a moment.
-        let quick = |busy| matches!(busy, Action::Configure | Action::Disconnect);
-        if self.google.busy.is_some_and(|busy| !quick(busy)) {
+        if self.google.busy.is_some_and(Action::can_stop) {
             self.google.cancel.store(true, Ordering::Release);
         }
         tx.instant();
@@ -554,19 +590,20 @@ impl Canvas {
             && result
                 .as_ref()
                 .is_ok_and(|d| d.selected.is_some() && d.warning.is_none());
+        let sent = result.as_ref().ok().and_then(|display| display.sent);
         let import = self.google.finish(result);
         if self.google.open {
             if matches!(action, Action::SignIn | Action::Pick) {
                 tx.focus_window("main");
             }
-            if self.google.updating && action != Action::Update {
+            if self.google.updating && !matches!(action, Action::Update | Action::Send) {
                 // This was only in the way, like signing in first.
                 if self.google.error.is_none() {
                     self.google_update(tx);
                 }
             } else if let Some(import) = import {
                 let result = match action {
-                    Action::Update => self.google_merge(&import, tx),
+                    Action::Update | Action::Send => self.google_merge(&import, sent, tx),
                     _ => self.google_import(import, tx),
                 };
                 self.google.error = result.err();
@@ -576,7 +613,7 @@ impl Canvas {
             }
         }
         // The list of files is still to be read.
-        self.google.loaded &= action != Action::Update;
+        self.google.loaded &= !matches!(action, Action::Update | Action::Send);
         if action == Action::Resume {
             self.google.loaded = false;
             if let Some(error) = self.google.error {
@@ -652,6 +689,7 @@ impl Canvas {
         path: Option<PathBuf>,
         selection: Option<(String, String)>,
     ) {
+        let outgoing = self.google.outgoing.take();
         let handle = self.google.handle.clone().unwrap();
         self.google.cancel = Arc::default();
         let cancel = self.google.cancel.clone();
@@ -667,6 +705,7 @@ impl Canvas {
                 action,
                 path,
                 selection.as_ref().map(|(account, id)| (&**account, &**id)),
+                outgoing.as_ref(),
                 &cancel,
                 |id| {
                     if linked.contains(id) {
@@ -806,14 +845,14 @@ mod tests {
         let service = &temp.0;
         let cancel = AtomicBool::new(false);
         assert!(
-            !run(service, Action::Load, None, None, &cancel, |_| false)
+            !run(service, Action::Load, None, None, None, &cancel, |_| false)
                 .unwrap()
                 .configured
         );
         let mut c = Credentials::from_download(CLIENT).unwrap();
         c.save(service).unwrap();
         assert!(
-            run(service, Action::Load, None, None, &cancel, |_| false)
+            run(service, Action::Load, None, None, None, &cancel, |_| false)
                 .unwrap()
                 .configured
         );
@@ -834,13 +873,23 @@ mod tests {
                 Action::Import,
                 None,
                 Some(("another-account", "id")),
+                None,
                 &cancel,
                 |_| false
             )
             .err(),
             Some("The connected account changed. Refresh your spreadsheet list.")
         );
-        run(service, Action::Disconnect, None, None, &cancel, |_| false).unwrap();
+        run(
+            service,
+            Action::Disconnect,
+            None,
+            None,
+            None,
+            &cancel,
+            |_| false,
+        )
+        .unwrap();
         let saved = Credentials::read(service).unwrap().unwrap();
         assert!(saved.session.is_none());
         assert_eq!(saved.client.client_id, c.client.client_id);

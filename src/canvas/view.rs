@@ -1,3 +1,4 @@
+use super::overflow::{self, Fit};
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
@@ -6,8 +7,8 @@ use super::{
     names, rows, sidebar, suggest,
 };
 use crate::edit::Place;
-use crate::engine::{HAlign, Pos, Rect, Tint, VAlign, Value, col_name};
-use crate::theme::{Theme, font, icons, styled_font, theme};
+use crate::engine::{HAlign, Pos, Rect, Style, Tint, VAlign, Value, col_name};
+use crate::theme::{Theme, font, icons, styled_font, styled_width, theme};
 use crate::ui;
 use rune::{
     Align, Cursor, Cx, DecorationLine, El, Icon, Spring, TextDecoration, Tx, col, el, icon, row,
@@ -726,6 +727,9 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, left: f32) -> El {
     card
 }
 
+/// How far from the window a cell can be whose text runs on into it.
+const RUN: f32 = 400.0;
+
 /// A visible row: how many are above it, its number, and where it is.
 struct Line {
     slot: usize,
@@ -783,6 +787,8 @@ fn table(
     };
     let editing =
         (s.editing == Some(Place::Cell) && project.active.0 == i).then_some(project.active.1);
+    // The formula bar shows its text in the cell, too.
+    let busy = (s.editing.is_some() && project.active.0 == i).then_some(project.active.1);
     let mut bottom = top;
     let mut rows = Vec::new();
     for (slot, r) in table.visible_rows().enumerate() {
@@ -798,11 +804,27 @@ fn table(
     for c in 0..table.cols {
         let w = table.sheet.width(c);
         let left = x + if c == 0 { dx } else { 0.0 };
-        if visible(left, 0.0, w, height) || editing.is_some_and(|p| p.col == c) {
+        // Text from further away may run on into view.
+        let shown = visible(left - RUN, 0.0, w + 2.0 * RUN, height);
+        if shown || editing.is_some_and(|p| p.col == c) {
             columns.push((c, x, w));
         }
         x += w;
     }
+    let paint = |p: Pos, slot: usize, style: &Style| {
+        if let Some(tint) = style.fill {
+            t.fill(tint)
+        } else if (table.sheet.header && p.row == 0) || (table.header_col && p.col == 0) {
+            t.fill(tint)
+        } else if table.is_footer(p.row) {
+            t.bg.mix(t.fill(tint), 0.6)
+        } else if table.banded && slot % 2 == 0 {
+            t.bg.mix(t.fill(tint), 0.42)
+        } else {
+            t.bg
+        }
+    };
+    let gap = if table.gridlines { 1.0 } else { 0.0 };
     let draw = |mut body: El, cols: std::ops::Range<u32>, lines: std::ops::Range<u32>| {
         if cols.start == 0 {
             if lines.start == 0 {
@@ -832,6 +854,7 @@ fn table(
                 );
             }
         }
+        let mut over = Vec::new();
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
@@ -860,18 +883,32 @@ fn table(
                     table.highlight(p, &value, &project.results.display(i, p), &mut style);
                 }
                 let typing = chosen && s.editing.is_some();
-                let gap = if table.gridlines { 1.0 } else { 0.0 };
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
+                let (mut fits, mut whole) = (Fit::Whole, None);
                 let label = if chosen && s.editing == Some(Place::Cell) {
                     editor(s, t, Place::Cell, links)
                 } else if let Some(control) = control.filter(|_| !typing) {
                     control
                 } else {
-                    let shown = if chosen && s.editing.is_some() {
-                        s.input.text.clone()
-                    } else {
-                        project.results.display(i, p)
+                    let mut shown = match typing {
+                        true => s.input.text.clone(),
+                        false => project.results.display(i, p),
                     };
+                    let wraps = style.wrap || table.sheet.input(p).contains('\n');
+                    let cell = ((i, p), (&value, &*shown));
+                    if !typing && (!wraps || value.as_num().is_ok()) {
+                        fits = overflow::fit(project, cell.0, cell.1, &style, &cols, busy);
+                    }
+                    match &fits {
+                        Fit::Short(short) => {
+                            whole = Some(std::mem::replace(&mut shown, short.clone()))
+                        }
+                        Fit::Cut => whole = Some(shown.clone()),
+                        Fit::Over(_, room) if styled_width(&shown, &style) > room - 18.0 => {
+                            whole = Some(shown.clone());
+                        }
+                        _ => {}
+                    }
                     let ink = match (&value, style.color) {
                         (Value::Err(_), _) => t.danger,
                         (_, Some(tint)) => t.ink(tint),
@@ -879,7 +916,6 @@ fn table(
                     };
                     // As many lines as fit. A row someone made lower shows fewer.
                     let fit = rows::room(h, &style);
-                    let wraps = style.wrap || table.sheet.input(p).contains('\n');
                     let mut font = styled_font(&style);
                     font.line_height = rows::line(&style);
                     let all = 0..shown.len();
@@ -908,29 +944,44 @@ fn table(
                         })
                         .inert()
                 };
-                let fill = if let Some(tint) = style.fill {
-                    t.fill(tint)
-                } else if (table.sheet.header && r == 0) || (table.header_col && c == 0) {
-                    t.fill(tint)
-                } else if table.is_footer(r) {
-                    t.bg.mix(t.fill(tint), 0.6)
-                } else if table.banded && slot % 2 == 0 {
-                    t.bg.mix(t.fill(tint), 0.42)
-                } else {
-                    t.bg
-                };
+                let fill = paint(p, slot, &style);
                 let arrow =
                     controls::arrow(i, p, style.format, [w - gap, h - gap], t).filter(|_| !typing);
                 let room = if arrow.is_some() { 26.0 } else { 9.0 };
                 let above = if h > CELL_H { 8.0 } else { 0.0 };
+                let label = match fits {
+                    Fit::Over(left, width) => {
+                        // It covers the lines between cells that look alike.
+                        let (start, end) = (x + left, x + left + width);
+                        let within = |x: f32| x > start && x < end - 0.5;
+                        let ends = columns.iter().map(|&(c, x, w)| (c, x + w));
+                        for (c, edge) in ends.filter(|(_, edge)| within(*edge)) {
+                            let look = |c| {
+                                let p = Pos::new(c, r);
+                                paint(p, slot, &table.sheet.style(p))
+                            };
+                            if table.gridlines && look(c) == look(c + 1) {
+                                let line = el().absolute(edge - 1.0, y).size(1.0, h - 1.0);
+                                over.push(line.fill(look(c)).inert());
+                            }
+                        }
+                        let label = label.absolute(start, y).size(width - gap, h - gap);
+                        over.push(label.px(9.0).py(above).inert());
+                        None
+                    }
+                    _ => Some(label.w_full().h_full().pl(9.0).pr(room).py(above)),
+                };
                 let mut cell = el()
                     .key(format!("table-{i}-{p}"))
                     .absolute(x, y)
                     .size(w - gap, h - gap)
                     .fill(fill)
                     .cursor(Cursor::Default)
-                    .child(label.w_full().h_full().pl(9.0).pr(room).py(above))
+                    .children(label)
                     .children(arrow);
+                if let Some(whole) = whole {
+                    cell = cell.help(whole);
+                }
                 if s.find.marks(i, p) {
                     cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));
                 }
@@ -940,6 +991,7 @@ fn table(
                 body = body.child(selectable(cell, i, Target::Cell(p)));
             }
         }
+        body = body.children(over);
         if let Some(line) = rows
             .last()
             .filter(|line| lines.contains(&line.r) && table.is_footer(line.r))

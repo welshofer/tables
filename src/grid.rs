@@ -553,7 +553,7 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
                 computed.map_or(Format::Auto, |c| c.format),
                 style.decimals,
                 room,
-                style.bold,
+                |s| text_width(s, style.bold),
             );
         }
     } else if need > room && align != HAlign::Center {
@@ -619,7 +619,13 @@ fn spark(ns: &[f64], w: f32, ink: Color) -> Shape {
 }
 
 /// A number too wide for its column, with fewer decimals until it fits, or `###`.
-fn squeeze(n: f64, format: Format, decimals: Option<u8>, room: f32, bold: bool) -> String {
+pub(crate) fn squeeze(
+    n: f64,
+    format: Format,
+    decimals: Option<u8>,
+    room: f32,
+    width: impl Fn(&str) -> f32,
+) -> String {
     if format == Format::Auto && decimals.is_none() {
         for digits in (1..10).rev() {
             let s = value::general(n, digits);
@@ -631,14 +637,14 @@ fn squeeze(n: f64, format: Format, decimals: Option<u8>, room: f32, bold: bool) 
             if whole > digits {
                 break;
             }
-            if text_width(&s, bold) <= room {
+            if width(&s) <= room {
                 return s;
             }
         }
     }
     let shown = value::display(&Value::Num(n), format, decimals);
     // The width is an estimate, so allow a little over before giving up on the number.
-    if text_width(&shown, bold) <= room + 5.0 {
+    if width(&shown) <= room + 5.0 {
         shown
     } else {
         "###".into()

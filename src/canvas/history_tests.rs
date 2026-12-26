@@ -1,0 +1,234 @@
+use super::*;
+
+impl Window {
+    fn undo(&mut self) {
+        self.command('z', false);
+    }
+
+    fn redo(&mut self) {
+        self.command('z', true);
+    }
+
+    fn command(&mut self, c: char, shift: bool) {
+        let mut ev = rune::KeyEvent::from(Key::Command(c));
+        ev.mods.cmd = true;
+        ev.mods.shift = shift;
+        self.rt.key(ev);
+        self.rt.frame(FRAME);
+    }
+
+    fn table(&self, i: usize) -> &Table {
+        &self.rt.state.project().tables[i]
+    }
+}
+
+#[test]
+fn an_edit_undoes_with_everything_that_read_it_and_returns_to_its_cell() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.rt.click("table-0-B3");
+    w.keys("1\n");
+    let total = |w: &Window| w.rt.state.project().results.display(1, B2);
+    assert_eq!(total(&w), "$9,001.00");
+    w.undo();
+    assert_eq!(total(&w), "$12,200.00");
+    w.undo();
+    assert_eq!(w.table(0).sheet.input(B2), "$4800");
+    assert_eq!(total(&w), "$12,000.00");
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    w.undo();
+    assert_eq!(total(&w), "$12,000.00", "nothing earlier to undo");
+    w.redo();
+    w.redo();
+    assert_eq!(total(&w), "$9,001.00");
+
+    // A new edit starts a new future.
+    w.undo();
+    w.rt.click("table-0-C2");
+    w.keys("7\n");
+    w.redo();
+    assert_eq!(w.table(0).sheet.input(Pos::new(1, 2)), "$3200");
+    assert_eq!(w.table(0).sheet.input(Pos::new(2, 1)), "7");
+}
+
+#[test]
+fn each_gesture_is_one_step_and_looking_around_is_none() {
+    let mut w = Window::open();
+    let place = |w: &Window| {
+        let p = w.rt.state.project();
+        let chart = p.charts.first().map(|c| (c.position.get(), c.size));
+        (
+            p.tables[0].position.get(),
+            p.tables[0].sheet.width(0),
+            chart,
+        )
+    };
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    let mut seen = vec![place(&w)];
+    for (key, dx, dy) in [
+        ("table-0-title", -30.0, 44.0),
+        ("table-0-resize-col-0", 37.0, 0.0),
+        ("chart-0-title", 18.0, -25.0),
+        ("chart-0-resize-se", 40.0, 30.0),
+    ] {
+        let (x, y) = w.at(key);
+        w.drag((x, y), (x + dx, y + dy));
+        seen.push(place(&w));
+        assert_ne!(seen[seen.len() - 1], seen[seen.len() - 2], "{key}");
+    }
+    // Selecting, raising, panning and zooming are not edits.
+    w.rt.click("table-1-B2");
+    w.rt.click("table-0-B2");
+    w.drag((240.0, 520.0), (262.0, 531.0));
+    w.rt.click("zoom-in");
+    w.rt.click("inspector-toggle");
+    w.rt.frame(FRAME);
+    let zoom = w.rt.state.project().zoom;
+    for before in seen.iter().rev().skip(1) {
+        w.undo();
+        assert_eq!(place(&w), *before);
+    }
+    assert_eq!(w.rt.state.project().zoom, zoom);
+    w.undo();
+    assert!(w.rt.state.project().charts.is_empty());
+    for after in &seen {
+        w.redo();
+        assert_eq!(place(&w), *after);
+    }
+}
+
+#[test]
+fn undo_repairs_formulas_in_other_tables_after_a_deletion_and_saves_the_result() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.drag(w.at("table-0-row-2"), w.at("table-0-row-4"));
+    w.menu("table-0-row-3", "delete-rows");
+    assert_eq!(w.table(0).rows, 3);
+    assert_ne!(w.table(1).sheet.input(B2), TOTAL);
+    w.undo();
+    assert_eq!(w.table(0).rows, 6);
+    assert_eq!(w.table(1).sheet.input(B2), TOTAL);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.table(0).rows, 6);
+    assert_eq!(w.table(1).sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn canvases_come_back_whole_but_never_after_deleting_them_for_good() {
+    let mut w = Window::open();
+    w.rt.click("new-canvas");
+    w.keys("Forecast\n");
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    let id = w.rt.state.project().id;
+    w.menu("project-1", "delete");
+    assert_eq!(
+        (w.rt.state.projects.len(), w.rt.state.deleted.len()),
+        (1, 1)
+    );
+    w.undo();
+    assert_eq!(
+        (w.rt.state.projects.len(), w.rt.state.deleted.len()),
+        (2, 0)
+    );
+    assert_eq!(w.rt.state.project().id, id);
+    assert_eq!(w.table(0).sheet.input(B2), "42");
+    w.redo();
+    assert_eq!(
+        (w.rt.state.projects.len(), w.rt.state.deleted.len()),
+        (1, 1)
+    );
+
+    // Undoing past its creation takes a canvas away without filling Recently Deleted.
+    w.undo();
+    for _ in 0..3 {
+        w.undo();
+    }
+    assert_eq!(
+        (w.rt.state.projects.len(), w.rt.state.deleted.len()),
+        (1, 0)
+    );
+    for _ in 0..3 {
+        w.redo();
+    }
+    assert_eq!(w.rt.state.project().name, "Forecast");
+    assert_eq!(w.table(0).sheet.input(B2), "42");
+
+    // Deleting for good takes its steps too, so undo moves on to the edit before it.
+    w.rt.click("project-0");
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.menu("project-1", "delete");
+    w.menu("deleted-project-0", "purge");
+    w.undo();
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(w.rt.state.project().name, "Sales overview");
+    assert_eq!(w.table(0).sheet.input(B2), "$4800");
+    w.redo();
+    assert_eq!(w.table(0).sheet.input(B2), "5000");
+
+    // The last canvas leaves a blank one behind, which must outlive it.
+    w.menu("project-0", "delete");
+    w.menu("deleted-project-0", "purge");
+    w.undo();
+    w.redo();
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(w.rt.state.project().name, "Canvas 1");
+}
+
+#[test]
+fn undo_never_crosses_a_moment_that_only_held_a_purged_canvas() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.menu("project-0", "delete");
+    w.rt.click("table-0-B2");
+    w.keys("keep\n");
+    w.menu("project-0", "duplicate");
+    w.menu("project-0", "delete");
+    w.menu("deleted-project-0", "purge");
+    for _ in 0..3 {
+        w.undo();
+    }
+    for _ in 0..3 {
+        w.redo();
+    }
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(w.rt.state.project().name, "Canvas 1 copy");
+    assert_eq!(w.table(0).sheet.input(B2), "keep");
+    assert_eq!(
+        w.rt.state.deleted.len(),
+        1,
+        "the first canvas can still be recovered"
+    );
+}
+
+#[test]
+fn text_fields_keep_their_own_undo_and_a_misplaced_paste_can_be_repeated() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.rt.click("table-0-B3");
+    w.keys("12");
+    w.undo();
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.table(0).sheet.input(B2), "5000");
+    w.keys("\x1b");
+
+    w.rt.click("table-0-D2");
+    w.command('c', false);
+    w.rt.click("table-1-D2");
+    w.command('v', false);
+    w.rt.frame(FRAME);
+    assert_eq!(w.table(1).sheet.input(Pos::new(3, 1)), "=B2-C2");
+    w.undo();
+    w.rt.click("table-0-D3");
+    w.command('v', false);
+    w.rt.frame(FRAME);
+    assert_eq!(w.table(0).sheet.input(Pos::new(3, 2)), "=B3-C3");
+}

@@ -9,6 +9,8 @@ use crate::{
 use rune::{Drag, Phase, PointerPress, Tx};
 
 const ACTIONS: &[crate::quick::Action] = &[
+    ("undo", "Undo", "⌘Z"),
+    ("redo", "Redo", "⇧⌘Z"),
     ("find", "Find in Table", "⌘F"),
     #[cfg(target_os = "macos")]
     ("google", "Google Sheets", ""),
@@ -96,6 +98,7 @@ impl Canvas {
         self.notice = None;
         let p = self.project();
         match id {
+            "undo" | "redo" => self.undo(id == "redo", tx),
             "find" => self.show_find(tx),
             #[cfg(target_os = "macos")]
             "google" => self.google_open(tx),

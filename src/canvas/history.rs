@@ -1,0 +1,299 @@
+//! Undo for the whole workspace. Each settled change to any canvas becomes one step, so a
+//! new command can be undone without recording anything itself. Sheets are copy-on-write:
+//! a step only holds the cells that changed.
+
+use super::{Canvas, Project, Table, charts::Chart, layout::GRID_ZOOM};
+use crate::engine::Pos;
+use rune::{LiveRegion, Tx};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use uuid::Uuid;
+
+const LIMIT: usize = 200;
+
+/// What a step can change. The camera, the disclosure state and the Google link are not
+/// part of it, so undo never moves the view on its own or rewinds a sync.
+struct Content {
+    name: String,
+    tables: Vec<Table>,
+    charts: Vec<Chart>,
+}
+
+/// Where someone was working. Kept current so undo returns there, but never a step itself.
+#[derive(Clone, PartialEq)]
+struct Place {
+    order: Vec<usize>,
+    active: (usize, Pos),
+    far: Option<Pos>,
+    selected: Vec<usize>,
+    chart: Option<usize>,
+}
+
+#[derive(Clone)]
+struct Page {
+    id: Uuid,
+    content: Rc<Content>,
+    place: Place,
+}
+
+#[derive(Clone)]
+struct State {
+    pages: Vec<Page>,
+    deleted: Vec<Uuid>,
+    current: Uuid,
+}
+
+struct Step {
+    before: State,
+    after: State,
+    // The canvas that changed, which is where undo and redo take you.
+    at: Uuid,
+}
+
+#[derive(Default)]
+pub(super) struct History {
+    now: Option<State>,
+    undo: VecDeque<Step>,
+    redo: Vec<Step>,
+    // Canvases undo took away, kept whole in case redo brings them back.
+    parked: Vec<Project>,
+}
+
+impl History {
+    /// A canvas deleted for good leaves every step. A moment when it was the only one no longer
+    /// exists, so nothing on the far side of that moment can be reached.
+    pub(super) fn forget(&mut self, id: Uuid) {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        for state in steps
+            .flat_map(|s| [&mut s.before, &mut s.after])
+            .chain(&mut self.now)
+        {
+            state.pages.retain(|page| page.id != id);
+            state.deleted.retain(|gone| *gone != id);
+        }
+        // Both lists run toward the present.
+        let gap = |s: &Step| s.before.pages.is_empty() || s.after.pages.is_empty();
+        if let Some(i) = self.undo.iter().rposition(gap) {
+            self.undo.drain(..=i);
+        }
+        if let Some(i) = self.redo.iter().rposition(gap) {
+            self.redo.drain(..=i);
+        }
+        let changes = |s: &Step| !s.before.same_content(&s.after);
+        self.undo.retain(changes);
+        self.redo.retain(changes);
+    }
+}
+
+impl Content {
+    fn of(p: &Project) -> Self {
+        Self {
+            name: p.name.clone(),
+            tables: p.tables.clone(),
+            charts: p.charts.clone(),
+        }
+    }
+
+    fn matches(&self, p: &Project) -> bool {
+        self.name == p.name
+            && self.tables.len() == p.tables.len()
+            && self.charts.len() == p.charts.len()
+            && self.tables.iter().zip(&p.tables).all(|(a, b)| a.same(b))
+            && self.charts.iter().zip(&p.charts).all(|(a, b)| a.same(b))
+    }
+}
+
+impl Place {
+    fn of(p: &Project) -> Self {
+        Self {
+            order: p.order.clone(),
+            active: p.active,
+            far: p.far,
+            selected: p.selected.clone(),
+            chart: p.chart,
+        }
+    }
+}
+
+impl Page {
+    fn restore(&self, p: &mut Project) {
+        // Which Google tab a table belongs to is a fact about Google, not an edit.
+        let tabs: Vec<_> = p.tables.iter().map(|t| (t.id, t.sheet_id)).collect();
+        p.name.clone_from(&self.content.name);
+        p.tables.clone_from(&self.content.tables);
+        p.charts.clone_from(&self.content.charts);
+        for t in &mut p.tables {
+            if let Some((_, tab)) = tabs.iter().find(|(id, _)| *id == t.id) {
+                t.sheet_id = *tab;
+            }
+        }
+        p.order.clone_from(&self.place.order);
+        p.active = self.place.active;
+        p.far = self.place.far;
+        p.selected.clone_from(&self.place.selected);
+        p.chart = self.place.chart;
+        p.recalculate();
+    }
+}
+
+impl State {
+    fn page(&self, id: Uuid) -> Option<&Page> {
+        self.pages.iter().find(|page| page.id == id)
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.pages.len() == other.pages.len()
+            && self
+                .pages
+                .iter()
+                .zip(&other.pages)
+                .all(|(a, b)| a.id == b.id && Rc::ptr_eq(&a.content, &b.content))
+    }
+
+    /// The canvas to show for a change: the open one if it changed, otherwise the first that did.
+    fn changed(&self, before: &Self) -> Uuid {
+        let differs = |id: Uuid| match (self.page(id), before.page(id)) {
+            (Some(a), Some(b)) => !Rc::ptr_eq(&a.content, &b.content),
+            _ => true,
+        };
+        let mut ids = self.pages.iter().chain(&before.pages).map(|page| page.id);
+        if self.page(self.current).is_some() && differs(self.current) {
+            return self.current;
+        }
+        ids.find(|&id| differs(id)).unwrap_or(self.current)
+    }
+}
+
+impl Canvas {
+    fn state(&self) -> State {
+        let last = self.history.now.as_ref();
+        State {
+            pages: self
+                .projects
+                .iter()
+                .map(|p| Page {
+                    id: p.id,
+                    content: last
+                        .and_then(|s| s.page(p.id))
+                        .filter(|page| page.content.matches(p))
+                        .map_or_else(|| Rc::new(Content::of(p)), |page| page.content.clone()),
+                    place: Place::of(p),
+                })
+                .collect(),
+            deleted: self.deleted.iter().map(|p| p.id).collect(),
+            current: self.project().id,
+        }
+    }
+
+    /// Turns whatever changed since the last call into one step. Runs after every handled
+    /// event, but waits for a drag to finish so that a whole gesture is a single step.
+    pub(super) fn record(&mut self) {
+        if self.initial_layout || self.resizing.is_some() || !self.drag_origins.is_empty() {
+            return;
+        }
+        let after = self.state();
+        let before = self.history.now.replace(after.clone());
+        let Some(before) = before.filter(|b| !after.same_content(b)) else {
+            return;
+        };
+        let at = after.changed(&before);
+        let h = &mut self.history;
+        h.undo.push_back(Step { before, after, at });
+        if h.undo.len() > LIMIT {
+            h.undo.pop_front();
+        }
+        h.redo.clear();
+        h.parked.clear();
+    }
+
+    pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
+        self.record();
+        let step = if redo {
+            self.history.redo.pop()
+        } else {
+            self.history.undo.pop_back()
+        };
+        let Some(step) = step else {
+            tx.announce(
+                if redo {
+                    "Nothing to redo"
+                } else {
+                    "Nothing to undo"
+                },
+                LiveRegion::Polite,
+            );
+            return;
+        };
+        self.go_to(if redo { &step.after } else { &step.before }, step.at);
+        if redo {
+            self.history.undo.push_back(step);
+        } else {
+            self.history.redo.push(step);
+        }
+        tx.announce(if redo { "Redone" } else { "Undone" }, LiveRegion::Polite);
+        tx.instant();
+    }
+
+    fn table_ids(&self) -> Vec<Uuid> {
+        self.projects
+            .iter()
+            .flat_map(|p| std::iter::once(p.id).chain(p.tables.iter().map(|t| t.id)))
+            .collect()
+    }
+
+    fn go_to(&mut self, to: &State, at: Uuid) {
+        let tables = self.table_ids();
+        // Move canvases whole, so one that returns keeps its link and its place on screen.
+        for i in (0..self.projects.len()).rev() {
+            let id = self.projects[i].id;
+            if to.page(id).is_none() {
+                let project = self.projects.remove(i);
+                if to.deleted.contains(&id) {
+                    self.deleted.insert(0, project);
+                } else {
+                    self.history.parked.push(project);
+                }
+            }
+        }
+        for (i, page) in to.pages.iter().enumerate() {
+            if !self.projects.iter().any(|p| p.id == page.id) {
+                let Some(project) = [&mut self.deleted, &mut self.history.parked]
+                    .into_iter()
+                    .find_map(|list| {
+                        let i = list.iter().position(|p| p.id == page.id)?;
+                        Some(list.remove(i))
+                    })
+                else {
+                    continue;
+                };
+                self.projects.insert(i.min(self.projects.len()), project);
+            }
+            if let Some(p) = self.projects.iter_mut().find(|p| p.id == page.id)
+                && !page.content.matches(p)
+            {
+                page.restore(p);
+            }
+        }
+        let find = |id: Uuid| self.projects.iter().position(|p| p.id == id);
+        self.current = find(at)
+            .or_else(|| find(to.current))
+            .unwrap_or(self.current)
+            .min(self.projects.len() - 1);
+
+        // Copied cells can be pasted again, unless the table numbers they hold have moved.
+        if self.table_ids() != tables {
+            self.clip = None;
+        }
+        self.chart_data = None;
+        self.picking = None;
+        self.notice = None;
+        self.find = Default::default();
+        self.history.now = None;
+        self.history.now = Some(self.state());
+        self.changed();
+        let p = self.project();
+        if p.cells_selected() && p.zoom >= GRID_ZOOM {
+            self.reveal_cell(p.active.0, p.active.1);
+        }
+    }
+}

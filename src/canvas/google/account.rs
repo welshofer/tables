@@ -1,6 +1,6 @@
 //! The sidebar holds only display data. A single background operation at a
 //! time owns the Keychain record and any short-lived OAuth credentials.
-use super::{api, import::Import, oauth};
+use super::{api, import::Import, oauth, review::Difference};
 use crate::canvas::Canvas;
 use rune::{AppHandle, FileDialogOptions, MessageButton, MessageDialog, TextEdit, Tx};
 use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password};
@@ -50,6 +50,8 @@ pub struct State {
     pub error: Option<&'static str>,
     /// The open canvas is being updated, or something has to be fixed before it can be.
     pub updating: bool,
+    /// What isn't the same in Google, while someone looks at it.
+    pub(super) review: Option<Vec<Difference>>,
     account_id: Option<String>,
     handle: Option<AppHandle<Canvas>>,
     cancel: Arc<AtomicBool>,
@@ -393,6 +395,7 @@ impl Canvas {
         tx.blur();
         self.google.open = true;
         self.google.updating = false;
+        self.google.review = None;
         self.google.search.clear();
         self.google.cursor = 0;
         tx.scroll_to_instant("google-list", 0.0, 0.0);
@@ -405,6 +408,7 @@ impl Canvas {
     pub(in crate::canvas) fn google_close(&mut self, tx: &mut Tx) {
         self.google_cancel(tx);
         self.google.open = false;
+        self.google.review = None;
         tx.instant();
     }
 
@@ -420,6 +424,7 @@ impl Canvas {
         let g = &mut self.google;
         g.open = true;
         g.updating = true;
+        g.review = None;
         g.error = None;
         if g.handle.is_none() {
             g.error = Some(PREVIEW);

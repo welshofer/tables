@@ -307,6 +307,10 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
             if s.projects[i].google.is_some() {
                 menu = menu
                     .item(PopupItem::new("google-update", "Update from Google Sheets"))
+                    .item(PopupItem::new(
+                        "google-compare",
+                        "Compare with Google Sheets…",
+                    ))
                     .item(PopupItem::new("google-visit", "Open in Google Sheets"))
                     .separator();
             }
@@ -571,7 +575,7 @@ fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
             s.say(message, tx);
             return;
         }
-        "google-update" | "google-visit" => {
+        "google-update" | "google-compare" | "google-visit" => {
             if i != s.current {
                 s.switch_project(i, tx);
             }

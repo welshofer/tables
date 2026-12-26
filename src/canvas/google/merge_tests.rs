@@ -72,7 +72,9 @@ impl Canvas {
         };
         self.google_completed(Action::Update, Ok(display), &mut Tx::default());
         let waiting = self.google.error.is_some();
-        assert_eq!((self.google.open, self.google.updating), (waiting, waiting));
+        let comparing = self.google.review.is_some();
+        let open = (self.google.open, self.google.updating);
+        assert_eq!(open, (waiting || comparing, waiting));
         match self.google.error {
             Some(error) => Err(error),
             None => Ok(self.said.as_ref().unwrap().message.clone()),
@@ -143,6 +145,98 @@ fn a_cell_changed_in_both_places_keeps_this_version_and_is_only_counted_once() {
     assert_eq!(said, both);
     assert_eq!((s.cell(0, B2), s.cell(0, B3)), ("15", "35"));
     assert_eq!(s.agreed(), (4, true));
+}
+
+#[test]
+fn a_clash_opens_the_comparison_and_either_version_can_be_chosen() {
+    let mut rt = build().headless_runtime((740.0, 440.0), rune::Env::new(false, 2.0));
+    rt.frame(0.1);
+    let sheets = |b2| [sales(b2, "=Costs!A1"), tab(7, "Costs", &[&["5"]])];
+    rt.update(|s, tx| s.google_import(book(1, &sheets("12")), tx).unwrap());
+    rt.update(|s, _| {
+        s.renaming = Some(Rename::Table(1));
+        s.title = TextEdit::new("Spending");
+        s.end_rename(true);
+        s.types(0, A2, "Pencils");
+        s.types(0, B2, "15");
+        s.types(0, B3, "31");
+    });
+    rt.update(|s, _| _ = s.arrives(2, &sheets("18")).unwrap());
+    rt.frame(0.1);
+    // The cell both sides changed is first, then the others in reading order.
+    assert!(rt.find("google-difference-2").is_some());
+    assert!(rt.find("google-difference-3").is_none());
+    rt.click("google-take-0");
+    rt.frame(0.1);
+    let cells = |rt: &rune::Runtime<Canvas>| [A2, B2, B3].map(|at| rt.state.cell(0, at).to_owned());
+    assert_eq!(cells(&rt), ["Pencils", "18", "31"]);
+    assert!(rt.find("google-difference-1").is_some());
+    // Choosing a cell goes to it, even if a filter was hiding it.
+    let filter = serde_json::from_value(json!({"col": 1, "value": "18"})).unwrap();
+    rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].filter = Some(filter);
+        p.refresh_filters();
+        assert!(!p.tables[0].row_visible(2));
+    });
+    rt.click("google-difference-1");
+    rt.frame(0.1);
+    assert!(!rt.state.google.open);
+    assert_eq!(rt.state.project().active, (0, B3));
+    assert!(rt.state.project().active_visible());
+
+    rt.update(|s, tx| s.act("google-compare", tx));
+    rt.frame(0.1);
+    rt.click("google-take-all");
+    rt.frame(0.1);
+    assert!(!rt.state.google.open);
+    assert_eq!(cells(&rt), ["Pens", "18", "=Spending::A1"]);
+    rt.update(|s, tx| s.act("google-compare", tx));
+    rt.frame(0.1);
+    assert!(rt.find("google-take-all").is_none());
+    rt.click("google-keep");
+    rt.update(|s, tx| s.undo(false, tx));
+    assert_eq!(cells(&rt), ["Pencils", "18", "31"]);
+
+    // A long list scrolls, so the buttons stay on screen.
+    rt.update(|s, tx| {
+        s.project_mut().tables[0].rows = 60;
+        (4..60).for_each(|r| s.types(0, Pos::new(1, r), "1"));
+        s.act("google-compare", tx);
+    });
+    rt.frame(0.1);
+    assert!(rt.find("google-difference-3").is_some());
+    assert!(rt.find("google-difference-40").is_none());
+    assert!((300.0..440.0).contains(&rt.find("google-keep").unwrap().1));
+}
+
+#[test]
+fn taking_a_cell_from_a_table_made_smaller_here_makes_room_for_it() {
+    let mut s = Canvas::imports(&[sales("12", "30")]);
+    let t = &mut s.project_mut().tables[0];
+    t.sheet.clear(Rect::new(Pos::new(1, 0), B4));
+    t.cols = 1;
+    let mut tx = Tx::default();
+    // Once other tables have the rest of the canvas, what doesn't fit stays listed.
+    for (i, cols) in (1..).zip([100, 100, 100, 100, 100, 100, 100, 1]) {
+        let mut wide = Table::new(&format!("Wide {i}"), Sheet::default());
+        wide.cols = cols;
+        s.project_mut().tables.push(wide);
+        s.project_mut().order.push(i);
+    }
+    s.google_compare(&[], &mut tx);
+    s.google_take(0..4, &mut tx);
+    assert!(s.google.open && s.said.as_ref().unwrap().message.contains("no room"));
+    assert_eq!(s.google.review.as_ref().unwrap().len(), 4);
+    s.project_mut().tables.truncate(1);
+    s.project_mut().order.truncate(1);
+    s.google_take(0..4, &mut tx);
+    assert!(!s.google.open);
+    assert_eq!(
+        (s.project().tables[0].cols, s.cell(0, B4)),
+        (2, "=sum(B2:B3)")
+    );
+    assert_eq!(s.agreed(), (1, false));
 }
 
 #[test]

@@ -1,0 +1,284 @@
+//! What isn't the same here and in Google, cell by cell, and a way to take Google's version.
+
+use super::merge::{Content, Names, Renames, cells, meaning, renamed};
+use super::{Snapshot, panel::button};
+use crate::canvas::{Canvas, Project, count};
+use crate::engine::{Cell, Pos};
+use crate::theme::{Theme, font, icons};
+use crate::ui;
+use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::ScrollBar;
+use std::collections::BTreeSet;
+use std::ops::Range;
+use uuid::Uuid;
+
+const HEIGHT: f32 = 34.0;
+
+pub(super) struct Difference {
+    table: Uuid,
+    at: Pos,
+    /// Google's version, in this canvas's names.
+    google: Cell,
+    clash: bool,
+}
+
+impl Project {
+    /// Compares this canvas with the copy both sides last agreed on. Clashes come first.
+    pub(super) fn google_differences(&self, clashes: &[(Uuid, Pos)]) -> Vec<Difference> {
+        let link = self.google.as_ref();
+        let Some(base) = link.and_then(|link| link.baseline.as_ref()) else {
+            return vec![];
+        };
+        let known = &base.snapshot.tables;
+        let called = Names::new(&self.tables, known, known);
+        let here = Snapshot::capture(self);
+        let blank = Content::default();
+        let mut out = Vec::new();
+        for t in &self.tables {
+            let find = |tabs: &'_ [super::Tab]| tabs.iter().position(|tab| tab.id == t.id);
+            let (Some(ours), Some(theirs)) = (find(&here.tables), find(known)) else {
+                continue;
+            };
+            let ours = cells(&here.tables[ours], &called.here);
+            let theirs = cells(&known[theirs], &Renames::new());
+            let places = ours.keys().chain(theirs.keys());
+            // Read across, then down.
+            let places: BTreeSet<_> = places.map(|&(c, r)| (r, c)).collect();
+            for (r, c) in places {
+                let [h, g] = [&ours, &theirs].map(|cells| cells.get(&(c, r)).unwrap_or(&blank));
+                if h == g || (meaning(h) == meaning(g) && h.1 == g.1) {
+                    continue;
+                }
+                let at = Pos::new(c, r);
+                let (input, style) = renamed(&g.0, g.1, &called.local);
+                let input = input.into();
+                out.push(Difference {
+                    table: t.id,
+                    at,
+                    google: Cell { input, style },
+                    clash: clashes.contains(&(t.id, at)),
+                });
+            }
+        }
+        out.sort_by_key(|d| !d.clash);
+        out
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn google_compare(&mut self, clashes: &[(Uuid, Pos)], tx: &mut Tx) {
+        self.end_rename(true);
+        self.finish(true, tx);
+        tx.blur();
+        self.google.review = Some(self.project().google_differences(clashes));
+        self.google.open = true;
+        tx.instant();
+    }
+
+    pub(super) fn google_take(&mut self, which: Range<usize>, tx: &mut Tx) {
+        let Some(review) = &mut self.google.review else {
+            return;
+        };
+        let taken: Vec<_> = review.drain(which).collect();
+        let mut left = Vec::new();
+        let p = self.project_mut();
+        let total = taken.len();
+        for d in taken {
+            let Some(i) = p.tables.iter().position(|t| t.id == d.table) else {
+                continue;
+            };
+            // The table may have been made smaller since.
+            let wider = (d.at.col + 1).saturating_sub(p.tables[i].cols);
+            if wider > p.free_columns() {
+                left.push(d);
+                continue;
+            }
+            let t = &mut p.tables[i];
+            t.cols += wider;
+            t.rows = t.rows.max(d.at.row + 1);
+            t.sheet.put(d.at, d.google);
+        }
+        p.recalculate();
+        let count = count(total - left.len(), "cell");
+        let mut message = format!("Took Google’s version of {count}.");
+        if !left.is_empty() {
+            message += " This canvas has no room for the columns the others need.";
+        }
+        let review = self.google.review.as_mut().unwrap();
+        review.append(&mut left);
+        let done = review.is_empty();
+        self.say(message, tx);
+        if done {
+            self.google_close(tx);
+        }
+    }
+
+    fn google_show_cell(&mut self, i: usize, tx: &mut Tx) {
+        let Some(d) = self.google.review.as_ref().and_then(|list| list.get(i)) else {
+            return;
+        };
+        let (table, at) = (d.table, d.at);
+        self.google_close(tx);
+        if let Some(i) = self.project().tables.iter().position(|t| t.id == table) {
+            self.jump_table(i, tx);
+            let p = self.project_mut();
+            p.active.1 = p.tables[i].clamp(at);
+            if !p.active_visible() {
+                // Someone asked to see this row, so stop hiding it.
+                p.tables[i].filter = None;
+                p.refresh_filters();
+            }
+            self.reveal_cell(i, at);
+        }
+    }
+}
+
+fn versions(t: &Theme, [place, here, google]: [&str; 3], heading: bool) -> El {
+    let cell = |value, width, strong| {
+        text(value)
+            .w(width)
+            .truncate()
+            .font(font(12.0, if strong { 600.0 } else { 400.0 }))
+            .color(if heading { t.secondary } else { t.text })
+    };
+    row()
+        .w_full()
+        .h(HEIGHT)
+        .px(10.0)
+        .gap(10.0)
+        .items_center()
+        .child(cell(place, 124.0, true))
+        .child(cell(here, 106.0, heading))
+        .child(cell(google, 106.0, heading))
+}
+
+fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
+    let d = &s.google.review.as_ref().unwrap()[i];
+    let table = s.project().tables.iter().find(|t| t.id == d.table).unwrap();
+    let mine = table.sheet.input(d.at);
+    let shown = |input: &str| if input.is_empty() { "Empty" } else { input }.to_owned();
+    let place = format!("{} · {}", d.at, table.name);
+    let (here, google) = match mine == &*d.google.input {
+        true => (shown(mine), "Other formatting".into()),
+        false => (shown(mine), shown(&d.google.input)),
+    };
+    let note = if d.clash {
+        " Changed in both places."
+    } else {
+        ""
+    };
+    let take = el()
+        .key(format!("google-take-{i}"))
+        .role("button")
+        .label(format!("Use Google’s version of {place}"))
+        .focusable(true)
+        .h(24.0)
+        .px(8.0)
+        .center()
+        .radius(6.0)
+        .fill(t.field)
+        .hover(t.hover)
+        .press(t.press)
+        .cursor(Cursor::Pointer)
+        .child(text("Use Google’s").font(font(12.0, 550.0)).color(t.text))
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.google_take(i..i + 1, tx));
+    versions(t, [&place, &here, &google], false)
+        .role("button")
+        .label(format!(
+            "{place}. Here: {here}. In Google Sheets: {google}.{note}"
+        ))
+        .help(format!("{place}\nHere: {here}\nIn Google Sheets: {google}"))
+        .focusable(true)
+        .radius(6.0)
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .child(el().grow(1.0))
+        .children(d.clash.then(|| {
+            let both = text("Changed in both").font(font(11.5, 400.0));
+            both.color(t.secondary)
+        }))
+        .child(take)
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.google_show_cell(i, tx))
+}
+
+pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
+    let clashes = review.iter().filter(|d| d.clash).count();
+    let cells = |n| match n {
+        1 => "1 cell is".into(),
+        n => format!("{n} cells are"),
+    };
+    let intro = match (review.len(), clashes) {
+        (0, _) => "Every cell with a tab in Google Sheets matches the last update.".into(),
+        (n, 0) => format!("{} different here since the last update.", cells(n)),
+        (n, 1) => format!(
+            "{} different here. One changed in both places, and this canvas has your version.",
+            cells(n)
+        ),
+        (n, m) => format!(
+            "{} different here. {m} changed in both places, and this canvas has your versions.",
+            cells(n)
+        ),
+    };
+    let theme = *t;
+    let rows = col().w_full().growth(GrowthSpec::default()).virtual_rows(
+        review.len(),
+        HEIGHT,
+        |_: &Canvas, i| format!("google-difference-{i}").into(),
+        move |s: &Canvas, i| difference(s, &theme, i),
+    );
+    let list = col()
+        .key("google-differences")
+        .role("list")
+        .label("Cells that are different in Google Sheets")
+        .w_full()
+        .h((review.len() as f32 * HEIGHT).min(s.window.1 - 246.0))
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(rows)
+        .scroll_bar(&ui::kit(t));
+    let title = text("Compare with Google Sheets");
+    let header = row()
+        .w_full()
+        .items_center()
+        .child(title.font(font(15.0, 600.0)).color(t.text).grow(1.0))
+        .child(
+            ui::icon_button(t, "google-close", "Close", &icons::CLOSE, false)
+                .on_press(Canvas::google_close),
+        );
+    let intro = text(intro).key("google-status").role("status");
+    let mut panel = col()
+        .key("google-panel")
+        .role("dialog")
+        .label("Compare with Google Sheets")
+        .modal_tx(true, Canvas::google_close)
+        .w(640.0)
+        .padding(18.0)
+        .gap(12.0)
+        .radius(12.0)
+        .fill(t.panel)
+        .border(1.0, t.edge)
+        .shadow(8.0, 28.0, t.shadow)
+        .child(header)
+        .child(intro.w_full().wrap().font(font(13.0, 400.0)).color(t.muted));
+    let mut actions = row().w_full().gap(8.0).justify_end();
+    if !review.is_empty() {
+        let all = review.len();
+        let table = col().w_full().py(4.0).radius(8.0).border(1.0, t.edge);
+        let headings = ["Cell", "Here", "In Google Sheets"];
+        panel = panel.child(table.child(versions(t, headings, true)).child(list));
+        actions = actions
+            .child(
+                button(t, "google-take-all", "Use Google’s for All", false)
+                    .on_press(move |s: &mut Canvas, tx: &mut Tx| s.google_take(0..all, tx)),
+            )
+            .child(el().grow(1.0));
+    }
+    panel.child(
+        actions.child(
+            button(t, "google-keep", "Done", true)
+                .autofocus()
+                .on_press(Canvas::google_close),
+        ),
+    )
+}

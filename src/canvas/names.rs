@@ -6,6 +6,7 @@ use super::Table;
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::{Rect, Reference, Splice};
 use crate::engine::value::ErrorKind;
+use crate::engine::{Cell, Sheet};
 
 pub(super) struct ReferenceSpan {
     pub(super) name: Option<String>,
@@ -148,18 +149,36 @@ pub(super) fn spliced(input: &str, target: &str, local: bool, edit: Splice) -> S
     })
 }
 
-pub(super) fn renamed(input: &str, old: &str, new: &str) -> String {
+/// Renames several tables at once, so one's new name can be another's old one.
+pub(super) fn renamed(input: &str, names: &[(String, String)]) -> String {
     let mut out = input.to_owned();
-    let replacement = spelling(new);
+    if !input.contains("::") {
+        return out;
+    }
     for r in references(input).into_iter().rev() {
-        if r.name.as_deref().is_some_and(|name| same(name, old))
+        if let Some(name) = &r.name
+            && let Some((_, new)) = names.iter().find(|(old, _)| same(old, name))
             && let Some((raw, _)) = input[r.span.clone()].rsplit_once("::")
         {
             let start = r.span.start;
-            out.replace_range(start..start + raw.trim_end().len(), &replacement);
+            out.replace_range(start..start + raw.trim_end().len(), &spelling(new));
         }
     }
     out
+}
+
+/// Makes every formula in a sheet follow the new names.
+pub(super) fn rename_in(sheet: &mut Sheet, names: &[(String, String)]) {
+    let formulas = sheet.cells().iter().filter(|(_, cell)| cell.is_formula());
+    let edits: Vec<_> = formulas
+        .filter_map(|(&p, cell)| {
+            let (input, style) = (renamed(&cell.input, names), cell.style);
+            (input != *cell.input).then(|| (p, input.into(), style))
+        })
+        .collect();
+    for (p, input, style) in edits {
+        sheet.put(p, Cell { input, style });
+    }
 }
 
 #[cfg(test)]
@@ -182,8 +201,12 @@ mod tests {
         let input =
             r#"="say ""Revenue::A1""" & SUM( Revenue :: $b2:b$5, reVenue::B:B, Revenue2::B1 )"#;
         let expected = r#"="say ""Revenue::A1""" & SUM( 'Bob''s sales' :: $b2:b$5, 'Bob''s sales'::B:B, Revenue2::B1 )"#;
-        assert_eq!(renamed(input, "revenue", "Bob's sales"), expected);
-        assert_eq!(renamed("Revenue::A1", "Revenue", "Other"), "Revenue::A1");
+        let to = |old: &str, new: &str| (old.to_owned(), new.to_owned());
+        assert_eq!(renamed(input, &[to("revenue", "Bob's sales")]), expected);
+        let plain = "Revenue::A1";
+        assert_eq!(renamed(plain, &[to("Revenue", "Other")]), plain);
+        let swap = [to("A", "B b"), to("B b", "A")];
+        assert_eq!(renamed("=a::A1+'b B'::A1", &swap), "='B b'::A1+A::A1");
     }
 
     #[test]
@@ -193,7 +216,8 @@ mod tests {
         let refs = references(&input);
         assert_eq!(refs[0].name.as_deref(), Some(name));
         assert_eq!(&input[refs[1].span.clone()], "A1");
-        assert_eq!(renamed(&input, &name.to_lowercase(), "A1"), "=A1::A1+A1");
+        let to = [(name.to_lowercase(), "A1".to_owned())];
+        assert_eq!(renamed(&input, &to), "=A1::A1+A1");
         assert_eq!(qualifier("Table1"), "Table1::");
     }
 

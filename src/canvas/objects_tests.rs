@@ -40,6 +40,51 @@ fn deleting_a_table_breaks_only_what_read_it_and_undo_restores_everything() {
 }
 
 #[test]
+fn a_deletion_says_what_it_left_without_an_answer_until_someone_moves_on() {
+    let said = |w: &Window| w.rt.state.said.as_ref().map(|said| said.message.clone());
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-title");
+    w.press(Key::Backspace);
+    let message = "Deleted “Revenue”. 4 formulas and 1 chart still used it.";
+    assert_eq!(said(&w).as_deref(), Some(message));
+    // Going back and forward says which way the table went.
+    w.shortcut('z');
+    assert_eq!(said(&w).as_deref(), Some("Brought back “Revenue”."));
+    w.rt.update(|s, tx| s.undo(true, tx));
+    assert_eq!(said(&w).as_deref(), Some("Removed “Revenue”."));
+    w.rt.frame(9.0);
+    assert_eq!(said(&w), None);
+    w.shortcut('z');
+
+    // Moving on is enough, without waiting.
+    w.rt.click("table-1-title");
+    w.press(Key::Backspace);
+    assert_eq!(said(&w).as_deref(), Some("Deleted “Summary”."));
+    w.rt.click("table-0-B2");
+    w.rt.frame(FRAME);
+    assert_eq!(said(&w), None);
+    w.keys("5\n");
+    w.shortcut('z');
+    assert_eq!(said(&w).as_deref(), Some("Undid a change to “Revenue”."));
+    w.drag(w.at("table-0-B4"), w.at("table-0-C5"));
+    assert!(w.rt.find("selection-totals").is_some());
+    w.shortcut('b');
+    w.shortcut('z');
+    assert!(said(&w).is_some());
+    assert!(w.rt.find("selection-totals").is_none());
+    w.keys("7\x1b");
+    assert_eq!(said(&w), None);
+
+    // Cut tables are on the clipboard, not gone.
+    w.rt.click("table-0-title");
+    w.shortcut('x');
+    assert_eq!((w.names(), said(&w)), (vec!["Table1"], None));
+}
+
+#[test]
 fn deleting_every_table_leaves_a_blank_one_that_can_be_saved() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

@@ -121,6 +121,16 @@ fn undo_repairs_formulas_in_other_tables_after_a_deletion_and_saves_the_result()
 #[test]
 fn canvases_come_back_whole_but_never_after_deleting_them_for_good() {
     let mut w = Window::open();
+    let name = w.rt.state.project().name.clone();
+    let said = |w: &Window| w.rt.state.said.as_ref().unwrap().message.clone();
+    w.menu("project-0", "delete");
+    assert_eq!(said(&w), format!("Moved “{name}” to Recently Deleted."));
+    w.undo();
+    assert_eq!(said(&w), format!("Brought back “{name}”."));
+    w.redo();
+    assert_eq!(said(&w), format!("Moved “{name}” to Recently Deleted."));
+
+    let mut w = Window::open();
     w.rt.click("new-canvas");
     w.keys("Forecast\n");
     w.rt.click("table-0-B2");

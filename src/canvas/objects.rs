@@ -1,7 +1,7 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, Rename, Table, names};
+use super::{Canvas, Project, Rename, Table, count, names};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{PointerPress, PopupItem, PopupMenu, Tx};
 use uuid::Uuid;
@@ -17,31 +17,6 @@ pub(super) struct Tables {
     project: Uuid,
     // A paste beside the originals steps clear of them. Cut tables go back where they were.
     step: f32,
-}
-
-/// Tables copied together keep reading each other, whatever names they end up with.
-fn follow_copies(table: &mut Table, names: &[(String, String)]) {
-    // Go through a name no one can type, since one new name can be another's old one.
-    let held = |i: usize| format!("\u{1}{i}");
-    let edits: Vec<_> = table
-        .sheet
-        .cells()
-        .iter()
-        .filter(|(_, cell)| cell.is_formula() && cell.input.contains("::"))
-        .filter_map(|(&p, cell)| {
-            let mut input = cell.input.to_string();
-            for (i, (old, _)) in names.iter().enumerate() {
-                input = names::renamed(&input, old, &held(i));
-            }
-            for (i, (_, new)) in names.iter().enumerate() {
-                input = names::renamed(&input, &held(i), new);
-            }
-            (input != *cell.input).then_some((p, input))
-        })
-        .collect();
-    for (p, input) in edits {
-        table.sheet.enter(p, &input);
-    }
 }
 
 impl Project {
@@ -82,6 +57,23 @@ impl Project {
         self.recalculate();
     }
 
+    /// How many formulas and charts elsewhere on the canvas use these tables.
+    fn readers(&self, gone: &[usize]) -> (usize, usize) {
+        let reads = |owner: usize, input: &str| {
+            let refs = names::references(input);
+            let mut tables = refs.iter().filter_map(|r| r.source(&self.tables, owner));
+            tables.any(|i| gone.contains(&i))
+        };
+        let formulas = (0..self.tables.len())
+            .filter(|i| !gone.contains(i))
+            .flat_map(|i| self.tables[i].sheet.cells().values().map(move |c| (i, c)))
+            .filter(|(i, cell)| cell.is_formula() && reads(*i, &cell.input))
+            .count();
+        let charts = self.charts.iter().filter(|c| !c.unlinked);
+        let charts = charts.filter(|c| gone.contains(&c.table)).count();
+        (formulas, charts)
+    }
+
     fn free_name(&self, wanted: &str) -> String {
         let taken = |name: &str| self.tables.iter().any(|t| names::same(&t.name, name));
         if !taken(wanted) {
@@ -120,8 +112,9 @@ impl Project {
             self.order.push(i);
             self.selected.push(i);
         }
+        // Tables copied together keep reading each other, whatever names they end up with.
         for &i in &self.selected {
-            follow_copies(&mut self.tables[i], &names);
+            names::rename_in(&mut self.tables[i].sheet, &names);
         }
         let i = self.tables.len() - 1;
         self.active = (i, Pos::new(0, self.tables[i].first_row()));
@@ -144,13 +137,30 @@ impl Canvas {
     pub(super) fn delete_tables(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
+        let p = self.project();
+        let (what, them) = match p.selected[..] {
+            [] => return,
+            [i] => (format!("“{}”", p.tables[i].name), "it"),
+            _ => (count(p.selected.len(), "table"), "them"),
+        };
+        let used = match p.readers(&p.selected) {
+            (0, 0) => String::new(),
+            (n, 0) => format!(" {} still read {them}.", count(n, "formula")),
+            (0, n) => format!(" {} still used {them}.", count(n, "chart")),
+            (n, m) => {
+                let (formulas, charts) = (count(n, "formula"), count(m, "chart"));
+                format!(" {formulas} and {charts} still used {them}.")
+            }
+        };
+        self.take_tables();
+        self.say(format!("Deleted {what}.{used}"), tx);
+        tx.instant();
+    }
+
+    fn take_tables(&mut self) {
         let gone = self.project().selected.clone();
-        if gone.is_empty() {
-            return;
-        }
         self.clear_references();
         self.project_mut().remove_tables(&gone);
-        tx.instant();
     }
 
     // Everything that holds a table number, apart from the canvas itself.
@@ -213,7 +223,10 @@ impl Canvas {
         let project = p.id;
         tx.copy(text.clone());
         if cut {
-            self.delete_tables(tx);
+            self.end_rename(true);
+            self.finish(true, tx);
+            self.take_tables();
+            tx.instant();
         }
         self.clip = None;
         self.table_clip = Some(Tables {

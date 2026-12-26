@@ -540,6 +540,11 @@ impl Canvas {
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
         self.record();
         self.refresh_menus();
+        let hushed = self.hush(clock, tx);
+        self.autosave(clock, tx) || hushed
+    }
+
+    fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let Some(store) = &mut self.storage else {
             return false;
         };

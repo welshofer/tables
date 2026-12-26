@@ -3,7 +3,7 @@
 
 use super::view::CELL_H;
 use super::{Canvas, Project, Table};
-use crate::engine::{Style, TEXT_SIZE};
+use crate::engine::{Pos, Style, TEXT_SIZE};
 use crate::theme::styled_width;
 use rune::{Drag, Phase, Tx};
 use std::collections::BTreeMap;
@@ -99,31 +99,36 @@ impl Table {
     }
 }
 
+/// How high rows are because of wrapped or larger text in cells that show this.
+pub(super) fn fitted(table: &Table, shown: impl Fn(Pos) -> String) -> BTreeMap<u32, f32> {
+    let mut fitted = BTreeMap::new();
+    for (&at, cell) in table.sheet.cells() {
+        let wraps = cell.style.wrap || cell.input.contains('\n');
+        let large = cell.style.points() > TEXT_SIZE && !cell.input.is_empty();
+        if !(wraps || large) || at.col >= table.cols || at.row >= table.rows {
+            continue;
+        }
+        let width = table.sheet.width(at.col) - 2.0 * 9.0 - 1.0;
+        let lines = match wraps {
+            true => lines(&shown(at), &cell.style, width),
+            false => 1,
+        };
+        let needs = height(lines, &cell.style);
+        if needs > CELL_H {
+            let needs = needs.ceil().min(HIGHEST);
+            let height = fitted.entry(at.row).or_insert(needs);
+            *height = height.max(needs);
+        }
+    }
+    fitted
+}
+
 impl Project {
-    /// Makes rows as high as their wrapped or larger text needs.
+    /// Makes rows as high as their contents need.
     pub(super) fn fit_rows(&mut self) {
         for i in 0..self.tables.len() {
-            let table = &self.tables[i];
-            let mut fitted = BTreeMap::new();
-            for (&at, cell) in table.sheet.cells() {
-                let wraps = cell.style.wrap || cell.input.contains('\n');
-                let large = cell.style.points() > TEXT_SIZE && !cell.input.is_empty();
-                if !(wraps || large) || at.col >= table.cols || at.row >= table.rows {
-                    continue;
-                }
-                let width = table.sheet.width(at.col) - 2.0 * 9.0 - 1.0;
-                let lines = match wraps {
-                    true => lines(&self.results.display(i, at), &cell.style, width),
-                    false => 1,
-                };
-                let needs = height(lines, &cell.style);
-                if needs > CELL_H {
-                    let needs = needs.ceil().min(HIGHEST);
-                    let height = fitted.entry(at.row).or_insert(needs);
-                    *height = height.max(needs);
-                }
-            }
-            self.tables[i].fitted = fitted;
+            let shown = |at| self.results.display(i, at);
+            self.tables[i].fitted = fitted(&self.tables[i], shown);
         }
     }
 }

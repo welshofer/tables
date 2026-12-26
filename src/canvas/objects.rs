@@ -1,7 +1,6 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
-use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, Rename, Table, count, names};
+use super::{Canvas, Project, Rename, Table, count, files, names};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{PointerPress, PopupItem, PopupMenu, Tx};
 use uuid::Uuid;
@@ -92,6 +91,13 @@ impl Project {
 
     // Add independent tables in front of the others and select them.
     fn insert_tables(&mut self, tables: Vec<Table>) -> Result<(), &'static str> {
+        self.put_tables(tables)?;
+        self.recalculate();
+        Ok(())
+    }
+
+    /// Adds tables to the canvas, which has to be recalculated afterwards.
+    pub(super) fn put_tables(&mut self, tables: Vec<Table>) -> Result<(), &'static str> {
         if tables.iter().map(|t| t.cols).sum::<u32>() > self.free_columns() {
             return Err(NO_ROOM);
         }
@@ -118,18 +124,17 @@ impl Project {
         }
         let i = self.tables.len() - 1;
         self.active = (i, Pos::new(0, self.tables[i].first_row()));
-        self.recalculate();
         Ok(())
     }
 
-    fn table_text(&self, i: usize) -> String {
+    pub(super) fn table_text(&self, i: usize, separator: char) -> String {
         let t = &self.tables[i];
         let rows = t.visible_rows().map(|r| {
             (0..t.cols)
                 .map(|c| self.results.display(i, Pos::new(c, r)))
                 .collect()
         });
-        delimited::write(rows, '\t')
+        delimited::write(rows, separator)
     }
 }
 
@@ -217,7 +222,7 @@ impl Canvas {
         let text = p
             .selected
             .iter()
-            .map(|&i| p.table_text(i))
+            .map(|&i| p.table_text(i, '\t'))
             .collect::<Vec<_>>()
             .join("\n\n");
         let tables = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
@@ -295,24 +300,17 @@ impl Canvas {
 
     fn paste_new_table(&mut self, text: &str, tx: &mut Tx) {
         let rows = delimited::read(text, '\t');
-        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if text.trim().is_empty() || cols == 0 {
-            self.notice = Some("No text to paste.");
-            return;
-        }
-        if cols > MAX_TABLE_COLS as usize || rows.len() > MAX_TABLE_ROWS as usize {
-            self.notice = Some("The pasted cells would exceed the table size limit.");
-            return;
-        }
-        let mut sheet = Sheet::default();
-        for (r, row) in rows.iter().enumerate() {
-            for (c, input) in row.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-                sheet.enter(Pos::new(c as u32, r as u32), input);
+        let mut table = match files::table(&self.new_table_name(), &rows) {
+            Ok(table) => table,
+            Err(_) if text.trim().is_empty() => {
+                self.notice = Some("No text to paste.");
+                return;
             }
-        }
-        let mut table = Table::new(&self.new_table_name(), sheet);
-        table.sheet.header = rows.len() > 1;
-        (table.cols, table.rows) = (cols as u32, rows.len() as u32);
+            Err(_) => {
+                self.notice = Some("The pasted cells would exceed the table size limit.");
+                return;
+            }
+        };
         table.tint = Table::tint_for(self.project().tables.len());
         let at = self
             .project()

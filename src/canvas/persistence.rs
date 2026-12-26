@@ -476,15 +476,24 @@ fn keep_original(path: &Path, version: u32) -> io::Result<()> {
 fn replace(path: &Path, workspace: &Workspace, migrating_from: Option<u32>) -> io::Result<()> {
     workspace.validate()?;
     let bytes = serde_json::to_vec(workspace)?;
+    write_over(path, &bytes, || {
+        migrating_from.map_or(Ok(()), |version| keep_original(path, version))
+    })
+}
+
+/// Writes a file beside the old one, which it then replaces, so that no half of either is left.
+pub(super) fn write_over(
+    path: &Path,
+    bytes: &[u8],
+    ready: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;
     let write = || -> io::Result<()> {
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        if let Some(version) = migrating_from {
-            keep_original(path, version)?;
-        }
+        ready()?;
         fs::rename(&temp, path)
     };
     let result = write();

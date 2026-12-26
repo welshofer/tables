@@ -2,7 +2,7 @@ use super::overflow::{self, Fit};
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    controls, fill, find, formulas, guides, inspector,
+    controls, files, fill, find, formulas, guides, inspector,
     layout::{GRID_ZOOM, Zoom},
     names, rows, sidebar, suggest,
 };
@@ -119,6 +119,16 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             }
         })
         .on_drag(|s: &mut Canvas, d, tx| s.drag(None, d, tx))
+        .accepts_extensions(&files::KINDS)
+        .on_drop_files(|s: &mut Canvas, paths, tx| {
+            let at = tx.drop_point().map(|point| [point.x, point.y]);
+            s.dropping = false;
+            s.import_files(paths, at, tx);
+        })
+        .on_drop_rejected(|s: &mut Canvas, _, tx| {
+            s.say("Drop CSV or tab-separated files to make tables.".into(), tx);
+        })
+        .on_drop_hover(|s: &mut Canvas, over, _| s.dropping = over)
         .on_magnify(|s: &mut Canvas, ev, tx| {
             s.zoom_at(s.project().zoom * (1.0 + ev.delta), [ev.x, ev.y], tx);
             true
@@ -148,7 +158,13 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 .origin(0.0, 0.0)
                 .scale(p.zoom)
                 .child(world),
-        );
+        )
+        .children(s.dropping.then(|| {
+            // Where files would land, as the Finder outlines a folder.
+            let [w, h] = s.viewport;
+            let ring = el().absolute(3.0, 3.0).size(w - 6.0, h - 6.0).radius(8.0);
+            ring.border(2.5, t.accent).inert()
+        }));
     let mut content = row().w_full().grow(1.0).min_h(0.0).child(stage);
     if s.inspector {
         content = content.child(inspector::panel(s, &t));

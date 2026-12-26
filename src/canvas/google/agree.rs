@@ -92,7 +92,9 @@ pub(super) fn agree(tabs: &mut [Tab], notes: &mut [Notes]) {
         return;
     }
     let tables = tabs.iter().cloned().enumerate();
-    let mut tables: Vec<_> = tables.map(|(i, tab)| import::table(tab, i)).collect();
+    let plain = Notes::default();
+    let tables = tables.map(|(i, tab)| import::table(tab, &plain, i));
+    let mut tables: Vec<_> = tables.collect();
     let formulas = formulas(&tables);
     let moving = moving(&tables, &formulas);
     for (note, moving) in notes.iter_mut().zip(&moving.0) {

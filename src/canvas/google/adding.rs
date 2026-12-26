@@ -3,11 +3,11 @@
 
 use super::grid::Notes;
 use super::import::{self, Import};
-use super::merge::{Content, Names, cells, meaning};
+use super::merge::{self, Content, Names, cells, meaning};
 use super::send::{Change, Outgoing};
 use super::{Adding, Finer, MAX_COLS, Snapshot, Tab, formula, looks, names};
 use crate::canvas::{Canvas, INITIAL_COLS, Project};
-use crate::engine::{Style, sheet::DEFAULT_COL_WIDTH};
+use crate::engine::{Pos, Style, sheet::DEFAULT_COL_WIDTH};
 use rune::{MessageButton, MessageDialog, Tx};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -43,12 +43,17 @@ impl Project {
         let mut known = out.seen.tables.clone();
         known.push(tab.clone());
         let called = Names::new(&self.tables, &known, &known);
-        let new = cells(&tab, &called.here).into_iter();
-        let new = new.map(|(at, to)| Change {
+        let mut new = cells(&tab, &called.here);
+        for note in &tab.notes {
+            new.entry((note.0, note.1)).or_default();
+        }
+        let written = |at: (u32, u32)| merge::note(&tab, Pos::new(at.0, at.1)).map(str::to_owned);
+        let new = new.into_iter().map(|(at, to)| Change {
             tab: sheet,
             at,
             from: Content::default(),
             to,
+            note: written(at).map(|note| [None, Some(note)]),
         });
         // A formula that reads cells another tab may not have yet waits until later, as making
         // room for them would change that tab. Only up to its last cell in use it surely has them,
@@ -69,18 +74,30 @@ impl Project {
                 })
             })
         };
-        out.changes = new.filter(|c| c.possible() && within(c)).collect();
+        let new = new.filter_map(|mut c| {
+            let fits = c.possible() && within(&c);
+            if !fits {
+                c.to.clone_from(&c.from);
+            }
+            (fits || c.note.is_some()).then_some(c)
+        });
+        out.changes = new.collect();
         // What is sent is what both sides agree on, once Google has it.
-        let sent = out.changes.iter();
+        let sent = out.changes.iter().filter(|c| c.to != c.from);
         tab.cells = sent
             .map(|c| (c.at.0, c.at.1, c.to.0.clone(), c.to.1))
             .collect();
+        let notes = out.changes.iter().filter_map(|c| {
+            let [_, note] = c.note.clone()?;
+            Some((c.at.0, c.at.1, note?))
+        });
+        tab.notes = notes.collect();
         let exact = out
             .changes
             .iter()
             .map(|c| (c.at.0, c.at.1, looks::sent(&c.to.1)));
         tab.finer = Finer(Some(exact.filter(|cell| cell.2 != [None; 4]).collect()));
-        (tab.rules, tab.notes) = (vec![], vec![]);
+        tab.rules = vec![];
         out.new = Some(tab.clone());
         self.google.as_mut()?.adding.push(Adding {
             tab,

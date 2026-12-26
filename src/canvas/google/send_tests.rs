@@ -1377,3 +1377,104 @@ fn a_tab_that_may_be_on_its_way_is_not_sent_again() {
     assert!(s.project().google.as_ref().unwrap().adding.is_empty());
     assert_eq!(add_tab(&mut s, 1, &mut google, true), done(1, 0));
 }
+
+#[test]
+fn notes_go_to_google_and_never_over_one_nobody_here_has_seen() {
+    let mut sheet = tab(0, "Sales", &[&["Pens", "12"], &["=GOOGLEFINANCE()", "4"]]);
+    let price = &mut sheet["data"][0]["rowData"][1]["values"][0];
+    price["effectiveValue"] = json!({"numberValue": 150});
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    google.cell(0, 0, 0)["note"] = json!("Blue ones");
+    google.version += 1;
+    s.arrives(google.version, &google.sheets).unwrap();
+    let write = |s: &mut Canvas, at, note: Option<&str>| {
+        s.project_mut().tables[0].sheet.set_note(at, note);
+    };
+    let [b1, d9] = [Pos::new(1, 0), Pos::new(3, 8)];
+    let note = |google: &mut Google, at: Pos| {
+        let cell = google.cell(0, at.col as usize, at.row as usize);
+        cell["note"].as_str().map(str::to_owned)
+    };
+    (
+        s.project_mut().tables[0].cols,
+        s.project_mut().tables[0].rows,
+    ) = (4, 9);
+    // One is changed, one is new beside a new value, one is on a cell Google calculates, and one
+    // on an empty cell further out. Nothing else about these cells changes.
+    write(&mut s, A1, Some("Red ones"));
+    write(&mut s, b1, Some("Per box"));
+    s.types(0, b1, "13");
+    write(&mut s, A2, Some("Ask Ann"));
+    write(&mut s, d9, Some("More to come"));
+    assert_eq!(s.sends(&mut google), done(4, 0));
+    let notes = [A1, b1, A2, d9].map(|at| note(&mut google, at).unwrap());
+    assert_eq!(notes, ["Red ones", "Per box", "Ask Ann", "More to come"]);
+    assert_eq!(google.value(0, 0, 0), json!({"stringValue": "Pens"}));
+    let price = json!({"formulaValue": "=GOOGLEFINANCE()"});
+    assert_eq!((google.value(0, 0, 1), s.listed()), (price, 0));
+    // Google keeps the value it calculates, but takes the note beside another one typed here.
+    s.types(0, A2, "99");
+    write(&mut s, A2, Some("Ask Bob"));
+    assert_eq!(s.sends(&mut google), done(1, 1));
+    assert_eq!(note(&mut google, A2).as_deref(), Some("Ask Bob"));
+    let price = json!({"formulaValue": "=GOOGLEFINANCE()"});
+    assert_eq!((google.value(0, 0, 1), s.listed()), (price, 1));
+    s.google_compare(&[], &mut Tx::default());
+    s.google_take(0..1, &mut Tx::default());
+    // Deleting one deletes it there.
+    write(&mut s, A1, None);
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!((note(&mut google, A1), s.listed()), (None, 0));
+
+    // Someone there wrote another one first. Nothing is sent, and both can be compared.
+    write(&mut s, b1, Some("Per dozen"));
+    google.cell(0, 1, 0)["note"] = json!("Per crate");
+    google.version += 1;
+    assert_eq!(s.sends(&mut google), STALE);
+    assert_eq!(note(&mut google, b1).as_deref(), Some("Per crate"));
+    assert_eq!(s.google.review.as_ref().unwrap().len(), 1);
+    s.google_take(0..1, &mut Tx::default());
+    let sheet = &s.project().tables[0].sheet;
+    assert_eq!((sheet.note(b1), sheet.input(b1)), (Some("Per crate"), "13"));
+    assert_eq!(s.listed(), 0);
+}
+
+#[test]
+fn automatic_sync_sends_notes_and_pauses_when_both_sides_wrote_one() {
+    let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
+    s.syncs(Auto::Both);
+    let write = |s: &mut Canvas, note| s.project_mut().tables[0].sheet.set_note(B2, Some(note));
+    write(&mut s, "One");
+    // While it is on its way, someone here goes on writing. That is the next edit and no clash.
+    assert!(s.round_with(&mut google, |s| write(s, "Two")));
+    assert_eq!(google.cell(0, 1, 1)["note"], "One");
+    assert!(s.live_is(Auto::Both) && s.footer() == Some("Synced"));
+    assert!(s.round(&mut google));
+    assert_eq!(
+        (google.cell(0, 1, 1)["note"].as_str(), s.listed()),
+        (Some("Two"), 0)
+    );
+    write(&mut s, "Three");
+    google.cell(0, 1, 1)["note"] = json!("Four");
+    google.version += 1;
+    let writes = google.writes;
+    s.round(&mut google);
+    assert_eq!((google.writes, s.footer()), (writes, Some("Sync paused")));
+    assert_eq!(s.project().tables[0].sheet.note(B2), Some("Three"));
+
+    // A new tab takes its notes along, also one whose cell can't be sent.
+    s.syncs(Auto::Off);
+    s.add_table(&mut Tx::default());
+    s.types(1, A1, "5");
+    s.types(1, A2, "=SPARK(A1:A2)");
+    for (at, note) in [(A1, "Boxes"), (A2, "Drawn here")] {
+        s.project_mut().tables[1].sheet.set_note(at, Some(note));
+    }
+    google.version += 1;
+    s.arrives(google.version, &google.sheets).unwrap();
+    assert_eq!(add_tab(&mut s, 1, &mut google, true), done(2, 0));
+    assert_eq!(google.cell(4242, 0, 0)["note"], "Boxes");
+    assert_eq!(google.cell(4242, 0, 1)["note"], "Drawn here");
+    assert_eq!(google.value(4242, 0, 1), Value::Null);
+    assert_eq!(s.project().tables[1].sheet.input(A2), "=SPARK(A1:A2)");
+}

@@ -5,10 +5,10 @@
 use super::grid::Notes;
 use super::import::Import;
 use super::looks::{self, Look};
-use super::merge::{Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
+use super::merge::{self, Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
 use super::{Snapshot, Tab, adding, formula, names};
 use crate::canvas::{controls, count};
-use crate::engine::{Format, Value as CellValue};
+use crate::engine::{Format, Pos, Value as CellValue};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -28,6 +28,8 @@ pub(super) struct Change {
     pub(super) at: (u32, u32),
     pub(super) from: Content,
     pub(super) to: Content,
+    /// Its note there and here, if they aren't the same.
+    pub(super) note: Option<[Option<String>; 2]>,
 }
 
 pub(super) struct Outgoing {
@@ -45,13 +47,26 @@ impl Outgoing {
     pub(super) fn key(&self) -> u64 {
         let mut hash = std::hash::DefaultHasher::new();
         for change in &self.changes {
-            format!("{} {:?} {:?}", change.tab, change.at, change.to).hash(&mut hash);
+            let Change {
+                tab, at, to, note, ..
+            } = change;
+            format!("{tab} {at:?} {to:?} {note:?}").hash(&mut hash);
         }
         hash.finish()
     }
 }
 
 impl Change {
+    /// Whether a tab has the note this change is about, as it was before or will be after.
+    fn noted(&self, tab: Option<&Tab>, after: bool) -> bool {
+        let at = Pos::new(self.at.0, self.at.1);
+        let note = self
+            .note
+            .as_ref()
+            .map(|notes| notes[usize::from(after)].as_deref());
+        note.is_none_or(|note| tab.and_then(|tab| merge::note(tab, at)) == note)
+    }
+
     fn value(&self) -> bool {
         meaning(&self.from) != meaning(&self.to)
     }
@@ -170,9 +185,12 @@ impl Import {
                 c.looks().filter(move |look| there.contains(look))
             });
             let finer = finer.count() == 0;
+            let mut ours = out.changes.iter().filter(|c| now.sheet_id == Some(c.tab));
+            let notes_same = ours.all(|c| c.noted(Some(now), false));
             let (now, seen) = (cells(now, &none), cells(then, &none));
             out.deleted.contains(&then.id)
                 || finer
+                    && notes_same
                     && now.keys().chain(seen.keys()).all(|at| {
                         let [a, b] = [&now, &seen].map(|cells| cells.get(at).unwrap_or(&blank));
                         // Google changes its values by itself, but not how the cell looks.
@@ -196,10 +214,19 @@ pub(super) fn send(
     if let Some(new) = &out.new {
         adding::with(&mut now, new)?;
     }
-    // The look of a cell Google calculates is still its own.
-    let left = |c: &&Change| c.content() && now.calculates(c);
-    let (left, sent): (Vec<_>, Vec<_>) = out.changes.iter().partition(left);
-    let calculated = left.len();
+    // The look of a cell Google calculates is still its own, and so is its note.
+    let mut calculated = 0;
+    let sent = out.changes.iter().filter_map(|c| {
+        let mut c = c.clone();
+        if c.content() && now.calculates(&c) {
+            calculated += 1;
+            c.note.as_ref()?;
+            c.to.clone_from(&c.from);
+        }
+        Some(c)
+    });
+    let sent: Vec<_> = sent.collect();
+    let sent: Vec<_> = sent.iter().collect();
     if sent.is_empty() && out.new.is_none() {
         let (sent, differ) = (0, 0);
         let done = Sent::Done {
@@ -224,6 +251,7 @@ pub(super) fn send(
             && (!c.format() || number(cell) == number(&c.to))
             && (!c.control() || control(cell) == control(&c.to))
             && c.looks().all(|look| look.same(&cell.1, &c.to.1))
+            && c.noted(after.tabs.iter().find(|t| t.sheet_id == Some(c.tab)), true)
     };
     // Google has the formula, but its value came back because it isn't the one here.
     let (differ, sent): (Vec<_>, Vec<_>) = sent.iter().partition(|c| after.differs(c));
@@ -277,7 +305,7 @@ pub(super) fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> 
     for change in changes {
         let (data, fields) = cell(change, now).ok_or(GONE)?;
         let (col, row) = change.at;
-        if !change.content() {
+        if !change.content() && change.note.is_none() {
             let same = (change.tab, fields.join(","), data.to_string());
             looks.entry(same).or_default().insert((row, col));
             continue;
@@ -376,6 +404,13 @@ fn cell(change: &Change, now: &Import) -> Option<(Value, Vec<&'static str>)> {
     for look in change.looks() {
         fields.extend(look.fields());
         look.write(&to.1, &mut data);
+    }
+    if let Some([_, note]) = &change.note {
+        // Without one, Google's goes away.
+        fields.push("note");
+        if let Some(note) = note {
+            data["note"] = json!(note);
+        }
     }
     Some((data, fields))
 }

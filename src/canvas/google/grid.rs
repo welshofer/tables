@@ -10,7 +10,7 @@ use crate::engine::{
     Format, HAlign, Style, Tint, VAlign, Value as CellValue, pattern::Pattern, value::parse_literal,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
@@ -151,6 +151,15 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
     if rows == 0 {
         (cols, rows) = (INITIAL_COLS, INITIAL_ROWS);
     }
+    // If everything in use is hidden, the empty row or column after it can be seen. Past the
+    // limit there is none to show, and then nothing stays hidden.
+    let away = hidden(sheet);
+    let reach = |hidden: &BTreeSet<u32>, used: u32, most: u32| {
+        let first = (0..most).find(|n| !hidden.contains(n));
+        first.map_or(used, |n| used.max(n + 1))
+    };
+    rows = reach(&away[0], rows, MAX_TABLE_ROWS);
+    cols = reach(&away[1], cols, MAX_TABLE_COLS);
     cells.retain(|(c, r, _, _)| *c < cols && *r < rows);
     notes.retain(|(c, r, _)| *c < cols && *r < rows);
     notes.sort_unstable_by_key(|&(c, r, _)| (c, r));
@@ -284,6 +293,28 @@ pub(super) struct Notes {
     pub(super) accepts: BTreeMap<(u32, u32), Value>,
     /// How many columns and rows Google's grid has.
     pub(super) grid: (u32, u32),
+    /// The rows and the columns someone hid there.
+    pub(super) hidden: [BTreeSet<u32>; 2],
+}
+
+/// The rows and the columns someone hid there.
+pub(super) fn hidden(sheet: &Value) -> [BTreeSet<u32>; 2] {
+    let mut out = <[BTreeSet<u32>; 2]>::default();
+    for block in sheet["data"].as_array().into_iter().flatten() {
+        let kinds = [
+            ("startRow", "rowMetadata"),
+            ("startColumn", "columnMetadata"),
+        ];
+        for (hidden, (start, kind)) in out.iter_mut().zip(kinds) {
+            let first = block[start].as_u64().unwrap_or(0) as u32;
+            let all = (first..).zip(block[kind].as_array().into_iter().flatten());
+            hidden.extend(
+                all.filter(|(_, m)| m["hiddenByUser"] == true)
+                    .map(|(n, _)| n),
+            );
+        }
+    }
+    out
 }
 
 pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
@@ -293,6 +324,7 @@ pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
     };
     let mut out = Notes {
         grid: (size("columnCount"), size("rowCount")),
+        hidden: hidden(sheet),
         ..Notes::default()
     };
     // A formula can also return text that starts with an equals sign.

@@ -6,7 +6,7 @@ use super::grid;
 use super::import::{self, Import};
 use super::send::Sent;
 use super::{Baseline, MAX_COLS, Snapshot, Tab, names};
-use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
+use crate::canvas::{Canvas, Project, Table, controls, count, layout::GAP};
 use crate::engine::parse;
 use crate::engine::pattern::Pattern;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -146,6 +146,8 @@ pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
     let format = match (content.1.format, content.0.strip_prefix('\'')) {
         (Format::Text, _) if words(&content.0) => Format::Auto,
         (format, Some(text)) if format != Format::Text && !words(text) => Format::Text,
+        // What there is to click stays here.
+        (format, _) if controls::known(format) => Format::Auto,
         (format, _) => format,
     };
     let decimals = content.1.decimals;
@@ -164,7 +166,9 @@ pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
         (Format::Text | Format::Date | Format::Auto, None) | (Format::Text | Format::Date, _) => {
             (format, None)
         }
-        (Format::Custom(_), _) => (format, None),
+        (Format::Custom(_) | Format::Checkbox | Format::Rating | Format::Menu(_), _) => {
+            (format, None)
+        }
         (_, Some(_)) => (format, decimals),
         (Format::Number | Format::Percent, None) => {
             let (_, value @ Value::Num(_)) = meaning(content) else {
@@ -190,7 +194,10 @@ pub(super) fn alike(a: &Content, b: &Content) -> bool {
         decimals: None,
         ..*style
     };
-    a == b || (meaning(a) == meaning(b) && number(a) == number(b) && plain(&a.1) == plain(&b.1))
+    // What there is to click is only here, and leaves the format there alone.
+    let clicked = [a, b].iter().any(|c| controls::known(c.1.format));
+    let format = clicked || number(a) == number(b);
+    a == b || (meaning(a) == meaning(b) && format && plain(&a.1) == plain(&b.1))
 }
 
 #[derive(Default)]
@@ -226,6 +233,7 @@ fn merge(base: &Cells, here: &Cells, google: &Cells, broken: &HashSet<(u32, u32)
         let mut clash = mine && theirs && !same(h, g);
         // A value brings along how it is shown, unless that was changed here.
         let (format, decimals) = raw(match take {
+            true if controls::known(h.1.format) && shown(h, g) => h,
             true if text || shown(h, b) => g,
             false if text || shown(h, g) => h,
             _ => either_by(b, h, g, |x, y| shown(x, y), &mut clash),

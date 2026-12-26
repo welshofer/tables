@@ -6,6 +6,7 @@ mod charts;
 mod clipboard;
 mod columns;
 mod commands;
+mod controls;
 mod fill;
 mod filters;
 mod find;
@@ -361,6 +362,8 @@ struct Canvas {
     search_collapsed: std::collections::HashSet<Uuid>,
     find: find::Find,
     quick: Option<crate::quick::Quick>,
+    /// The next choice for a cell with a menu.
+    choice: TextEdit,
     inspector: bool,
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
@@ -437,6 +440,7 @@ impl Canvas {
             search_collapsed: Default::default(),
             find: Default::default(),
             quick: None,
+            choice: TextEdit::new(""),
             inspector: false,
             menu: None,
             menus: Default::default(),
@@ -859,6 +863,9 @@ impl Canvas {
         }
         if !self.project().cells_selected() || !self.project().active_visible() {
             return false;
+        }
+        if self.control_key(ev, tx) {
+            return true;
         }
         match &ev.key {
             Key::Text(t) if !t.chars().any(char::is_control) => {

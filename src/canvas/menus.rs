@@ -124,6 +124,9 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Percent", "percent", ""),
             More("Date and Time", formats::DATES),
             Do("Plain Text", "text", ""),
+            Do("Checkbox", "checkbox", ""),
+            Do("Star Rating", "rating", ""),
+            Do("Pop-Up Menu", "choices", ""),
             Do("More Decimals", "more-decimals", ""),
             Do("Fewer Decimals", "fewer-decimals", ""),
             Line,
@@ -315,7 +318,8 @@ impl Canvas {
         let cells = p.cells_selected() && p.active_visible();
         let (i, pos) = p.active;
         let style = p.style();
-        let format = |f| Some(cells && p.results.format(i, pos) == f);
+        let menu = matches!(style.format, Format::Menu(_));
+        let format = |f| Some(cells && !menu && p.results.format(i, pos) == f);
         let align = |a| Some(cells && view::alignment(style.align, &p.results.value(i, pos)) == a);
         match id {
             "bold" => Some(cells && style.bold),
@@ -333,6 +337,9 @@ impl Canvas {
             "percent" => format(Format::Percent),
             "date" => format(Format::Date),
             "text" => format(Format::Text),
+            "checkbox" => format(Format::Checkbox),
+            "rating" => format(Format::Rating),
+            "choices" => Some(cells && menu),
             _ if id.starts_with("pattern:") => {
                 Some(cells && formats::is(p.results.format(i, pos), id))
             }
@@ -446,7 +453,9 @@ impl Canvas {
             "zoom-reset" => self.zoom(Zoom::Actual, tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
-            "wrap" | "top" | "middle" | "bottom" => self.format(id, tx),
+            "wrap" | "top" | "middle" | "bottom" | "rating" => self.format(id, tx),
+            "checkbox" => self.add_checkboxes(tx),
+            "choices" => self.add_choices(tx),
             "bold" | "italic" | "left" | "center" | "right" | "auto" | "number" | "currency"
             | "percent" | "date" | "text" | "more-decimals" | "fewer-decimals" | "clear-style" => {
                 self.format(id, tx)

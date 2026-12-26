@@ -1,7 +1,7 @@
 use super::{
     Canvas, INITIAL_COLS, Rename, charts,
     commands::Target,
-    fill, find, formulas, inspector,
+    controls, fill, find, formulas, inspector,
     layout::{GRID_ZOOM, Zoom},
     names,
     rows::LINE,
@@ -838,8 +838,13 @@ fn table(
                 let chosen = range.is_some() && p == project.active.1;
                 let style = table.sheet.style(p);
                 let value = project.results.value(i, p);
+                let typing = chosen && s.editing.is_some();
+                let gap = if table.gridlines { 1.0 } else { 0.0 };
+                let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
                 let label = if chosen && s.editing == Some(Place::Cell) {
                     editor(s, t, Place::Cell, links)
+                } else if let Some(control) = control.filter(|_| !typing) {
+                    control
                 } else {
                     let shown = if chosen && s.editing.is_some() {
                         s.input.text.clone()
@@ -885,18 +890,18 @@ fn table(
                 } else {
                     t.bg
                 };
-                let gap = if table.gridlines { 1.0 } else { 0.0 };
-                let mut cell =
-                    el().key(format!("table-{i}-{p}"))
-                        .absolute(x, y)
-                        .size(w - gap, h - gap)
-                        .fill(fill)
-                        .cursor(Cursor::Default)
-                        .child(label.w_full().h_full().px(9.0).py(if h > CELL_H {
-                            8.0
-                        } else {
-                            0.0
-                        }));
+                let arrow =
+                    controls::arrow(i, p, style.format, [w - gap, h - gap], t).filter(|_| !typing);
+                let room = if arrow.is_some() { 26.0 } else { 9.0 };
+                let above = if h > CELL_H { 8.0 } else { 0.0 };
+                let mut cell = el()
+                    .key(format!("table-{i}-{p}"))
+                    .absolute(x, y)
+                    .size(w - gap, h - gap)
+                    .fill(fill)
+                    .cursor(Cursor::Default)
+                    .child(label.w_full().h_full().pl(9.0).pr(room).py(above))
+                    .children(arrow);
                 if s.find.marks(i, p) {
                     cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));
                 }

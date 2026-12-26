@@ -888,6 +888,9 @@ pub(crate) fn format_button(t: &Theme, format: Format, compact: bool) -> El {
         Format::Date => "Date",
         Format::Text => "Plain Text",
         Format::Custom(_) => "Custom",
+        Format::Checkbox => "Checkbox",
+        Format::Rating => "Star Rating",
+        Format::Menu(_) => "Pop-Up Menu",
     };
     button(t, "format", "Number Format")
         .pl(10.0)

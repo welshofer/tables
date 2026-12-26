@@ -58,6 +58,7 @@ pub(crate) fn style_change(
         "percent" => Box::new(format(Format::Percent)),
         "date" => Box::new(format(Format::Date)),
         "text" => Box::new(format(Format::Text)),
+        "rating" => Box::new(format(Format::Rating)),
         "more-decimals" | "fewer-decimals" => {
             // Step from what the active cell shows now, including any inferred format.
             let places = shown()

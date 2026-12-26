@@ -164,6 +164,12 @@ pub enum Format {
     Text,
     /// As a pattern of its own says.
     Custom(Pattern),
+    /// True and false as a box to click.
+    Checkbox,
+    /// A number from 0 to 5 as stars.
+    Rating,
+    /// Text chosen from a list, one choice a line.
+    Menu(Pattern),
 }
 
 impl Format {
@@ -194,6 +200,17 @@ pub fn literal_text(s: &str) -> String {
         format!("'{s}")
     } else {
         s.to_string()
+    }
+}
+
+/// What to type so that a cell shows exactly this. 007 becomes text.
+pub fn as_shown(text: &str) -> String {
+    let (value, format) = parse_literal(text);
+    let same = !text.starts_with(['=', '\'']) && display(&value, format, None) == text;
+    if same {
+        text.into()
+    } else {
+        format!("'{text}")
     }
 }
 
@@ -387,13 +404,15 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
     };
     let places = |default: usize| decimals.map_or(default, usize::from);
     match format {
-        Format::Auto | Format::Text => match decimals {
-            Some(d) => {
-                let s = grouped(n, usize::from(d));
-                s.replace(',', "")
+        Format::Auto | Format::Text | Format::Checkbox | Format::Rating | Format::Menu(_) => {
+            match decimals {
+                Some(d) => {
+                    let s = grouped(n, usize::from(d));
+                    s.replace(',', "")
+                }
+                None => general(n, 10),
             }
-            None => general(n, 10),
-        },
+        }
         // Typed `1,234.5` keeps its own decimals until the user picks a number of places.
         Format::Number => match decimals {
             Some(d) => grouped(n, usize::from(d)),

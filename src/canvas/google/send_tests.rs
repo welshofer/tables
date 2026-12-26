@@ -376,3 +376,27 @@ fn a_number_looks_like_in_google_and_more_decimals_keep_its_currency() {
     assert_eq!(read, s.project().tables[0].sheet.style(at(4)));
     assert_eq!(s.listed(), 0);
 }
+
+#[test]
+fn what_there_is_to_click_stays_here_and_its_values_go_to_google() {
+    let mut sheet = sales("12", "3");
+    let dollars = json!({"type": "CURRENCY", "pattern": "\"$\"#,##0.00"});
+    sheet["data"][0]["rowData"][1]["values"][1]["userEnteredFormat"]["numberFormat"] = dollars;
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    let menu = Format::Menu(crate::engine::pattern::Pattern::new("12"));
+    let t = &mut s.project_mut().tables[0];
+    t.sheet.restyle(Rect::cell(B2), |style| style.format = menu);
+    t.sheet.enter(A2, "FALSE");
+    for (at, format) in [(A2, Format::Checkbox), (B3, Format::Rating)] {
+        t.sheet
+            .restyle(Rect::cell(at), |style| style.format = format);
+    }
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(google.value(0, 0, 1), json!({"boolValue": false}));
+    assert_eq!(s.listed(), 0);
+    // A new number there keeps its stars here.
+    google.types(0, 1, 2, 4.0);
+    s.arrives(9, &google.sheets).unwrap();
+    let style = s.project().tables[0].sheet.style(B3);
+    assert_eq!((s.cell(0, B3), style.format), ("4", Format::Rating));
+}

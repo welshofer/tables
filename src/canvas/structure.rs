@@ -141,10 +141,7 @@ impl Project {
         }
         if edit.cols {
             let table = &mut self.tables[target];
-            table.filter = table.filter.take().and_then(|mut filter| {
-                filter.col = edit.moved(filter.col)?;
-                Some(filter)
-            });
+            table.filter = (table.filter.take()).and_then(|filter| filter.moved(|c| edit.moved(c)));
         }
         let name = self.tables[target].name.clone();
         for (i, table) in self.tables.iter_mut().enumerate() {

@@ -93,6 +93,46 @@ fn number(typed: &str) -> Option<f64> {
     }
 }
 
+/// Whether a cell passes a test against these values, given as someone typed them.
+pub(super) fn passes(test: Test, values: &[String], value: &Value, shown: &str) -> bool {
+    let n = match value {
+        Value::Num(n) => Some(*n),
+        _ => None,
+    };
+    let typed = |i: usize| values.get(i).map_or("", String::as_str);
+    let compare = |f: fn(&f64, &f64) -> bool| {
+        n.zip(number(typed(0)))
+            .is_some_and(|(n, than)| f(&n, &than))
+    };
+    let (text, part) = (shown.to_lowercase(), typed(0).to_lowercase());
+    // Equal to 5 is about numbers, equal to '5 or to Rent about text.
+    let is = match number(typed(0)) {
+        Some(than) => n.map(|n| Value::Num(n).compare(&Value::Num(than)).is_eq()),
+        None => {
+            let than = part.strip_prefix('\'').unwrap_or(&part);
+            (!text.is_empty()).then(|| text == than)
+        }
+    };
+    let between = number(typed(0)).zip(number(typed(1))).zip(n);
+    let between = between.map(|((a, b), n)| (a.min(b)..=a.max(b)).contains(&n));
+    match test {
+        Test::More => compare(f64::gt),
+        Test::AtLeast => compare(f64::ge),
+        Test::Less => compare(f64::lt),
+        Test::AtMost => compare(f64::le),
+        Test::Is => is == Some(true),
+        Test::IsNot => is == Some(false),
+        Test::Between => between == Some(true),
+        Test::Outside => between == Some(false),
+        Test::Contains => !part.is_empty() && contains(&text, &part),
+        Test::Lacks => !part.is_empty() && !contains(&text, &part),
+        Test::Starts => !part.is_empty() && text.starts_with(&part),
+        Test::Ends => !part.is_empty() && text.ends_with(&part),
+        Test::Empty => text.is_empty(),
+        Test::Filled => !text.is_empty(),
+    }
+}
+
 impl Rule {
     fn rect(&self) -> Rect {
         let [left, right, top, bottom] = self.area;
@@ -100,42 +140,7 @@ impl Rule {
     }
 
     fn passes(&self, value: &Value, shown: &str) -> bool {
-        let n = match value {
-            Value::Num(n) => Some(*n),
-            _ => None,
-        };
-        let typed = |i: usize| self.values.get(i).map_or("", String::as_str);
-        let compare = |f: fn(&f64, &f64) -> bool| {
-            n.zip(number(typed(0)))
-                .is_some_and(|(n, than)| f(&n, &than))
-        };
-        let (text, part) = (shown.to_lowercase(), typed(0).to_lowercase());
-        // Equal to 5 is about numbers, equal to '5 or to Rent about text.
-        let is = match number(typed(0)) {
-            Some(than) => n.map(|n| Value::Num(n).compare(&Value::Num(than)).is_eq()),
-            None => {
-                let than = part.strip_prefix('\'').unwrap_or(&part);
-                (!text.is_empty()).then(|| text == than)
-            }
-        };
-        let between = number(typed(0)).zip(number(typed(1))).zip(n);
-        let between = between.map(|((a, b), n)| (a.min(b)..=a.max(b)).contains(&n));
-        match self.test {
-            Test::More => compare(f64::gt),
-            Test::AtLeast => compare(f64::ge),
-            Test::Less => compare(f64::lt),
-            Test::AtMost => compare(f64::le),
-            Test::Is => is == Some(true),
-            Test::IsNot => is == Some(false),
-            Test::Between => between == Some(true),
-            Test::Outside => between == Some(false),
-            Test::Contains => !part.is_empty() && contains(&text, &part),
-            Test::Lacks => !part.is_empty() && !contains(&text, &part),
-            Test::Starts => !part.is_empty() && text.starts_with(&part),
-            Test::Ends => !part.is_empty() && text.ends_with(&part),
-            Test::Empty => text.is_empty(),
-            Test::Filled => !text.is_empty(),
-        }
+        passes(self.test, &self.values, value, shown)
     }
 
     fn describe(&self) -> String {

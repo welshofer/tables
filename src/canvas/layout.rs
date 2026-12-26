@@ -265,7 +265,7 @@ impl Canvas {
         let x = x + px + GUTTER + table.x(pos.col);
         let y = y + py + TITLE + HEAD + table.y(pos.row);
         let left = if table.freeze_col && pos.col != 0 {
-            GUTTER + table.sheet.width(0)
+            GUTTER + table.width(0)
         } else {
             0.0
         };
@@ -286,7 +286,7 @@ impl Canvas {
         }
         let (at, covered) = self.cell_place(i, pos);
         let table = &p.tables[i];
-        let size = [table.sheet.width(pos.col), table.height(pos.row)];
+        let size = [table.width(pos.col), table.height(pos.row)];
         let room = self.world_viewport();
         let mut pan = p.pan.get();
         for axis in 0..2 {
@@ -306,7 +306,7 @@ impl Canvas {
         let [px, py] = p.pan.get();
         let [w, h] = self.world_viewport();
         let ([x, y], [left, top]) = self.cell_place(i, pos);
-        let (right, bottom) = (x + table.sheet.width(pos.col), y + table.height(pos.row));
+        let (right, bottom) = (x + table.width(pos.col), y + table.height(pos.row));
         if x < left || right > w || y < top || bottom > h {
             p.pan_to([
                 px - x + left.max(80.0).min(w / 2.0),
@@ -500,7 +500,8 @@ impl Canvas {
             self.project_mut().far = None;
             self.raise(i);
             self.resizing = Some(i);
-            let t = &self.project().tables[i];
+            let t = &self.projects[self.current].tables[i];
+            self.put_away = [t.hidden_rows.clone(), t.hidden_cols.clone()];
             d.data = t.x(t.cols);
             let (cols, rows) = self.project().minimum_size(i);
             d.data_rect = [t.cols as f32, t.rows as f32, cols as f32, rows as f32];
@@ -511,6 +512,7 @@ impl Canvas {
         let [dx, dy] = p.logical([d.dx, d.dy]);
         let limit = MAX_TABLE_COLS.min(p.free_columns() + p.tables[i].cols);
         let t = &mut p.tables[i];
+        [t.hidden_rows, t.hidden_cols] = self.put_away.clone();
         let [x, y, min_cols, min_rows] = d.data_rect;
         let (cols, rows) = if d.cancelled() {
             (x as u32, y as u32)
@@ -529,6 +531,7 @@ impl Canvas {
         );
         let changed = (t.cols, t.rows) != size;
         (t.cols, t.rows) = size;
+        t.keep_some();
         if d.phase == Phase::Up {
             self.resizing = None;
             // Keep formatting during the preview so Escape restores it too.
@@ -553,6 +556,7 @@ impl Canvas {
             if i == p.active.0 {
                 p.active.1 = p.tables[i].clamp(p.active.1);
             }
+            p.refresh_filters();
         }
         if changed {
             p.recalculate();

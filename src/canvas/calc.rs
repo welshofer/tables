@@ -51,8 +51,10 @@ impl Results {
         if table.is_footer(r.max.row) && r.rows() > 1 {
             r.max.row -= 1;
         }
-        if table.filter.is_some() {
-            self.calc.summary_where(r, |row| table.row_visible(row))
+        if table.filter.is_some() || table.hides(range) {
+            let left = self.bands[i].min.col;
+            let seen = |at: Pos| table.visible(Pos::new(at.col - left, at.row));
+            self.calc.summary_where(r, seen)
         } else {
             self.calc.summary(r)
         }

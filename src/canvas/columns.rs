@@ -8,26 +8,26 @@ use rune::{Drag, Phase, Tx};
 
 impl Table {
     pub(super) fn x(&self, col: u32) -> f32 {
-        (0..col).map(|c| self.sheet.width(c)).sum()
+        (0..col).map(|c| self.width(c)).sum()
     }
 
     pub(super) fn column_at(&self, x: f32) -> u32 {
         let mut right = 0.0;
-        for c in 0..self.cols {
+        for c in self.visible_cols() {
             right += self.sheet.width(c);
             if x < right {
                 return c;
             }
         }
-        self.cols - 1
+        self.last_col()
     }
 
     // The corner handle snaps to the nearest divider. Count columns beyond
     // the current edge too, including any widths set before shrinking.
     pub(super) fn cols_for_width(&self, width: f32, limit: u32) -> u32 {
-        let mut right = self.sheet.width(0);
+        let mut right = self.width(0);
         for c in 1..limit {
-            let w = self.sheet.width(c);
+            let w = self.width(c);
             if width < right + w / 2.0 {
                 return c;
             }
@@ -41,7 +41,8 @@ impl Canvas {
     fn fitted_width(&self, i: usize, c: u32) -> f32 {
         let project = self.project();
         let table = &project.tables[i];
-        let widest = (0..table.rows)
+        let widest = table
+            .visible_rows()
             .map(|row| {
                 let p = Pos::new(c, row);
                 styled_width(&project.results.display(i, p), &table.sheet.style(p))
@@ -59,6 +60,9 @@ impl Canvas {
         let i = self.project().active.0;
         let range = self.project().range();
         for col in range.min.col..=range.max.col {
+            if !self.project().tables[i].col_visible(col) {
+                continue;
+            }
             let width = self.fitted_width(i, col);
             self.project_mut().tables[i].sheet.set_width(col, width);
         }

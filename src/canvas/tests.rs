@@ -20,6 +20,8 @@ mod formula_tests;
 mod gather_tests;
 #[path = "google_tests.rs"]
 mod google_tests;
+#[path = "hidden_tests.rs"]
+mod hidden_tests;
 #[path = "history_tests.rs"]
 mod history_tests;
 #[path = "identity_tests.rs"]

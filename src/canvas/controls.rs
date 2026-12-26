@@ -189,7 +189,7 @@ impl Canvas {
                 {
                     let cell = table.sheet.cell(at);
                     let check = cell.is_some_and(|c| c.style.format == Format::Checkbox);
-                    if check && !cell.is_some_and(|c| c.is_formula()) && table.row_visible(at.row) {
+                    if check && !cell.is_some_and(|c| c.is_formula()) && table.visible(at) {
                         table.sheet.enter(at, input);
                     }
                 }
@@ -210,11 +210,7 @@ impl Canvas {
         let p = self.project();
         let (i, _) = p.active;
         let table = &p.tables[i];
-        let cells: Vec<_> = p
-            .range()
-            .iter()
-            .filter(|at| table.row_visible(at.row))
-            .collect();
+        let cells: Vec<_> = p.range().iter().filter(|&at| table.visible(at)).collect();
         let mut found: Vec<String> = Vec::new();
         for &at in &cells {
             // As it looks without a format of its own.
@@ -257,7 +253,7 @@ impl Canvas {
         let p = self.project_mut();
         let (range, table) = (p.range(), &mut p.tables[p.active.0]);
         for at in range.iter() {
-            if table.row_visible(at.row) && table.sheet.input(at).is_empty() {
+            if table.visible(at) && table.sheet.input(at).is_empty() {
                 table.sheet.enter(at, "FALSE");
             }
         }

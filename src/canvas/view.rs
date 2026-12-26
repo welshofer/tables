@@ -432,7 +432,7 @@ fn cell_editor(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> Option<El>
     let [dx, dy] = table.pinned(pan);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
     let y = TITLE + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
-    let (own, high) = (table.sheet.width(at.col) - 1.0, table.height(at.row) - 1.0);
+    let (own, high) = (table.width(at.col) - 1.0, table.height(at.row) - 1.0);
     let text = &*s.input.text;
     let field = editor(s, t, Place::Cell, links);
     let (field, width, height) = if text.starts_with('=') {
@@ -884,8 +884,8 @@ fn table(
     }
     let mut x = GUTTER;
     let mut columns = Vec::new();
-    for c in 0..table.cols {
-        let w = table.sheet.width(c);
+    for c in table.visible_cols() {
+        let w = table.width(c);
         let left = x + if c == 0 { dx } else { 0.0 };
         // Text from further away may run on into view.
         let shown = visible(left - RUN, 0.0, w + 2.0 * RUN, height);
@@ -1173,7 +1173,7 @@ fn table(
     } else {
         // Split a frozen axis into two clipped panes. Keep the original
         // coordinates inside each pane so ranges and hit tests still agree.
-        let across = GUTTER + table.sheet.width(0);
+        let across = GUTTER + table.width(0);
         let down = top + table.height(0);
         let panes = |frozen: bool, shift: f32, first: f32, length: f32, count: u32| {
             let split = u32::from(frozen);

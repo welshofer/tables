@@ -442,7 +442,7 @@ impl<'a> Plot<'a> {
         let shown = |r: &u32| t.row_visible(*r) && (!t.is_footer(*r) || range.rows() == 1);
         for row in (first..=range.max.row).filter(shown) {
             let mut any = false;
-            for col in range.min.col..=range.max.col {
+            for col in (range.min.col..=range.max.col).filter(|&col| t.col_visible(col)) {
                 let at = Pos::new(col, row);
                 let Some(n) = plot.number(at) else { continue };
                 let format = p.results.format(table, at);
@@ -493,7 +493,7 @@ impl<'a> Plot<'a> {
 
     fn category(&self, row: u32) -> String {
         let c = self.range.min.col;
-        if !self.series.contains(&c) {
+        if !self.series.contains(&c) && self.p.tables[self.table].col_visible(c) {
             let name = self.p.results.display(self.table, Pos::new(c, row));
             if !name.is_empty() {
                 return name;
@@ -523,6 +523,7 @@ impl<'a> Plot<'a> {
     fn radial_column(&self, chart: &Chart) -> Option<u32> {
         chart
             .series_in(self.table, self.range)
+            .filter(|col| self.series.contains(col))
             .or_else(|| self.series.first().copied())
     }
 

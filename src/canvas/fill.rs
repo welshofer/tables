@@ -44,13 +44,17 @@ fn source(selection: Rect, right: bool) -> Option<(Rect, Rect)> {
 }
 
 impl Table {
-    /// As far down as the column beside these cells goes on.
+    /// As far down as the visible column beside these cells goes on.
     pub(super) fn alongside(&self, from: Rect) -> Rect {
-        let body = |row| row < self.rows && !self.is_footer(row);
+        let body = |row| self.row_visible(row) && !self.is_footer(row);
         let full = |col, row| body(row) && !self.sheet.input(Pos::new(col, row)).is_empty();
         let mut to = from;
-        let cols = [from.min.col.checked_sub(1), Some(from.max.col + 1)];
-        let mut cols = cols.into_iter().flatten().filter(|&c| c < self.cols);
+        let cols = [
+            self.next_col(from.min.col, -1),
+            self.next_col(from.max.col, 1),
+        ];
+        let own = from.min.col..=from.max.col;
+        let mut cols = cols.into_iter().filter(|c| !own.contains(c));
         if let Some(col) = cols.find(|&c| full(c, to.max.row + 1)) {
             while full(col, to.max.row + 1) {
                 to.max.row += 1;
@@ -61,18 +65,21 @@ impl Table {
 }
 
 impl Canvas {
-    /// A filter hides rows that a fill would write to unseen.
+    /// Nothing is written to cells that can't be seen.
     pub(super) fn can_fill(&self) -> bool {
         let p = self.project();
         p.cells_selected()
             && p.active_visible()
             && p.tables[p.active.0].filter.is_none()
+            && !p.tables[p.active.0].hides(p.range())
             && self.editing.is_none()
             && self.chart_data.is_none()
     }
 
     pub(super) fn can_fill_selection(&self, right: bool) -> bool {
-        self.can_fill() && source(self.project().range(), right).is_some()
+        let p = self.project();
+        let cells = source(p.range(), right);
+        self.can_fill() && cells.is_some_and(|(_, to)| !p.tables[p.active.0].hides(to))
     }
 
     pub(super) fn fill_selection(&mut self, right: bool, tx: &mut Tx) {
@@ -97,7 +104,7 @@ impl Canvas {
         let [dx, dy] = p.logical([d.dx, d.dy]);
         let slack = CELL_H / 2.0;
         let at = [
-            t.sheet.width(from.max.col) - slack + dx,
+            t.width(from.max.col) - slack + dx,
             t.height(from.max.row) - slack + dy,
         ];
         let (_, at) = Target::Cell(from.max).endpoints(t, p.pan.get(), Some(at));
@@ -105,6 +112,7 @@ impl Canvas {
         if d.clicks == 2 && to == from {
             to = t.alongside(from);
         }
+        let to = t.in_sight(from, to);
         match d.phase {
             Phase::Down => {
                 self.end_rename(true);
@@ -137,7 +145,7 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> Option<[f32; 2]> {
     let ([width, height], top) = (t.size(), TITLE + HEAD);
     let right = GUTTER + t.x(end.col + 1);
     let bottom = top + t.y(end.row + 1);
-    let first = [GUTTER + t.sheet.width(0), top + t.height(0)];
+    let first = [GUTTER + t.width(0), top + t.height(0)];
     let mut x = along(right, t.freeze_col, end.col, first[0], shift[0])? - 1.0;
     let y = along(bottom, t.freeze_row, end.row, first[1], shift[1])? - 1.0;
     // Keep clear of the grip that resizes the table.

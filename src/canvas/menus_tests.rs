@@ -84,7 +84,12 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
         "google-update",
         "google-visit",
     ];
-    let expected = [&["filter-clear"][..], &linked, &["help", "paste-style"]].concat();
+    let expected = [
+        &["filter-clear"][..],
+        &linked,
+        &["help", "paste-style", "show-cols", "show-rows"],
+    ]
+    .concat();
     assert_eq!(missed, expected);
 }
 

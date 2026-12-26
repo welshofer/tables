@@ -68,7 +68,7 @@ impl Canvas {
         let p = self.project_mut();
         let (range, i) = (p.range(), p.active.0);
         for at in p.tables[i].sheet.noted(range) {
-            if p.tables[i].row_visible(at.row) {
+            if p.tables[i].visible(at) {
                 p.tables[i].sheet.set_note(at, None);
             }
         }

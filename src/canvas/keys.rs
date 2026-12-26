@@ -16,10 +16,7 @@ pub(super) struct TabRun {
 
 impl Table {
     fn beside(&self, p: Pos, (dx, dy): (i32, i32)) -> Pos {
-        self.clamp(Pos::new(
-            p.col.saturating_add_signed(dx),
-            self.next_row(p.row, dy),
-        ))
+        self.clamp(Pos::new(self.next_col(p.col, dx), self.next_row(p.row, dy)))
     }
 
     /// The end of the run of filled cells in one direction, or the next filled cell.
@@ -68,7 +65,7 @@ impl Canvas {
     pub(super) fn select_all(&mut self, tx: &mut Tx) {
         let p = self.project();
         let t = &p.tables[p.active.0];
-        let start = Pos::new(0, t.first_row());
+        let start = t.first_cell();
         let end = Pos::new(t.cols - 1, t.rows - 1);
         if !p.cells_selected() || (p.range().min, p.range().max) == (start, end) {
             return self.select_all_tables(tx);
@@ -102,13 +99,18 @@ impl Canvas {
             .tab_run
             .filter(|r| (r.table, r.at) == (id, at))
             .map_or(at.col, |r| r.from);
-        let last = self.project().tables[i].cols - 1;
+        let table = &self.project().tables[i];
+        let (first, last) = (table.first_col(), table.last_col());
         if !back && at.col == last && self.editing.is_some() {
             self.make_room();
         }
         self.finish(true, tx);
         // One way along the row, then on to the far end of the next.
-        let (way, turn, start) = if back { (-1, 0, last) } else { (1, last, 0) };
+        let (way, turn, start) = if back {
+            (-1, first, last)
+        } else {
+            (1, last, first)
+        };
         self.travel(false, |t, p| match t.next_row(p.row, way) {
             _ if p.col != turn => t.beside(p, (way, 0)),
             row if row != p.row => Pos::new(start, row),

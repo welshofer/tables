@@ -166,7 +166,7 @@ pub(super) fn tidy(input: &str) -> String {
         let table = input[last..].trim_start().starts_with("::");
         match token.tok {
             Tok::Name(_) | Tok::Ref(_) if !table => out += &text.to_uppercase(),
-            _ => out += text,
+            _ => out += parse::plain(text),
         }
         match token.tok {
             Tok::Open => open += 1,

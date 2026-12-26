@@ -8,8 +8,9 @@ use super::date;
 use super::eval::{Arg, Env, Res};
 use super::maths;
 use super::parse::Expr;
+use super::pattern;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
-use super::value::{ErrorKind, Format, Value, display, grouped, round_half_up};
+use super::value::{ErrorKind, Value, round_half_up};
 use super::words;
 
 pub struct Function {
@@ -43,6 +44,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "AVERAGEIF" "range, criterion, [average_range]" "Mean of the cells that match";
     "AVERAGEIFS" "average_range, range, criterion, …" "Mean of the cells that match every criterion";
     "CEILING" "number, [multiple]" "Rounds up to a multiple";
+    "CEILING.MATH" "number, [multiple], [mode]" "Rounds up to a multiple, or negative numbers away from zero";
     "CHAR" "code" "The character with a number";
     "CHOOSE" "index, value1, …" "Picks a value by position";
     "CLEAN" "text" "Removes characters that can’t be shown";
@@ -77,6 +79,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FIND" "search, text, [start]" "Position of text, matching case";
     "FIXED" "number, [places], [no_commas]" "Writes a number with this many decimals";
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
+    "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FV" "rate, periods, payment, [present_value]" "Future value of an investment";
     "GCD" "number, …" "Largest number that divides them all";
@@ -196,6 +199,29 @@ pub const FUNCTIONS: &[Function] = functions! {
     "YEAR" "date" "Year of a date";
     "YEARFRAC" "start, end, [basis]" "Share of a year between two dates";
 };
+
+/// The newer names that Google Sheets and Excel know some functions by.
+const ALSO: [(&str, &str); 12] = [
+    ("FORECAST.LINEAR", "FORECAST"),
+    ("MODE.SNGL", "MODE"),
+    ("PERCENTILE.INC", "PERCENTILE"),
+    ("QUARTILE.INC", "QUARTILE"),
+    ("RANK.EQ", "RANK"),
+    ("STDEV.P", "STDEVP"),
+    ("STDEV.S", "STDEV"),
+    ("UNICHAR", "CHAR"),
+    ("UNICODE", "CODE"),
+    ("VAR.P", "VARP"),
+    ("VAR.S", "VAR"),
+    ("POW", "POWER"),
+];
+
+/// The function with this name.
+pub fn find(name: &str) -> Option<&'static Function> {
+    let known = ALSO.iter().find(|(also, _)| *also == name);
+    let name = known.map_or(name, |(_, name)| name);
+    FUNCTIONS.iter().find(|f| f.name == name)
+}
 
 const BAD: ErrorKind = ErrorKind::Value;
 
@@ -907,13 +933,14 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         )),
         "ROUNDUP" => num(round_toward(a.num(0)?, a.num_or(1, 0.0)?, true)),
         "ROUNDDOWN" | "TRUNC" => num(round_toward(a.num(0)?, a.num_or(1, 0.0)?, false)),
-        "CEILING" | "FLOOR" => {
+        "CEILING" | "FLOOR" | "CEILING.MATH" | "FLOOR.MATH" => {
             let (n, step) = (a.num(0)?, a.num_or(1, 1.0)?.abs());
             if step == 0.0 {
                 return num(0.0);
             }
             let q = steps(n, step);
-            num(if name == "CEILING" {
+            let other = name.ends_with("MATH") && n < 0.0 && a.num_or(2, 0.0)? != 0.0;
+            num(if name.starts_with("CEILING") != other {
                 q.ceil()
             } else {
                 q.floor()
@@ -1162,7 +1189,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             let v = a.val(0)?;
             let pat = a.text(1)?;
             match v.as_num() {
-                Ok(n) => text(format_pattern(n, &pat)),
+                Ok(n) => text(pattern::text(n, &pat)),
                 Err(_) => text(v.as_text()?.to_string()),
             }
         }
@@ -1263,41 +1290,4 @@ fn random(env: &Env<'_>) -> f64 {
     x ^= x << 17;
     env.seed.set(x);
     (x >> 11) as f64 / (1u64 << 53) as f64
-}
-
-/// The common `TEXT` patterns: date codes, `0.00`, `#,##0`, `$`, and `%`.
-fn format_pattern(n: f64, pat: &str) -> String {
-    let lower = pat.to_ascii_lowercase();
-    if lower.contains(['y', 'd']) || lower.contains("mm") {
-        return date::pattern(n, pat)
-            .unwrap_or_else(|| display(&Value::Num(n), Format::Auto, None));
-    }
-    let Some(start) = pat.find(['0', '#']) else {
-        return display(&Value::Num(n), Format::Auto, None);
-    };
-    let end = pat.rfind(['0', '#']).map_or(start, |i| i + 1);
-    let (prefix, digits, suffix) = (&pat[..start], &pat[start..end], &pat[end..]);
-    let n = if suffix.contains('%') { n * 100.0 } else { n };
-    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
-    let mut s = grouped(n.abs(), frac.len());
-    if !whole.contains(',') {
-        s = s.replace(',', "");
-    }
-    while frac.ends_with('#')
-        && s.contains('.')
-        && s.ends_with('0')
-        && s.len() - s.find('.').unwrap_or(0) - 1 > frac.matches('0').count()
-    {
-        s.pop();
-    }
-    let s = s.trim_end_matches('.');
-    let min = whole.matches('0').count();
-    let have = s.split('.').next().map_or(0, str::len);
-    let pad = "0".repeat(min.saturating_sub(have));
-    let sign = if n < 0.0 && s.bytes().any(|b| matches!(b, b'1'..=b'9')) {
-        "-"
-    } else {
-        ""
-    };
-    format!("{sign}{prefix}{pad}{s}{suffix}")
 }

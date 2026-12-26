@@ -4,7 +4,7 @@
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::app::App;
-use crate::engine::functions::{COMMON, FUNCTIONS, Function};
+use crate::engine::functions::{self, COMMON, FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::Reference;
 use crate::engine::{Pos, Rect};
@@ -167,7 +167,7 @@ impl App {
             last = None;
         }
         let name = open.into_iter().rev().flatten().next()?;
-        FUNCTIONS.iter().find(|f| f.name == name)
+        functions::find(&name)
     }
 
     pub fn complete(&mut self, f: &Function, tx: &mut Tx) {
@@ -297,7 +297,7 @@ pub fn tidy(input: &str) -> String {
         match &t.tok {
             Tok::Ref(r) => out.push_str(&r.to_string()),
             Tok::Name(n) => out.push_str(n),
-            _ => out.push_str(&body[t.span]),
+            _ => out.push_str(parse::plain(&body[t.span])),
         }
         match t.tok {
             Tok::Open => open += 1,

@@ -124,49 +124,134 @@ pub fn parse(s: &str) -> Option<f64> {
     }
 }
 
-/// `Dec 21, 2026`, with the time when the serial has one.
-pub fn display(serial: f64) -> Option<String> {
-    let (y, m, d) = civil(serial)?;
-    let date = format!("{} {d}, {y}", month_name(m));
-    let minutes = (serial.rem_euclid(1.0) * 1440.0).floor() as i64;
-    if minutes == 0 {
-        return Some(date);
-    }
-    let (h, min) = (minutes / 60, minutes % 60);
-    Some(format!(
-        "{date} {}:{min:02} {}",
-        (h + 11) % 12 + 1,
-        if h < 12 { "AM" } else { "PM" }
-    ))
+/// Seconds since midnight. A time such as 2:30 PM can lie a hair before its second.
+fn seconds(serial: f64) -> i64 {
+    ((serial.rem_euclid(1.0) * 86_400.0 + 1e-3).floor() as i64).min(86_399)
 }
 
-/// Formats with a `TEXT` date pattern: `yyyy`, `yy`, `mmmm`, `mmm`, `mm`, `m`, `dddd`, `ddd`,
-/// `dd`, `d`.
+/// `Dec 21, 2026`, with the time when the serial has one.
+pub fn display(serial: f64) -> Option<String> {
+    let time = if seconds(serial) < 60 {
+        ""
+    } else {
+        " h:mm am/pm"
+    };
+    pattern(serial, &format!("mmm d, yyyy{time}"))
+}
+
+enum Part {
+    /// So many of a letter: `yyyy`.
+    Code(char, usize),
+    /// `[h]`: all hours, not only those of the last day.
+    Whole(char, usize),
+    /// `AM/PM`, or `A/P` for only the first letter.
+    Half(bool),
+    Text(char),
+}
+
+fn parts(pat: &str) -> Vec<Part> {
+    let mut out = Vec::new();
+    let mut rest = pat;
+    while let Some(c) = rest.chars().next() {
+        let lower = c.to_ascii_lowercase();
+        let run = rest
+            .chars()
+            .take_while(|x| x.eq_ignore_ascii_case(&c))
+            .count();
+        let starts = |word: &str| {
+            rest.get(..word.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(word))
+        };
+        let inside = rest
+            .strip_prefix('[')
+            .and_then(|s| s.split_once(']'))
+            .map(|(code, _)| code);
+        let whole = inside.filter(|code| {
+            ["h", "hh", "m", "mm", "s", "ss"].contains(&&*code.to_ascii_lowercase())
+        });
+        let len = if c == ';' {
+            // What follows is for text.
+            break;
+        } else if let Some(code) = whole {
+            out.push(Part::Whole(
+                code.as_bytes()[0].to_ascii_lowercase().into(),
+                code.len(),
+            ));
+            code.len() + 2
+        } else if let Some(code) = inside {
+            // `[$-409]` is a country and `[Red]` a color.
+            code.len() + 2
+        } else if let Some((text, _)) = rest.strip_prefix('"').and_then(|s| s.split_once('"')) {
+            out.extend(text.chars().map(Part::Text));
+            text.len() + 2
+        } else if let Some(next) = rest.strip_prefix('\\').and_then(|s| s.chars().next()) {
+            out.push(Part::Text(next));
+            1 + next.len_utf8()
+        } else if starts("am/pm") || starts("a/p") {
+            out.push(Part::Half(starts("a/p")));
+            if starts("a/p") { 3 } else { 5 }
+        } else if "ymdhs".contains(lower) {
+            out.push(Part::Code(lower, run));
+            run
+        } else {
+            out.push(Part::Text(c));
+            c.len_utf8()
+        };
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// Formats with a `TEXT` pattern of dates and times: `yyyy`, `mmmm`, `mmm`, `m`, `dddd`, `ddd`,
+/// `d`, `h`, `m` beside hours or seconds, `s`, `AM/PM` and `[h]`. Twice a letter pads with a zero.
 pub fn pattern(serial: f64, pat: &str) -> Option<String> {
     let (y, m, d) = civil(serial)?;
+    let time = seconds(serial);
+    let parts = parts(pat);
+    let half = parts.iter().any(|p| matches!(p, Part::Half(_)));
+    let code = |i: Option<usize>, want: char| {
+        let mut near = i.into_iter().filter_map(|i| parts.get(i));
+        near.any(|p| matches!(p, Part::Code(c, _) | Part::Whole(c, _) if *c == want))
+    };
+    // The nearest code on either side tells minutes from months.
+    let is_code = |p: &Part| matches!(p, Part::Code(..) | Part::Whole(..));
+    let minutes = |i: usize| {
+        let next = parts[i + 1..].iter().position(is_code).map(|n| i + 1 + n);
+        code(parts[..i].iter().rposition(is_code), 'h') || code(next, 's')
+    };
     let mut out = String::new();
-    let chars: Vec<char> = pat.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i].to_ascii_lowercase();
-        let n = chars[i..]
-            .iter()
-            .take_while(|x| x.to_ascii_lowercase() == c)
-            .count();
-        match (c, n) {
-            ('y', 1..=2) => out.push_str(&format!("{:02}", y.rem_euclid(100))),
-            ('y', _) => out.push_str(&format!("{y:04}")),
-            ('m', 1) => out.push_str(&m.to_string()),
-            ('m', 2) => out.push_str(&format!("{m:02}")),
-            ('m', 3) => out.push_str(month_name(m)),
-            ('m', _) => out.push_str(MONTHS_LONG[(m - 1) as usize]),
-            ('d', 1) => out.push_str(&d.to_string()),
-            ('d', 2) => out.push_str(&format!("{d:02}")),
-            ('d', 3) => out.push_str(&DAYS[weekday(serial) as usize][..3]),
-            ('d', _) => out.push_str(DAYS[weekday(serial) as usize]),
-            _ => out.extend(&chars[i..i + n]),
-        }
-        i += n;
+    for (i, part) in parts.iter().enumerate() {
+        let padded = |v: i64, n: usize| {
+            if n == 1 {
+                v.to_string()
+            } else {
+                format!("{v:02}")
+            }
+        };
+        out += &match *part {
+            Part::Text(c) => c.into(),
+            Part::Half(short) => {
+                let name = if time < 43_200 { "AM" } else { "PM" };
+                name[..if short { 1 } else { 2 }].into()
+            }
+            Part::Whole(c, n) => {
+                let all = serial.floor() as i64 * 86_400 + time;
+                let unit = [('h', 3600), ('m', 60)].iter().find(|(code, _)| *code == c);
+                padded(all / unit.map_or(1, |(_, seconds)| *seconds), n)
+            }
+            Part::Code('h', n) if half => padded((time / 3600 + 11) % 12 + 1, n),
+            Part::Code('h', n) => padded(time / 3600, n),
+            Part::Code('s', n) => padded(time % 60, n),
+            Part::Code('m', n) if n < 3 && minutes(i) => padded(time / 60 % 60, n),
+            Part::Code('m', n @ 1..=2) => padded(m, n),
+            Part::Code('m', 3) => month_name(m).into(),
+            Part::Code('m', _) => MONTHS_LONG[(m - 1) as usize].into(),
+            Part::Code('y', 1..=2) => format!("{:02}", y.rem_euclid(100)),
+            Part::Code('y', _) => format!("{y:04}"),
+            Part::Code(_, n @ 1..=2) => padded(d, n),
+            Part::Code(_, 3) => DAYS[weekday(serial) as usize][..3].into(),
+            Part::Code(..) => DAYS[weekday(serial) as usize].into(),
+        };
     }
     Some(out)
 }

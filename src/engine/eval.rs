@@ -168,9 +168,9 @@ impl Env<'_> {
                     "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "MODE" | "IFERROR" | "IFNA" => {
                         first(0, args.len())
                     }
-                    "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "CEILING" | "FLOOR" | "INT" | "TRUNC"
-                    | "ABS" | "LARGE" | "SMALL" | "STDEV" | "SUMIFS" | "AVERAGEIFS" | "MINIFS"
-                    | "MAXIFS" | "INDEX" => first(0, 1),
+                    "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "CEILING" | "FLOOR" | "CEILING.MATH"
+                    | "FLOOR.MATH" | "INT" | "TRUNC" | "ABS" | "LARGE" | "SMALL" | "STDEV"
+                    | "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" | "INDEX" => first(0, 1),
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
                     "SUMPRODUCT" if first(0, args.len()) != Auto => {
                         let all: Vec<_> = args.iter().map(|a| self.format_of(a)).collect();

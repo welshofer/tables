@@ -6,6 +6,10 @@ use super::{DRAG_THRESHOLD, Project};
 use crate::canvas::history::Place;
 use uuid::Uuid;
 
+/// How much closer to the pointer that point gets with every step, as long as it is zoomed out
+/// farther than where it began. A mouse that slides a little takes it along, but aiming is faster.
+const SLIDE: f32 = 0.1;
+
 pub(in crate::canvas) struct Anchor {
     project: Uuid,
     selection: Place,
@@ -44,10 +48,14 @@ impl Anchor {
 
     /// Where it goes from one zoom to the next.
     pub(super) fn follow(&mut self, from: f32, to: f32, pointer: [f32; 2]) -> [f32; 2] {
-        // Where it began, nothing depends on the pointer, so it goes on about where that is now.
-        if (from - self.zoom) * (to - self.zoom) <= 0.0 {
-            self.at = pointer;
-        }
+        let share = match (from - self.zoom) * (to - self.zoom) <= 0.0 {
+            // Where it began, nothing depends on that point.
+            true => 1.0,
+            false if to < self.zoom => SLIDE,
+            false => 0.0,
+        };
+        let [x, y] = self.at;
+        self.at = [x + (pointer[0] - x) * share, y + (pointer[1] - y) * share];
         self.pan_at(to)
     }
 

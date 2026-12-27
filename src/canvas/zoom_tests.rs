@@ -135,6 +135,36 @@ fn zooming_out_and_in_again_always_leads_back() {
 }
 
 #[test]
+fn a_mouse_that_slides_away_doesn_t_take_the_place_along() {
+    for start in [[layout::EDGE; 2], [-5000.0, -4000.0]] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| s.project().pan_to(start));
+        w.rt.frame(FRAME);
+        let mut x = 600.0;
+        let mut zoom = |w: &mut Window, by: f32, slide: f32| {
+            for _ in 0..20 {
+                x += slide;
+                let ev = WheelEvent::new(0.0, by).precise(true).mods(Mods::ALT);
+                w.rt.wheel_event(ev.at(x, 450.0));
+                w.rt.frame(FRAME);
+            }
+            w.rt.state.project().pan.get()
+        };
+        // Out, and then again and again a bit in and out, without ever getting back to 100%.
+        zoom(&mut w, -15.0, 0.0);
+        for _ in 0..12 {
+            zoom(&mut w, 5.0, 0.2);
+            zoom(&mut w, -5.0, 0.2);
+        }
+        assert_eq!(zoom(&mut w, 15.0, 0.0), start);
+        // Someone who aims while it zooms gets there.
+        zoom(&mut w, -15.0, 0.0);
+        zoom(&mut w, 7.5, 5.0);
+        assert_ne!(zoom(&mut w, 7.5, 0.0), start);
+    }
+}
+
+#[test]
 fn a_stroke_that_option_joins_a_moment_late_only_zooms() {
     use GesturePhase::{Began, Moved};
     // How often it pans before that, and what else there is.

@@ -457,6 +457,7 @@ fn pattern(content: &Content) -> Option<(&'static str, String)> {
         Format::Custom(own) => {
             let codes = own.text().to_lowercase();
             let kind = match own.kind() {
+                _ if own.scientific() => "SCIENTIFIC",
                 Format::Currency => "CURRENCY",
                 Format::Percent => "PERCENT",
                 Format::Date if !codes.contains(['y', 'd']) && codes.contains(['h', 's']) => "TIME",

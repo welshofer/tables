@@ -334,6 +334,7 @@ struct Project {
     tables_expanded: bool,
     order: Vec<usize>,
     results: calc::Results,
+    decimal_cache: Cell<Option<formats::DecimalCache>>,
     /// Rows and columns that were added or deleted lately, for cells that someone has cut.
     spliced: Vec<(usize, crate::engine::Splice)>,
     /// How often columns may have moved, to tell that a number of one is out of date.
@@ -372,6 +373,7 @@ impl Project {
             tables,
             tables_expanded: true,
             results: calc::Results::default(),
+            decimal_cache: Cell::new(None),
             spliced: vec![],
             reshaped: 0,
             zoom: 1.0,

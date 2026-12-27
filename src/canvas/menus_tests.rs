@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 fn flatten(items: &[MenuItem<Canvas>]) -> Vec<MenuItem<Canvas>> {
@@ -642,4 +643,210 @@ fn option_shortcuts_add_rows_and_columns_and_show_the_inspector() {
     assert_eq!(at(Key::Left), (5, 7, "$4800".into()));
     assert_eq!(at(Key::Right).0, 6);
     assert_eq!(at(Key::Down).1, 8);
+}
+
+#[test]
+fn scientific_and_fraction_formats_work_from_the_menu_and_inspector() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("12345\n");
+    w.rt.click("table-0-B2");
+    w.choose("pattern:0.00E+00");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1.23E+04");
+    w.choose("more-decimals");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1.235E+04");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1.23E+04");
+    w.choose("fewer-decimals");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1.2E+04");
+    w.rt.click("inspector-toggle");
+    w.rt.click("fraction");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12345");
+    assert!(!w.enabled("more-decimals"));
+    assert!(!w.item("fewer-decimals").is_enabled());
+    w.rt.click("table-0-B2");
+    w.keys("1 3/4\n");
+    w.rt.click("table-0-B2");
+    for (id, expected) in [
+        ("fraction", "1 3/4"),
+        ("pattern:# ??/??", "1 3/4"),
+        ("pattern:# ???/???", "1 3/4"),
+    ] {
+        w.choose(id);
+        assert_eq!(w.rt.state.project().results.display(0, B2), expected);
+        assert_eq!(w.item(id).checked_state(), Some(true));
+    }
+    w.rt.click("format-style");
+    w.pick("fraction");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1 3/4");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label().is_some_and(|name| name.contains("1 3/4")))
+    );
+    w.shortcut('z');
+    assert_eq!(w.item("pattern:# ???/???").checked_state(), Some(true));
+}
+
+#[test]
+fn scientific_and_fraction_formats_keep_values_copy_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("1 3/4\n");
+    w.rt.click("table-0-C2");
+    w.keys("=B2*2\n");
+    w.rt.click("table-0-B2");
+    w.choose("fraction");
+    w.shortcut('c');
+    w.rt.click("table-0-D2");
+    w.shortcut('v');
+    w.rt.click("table-0-C2");
+    w.choose("pattern:0.00E+00");
+    let reply = w
+        .agent(
+            "read_table",
+            serde_json::json!({"table": "Revenue", "range": "B2:D2", "styles": true, "plain": true}),
+        )
+        .unwrap();
+    assert_eq!(reply["rows"][0], serde_json::json!([1.75, 3.5, 1.75]));
+    assert!(reply.to_string().contains("# ?/?"));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, B2), Value::Num(1.75));
+    assert_eq!(p.results.display(0, B2), "1 3/4");
+    assert_eq!(p.results.display(0, Pos::new(2, 1)), "3.50E+00");
+    assert_eq!(p.results.display(0, Pos::new(3, 1)), "1 3/4");
+}
+
+#[test]
+fn scientific_and_fraction_style_menu_rechecks_its_selection() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("fraction");
+    w.rt.click("inspector-toggle");
+    w.rt.click("format-style");
+    w.rt.update(|s, _| {
+        s.project_mut().active = (0, Pos::new(2, 1));
+        s.project_mut().far = None;
+    });
+    w.pick("pattern:# ??/??");
+    let style = w.rt.state.project().tables[0].sheet.style(Pos::new(2, 1));
+    assert_eq!(style.format, Format::Currency);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The selection changed. Choose the format again.")
+    );
+}
+
+#[test]
+fn scientific_and_fraction_keep_old_text_when_older_files_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let sheet = &mut p.tables[0].sheet;
+        sheet.put(
+            B2,
+            Cell {
+                input: "1 3/4".into(),
+                ..Default::default()
+            },
+        );
+        sheet.enter(Pos::new(1, 2), "2");
+        sheet.enter(Pos::new(2, 1), "=SUM(B2:B3)");
+        p.recalculate();
+    });
+    w.rt.frame(1.0);
+    drop(w);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    old["version"] = (persistence::VERSION - 1).into();
+    std::fs::write(file.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, B2), Value::text("1 3/4"));
+    assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::Num(2.0));
+    w.rt.click("table-0-B2");
+    w.keys("2 1/4\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, B2), Value::Num(2.25));
+    assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::Num(4.25));
+}
+
+#[test]
+fn scientific_and_fraction_decimals_use_the_effective_format() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("1 3/4\n");
+    w.rt.click("table-0-B2");
+    w.choose("fraction");
+    w.rt.click("table-0-C2");
+    w.choose("auto");
+    w.keys("=B2\n");
+    w.rt.click("table-0-C2");
+    let at = Pos::new(2, 1);
+    assert_eq!(w.rt.state.project().style().format, Format::Auto);
+    assert_eq!(w.rt.state.project().results.display(0, at), "1 3/4");
+    assert!(!w.enabled("more-decimals"));
+    w.rt.update(|s, tx| s.format("more-decimals", tx));
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.style(at).decimals,
+        None
+    );
+    w.choose("pattern:0.00E+00");
+    assert_eq!(w.rt.state.project().results.display(0, at), "1.75E+00");
+    w.rt.click("table-0-col-1");
+    w.choose("pattern:0.00E+00");
+    w.choose("more-decimals");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1.750E+00");
+    w.rt.click("table-0-B2");
+    w.choose("fraction");
+    w.rt.click("table-0-C2");
+    w.choose("auto");
+    w.choose("delete");
+    w.rt.click("table-0-D2");
+    w.keys("12345\n");
+    w.rt.click("table-0-D2");
+    w.choose("pattern:0.00E+00");
+    for (from, to, expected) in [
+        ("table-0-B2", "table-0-D2", "1.235E+04"),
+        ("table-0-D2", "table-0-B2", "1.2345E+04"),
+    ] {
+        w.drag(w.at(from), w.at(to));
+        assert!(w.enabled("more-decimals"));
+        w.choose("more-decimals");
+        assert_eq!(
+            w.rt.state.project().results.display(0, Pos::new(3, 1)),
+            expected
+        );
+        assert_eq!(w.rt.state.project().results.display(0, B2), "1 3/4");
+    }
+}
+
+#[test]
+fn scientific_and_fraction_filter_changes_invalidate_decimal_eligibility() {
+    let mut s = Canvas::new();
+    let tx = &mut Tx::default();
+    let p = s.project_mut();
+    let sheet = &mut p.tables[0].sheet;
+    sheet.enter(Pos::new(0, 3), "Online");
+    sheet.restyle(Rect::new(B2, Pos::new(1, 3)), |st| {
+        st.format = Format::Custom(crate::engine::pattern::Pattern::new("# ?/?"))
+    });
+    sheet.restyle(Rect::cell(Pos::new(1, 2)), |st| {
+        st.format = Format::Custom(crate::engine::pattern::Pattern::new("0.00E+00"))
+    });
+    p.recalculate();
+    p.keep_rows(0, 0, Some(filters::Keep::only("Online".into())));
+    p.active = (0, B2);
+    p.far = Some(Pos::new(1, 3));
+    assert!(!s.available("more-decimals"));
+    s.command("filter-clear", tx);
+    assert!(s.available("more-decimals"));
+    s.format("more-decimals", tx);
+    assert_eq!(s.project().results.display(0, Pos::new(1, 2)), "3.200E+03");
 }

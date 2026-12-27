@@ -464,6 +464,11 @@ fn read(s: &Canvas, a: Read) -> Reply {
         "header_column": t.header_col,
         "footer_row": t.footer,
     });
+    if a.plain && t.sheet.header {
+        out["headings"] = (0..t.cols)
+            .map(|col| json!(project.results.display(i, Pos::new(col, 0))))
+            .collect();
+    }
     let asked = a.range.as_deref().map(|range| within(t, range));
     let Some(mut r) = asked.transpose()?.or_else(|| used(t)) else {
         out["rows"] = json!([]);
@@ -660,6 +665,15 @@ fn block(start: Pos, rows: &Rows) -> Result<Rect, String> {
     Ok(Rect::new(start, Pos::new(col, row)))
 }
 
+/// A time as programs write it, 2026-03-01T14:05, as someone types it: with a space.
+fn spaced(text: &str) -> Cow<'_, str> {
+    let typed = text.replacen('T', " ", 1);
+    match text.get(10..11) == Some("T") && date::moment(&typed).is_some() {
+        true => typed.into(),
+        false => text.into(),
+    }
+}
+
 /// Puts cells into a sheet and says which of them are formulas.
 fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
     let mut formulas = vec![];
@@ -669,7 +683,7 @@ fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
             let input = match value {
                 Json::Null => continue,
                 Json::String(text) if sheet.style(at).format == Format::Text => text.clone(),
-                Json::String(text) => names::tidy(text),
+                Json::String(text) => names::tidy(&spaced(text)),
                 Json::Bool(on) => on.to_string().to_uppercase(),
                 // The value itself: 0.12 is 12% where percentages show, although someone would
                 // type 12.

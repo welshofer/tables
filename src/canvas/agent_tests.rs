@@ -288,13 +288,322 @@ fn command_line_closed_pipes_do_not_panic_or_read_standard_input() {
         }
     }
     for writes in [false, true] {
-        let mut err = vec![];
-        let args = ["help".into()];
-        let input = || panic!("Input was read.");
-        let call = |_: &str, _: &Json| panic!("A tool was called.");
-        let code = cli::execute(&args, input, call, &mut Pipe(writes), &mut err);
-        assert_eq!((code, err), (0, vec![]));
+        let commands = [
+            vec!["help".into()],
+            #[cfg(target_os = "macos")]
+            vec![
+                "run".into(),
+                "--eval".into(),
+                "print('Hi'); tool('list_canvases');".into(),
+            ],
+        ];
+        for args in commands {
+            let mut err = vec![];
+            let input = || panic!("Input was read.");
+            let call = |_: &str, _: &Json| panic!("A tool was called.");
+            let code = cli::execute(&args, input, call, &mut Pipe(writes), &mut err);
+            assert_eq!((code, err), (0, vec![]));
+        }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_read_edit_undo_and_reopen() {
+    let file = super::persistence_tests::Workspace::new();
+    let path = file.path().with_file_name("report.js");
+    let source = "const sales = canvas.table('Revenue');\nconst rows = sales.rows;\nsales.add({Channel: args[0], Sales: rows[0].Sales + rows[1].Sales});\nprint(args, sales.cell('B7').value, sales.cell('B2').text, sales.cell('B7').input);";
+    std::fs::write(&path, source).unwrap();
+    let mut w = file.open();
+    let run = ["run", path.to_str().unwrap(), "March", "2026"];
+    assert_eq!(
+        w.cli(&run, None).unwrap(),
+        "[\"March\",\"2026\"] 8000 $4,800.00 8000\n"
+    );
+    assert_eq!(w.input(0, 0, 6), "March");
+    assert_eq!((w.input(0, 2, 6), w.input(0, 3, 6)), ("", ""));
+    let edit = "const s = canvas.table('Revenue'); s.cell('B2').value = 5000; s.range('A3:B4').values = [['Tea',4],['Milk',2]]; print(s.cell('D2').input, s.range('A3:B4').values);";
+    assert_eq!(
+        w.cli(&["run", "--eval", edit], None).unwrap(),
+        "=B2-C2 [[\"Tea\",4],[\"Milk\",2]]\n"
+    );
+    assert_eq!((w.input(0, 1, 1), w.input(0, 0, 2)), ("5000", "Tea"));
+    w.shortcut('z');
+    assert_eq!((w.input(0, 1, 1), w.input(0, 0, 2)), ("5000", "Retail"));
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    w.cli(&run, None).unwrap();
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.input(0, 0, 6), "March");
+    assert_eq!(
+        w.cli(
+            &[
+                "run",
+                "--eval",
+                "print(canvas.table('Revenue').rows.length)"
+            ],
+            None
+        )
+        .unwrap(),
+        "6\n"
+    );
+    std::fs::write(&path, "\n\ncanvas.table('Revenu')").unwrap();
+    let (code, message) = w.cli(&run, None).unwrap_err();
+    assert_eq!(code, 1);
+    assert!(
+        message.starts_with(&format!("{}:3: ", path.display())),
+        "{message}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_locate_errors_and_allow_catching_tool_failures() {
+    let mut w = Window::open();
+    for (source, expected) in [
+        (
+            "\n\ncanvas.table('Revenu');",
+            "There is no table named “Revenu”.",
+        ),
+        ("\n\nconst = ;", "SyntaxError"),
+        ("\n\nthrow new Error('First\\nSecond');", "First Second"),
+    ] {
+        let (code, out, err) = w.cli_output(&["run", "-"], Some(source));
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.starts_with("<stdin>:3: "), "{err}");
+        assert_eq!(err.lines().count(), 1);
+        if expected != "SyntaxError" {
+            assert!(err.contains(expected), "{err}");
+        }
+    }
+    let source = "\n\ncanvas.table('Revenue').add({Missing: 3});";
+    let (code, message) = w.cli(&["run", "--eval", source], None).unwrap_err();
+    assert_eq!(code, 1);
+    assert!(
+        message.starts_with("<eval>:3: ") && message.contains("no heading named “Missing”"),
+        "{message}"
+    );
+    let source = "try { tool('read_table', {table:'Missing'}); } catch (e) { print('Caught', e.message.includes('Missing')); } print(tool('evaluate_function', {function:'2x', x:[1,2]}).values);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "Caught true\n[[1,2],[2,4]]\n"
+    );
+    let (code, out, err) = w.cli_output(
+        &["run", "--eval", "print('Before');\ncanvas.table('Missing')"],
+        None,
+    );
+    assert_eq!((code, out.as_str()), (1, "Before\n"));
+    assert!(err.starts_with("<eval>:2: "), "{err}");
+    w.rt.click("table-0-B2");
+    w.keys("19");
+    let source =
+        "try { canvas.table('Revenue').cell('C2').value = 20; } catch (e) { print(e.message); }";
+    assert!(
+        w.cli(&["run", "--eval", source], None)
+            .unwrap()
+            .contains("typing in B2")
+    );
+    assert_eq!(w.input(0, 2, 1), "$1900");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_create_and_read_a_whole_table_in_one_call() {
+    let mut w = Window::open();
+    let source = "const t = canvas.addTable('Fifty', Array.from({length:50}, (_,i) => [i, i+1]), {header:false}); print(t.size, t.rows.length);";
+    let args = ["run".into(), "--eval".into(), source.into()];
+    let (mut made, mut reads, mut out, mut err) = (0, 0, vec![], vec![]);
+    let code = cli::execute(
+        &args,
+        || panic!("Input was read."),
+        |tool, args| {
+            made += usize::from(tool == "create_table");
+            w.caller(tool, args.clone(), "Command Line")
+        },
+        &mut out,
+        &mut err,
+    );
+    assert_eq!((code, made, err), (0, 1, vec![]));
+    assert_eq!(String::from_utf8(out).unwrap(), "A1:B50 50\n");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].rows = 1251;
+        p.tables[0].footer = false;
+        p.tables[0].sheet.enter(Pos::new(3, 1250), "End");
+        p.recalculate();
+    });
+    let source = "const s = canvas.table('Revenue'); const rows = s.rows; print(rows.length, rows[1249].Profit);";
+    let args = ["run".into(), "--eval".into(), source.into()];
+    let (mut out, mut err) = (vec![], vec![]);
+    let code = cli::execute(
+        &args,
+        || panic!("Input was read."),
+        |tool, args| {
+            reads += usize::from(tool == "read_table");
+            w.caller(tool, args.clone(), "Command Line")
+        },
+        &mut out,
+        &mut err,
+    );
+    assert_eq!((code, reads, err), (0, 1, vec![]));
+    assert_eq!(String::from_utf8(out).unwrap(), "1250 End\n");
+    let source = "print(canvas.table('Revenue').range('A1:D1251').values.length)";
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap(), "1251\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_use_shown_headings_plain_values_and_exact_canvases() {
+    let mut w = Window::open();
+    w.menu("project-0", "duplicate");
+    let source = "const c = canvases.find(c => !c.open); const s = c.table('Revenue'); s.cell('B2').value = 12; print(canvasNamed(c.name).table('Revenue').cell('B2').value, canvas.table('Revenue').cell('B2').value);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "12 4800\n"
+    );
+    let source = "const c = canvas; const before = canvases.find(x => x.id === c.id).tables.length; c.addTable('Names', [['Same','Same','','$3'],[1,true,'2026-03-01','x'],['Total',2,3,4]], {footer:true}); print(canvases.find(x => x.id === c.id).tables.length - before); const t = c.table('Names'); print(t.rows); t.add({B: false}); t.cell('D2').value = null; print(t.cell('D2').value, t.cell('C2').value);";
+    let out = w.cli(&["run", "--eval", source], None).unwrap();
+    assert_eq!(
+        out,
+        "1\n[{\"A\":1,\"B\":true,\"C\":\"2026-03-01\",\"$3.00\":\"x\"}]\nnull 2026-03-01\n"
+    );
+    assert_eq!((w.input(2, 0, 2), w.input(2, 1, 2)), ("", "FALSE"));
+    let source = "print(typeof require, typeof fetch, typeof XMLHttpRequest, typeof process, typeof ObjC, typeof __tablesCall);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "undefined undefined undefined undefined undefined undefined\n"
+    );
+    for source in [
+        "canvas.table('Names').cell('A1:B2')",
+        "canvas.table('Names').range('A1').values = [[1,2]]",
+        "tool('list_canvases', {toJSON(){}})",
+    ] {
+        assert_eq!(w.cli(&["run", "--eval", source], None).unwrap_err().0, 1);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_values_leave_matching_cells_alone() {
+    let mut w = Window::open();
+    let source = "const t = canvas.addTable('Types', [[\"'007\",'14:05','=1/0']], {header:false}); const r = t.range('A1:C1'); r.values = r.values; r.values = [['007','15:05:00','#DIV/0!']]; t.cell('A1').value = t.cell('A1').value;";
+    w.cli(&["run", "--eval", source], None).unwrap();
+    assert_eq!(
+        [w.input(2, 0, 0), w.input(2, 1, 0), w.input(2, 2, 0)],
+        ["'007", "15:05:00", "=1/0"]
+    );
+    w.shortcut('z');
+    assert_eq!(w.input(2, 1, 0), "14:05");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_blanks_stay_and_formulas_that_show_nothing_too() {
+    let mut w = Window::open();
+    let source = "const q = canvas.addTable('Qty', [['Qty','Double'],[1,'=A2*2'],[2,'=A3*2'],[]]); q.range('A4:B4').values = [[3, null]]; q.add([[4, null]]); print(q.cell('B4').value, q.cell('B5').value, q.cell('A5').value, q.range('A2:B3').inputs);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "null null 4 [[\"1\",\"=A2*2\"],[\"2\",\"=A3*2\"]]\n"
+    );
+    let source = "const t = canvas.addTable('Blank', [[0, '=IF(A1=0,\"\",A1*2)']], {header:false}); const r = t.range('A1:B1'); r.values = r.values; r.values = [[1, '']]; t.cell('A1').value = 3; print(t.cell('B1').value); r.values = [[3, null]]; print(t.cell('B1').value); t.cell('B1').input = '4';";
+    let (code, out, err) = w.cli_output(&["run", "--eval", source], None);
+    assert_eq!((code, out.as_str()), (1, "6\nnull\n"));
+    assert!(err.contains("Set value or values."));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_dates_accept_iso_times_and_growing_writes() {
+    let mut w = Window::open();
+    let source = "const t = canvas.addTable('Times', [['']], {header:false}); t.range('A1:B1').values = [['2026-03-01T14:05','2026-03-01T14:05:30']]; t.cell('C3').value = 42; print(t.range('A1:B1').values, t.cell('C3').value);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[\"2026-03-01T14:05:00\",\"2026-03-01T14:05:30\"]] 42\n"
+    );
+    for col in 0..2 {
+        assert!(matches!(
+            w.rt.state.project().results.value(2, Pos::new(col, 0)),
+            crate::engine::Value::Num(_)
+        ));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_add_null_leaves_a_formula_column_empty() {
+    let mut w = Window::open();
+    let source = "const t = canvas.addTable('Qty', [['Qty','Double'],[1,'=A2*2'],[2,'=A3*2']]); t.add({Qty:3, Double:null}); print(t.cell('B4').value);";
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap(), "null\n");
+    assert_eq!(w.input(2, 1, 3), "");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_rows_include_empty_body_rows() {
+    let mut w = Window::open();
+    let source = "const a = canvas.addTable('Tail', [['Qty'],[1],[],[],[]], {footer:true}); const b = canvas.addTable('Empty', [[''],[''],['']], {header:false}); print(a.rows, b.rows);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[{\"Qty\":1},{\"Qty\":null},{\"Qty\":null}] [{\"A\":null},{\"A\":null},{\"A\":null}]\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_rejects_null_tool_names() {
+    let mut w = Window::open();
+    let (code, out, err) = w.cli_output(
+        &["run", "--eval", "tool('print\\0hidden', {text:'Oops'})"],
+        None,
+    );
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("null character"), "{err}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_checks_addresses_before_removing_dollars() {
+    let mut w = Window::open();
+    let source = "canvas.table('Revenue').cell('A1$0').value = 99";
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap_err().0, 1);
+    let source = "canvas.table('Revenue').cell('$B$2').value = 5; print(canvas.table('Revenue').cell('$B$2').value)";
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap(), "5\n");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_ids_win_before_names_are_read() {
+    let mut w = Window::open();
+    w.menu("project-0", "duplicate");
+    w.rt.update(|s, _| {
+        s.projects[0].name = s.projects[1].id.to_string();
+        let p = s.project_mut();
+        p.tables[0].name = p.tables[1].id.to_string();
+    });
+    let source = "const c = canvas; const ids = [c.id, c.tables[1].id]; const string = String; globalThis.String = v => {if (ids.includes(v)) throw new Error('An id was treated as a name.'); return string(v)}; print(c.table(ids[1]).id === ids[1], canvasNamed(ids[0]).id === ids[0]);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "true true\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_thrown_text_has_no_invented_line() {
+    let mut w = Window::open();
+    let (code, out, err) = w.cli_output(&["run", "--eval", "\n\nthrow 'Stopped.'"], None);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "<eval>: Stopped.\n")
+    );
 }
 
 #[test]

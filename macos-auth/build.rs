@@ -1,14 +1,20 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
     println!("cargo:rerun-if-changed=src/app.m");
     println!("cargo:rerun-if-changed=src/session.m");
     println!("cargo:rerun-if-changed=src/scrolling.m");
+    println!("cargo:rerun-if-changed=src/script.m");
     cc::Build::new()
         .file("src/app.m")
         .file("src/session.m")
         .file("src/scrolling.m")
+        .file("src/script.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=AuthenticationServices");
+    println!("cargo:rustc-link-lib=framework=JavaScriptCore");
 }

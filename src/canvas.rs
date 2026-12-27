@@ -215,6 +215,8 @@ pub(super) fn run() {
             let s = s.with_menus(app.handle());
             #[cfg(target_os = "macos")]
             let s = s.with_google(app.handle());
+            #[cfg(target_os = "macos")]
+            tables_macos_auth::scrolling::watch();
             app.with_state(s).run();
         }
         Err(err) => {
@@ -419,6 +421,8 @@ struct Canvas {
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
     drag_origins: Vec<(usize, [f32; 2])>,
+    /// Whether the canvas itself is being dragged.
+    panning: bool,
     guides: Vec<guides::Guide>,
     /// How far what is dragged was moved to meet them.
     snapped: [f32; 2],
@@ -511,6 +515,7 @@ impl Canvas {
             menu: None,
             menus: Default::default(),
             drag_origins: vec![],
+            panning: false,
             guides: vec![],
             snapped: [0.0; 2],
             viewport: [0.0; 2],

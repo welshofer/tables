@@ -1,8 +1,8 @@
 //! Column geometry in table-local points, starting just after the row numbers.
 
-use super::{Canvas, Table};
+use super::{Canvas, Table, layout::pulled};
 use crate::engine::Pos;
-use crate::engine::sheet::DEFAULT_COL_WIDTH;
+use crate::engine::sheet::{DEFAULT_COL_WIDTH, column_width};
 use crate::theme::styled_width;
 use rune::{Drag, Phase, Tx};
 
@@ -76,24 +76,31 @@ impl Canvas {
             self.finish(true, tx);
             self.raise(i);
             self.resizing = Some(i);
-            d.data = self.project().tables[i].sheet.width(c);
+            let sheet = &self.project().tables[i].sheet;
+            d.data = sheet.width(c);
+            d.data_rect[0] = f32::from(u8::from(sheet.widths().contains_key(&c)));
             tx.instant();
             return;
         }
-        let width = if d.cancelled() {
-            d.data
-        } else if d.clicks == 2 {
-            self.fitted_width(i, c)
-        } else {
-            d.data + d.dx / self.project().zoom
-        };
+        let width = column_width(match pulled(d, d.dx) {
+            _ if d.cancelled() => d.data,
+            Some(by) => d.data + by / self.project().zoom,
+            None if d.clicks == 2 && d.phase == Phase::Up => self.fitted_width(i, c),
+            None => d.data,
+        });
+        // As wide as before, it is also as if nobody had touched it.
+        let had = d.data_rect[0] > 0.0;
+        let width = (had || width != d.data).then_some(width);
         if d.phase == Phase::Up {
             self.resizing = None;
             self.changed();
         }
         let sheet = &mut self.project_mut().tables[i].sheet;
-        if width != sheet.width(c) {
-            sheet.set_width(c, width);
+        if width != sheet.widths().get(&c).copied() {
+            match width {
+                Some(width) => sheet.set_width(c, width),
+                None => sheet.reset_width(c),
+            }
             self.project_mut().fit_rows();
         }
         tx.instant();

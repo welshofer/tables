@@ -180,7 +180,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 - **File → Import CSV…** (Command-O) makes a table of each file you choose. You can also drop files from the Finder where you want them. **File → Export Table as CSV…** saves the visible rows as they are shown.
 - Select a table title and paste rows from another app to make a new table.
 - A canvas begins in its top left corner, as in Numbers, and goes on without end to the right and down. At any zoom, the first table there is a quarter inch from the edges. Nothing can be dragged or scrolled past them.
-- Drag empty canvas space or scroll to pan. Pinch to zoom. **Fit** shows everything without moving it. **Gather** arranges the tables, charts and text boxes from the corner on and fits them. **Reset Layout** arranges them at the current zoom.
+- Drag empty canvas space or scroll to pan. Pinch to zoom, or hold Option and scroll: up zooms in, down zooms out. **Fit** shows everything without moving it. **Gather** arranges the tables, charts and text boxes from the corner on and fits them. **Reset Layout** arranges them at the current zoom.
 
 ### Selection and formatting
 

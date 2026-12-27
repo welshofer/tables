@@ -1,0 +1,152 @@
+//! Scrolling, with a wheel, a trackpad or a Magic Mouse, moves the canvas. With Option it zooms
+//! about the pointer.
+
+use super::Canvas;
+use rune::{Mods, Tx, WheelEvent};
+
+/// How far one notch of a wheel zooms, as a power of e: by about a fifth.
+const NOTCH: f32 = 0.18;
+/// How far fingers move, in points, to zoom by a whole power of e.
+const STRETCH: f32 = 250.0;
+
+/// Whether scrolling is turned around, so that the canvas follows the fingers.
+fn natural() -> bool {
+    #[cfg(target_os = "macos")]
+    let natural = tables_macos_auth::scrolling::inverted();
+    #[cfg(not(target_os = "macos"))]
+    let natural = false;
+    natural
+}
+
+/// What scrolling makes of a zoom: more on the way up, less on the way down. That is how the wheel
+/// or the fingers go, and not the canvas, which goes the other way with natural scrolling.
+fn zoomed(zoom: f32, ev: &WheelEvent, natural: bool) -> f32 {
+    if ev.dy == 0.0 {
+        return zoom;
+    }
+    let by = match ev.ticks {
+        // A Mac counts a slow notch as a tenth of one, and a fast one as many.
+        Some(notches) if cfg!(target_os = "macos") => NOTCH * notches.abs().clamp(0.5, 1.0),
+        Some(notches) => NOTCH * notches.abs(),
+        None => ev.dy.abs() / STRETCH,
+    };
+    let by = if (ev.dy > 0.0) == natural { -by } else { by };
+    let (from, to) = (zoom.ln(), zoom.ln() + by);
+    // Text is sharpest at 100%. Stop there on the way, and not just before or after it.
+    let close = from * to <= 0.0 || to.abs() < by.abs() / 4.0;
+    match from != 0.0 && close {
+        true => 1.0,
+        false => to.exp(),
+    }
+}
+
+impl Canvas {
+    pub(in crate::canvas) fn wheel(&mut self, ev: WheelEvent, tx: &mut Tx) -> bool {
+        if ev.mods == Mods::ALT {
+            let zoom = self.project().zoom;
+            self.zoom_at(zoomed(zoom, &ev, natural()), [ev.x, ev.y], tx);
+            if self.project().zoom == zoom {
+                tx.live_only();
+            }
+            return true;
+        }
+        let p = self.project_mut();
+        let [x, y] = p.pan.get();
+        let [dx, dy] = p.logical([ev.dx, ev.dy]);
+        p.pan_to([x + dx, y + dy]);
+        tx.request_poll();
+        if !p.redraw_on_pan() {
+            tx.live_only();
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn up_is_in_whichever_way_the_canvas_would_go() {
+        for (natural, up) in [(false, 1.0), (true, -1.0)] {
+            for ev in [
+                WheelEvent::new(0.0, 40.0 * up).precise(true),
+                WheelEvent::new(0.0, 4.0 * up).ticks(Some(up)),
+            ] {
+                assert!(zoomed(0.4, &ev, natural) > 0.4);
+                assert!(zoomed(0.4, &ev, !natural) < 0.4);
+            }
+        }
+        // To the side is neither.
+        let ev = WheelEvent::new(30.0, 0.0).ticks(Some(0.0));
+        assert_eq!(zoomed(0.4, &ev, true), 0.4);
+    }
+
+    #[test]
+    fn it_stops_at_100_percent_but_never_sticks_there() {
+        let turn = |zoom: f32, ticks: f32| {
+            let ev = WheelEvent::new(0.0, 14.0 * ticks).ticks(Some(ticks));
+            zoomed(zoom, &ev, false)
+        };
+        for start in [0.31, 0.87, 0.999, 1.0, 1.001, 1.052, 3.7] {
+            for way in [1.0, -1.0] {
+                let (mut zoom, mut seen) = (start, 0);
+                for _ in 0..20 {
+                    let next = turn(zoom, way);
+                    assert!((next - zoom) * way > 0.0, "{start} {zoom} {next}");
+                    // There is no notch that hardly does anything next to it.
+                    assert!(zoom == start || next == 1.0 || (next - 1.0).abs() > 0.03);
+                    seen += u32::from(next == 1.0);
+                    zoom = next;
+                }
+                let passes = (start - 1.0) * way < 0.0;
+                assert_eq!(seen, u32::from(passes), "{start} {way}");
+            }
+        }
+        // As far up as down leads back.
+        let up = (0..9).fold(1.0, |zoom, _| turn(zoom, 1.0));
+        assert_eq!((0..9).fold(up, |zoom, _| turn(zoom, -1.0)), 1.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_notch_does_enough_when_slow_and_not_too_much_when_fast() {
+        for (ticks, zoom) in [(0.1, 1.09), (0.8, 1.15), (1.0, 1.2), (23.0, 1.2)] {
+            let ev = WheelEvent::new(0.0, 14.0 * ticks).ticks(Some(ticks));
+            let next = zoomed(1.0, &ev, false);
+            assert!((next - zoom).abs() < 0.01, "{ticks} {next}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn nothing_coasts_once_option_was_held() {
+        const BEGAN: u32 = 1;
+        const MOVED: u32 = 2;
+        const ENDED: u32 = 4;
+        const RESTS: u32 = 128;
+        // With Option or without, the phase of the fingers, and that of coasting.
+        let got = |events: &[(bool, u32, u32)]| {
+            let got = events.iter().map(|&(option, phase, coasting)| {
+                tables_macos_auth::scrolling::passes(option, phase, coasting)
+            });
+            got.collect::<Vec<_>>()
+        };
+        let hand = [(true, BEGAN, 0), (true, MOVED, 0), (false, ENDED, 0)];
+        assert_eq!(got(&hand), [true; 3]);
+        assert_eq!(got(&[(false, 0, BEGAN), (true, 0, MOVED)]), [false; 2]);
+        // Fingers can land before macOS ends the coasting. Only without Option it still counts.
+        let end = 3;
+        let next = [(true, RESTS, 0), (true, 0, end), (true, BEGAN, 0)];
+        assert_eq!(got(&next), [true, false, true]);
+        let next = [(false, RESTS, 0), (false, 0, end), (false, BEGAN, 0)];
+        assert_eq!(got(&next), [true; 3]);
+        // Without Option it coasts, until someone presses it.
+        assert_eq!(got(&[(false, MOVED, 0), (false, ENDED, 0)]), [true; 2]);
+        let coasting = [(false, 0, BEGAN), (true, 0, MOVED), (false, 0, MOVED)];
+        assert_eq!(got(&coasting), [true, false, false]);
+        // A wheel has no phases, and a Magic Mouse doesn't tell that a finger rests on it.
+        assert_eq!(got(&[(true, 0, 0), (false, 0, 0)]), [true; 2]);
+        assert_eq!(got(&[(false, BEGAN, 0), (false, 0, BEGAN)]), [true; 2]);
+    }
+}

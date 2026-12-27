@@ -4,6 +4,7 @@
 //! Nothing can be moved past that corner, and the camera stops there.
 
 mod gather;
+mod wheel;
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, names};
@@ -65,6 +66,15 @@ impl Arrange {
 /// How far objects at these places can move: the first of them stops at the edge of the canvas.
 pub(super) fn held(places: impl Iterator<Item = [f32; 2]>, by: [f32; 2]) -> [f32; 2] {
     places.fold(by, |[dx, dy], [x, y]| [dx.max(-x), dy.max(-y)])
+}
+
+/// How far a divider was pulled, or `None` while that is no more than a click: less than a point,
+/// or a few for the second one of a double-click.
+pub(super) fn pulled(d: &mut Drag, by: f32) -> Option<f32> {
+    // A drag that comes back to its origin is still a drag, and nobody can see half a point.
+    d.data_xy[0] = d.data_xy[0].max(by.abs());
+    let click = d.data_xy[0] < 1.0 || d.clicks == 2 && d.data_xy[0] <= DRAG_THRESHOLD;
+    (!click).then_some(if by.abs() < 0.5 { 0.0 } else { by })
 }
 
 impl Table {
@@ -364,7 +374,12 @@ impl Canvas {
     pub(super) fn zoom_at(&mut self, next: f32, [x, y]: [f32; 2], tx: &mut Tx) {
         let old = self.project().zoom;
         let next = next.clamp(MIN_ZOOM, MAX_ZOOM);
-        if !next.is_finite() || next == old {
+        // What is being dragged would get away from the pointer.
+        let dragging = self.panning
+            || !self.drag_origins.is_empty()
+            || self.resizing.is_some()
+            || self.filling.is_some();
+        if dragging || !next.is_finite() || next == old {
             return;
         }
         // Keep the canvas point under the pointer still, as far as the corner allows.
@@ -435,6 +450,7 @@ impl Canvas {
             self.end_rename(true);
             self.notice = None;
             self.drag_origins.clear();
+            self.panning = table.is_none();
             d.data_xy = self.project().pan.get();
             if let Some(i) = table {
                 self.deselect_chart();
@@ -504,6 +520,7 @@ impl Canvas {
             return;
         }
         self.let_go();
+        self.panning = false;
         if !d.cancelled() && !moved {
             self.end_note();
             self.end_text();

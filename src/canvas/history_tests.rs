@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 impl Window {
     fn undo(&mut self) {
@@ -19,6 +20,12 @@ impl Window {
 
     fn table(&self, i: usize) -> &Table {
         &self.rt.state.project().tables[i]
+    }
+
+    /// The widths and heights that someone gave the first table.
+    fn sizes(&self) -> (BTreeMap<u32, f32>, BTreeMap<u32, f32>) {
+        let table = self.table(0);
+        (table.sheet.widths().clone(), table.heights.clone())
     }
 }
 
@@ -98,6 +105,84 @@ fn each_gesture_is_one_step_and_looking_around_is_none() {
         w.redo();
         assert_eq!(place(&w), *after);
     }
+}
+
+#[test]
+fn a_divider_put_back_is_no_step_and_keeps_what_can_be_redone() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.undo();
+    let before = w.sizes();
+    let keys = ["table-0-resize-col-1", "table-0-resize-row-1"];
+    for (zoom, key) in [1.0, 0.5].into_iter().flat_map(|z| keys.map(|k| (z, k))) {
+        w.rt.update(|s, tx| s.zoom_at(zoom, [0.0; 2], tx));
+        // With Escape, by dragging it to where it was as far as anyone can see, or by a click that
+        // moves a little.
+        for (far, end) in [(40.0, None), (40.0, Some(0.4)), (0.9, Some(0.9))] {
+            // Later than a double-click.
+            w.rt.frame(1.0);
+            let (x, y) = w.at(key);
+            w.rt.pointer_move(x, y);
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_move(x + far, y + far);
+            w.rt.frame(FRAME);
+            assert_eq!(w.sizes() == before, far < 1.0);
+            match end {
+                Some(end) => w.rt.pointer_move(x + end, y + end),
+                None => w.press(Key::Escape),
+            }
+            w.rt.frame(FRAME);
+            let end = end.unwrap_or(far);
+            w.rt.pointer_up(x + end, y + end);
+            w.rt.frame(FRAME);
+            assert_eq!(w.sizes(), before, "{key} {zoom} {far} {end}");
+        }
+    }
+    w.redo();
+    assert_eq!(w.table(0).sheet.input(B2), "5000");
+}
+
+#[test]
+fn a_second_press_on_a_divider_fits_unless_it_moves() {
+    let mut w = Window::open();
+    let before = w.sizes();
+    let twice = |w: &mut Window, key: &str, far: f32, end: f32| {
+        w.rt.frame(1.0);
+        let (x, y) = w.at(key);
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_up(x, y);
+        w.rt.pointer_down(x, y);
+        for by in [far, end] {
+            w.rt.pointer_move(x + by, y + by);
+            w.rt.frame(FRAME);
+        }
+        w.rt.pointer_up(x + end, y + end);
+        w.rt.frame(FRAME);
+    };
+    twice(&mut w, "table-0-resize-col-1", 40.0, 40.0);
+    assert_eq!(w.sizes(), ([(1, 144.0)].into(), [].into()));
+    twice(&mut w, "table-0-resize-row-1", 40.0, 40.0);
+    // Coming back is not staying.
+    twice(&mut w, "table-0-resize-col-1", 40.0, 0.0);
+    twice(&mut w, "table-0-resize-row-1", 40.0, 0.0);
+    assert_eq!(w.sizes(), ([(1, 144.0)].into(), [(1, 74.0)].into()));
+    twice(&mut w, "table-0-resize-row-1", 3.0, 3.0);
+    twice(&mut w, "table-0-resize-col-1", 3.0, 3.0);
+    let fitted = w.sizes();
+    assert!(fitted.0[&1] < 104.0 && fitted.1.is_empty(), "{fitted:?}");
+    // Each is one step.
+    for _ in 0..4 {
+        assert_ne!(w.sizes(), before);
+        w.undo();
+    }
+    assert_eq!(w.sizes(), before);
+    // An empty column fits already.
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    twice(&mut w, "table-2-resize-col-1", 0.0, 0.0);
+    assert!(w.table(2).sheet.widths().is_empty());
 }
 
 #[test]

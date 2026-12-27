@@ -364,7 +364,11 @@ fn escape_while_resizing_a_chart_puts_it_back_exactly_and_keeps_what_can_be_redo
     });
     w.shortcut('z');
     assert_eq!(place(&w), moved[0]);
+    // A click that moves a little is no change either.
     let (x, y) = w.at("chart-0-resize-nw");
+    w.drag((x, y), (x + 2.0, y + 1.0));
+    assert_eq!(place(&w), moved[0]);
+    w.rt.frame(1.0);
     w.rt.pointer_move(x, y);
     w.rt.pointer_down(x, y);
     w.rt.pointer_move(x - 20.0, y - 10.0);
@@ -376,6 +380,49 @@ fn escape_while_resizing_a_chart_puts_it_back_exactly_and_keeps_what_can_be_redo
     assert_eq!(place(&w), moved[0]);
     w.rt.update(|s, tx| s.act("redo", tx));
     assert_eq!(place(&w), moved[1]);
+}
+
+#[test]
+fn a_double_click_only_starts_typing_where_the_second_press_stays() {
+    for (add, key) in [("add-chart", "chart-0-title"), ("add-text", "chart-0")] {
+        let mut w = Window::open();
+        w.rt.click(add);
+        w.rt.frame(FRAME);
+        w.press(Key::Escape);
+        let place = |w: &Window| w.rt.state.project().charts[0].position.get();
+        let typing = |w: &Window| w.rt.state.renaming.is_some() || w.rt.state.wording.is_some();
+        let first = place(&w);
+        let twice = |w: &mut Window, by: f32, escape: bool| {
+            let (x, y) = w.at(key);
+            w.rt.frame(1.0);
+            w.rt.pointer_move(x, y);
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_up(x, y);
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_move(x + by, y + by);
+            w.rt.frame(FRAME);
+            assert_eq!(place(w), first.map(|v| v + by));
+            if escape {
+                w.press(Key::Escape);
+            }
+            w.rt.pointer_up(x + by, y + by);
+            w.rt.frame(FRAME);
+        };
+        for by in [40.0, 0.0] {
+            twice(&mut w, by, true);
+            assert_eq!((place(&w), typing(&w)), (first, false), "{add}");
+        }
+        twice(&mut w, 40.0, false);
+        assert_eq!(
+            (place(&w), typing(&w)),
+            (first.map(|v| v + 40.0), false),
+            "{add}"
+        );
+        w.shortcut('z');
+        assert_eq!(place(&w), first);
+        twice(&mut w, 0.0, false);
+        assert_eq!((place(&w), typing(&w)), (first, true), "{add}");
+    }
 }
 
 #[test]

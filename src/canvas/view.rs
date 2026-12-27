@@ -140,17 +140,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             s.zoom_at(s.project().zoom * (1.0 + ev.delta), [ev.x, ev.y], tx);
             true
         })
-        .on_wheel(|s: &mut Canvas, ev, tx| {
-            let p = s.project_mut();
-            let [x, y] = p.pan.get();
-            let [dx, dy] = p.logical([ev.dx, ev.dy]);
-            p.pan_to([x + dx, y + dy]);
-            tx.request_poll();
-            if !p.redraw_on_pan() {
-                tx.live_only();
-            }
-            true
-        })
+        .on_wheel(Canvas::wheel)
         .child(
             el().absolute(-PITCH, -PITCH)
                 .size(w + PITCH, h + PITCH)
@@ -257,7 +247,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if let Some(said) = said {
         said
     } else if s.project().zoom < GRID_ZOOM {
-        "Click a table to open it at 100%    ·    Scroll or drag the canvas to pan"
+        "Click a table to open it at 100%    ·    Scroll or drag the canvas to pan    ·    Option-scroll to zoom"
     } else if s.chart_data.is_some() {
         "Drag over the source cells to choose chart data    ·    Esc to cancel"
     } else if s.project().words().is_some() {
@@ -267,7 +257,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if !s.project().selected.is_empty() {
         "Shift-click titles to change the selection    ·    Drag a title or use the arrow keys to move    ·    Delete to remove"
     } else {
-        "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan"
+        "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan    ·    Option-scroll to zoom"
     };
     let p = s.project();
     let show_totals =

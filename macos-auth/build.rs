@@ -1,7 +1,9 @@
 fn main() {
     println!("cargo:rerun-if-changed=src/session.m");
+    println!("cargo:rerun-if-changed=src/scrolling.m");
     cc::Build::new()
         .file("src/session.m")
+        .file("src/scrolling.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");

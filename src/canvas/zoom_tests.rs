@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
-use rune::MagnifyEvent;
+use rune::{MagnifyEvent, Mods};
 
 fn half_size() -> Window {
     let mut w = Window::open();
@@ -29,6 +29,84 @@ fn pinch_keeps_the_cell_under_the_pointer_and_the_controls_at_full_size() {
     }
     w.rt.click("table-0-B2");
     assert_eq!(w.rt.state.project().active, (0, B2));
+}
+
+#[test]
+fn scrolling_with_option_zooms_about_the_pointer_and_without_it_pans() {
+    let mut w = Window::open();
+    w.inland();
+    let (x, y) = w.at("table-0-B2");
+    let camera = |w: &Window| {
+        let p = w.rt.state.project();
+        (p.zoom, p.pan.get())
+    };
+    let scroll = |w: &mut Window, by: f32, mods: Mods| {
+        w.rt.pointer_move(x, y);
+        let ev = WheelEvent::new(0.0, by).precise(true).mods(mods);
+        w.rt.wheel_event(ev.at(x, y));
+        w.rt.frame(FRAME);
+    };
+    let start = camera(&w);
+    for (by, zooms_in) in [(60.0, true), (-60.0, false), (-90.0, false), (80.0, true)] {
+        let before = camera(&w).0;
+        scroll(&mut w, by, Mods::ALT);
+        assert_eq!(camera(&w).0 > before, zooms_in);
+        let (a, b) = w.at("table-0-B2");
+        assert!((a - x).abs() < 0.01 && (b - y).abs() < 0.01, "{a} {b}");
+    }
+    let back = camera(&w);
+    assert_eq!(back.0, 1.0);
+    assert!((0..2).all(|axis| (back.1[axis] - start.1[axis]).abs() < 0.01));
+    for mods in [Mods::NONE, Mods::CMD, Mods::ALT | Mods::CMD] {
+        scroll(&mut w, -10.0, mods);
+    }
+    let (a, b) = w.at("table-0-B2");
+    assert!((a - x).abs() < 0.01 && (b - (y - 30.0)).abs() < 0.01);
+    assert_eq!(camera(&w).0, 1.0);
+}
+
+#[test]
+fn what_is_dragged_stays_with_the_pointer_when_someone_scrolls_with_option() {
+    let mut w = Window::open();
+    w.inland();
+    w.rt.click("add-chart");
+    w.rt.click("table-0-B2");
+    w.rt.frame(FRAME);
+    let drag = |w: &mut Window, (x, y): (f32, f32)| {
+        w.rt.frame(1.0);
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_down(x, y);
+        let (x, y) = (x + 30.0, y + 40.0);
+        w.rt.pointer_move(x, y);
+        w.rt.frame(FRAME);
+        let ev = WheelEvent::new(0.0, 60.0).precise(true).mods(Mods::ALT);
+        w.rt.wheel_event(ev.at(x, y));
+        w.rt.frame(FRAME);
+        w.rt.pointer_up(x, y);
+        w.rt.frame(FRAME);
+        w.rt.state.project().zoom
+    };
+    for key in [
+        "table-1-title",
+        "chart-0-title",
+        "chart-0-resize-se",
+        "table-0-resize",
+        "table-0-resize-col-1",
+        "table-0-fill",
+    ] {
+        let at = w.at(key);
+        assert_eq!(drag(&mut w, at), 1.0, "{key}");
+        w.shortcut('z');
+        w.rt.click("table-0-B2");
+    }
+    // The canvas itself, too. Afterwards it zooms again.
+    let (x, y) = w.at("table-0-B2");
+    assert_eq!(drag(&mut w, (800.0, 560.0)), 1.0);
+    assert_eq!(w.at("table-0-B2"), (x + 30.0, y + 40.0));
+    let ev = WheelEvent::new(0.0, 60.0).precise(true).mods(Mods::ALT);
+    w.rt.wheel_event(ev.at(x, y));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().zoom > 1.0);
 }
 
 #[test]

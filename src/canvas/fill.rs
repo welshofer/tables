@@ -2,7 +2,7 @@
 //! Fill Down and Fill Right.
 
 use super::view::{CELL_H, GUTTER, HEAD, TITLE};
-use super::{Canvas, Table, commands::Target, names};
+use super::{Canvas, Table, commands::Target, layout::DRAG_THRESHOLD, names};
 use crate::engine::{Pos, Rect};
 use crate::theme::Theme;
 use rune::{Color, Cursor, Drag, El, Phase, Tx, el};
@@ -100,18 +100,31 @@ impl Canvas {
     fn drag_fill(&mut self, i: usize, d: &mut Drag, tx: &mut Tx) {
         let p = self.project();
         let (from, t) = (p.range(), &p.tables[i]);
-        // Halfway into the next row is far enough to mean it.
-        let [dx, dy] = p.logical([d.dx, d.dy]);
-        let slack = CELL_H / 2.0;
+        let ([dx, dy], pan) = (p.logical([d.dx, d.dy]), p.pan.get());
+        let ([right, down], Pos { col, row }) = (t.pinned(pan), from.max);
+        // Halfway into the next row is far enough to mean it. A frozen row or column covers others,
+        // though, so it is only meant when the pointer is over it.
+        let along = |i: u32, start: f32, size: f32, first: f32, shift: f32, by: f32| {
+            let at = size - CELL_H / 2.0 + by;
+            if i == 0 || shift == 0.0 {
+                return at;
+            }
+            let covered = first + shift - start;
+            let edge = covered + ((size - covered) / 2.0).clamp(0.0, 1.0);
+            at.max(edge.min(size + by))
+        };
         let at = [
-            t.width(from.max.col) - slack + dx,
-            t.height(from.max.row) - slack + dy,
+            along(col, t.x(col), t.width(col), t.width(0), right, dx),
+            along(row, t.y(row), t.height(row), t.height(0), down, dy),
         ];
-        let (_, at) = Target::Cell(from.max).endpoints(t, p.pan.get(), Some(at));
-        let mut to = reach(from, at);
-        if d.clicks == 2 && to == from {
-            to = t.alongside(from);
-        }
+        let (_, at) = Target::Cell(from.max).endpoints(t, pan, Some(at));
+        // Less than this is a click, unless the pointer only came back.
+        d.data = d.data.max(d.dx.hypot(d.dy));
+        let to = match (d.data > DRAG_THRESHOLD, d.clicks) {
+            (true, _) => reach(from, at),
+            (false, 2) => t.alongside(from),
+            _ => from,
+        };
         let to = t.in_sight(from, to);
         match d.phase {
             Phase::Down => {

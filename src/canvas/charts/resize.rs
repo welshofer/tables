@@ -103,10 +103,12 @@ impl Canvas {
         let mut at = [x, y];
         let mut size = [w, h];
         let mut redraw = false;
-        let delta = if d.cancelled() {
-            [0.0; 2]
-        } else {
-            self.project().logical([d.dx, d.dy])
+        // As with tables, less than this is a click.
+        d.data = d.data.max(d.dx.hypot(d.dy));
+        let moved = d.data > crate::canvas::layout::DRAG_THRESHOLD;
+        let delta = match moved && !d.cancelled() {
+            true => self.project().logical([d.dx, d.dy]),
+            false => [0.0; 2],
         };
         if let Some(edges) = edges {
             for axis in 0..2 {
@@ -129,20 +131,15 @@ impl Canvas {
                 }
             }
         } else {
-            // As with tables, less than this is a click.
-            d.data = d.data.max(d.dx.hypot(d.dy));
-            let moved = d.data > crate::canvas::layout::DRAG_THRESHOLD;
-            if moved {
-                at = [x + delta[0], y + delta[1]].map(|v| v.max(0.0));
-            }
+            at = [x + delta[0], y + delta[1]].map(|v| v.max(0.0));
             let others = self.areas(&[], Some(i));
             let free = d.cancelled() || !moved || tx.mods().cmd;
             let (by, changed) = self.line_up([at[0], at[1], w, h], &others, free);
             at = [at[0] + by[0], at[1] + by[1]];
             redraw = changed;
         }
-        let twice = edges.is_none() && d.phase == Phase::Up && d.clicks == 2;
-        if twice && (words || d.y < 40.0) {
+        let click = edges.is_none() && d.phase == Phase::Up && !moved && !d.cancelled();
+        if click && d.clicks == 2 && (words || d.y < 40.0) {
             self.drag_origins.clear();
             self.let_go();
             return match words {

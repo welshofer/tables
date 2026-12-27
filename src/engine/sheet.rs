@@ -269,6 +269,11 @@ impl Sheet {
         Rc::make_mut(&mut self.widths).insert(col, column_width(width));
     }
 
+    /// As if nobody had given the column a width.
+    pub fn reset_width(&mut self, col: u32) {
+        Rc::make_mut(&mut self.widths).remove(&col);
+    }
+
     /// One past the last column and row that hold anything.
     pub fn used(&self) -> (u32, u32) {
         let cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);

@@ -522,15 +522,30 @@ impl Canvas {
                 }
             }
         }
-        for (i, table) in self.project().tables.iter().enumerate() {
+        let p = self.project();
+        for table in &p.tables {
             let title = format!("Go to {}", table.name).into();
-            let id = format!("table:{i}").into();
+            let id = format!("table:{}:{}", p.id, table.id).into();
             let menu = "Table";
             out.push(Action {
                 id,
                 title,
                 keys: String::new(),
                 menu,
+            });
+        }
+        for i in 0..p.charts.len() {
+            let chart = &p.charts[i];
+            let kind = if chart.kind == ChartKind::Text {
+                "Text Box"
+            } else {
+                "Chart"
+            };
+            out.push(Action {
+                id: format!("chart:{}:{}", p.id, chart.id).into(),
+                title: format!("Go to {kind} “{}”", super::charts::title(self, i)).into(),
+                keys: String::new(),
+                menu: "Arrange",
             });
         }
         out

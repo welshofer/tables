@@ -214,7 +214,8 @@ impl Canvas {
         if let Some(i) = self.project().chart {
             self.chart_data = None;
             let p = self.project_mut();
-            let copy = p.charts[i].clone();
+            let mut copy = p.charts[i].clone();
+            copy.id = Uuid::new_v4();
             copy.position.set(step(copy.position.get()));
             p.chart = Some(p.charts.len());
             p.charts.push(copy);

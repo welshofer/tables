@@ -199,3 +199,157 @@ fn reopening_reveals_the_current_header_below_long_inactive_lists() {
     rt.frame(FRAME);
     assert!((120.0..300.0).contains(&rt.find("project-2").unwrap().1));
 }
+
+fn objects_window() -> Runtime<Canvas> {
+    let mut rt = window();
+    rt.update(|s, tx| {
+        s.act("add-chart", tx);
+        s.project_mut().charts[0].title = Some("Sales".into());
+        s.act("add-text", tx);
+    });
+    rt.key(Key::Text("Plan".into()).into());
+    rt.key(Key::Escape.into());
+    rt.frame(FRAME);
+    rt
+}
+
+fn chart_key(rt: &Runtime<Canvas>, p: usize, i: usize) -> String {
+    format!("jump-chart-{}", rt.state.projects[p].charts[i].id)
+}
+
+#[test]
+fn sidebar_objects_follow_tables_and_search_reaches_text_with_the_keyboard() {
+    let mut rt = objects_window();
+    let (chart, words) = (chart_key(&rt, 0, 0), chart_key(&rt, 0, 1));
+    let y = |rt: &Runtime<Canvas>, key| rt.find(key).unwrap().1;
+    assert!(y(&rt, "jump-table-1") < y(&rt, &chart));
+    assert!(y(&rt, &chart) < y(&rt, &words));
+    rt.click(&chart);
+    rt.click("canvas-search");
+    rt.key(Key::Text("pLaN".into()).into());
+    rt.frame(FRAME);
+    assert!(rt.find("jump-table-0").is_none() && rt.find(&chart).is_none());
+    assert!(rt.find(&words).is_some());
+    rt.key(Key::Enter.into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().words(), Some(1));
+}
+
+#[test]
+fn sidebar_objects_in_another_canvas_finish_a_draft_and_reveal_offscreen_charts() {
+    let mut rt = objects_window();
+    choose(&mut rt, "project-0", "duplicate");
+    rt.state.projects[0].charts[0]
+        .position
+        .set([45_000.0, 8000.0]);
+    rt.state.projects[0].zoom = 0.05;
+    rt.click("jump-table-0");
+    rt.click("table-0-B2");
+    rt.key(Key::Text("77".into()).into());
+    rt.frame(FRAME);
+    rt.click(&chart_key(&rt, 0, 0));
+    rt.frame(FRAME);
+    assert_eq!(rt.state.current, 0);
+    let draft = &rt.state.projects[1].tables[0].sheet;
+    assert_eq!(draft.input(Pos::new(1, 1)), "77");
+    let p = rt.state.project();
+    assert_eq!((p.chart, p.zoom), (Some(0), 1.0));
+    let (x, y) = rt.find("chart-0").unwrap();
+    assert!((WIDTH..1330.0).contains(&x) && (view::BAR..740.0).contains(&y));
+    rt.set_system_screen_reader(true);
+    assert!(rt.accessibility_action(&chart_key(&rt, 0, 1), rune::a11y::Action::Click, None));
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().words(), Some(1));
+}
+
+#[test]
+fn sidebar_objects_quick_actions_select_by_name_and_refuse_deleted_targets() {
+    let mut rt = objects_window();
+    for key in [chart_key(&rt, 0, 0), "jump-table-0".into()] {
+        rt.click(&chart_key(&rt, 0, 1));
+        rt.update(|_, tx| tx.focus(key.clone(), false));
+        rt.frame(FRAME);
+        rt.key(Key::Enter.into());
+        rt.frame(FRAME);
+        assert!(rt.state.wording.is_none());
+        assert_eq!(
+            rt.state.project().chart,
+            (key != "jump-table-0").then_some(0)
+        );
+    }
+    let actions = rt.state.actions();
+    let action = actions
+        .iter()
+        .find(|a| a.title == "Go to Chart “Sales”")
+        .unwrap();
+    rt.key(Key::Command('k').into());
+    rt.frame(FRAME);
+    rt.key(Key::Text("Sales".into()).into());
+    rt.key(Key::Enter.into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().chart, Some(0));
+    rt.update(|s, tx| {
+        s.remove_chart(tx);
+        s.act("add-chart", tx);
+    });
+    let before = rt.state.project().chart;
+    rt.update(|s, tx| s.quick_action(Some(&action.id), tx));
+    assert_eq!(rt.state.project().chart, before);
+    assert_eq!(rt.state.notice, Some("This object isn’t there any more."));
+    let id = rt.state.project().charts[0].id;
+    let project = rt.state.project().id;
+    rt.update(|s, tx| {
+        s.pressing = true;
+        s.quick_action(Some(&format!("chart:{project}:{id}")), tx);
+        s.pressing = false;
+    });
+    let notice = rt.state.notice;
+    assert_eq!(
+        notice,
+        Some("Finish dragging before selecting another object.")
+    );
+}
+
+fn preview_window() -> Runtime<Canvas> {
+    let mut rt = window();
+    rt.click("jump-table-0");
+    rt.update(|s, tx| s.act("add-chart", tx));
+    rt.frame(FRAME);
+    rt.click("chart-edit");
+    rt.frame(FRAME);
+    let (x, y) = rt.find("table-1-A1").unwrap();
+    let (end_x, end_y) = rt.find("table-1-C3").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(end_x, end_y);
+    rt.frame(FRAME);
+    rt.pointer_up(end_x, end_y);
+    rt.frame(FRAME);
+    rt
+}
+
+#[test]
+fn sidebar_objects_preview_names_follow_the_plot() {
+    let mut rt = preview_window();
+    let before = rt.state.chart_data;
+    let key = chart_key(&rt, 0, 0);
+    rt.click("canvas-search");
+    rt.key(Key::Text("Summary".into()).into());
+    rt.frame(FRAME);
+    assert!(rt.find(&key).is_some());
+    rt.key(Key::Command('k').into());
+    rt.frame(FRAME);
+    rt.key(Key::Text("chart summary".into()).into());
+    rt.key(Key::Enter.into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().chart, Some(0));
+    assert_eq!(rt.state.chart_data, before);
+    rt.click("chart-cancel");
+    rt.frame(FRAME);
+    assert!(rt.state.chart_data.is_none());
+    assert!(
+        rt.state
+            .actions()
+            .iter()
+            .any(|a| a.title == "Go to Chart “Revenue”")
+    );
+}

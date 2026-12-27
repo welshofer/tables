@@ -7,6 +7,7 @@ use crate::engine::functions::{FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
+use std::{cell::RefCell, collections::BTreeMap};
 
 /// The functions that work on a canvas. COLUMN would give away where a table is on the temporary
 /// sheet.
@@ -20,10 +21,14 @@ pub(super) struct Results {
     calc: Calc,
     bands: Vec<Rect>,
     sources: Vec<(uuid::Uuid, String, u32, u32, Sheet)>,
+    shown: RefCell<BTreeMap<Pos, String>>,
+    #[cfg(test)]
+    pub(super) displays: std::cell::Cell<usize>,
 }
 
 impl Results {
     pub(super) fn run(&mut self, tables: &[Table]) {
+        self.shown.get_mut().clear();
         match self.prepare(tables) {
             Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
             None => self.calc.run(&self.sheet, now_serial()),
@@ -37,6 +42,7 @@ impl Results {
 
     /// The same as at an earlier moment.
     pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
+        self.shown.get_mut().clear();
         match self.prepare(tables) {
             Some(changed) => self.calc.changed(&self.sheet, &changed, moment),
             None => self.calc.again(&self.sheet, moment),
@@ -152,7 +158,21 @@ impl Results {
     }
 
     pub(super) fn display(&self, i: usize, p: Pos) -> String {
-        self.calc.display(&self.sheet, self.address(i, p))
+        let at = self.address(i, p);
+        let mut shown = self.shown.borrow_mut();
+        if let Some(text) = shown.get(&at) {
+            return text.clone();
+        }
+        if shown.len() >= 4_096 {
+            shown.clear();
+        }
+        #[cfg(test)]
+        self.displays.set(self.displays.get() + 1);
+        let text = self.calc.display(&self.sheet, at);
+        if text.len() <= 4_096 {
+            shown.insert(at, text.clone());
+        }
+        text
     }
 
     pub(super) fn format(&self, i: usize, p: Pos) -> Format {
@@ -455,5 +475,41 @@ mod tests {
         }
         times.sort_by(f64::total_cmp);
         eprintln!("SP-1: 100,000 formulas, edit + recalculate: {times:?} ms");
+    }
+
+    #[test]
+    fn sp2_display_cache_is_bounded_and_follows_recalculation() {
+        let mut tables = pair();
+        tables[0].rows = 2_000;
+        tables[0].sheet.enter(A1, "12%");
+        tables[1].sheet.enter(A1, "=Revenue::A1+Revenue::A1");
+        let mut results = Results::default();
+        results.run(&tables);
+        assert_eq!(results.display(1, A1), "24%");
+        assert_eq!(results.display(1, A1), "24%");
+        assert_eq!(results.displays.get(), 1);
+        for row in 0..2_000 {
+            for col in 0..4 {
+                let at = Pos::new(col, row);
+                assert_eq!(
+                    results.display(0, at),
+                    results.calc.display(&results.sheet, at)
+                );
+            }
+        }
+        assert!(results.shown.borrow().len() <= 4_096);
+        tables[0].sheet.enter(A1, "25%");
+        results.run(&tables);
+        assert_eq!(results.display(1, A1), "50%");
+        tables[1]
+            .sheet
+            .restyle(Rect::cell(A1), |s| s.decimals = Some(2));
+        results.again(&tables);
+        assert_eq!(results.display(1, A1), "50.00%");
+        let long = "x".repeat(4_097);
+        tables[0].sheet.enter(A1, &long);
+        results.run(&tables);
+        assert_eq!(results.display(0, A1), long);
+        assert!(!results.shown.borrow().contains_key(&A1));
     }
 }

@@ -230,6 +230,8 @@ A row with totals at the end of the source isn’t counted again. If one is, tur
 - **Format → Copy Style** (Option-Command-C) takes the look of a cell, text box or table. **Paste Style** (Option-Command-V) gives it to what you select next. Values and number formats stay as they are.
 - **Format → Checkbox**, **Star Rating** and **Pop-Up Menu** make cells you click. Space works the selected ones. A pop-up menu starts with the values its cells hold. Edit its choices in the inspector. Checkboxes and lists of choices come from Google Sheets and go back there.
 - **Format → Highlight Cells…** colors cells by their value, such as amounts below zero, dates before a day, or text that contains a word. The first rule that fits wins. Rules from Google Sheets come along. Rules you make here stay here.
+
+  Large tables draw only the cells near the window. Scrolling reuses how unchanged values are shown, and numeric highlighting rules prepare their comparisons once per table rather than for every cell.
 - **Insert → Note…** (Option-Command-M) writes a note beside a cell. A cell with a note has a mark in its corner; rest the pointer on it to read. Notes stay with their cell when you sort. Those from Google Sheets come along, and yours go there with your edits.
 - Click a table title to finish a note, then use Tab to visit objects. Clicking a checkbox or star after typing in a text box returns the keyboard to the cells, so Tab and Space keep working there.
 - Escape ends one thing at a time: first a waiting copy or cut, or a message, then the cell selection. From an inspector button, Escape returns to the canvas without changing your selection, as F6 does.

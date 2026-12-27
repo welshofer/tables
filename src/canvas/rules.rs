@@ -12,6 +12,11 @@ use rune::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static NUMBER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Test {
     #[default]
@@ -87,6 +92,8 @@ pub(super) struct Rule {
 }
 
 fn number(typed: &str) -> Option<f64> {
+    #[cfg(test)]
+    NUMBER_READS.with(|count| count.set(count.get() + 1));
     match parse_literal(typed).0 {
         Value::Num(n) => Some(n),
         _ => None,
@@ -154,14 +161,58 @@ impl Rule {
     }
 }
 
+struct Prepared<'a> {
+    rule: &'a Rule,
+    numbers: [Option<f64>; 2],
+}
+
+impl Prepared<'_> {
+    fn passes(&self, value: &Value, shown: &str) -> bool {
+        let n = match value {
+            Value::Num(n) => Some(*n),
+            _ => None,
+        };
+        let pair = n.zip(self.numbers[0]);
+        let between = pair
+            .zip(self.numbers[1])
+            .map(|((n, a), b)| (a.min(b)..=a.max(b)).contains(&n));
+        match self.rule.test {
+            Test::More => pair.is_some_and(|(n, a)| n > a),
+            Test::AtLeast => pair.is_some_and(|(n, a)| n >= a),
+            Test::Less => pair.is_some_and(|(n, a)| n < a),
+            Test::AtMost => pair.is_some_and(|(n, a)| n <= a),
+            Test::Between => between == Some(true),
+            Test::Outside => between == Some(false),
+            Test::Is | Test::IsNot if self.numbers[0].is_some() => {
+                pair.map(|(n, a)| Value::Num(n).compare(&Value::Num(a)).is_eq())
+                    == Some(self.rule.test == Test::Is)
+            }
+            _ => self.rule.passes(value, shown),
+        }
+    }
+}
+
 impl Table {
-    /// Gives a cell the looks of the first rule it passes.
-    pub(super) fn highlight(&self, at: Pos, value: &Value, shown: &str, style: &mut Style) {
-        let mut rules = self.rules.iter().filter(|rule| rule.rect().contains(at));
-        if let Some(rule) = rules.find(|rule| rule.passes(value, shown)) {
-            style.fill = rule.fill.or(style.fill);
-            style.color = rule.color.or(style.color);
-            style.bold |= rule.bold;
+    /// Prepare comparisons once for all the visible cells of a table.
+    pub(super) fn highlighter(&self) -> impl Fn(Pos, &Value, &str, &mut Style) + '_ {
+        let rules: Vec<_> = self
+            .rules
+            .iter()
+            .map(|rule| Prepared {
+                rule,
+                numbers: [0, 1].map(|i| rule.values.get(i).and_then(|s| number(s))),
+            })
+            .collect();
+        move |at, value, shown, style| {
+            let mut matches = rules.iter().filter(|r| r.rule.rect().contains(at));
+            if let Some(rule) = matches
+                .find(|rule| rule.passes(value, shown))
+                .map(|r| r.rule)
+            {
+                style.fill = rule.fill.or(style.fill);
+                style.color = rule.color.or(style.color);
+                style.bold |= rule.bold;
+            }
         }
     }
 
@@ -428,6 +479,54 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sp2_prepared_rules_match_the_original_predicate() {
+        let mut table = Table::new("Rules", crate::engine::Sheet::default());
+        let inputs = [
+            "",
+            "5",
+            "-0.1",
+            "12%",
+            "Rent",
+            "'5",
+            "TRUE",
+            "=1/0",
+            "Jan 5, 2026",
+        ];
+        let mut seed = 73_u64;
+        for row in 0..30 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            table.sheet.enter(
+                Pos::new(0, row),
+                inputs[(seed >> 32) as usize % inputs.len()],
+            );
+        }
+        table.rows = 30;
+        let mut results = super::super::calc::Results::default();
+        results.run(std::slice::from_ref(&table));
+        for (test, _) in Test::ALL {
+            for values in [["5", "9"], ["Jan 1, 2026", "Jan 6, 2026"], ["'5", "rent"]] {
+                table.rules = vec![Rule {
+                    area: [0, 0, 0, 29],
+                    test,
+                    values: values.map(String::from).to_vec(),
+                    fill: Some(Tint::Green),
+                    color: None,
+                    bold: false,
+                }];
+                let highlight = table.highlighter();
+                for row in 0..30 {
+                    let at = Pos::new(0, row);
+                    let (value, shown) = (results.value(0, at), results.display(0, at));
+                    let expected = table.rules[0].passes(&value, &shown);
+                    let mut style = Style::default();
+                    highlight(at, &value, &shown, &mut style);
+                    assert_eq!(style.fill.is_some(), expected, "{test:?}, {shown}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn each_test_looks_at_numbers_or_at_what_a_cell_shows() {

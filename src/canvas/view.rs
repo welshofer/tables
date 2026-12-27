@@ -1033,6 +1033,7 @@ fn table(
         }
         x += w;
     }
+    let highlight = (!rows.is_empty() && !columns.is_empty()).then(|| table.highlighter());
     let paint = |p: Pos, slot: usize, style: &Style| palette.paint(t, table, p, slot, style);
     let gap = if table.gridlines { 1.0 } else { 0.0 };
     // What is in a row is kept together, as VoiceOver moves in a table by its rows.
@@ -1101,8 +1102,8 @@ fn table(
                 let mut style = table.sheet.style(p);
                 let value = project.results.value(i, p);
                 let linked = project.cell_link(i, p).is_some();
-                if !table.rules.is_empty() {
-                    table.highlight(p, &value, &project.results.display(i, p), &mut style);
+                if let Some(highlight) = &highlight {
+                    highlight(p, &value, &project.results.display(i, p), &mut style);
                 }
                 let typing = chosen && s.editing.is_some();
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);

@@ -744,6 +744,109 @@ fn statistics_match_reference_values() {
 }
 
 #[test]
+fn fx3_equal_decimal_samples_have_exactly_zero_spread() {
+    for name in ["VAR", "VARP", "STDEV", "STDEVP", "AVEDEV"] {
+        for values in ["0.1,0.1,0.1", "1E300,1E300,1E300"] {
+            assert_eq!(show(&format!("={name}({values})")), "0", "{name}: {values}");
+        }
+    }
+    check(&[
+        ("=VAR(1E15,1E15+1,1E15+2)", "1"),
+        ("=ROUND(VARP(1E15,1E15+1,1E15+2),9)", "0.666666667"),
+        ("=VAR(0.1)", "#DIV/0!"),
+        ("=VARP(0.1)", "0"),
+        ("=VAR(1,1/0)", "#DIV/0!"),
+    ]);
+}
+
+#[test]
+fn fx3_regression_and_covariance_ignore_large_common_offsets() {
+    for (x0, y0) in [(0.0, 0.0), (1e15, 1e15), (1e15, -1e15)] {
+        let mut s = Sheet::default();
+        for (row, y) in [0.0, 2.0, 2.0, 4.0].into_iter().enumerate() {
+            s.enter(Pos::new(0, row as u32), &(x0 + row as f64).to_string());
+            s.enter(Pos::new(1, row as u32), &(y0 + y).to_string());
+        }
+        s.enter(pos("C1"), "=STEYX(B1:B4,A1:A4)");
+        s.enter(pos("C2"), &format!("=FORECAST({},B1:B4,A1:A4)", x0 + 2.5));
+        let c = calc(&s);
+        let Value::Num(error) = c.value(pos("C1")) else {
+            panic!("STEYX");
+        };
+        assert!(
+            (error - 0.6324555320336759).abs() < 1e-12,
+            "{x0}, {y0}: {error}"
+        );
+        assert_eq!(c.value(pos("C2")), Value::Num(y0 + 3.2));
+    }
+    let s = sheet(&[
+        ("A1", "1000000000000000"),
+        ("A2", "1000000000000001"),
+        ("A3", "1000000000000001"),
+        ("B1", "1000000000000000"),
+        ("B2", "1000000000000000"),
+        ("B3", "1000000000000001"),
+        ("C1", "=COVARIANCE.P(A1:A3,B1:B3)"),
+        ("C2", "=COVARIANCE.S(A1:A3,B1:B3)"),
+    ]);
+    let c = calc(&s);
+    for (cell, expected) in [("C1", 1.0 / 9.0), ("C2", 1.0 / 6.0)] {
+        let Value::Num(actual) = c.value(pos(cell)) else {
+            panic!("{cell}");
+        };
+        assert!((actual - expected).abs() < 1e-12, "{cell}: {actual}");
+    }
+}
+
+#[test]
+fn fx3_student_t_is_continuous_at_large_degrees() {
+    // The normal-limit expansion gives this tail to well beyond these digits.
+    for degrees in [999999999, 1000000000, 1000000001] {
+        let s = sheet(&[
+            ("A1", &format!("=T.DIST.RT(1.73,{degrees})")),
+            ("A2", &format!("=T.DIST(-1.73,{degrees},TRUE)")),
+            ("A3", &format!("=T.INV(1-A1,{degrees})")),
+        ]);
+        let c = calc(&s);
+        for cell in ["A1", "A2"] {
+            let Value::Num(actual) = c.value(pos(cell)) else {
+                panic!("{cell}");
+            };
+            assert!(
+                (actual - 0.0418151377678661).abs() < 1e-12,
+                "{degrees}: {actual}"
+            );
+        }
+        let Value::Num(inverse) = c.value(pos("A3")) else {
+            panic!("inverse");
+        };
+        assert!((inverse - 1.73).abs() < 1e-10, "{degrees}: {inverse}");
+    }
+}
+
+#[test]
+fn fx3_gamma_preserves_distance_from_negative_integer_poles() {
+    // Reference values from the platform's independent gamma implementation.
+    for (input, expected) in [
+        ("-1E-12", -1000000000000.5773),
+        ("-1+1E-12", -1000022122209.926),
+        ("-1-1E-12", 999911107319.8473),
+        ("-10+1E-12", 275548.6958009871),
+    ] {
+        let s = sheet(&[("A1", &format!("=GAMMA({input})"))]);
+        let Value::Num(actual) = calc(&s).value(pos("A1")) else {
+            panic!("{input}");
+        };
+        assert!((actual / expected - 1.0).abs() < 1e-12, "{input}: {actual}");
+    }
+    check(&[
+        ("=GAMMA(-1)", "#NUM!"),
+        ("=GAMMA(0)", "#NUM!"),
+        ("=GAMMA(5)", "24"),
+    ]);
+}
+
+#[test]
 fn statistics_reject_invalid_arguments() {
     check(&[
         ("=COVARIANCE.P(B2:B4,C2:C5)", "#N/A"),

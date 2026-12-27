@@ -1,7 +1,7 @@
 //! Sample statistics and normal and Student’s t distributions.
 
 use super::curve::gamma;
-use super::functions::{Args, mean, sorted};
+use super::functions::{Args, center, mean, sorted};
 use super::maths::line;
 use super::value::{ErrorKind, Value};
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
@@ -152,7 +152,7 @@ fn student_tail(x: f64, d: f64) -> f64 {
         return (1.0 / x).atan() / PI;
     }
     // The normal expansion avoids subtracting large log-gammas.
-    if d >= 1e9 {
+    if d >= 1e9 || d >= 1e7 && x <= 8.0 {
         let x = x.min(40.0);
         let u = x * x;
         return normal_tail(x)
@@ -168,7 +168,7 @@ fn student_tail(x: f64, d: f64) -> f64 {
     }
 }
 fn student_density(x: f64, d: f64) -> f64 {
-    if d >= 1e9 {
+    if d >= 1e9 || d >= 1e7 && x.abs() <= 8.0 {
         let x = x.clamp(-40.0, 40.0);
         let u = x * x;
         return normal_density(x)
@@ -273,27 +273,31 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
                         return Err(ErrorKind::Div0);
                     }
                     let (xs, ys): (Vec<_>, Vec<_>) = points.iter().copied().unzip();
-                    let (mx, my) = (mean(&xs)?, mean(&ys)?);
-                    points.iter().map(|(x, y)| (x - mx) * (y - my)).sum::<f64>() / n
+                    let ((x0, mx), (y0, my)) = (center(&xs)?, center(&ys)?);
+                    points
+                        .iter()
+                        .map(|(x, y)| ((x - x0) - mx) * ((y - y0) - my))
+                        .sum::<f64>()
+                        / n
                 }
                 "RSQ" | "STEYX" => {
                     let points = a.pairs(0, false)?;
                     if name == "RSQ" && points.is_empty() {
                         return Err(ErrorKind::NA);
                     }
-                    let (slope, height, fit) = line(&points)?;
+                    let line = line(&points)?;
                     if name == "RSQ" {
-                        if !fit.is_finite() {
+                        if !line.fit.is_finite() {
                             return Err(ErrorKind::Div0);
                         }
-                        fit * fit
+                        line.fit * line.fit
                     } else {
                         if points.len() < 3 {
                             return Err(ErrorKind::Div0);
                         }
                         (points
                             .iter()
-                            .map(|(x, y)| (y - height - slope * x).powi(2))
+                            .map(|(x, y)| line.distance(*x, *y).powi(2))
                             .sum::<f64>()
                             / (points.len() - 2) as f64)
                             .sqrt()
@@ -311,12 +315,10 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
                     mean(&ns[trim..ns.len() - trim])?
                 }
                 "DEVSQ" | "SKEW" | "KURT" => {
-                    // Counted from the first one, as in `line`.
                     let ns = a.nums(0)?;
-                    let first = *ns.first().ok_or(ErrorKind::Div0)?;
-                    let ns: Vec<_> = ns.iter().map(|x| x - first).collect();
-                    let (n, m) = (ns.len() as f64, mean(&ns)?);
-                    let squares = ns.iter().map(|x| (x - m).powi(2)).sum::<f64>();
+                    let (first, m) = center(&ns)?;
+                    let n = ns.len() as f64;
+                    let squares = ns.iter().map(|x| ((x - first) - m).powi(2)).sum::<f64>();
                     if name == "DEVSQ" {
                         return Ok(squares);
                     }
@@ -324,7 +326,11 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
                         return Err(ErrorKind::Div0);
                     }
                     let sd = (squares / (n - 1.0)).sqrt();
-                    let moment = |k| ns.iter().map(|x| ((x - m) / sd).powi(k)).sum::<f64>();
+                    let moment = |k| {
+                        ns.iter()
+                            .map(|x| (((x - first) - m) / sd).powi(k))
+                            .sum::<f64>()
+                    };
                     if name == "SKEW" {
                         n * moment(3) / ((n - 1.0) * (n - 2.0))
                     } else {

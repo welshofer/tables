@@ -138,7 +138,14 @@ pub(super) fn gamma(z: f64) -> f64 {
         1.505_632_735_149_311_6e-7,
     ];
     if z < 0.5 {
-        let sign = (PI * z).sin();
+        // Reduce the angle first to keep the distance from a pole.
+        let nearest = z.round();
+        let sign = (PI * (z - nearest)).sin();
+        let sign = if nearest.rem_euclid(2.0) == 0.0 {
+            sign
+        } else {
+            -sign
+        };
         return (PI.ln() - sign.abs().ln() - super::statistics::log_gamma(1.0 - z))
             .exp()
             .copysign(sign);

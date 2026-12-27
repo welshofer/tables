@@ -297,7 +297,7 @@ Unit names include `day`, `bushel`, `Pica2` and `Pica3` (also with `^`), and `u`
 
 Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
 
-Statistics keep their accuracy for constant samples and very small probabilities, with rounding noise removed at trimmed-mean and exclusive-percentile boundaries.
+Equal samples have exactly zero variance and standard deviation, including decimals such as 0.1. Regression and covariance keep small differences between large amounts; Student’s t probabilities stay accurate with very large samples, and **GAMMA** keeps its accuracy near negative whole numbers. Trimmed means and exclusive percentiles ignore rounding noise at their boundaries.
 
 Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
 

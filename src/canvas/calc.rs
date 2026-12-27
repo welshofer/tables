@@ -275,6 +275,92 @@ mod tests {
     }
 
     #[test]
+    fn fx1_cycle_members_cannot_catch_their_own_error() {
+        for (first, second) in [(B2, Pos::new(2, 1)), (Pos::new(2, 1), B2)] {
+            let mut tables = pair();
+            tables[0].sheet.enter(first, &format!("={second}"));
+            tables[0]
+                .sheet
+                .enter(second, &format!("=IFERROR({first},7)"));
+            let mut results = Results::default();
+            results.run(&tables);
+            for at in [first, second] {
+                assert_eq!(results.display(0, at), "#CIRC!", "{at}");
+            }
+            // A new reader sorts before the cached circle.
+            tables[0]
+                .sheet
+                .enter(Pos::new(0, 1), &format!("=IFERROR({second},0)"));
+            results.again(&tables);
+            assert_eq!(results.value(0, Pos::new(0, 1)), Value::Num(0.0));
+            let mut full = Results::default();
+            full.at(results.moment(), &tables);
+            assert_eq!(results.calc.values(), full.calc.values());
+        }
+    }
+
+    #[test]
+    fn fx1_overlapping_cycles_leave_only_readers_to_normal_error_rules() {
+        let mut tables = pair();
+        tables[0].cols = 6;
+        for (col, input) in [
+            (0, "=B2+C2"),
+            (1, "=IFERROR(A2,7)"),
+            (2, "=IFERROR(B2,8)"),
+            (3, "=IFERROR(A2,9)"),
+            (4, "=ISERROR(B2)"),
+            (5, "=FORMULATEXT(A2)"),
+        ] {
+            tables[0].sheet.enter(Pos::new(col, 1), input);
+        }
+        tables[1].sheet.enter(A1, "=Revenue::B2");
+        tables[1].sheet.enter(B2, "=IFERROR(Revenue::C2,12)");
+        let mut results = Results::default();
+        results.run(&tables);
+        for col in 0..3 {
+            assert_eq!(results.display(0, Pos::new(col, 1)), "#CIRC!");
+        }
+        assert_eq!(results.value(0, Pos::new(3, 1)), Value::Num(9.0));
+        assert_eq!(results.value(0, Pos::new(4, 1)), Value::Bool(true));
+        assert_eq!(results.value(0, Pos::new(5, 1)), Value::text("=B2+C2"));
+        assert_eq!(results.display(1, A1), "#CIRC!");
+        assert_eq!(results.value(1, B2), Value::Num(12.0));
+    }
+
+    #[test]
+    fn fx1_editing_breaking_and_reopening_cross_table_cycles_agree() {
+        let mut tables = pair();
+        tables[0].sheet.enter(B2, "=IFERROR(Summary::B2,7)");
+        tables[1].sheet.enter(B2, "=IFERROR(Revenue::B2,8)");
+        tables[1].sheet.enter(A1, "=IFERROR(B2,9)");
+        let mut results = Results::default();
+        results.run(&tables);
+        for input in ["3", "=IFERROR(Revenue::B2,8)", "=B2", ""] {
+            tables[1].sheet.enter(B2, input);
+            results.again(&tables);
+            let mut reopened = pair();
+            for (to, from) in reopened.iter_mut().zip(&tables) {
+                let saved = crate::store::SheetData::of(&from.sheet);
+                let saved: crate::store::SheetData =
+                    serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+                to.sheet = saved.sheet();
+            }
+            let mut full = Results::default();
+            full.at(results.moment(), &reopened);
+            assert_eq!(results.calc.values(), full.calc.values(), "{input}");
+            if input.starts_with('=') {
+                assert_eq!(results.display(1, B2), "#CIRC!");
+                assert_eq!(results.value(1, A1), Value::Num(9.0));
+            } else {
+                assert_eq!(
+                    results.value(0, B2),
+                    Value::Num(if input.is_empty() { 0.0 } else { 3.0 })
+                );
+            }
+        }
+    }
+
+    #[test]
     fn addresses_stay_inside_their_table() {
         let mut tables = pair();
         tables[1].cols = 5;

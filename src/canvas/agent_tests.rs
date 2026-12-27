@@ -1167,6 +1167,233 @@ fn command_line_scripts_thrown_text_has_no_invented_line() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_finds_columns_and_reads_live_lists() {
+    let mut w = Window::open();
+    let source = r#"
+const c = canvas, t = c.getTable("Revenue");
+print(t.header, t.columns.map(c => c.name));
+print(t.find("sales").getValue(), t.find("B").getDisplayValue());
+const before = c.getTables().length;
+c.addTable("Archive", [["Name"], ["Tea"]]);
+print(c.tables.length - before, c.tables.at(-1).getCell("A2").getValue());
+print(c.charts);
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[\"Channel\",\"Sales\",\"Costs\",\"Profit\"] [\"Channel\",\"Sales\",\"Costs\",\"Profit\"]\nSales Sales\n1 Tea\n[]\n"
+    );
+    w.rt.click("table-0-B2");
+    w.rt.click("add-chart");
+    assert_eq!(
+        w.cli(&["run", "--eval", "print(canvas.charts)"], None)
+            .unwrap(),
+        "[\"Revenue\"]\n"
+    );
+    let source = r#"
+const t = canvas.addTable("Names", [["Same","Same","", "$3"],[1,2,3,4]]);
+print(t.header, t.columns.map(c => c.name), t.find("B").getValues());
+const plain = canvas.addTable("Plain", [[1,2]], {header:false});
+print(plain.header, plain.find("A").getValues());
+const empty = canvas.addTable("Empty", [], {header:false});
+print(empty.columns.length, empty.find("D").values.length);
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[\"Same\",\"Same\",\"\",\"$3.00\"] [\"A\",\"B\",\"C\",\"$3.00\"] [[\"Same\"],[2]]\n[] [[1]]\n4 6\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_clear_preserves_style_notes_and_one_undo() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .set_note(B2, Some("Keep this note."));
+    });
+    w.rt.frame(FRAME);
+    let source = r#"
+const t = canvas.getTable("Revenue"), r = t.getRange("B2:D3");
+r.clear().clearContent();
+print(r.getValues(), t.getRange("A2").getDisplayValues());
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[null,null,null],[null,null,null]] [[\"Online\"]]\n"
+    );
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(t.sheet.style(B2).format, Format::Currency);
+    assert_eq!(t.sheet.note(B2), Some("Keep this note."));
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    let source = r#"
+const t = canvas.getTable("Revenue");
+t.getCell("B2").setValue(8);
+t.getRange("C2:D2").setInputs([["'007", "=B2*2"]]);
+print(t.getRange("B2:D2").getValues(), t.getRange("C2:D2").getInputs());
+t.getRange("B3:C3").setValues([[2,3]]);
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[8,\"007\",16]] [[\"'007\",\"=B2*2\"]]\n"
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(
+        w.cli(
+            &[
+                "run",
+                "--eval",
+                "print(canvas.table('Revenue').cell('D2').value)"
+            ],
+            None
+        )
+        .unwrap(),
+        "16\n"
+    );
+    let source = "canvas.table('Revenue').addRows({Channel:'Phone', Sales:9})";
+    w.cli(&["run", "--eval", source], None).unwrap();
+    assert_eq!(w.input(0, 0, 6), "Phone");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_mistakes_say_what_to_choose() {
+    let mut w = Window::open();
+    for (source, message) in [
+        ("canvas.table('Missing')", "Choose “Revenue”, “Summary”"),
+        ("canvasNamed('Missing')", "Choose “Sales overview”"),
+        (
+            "canvas.table('Revenue').find('Missing')",
+            "Choose “Channel”, “Sales”",
+        ),
+        (
+            "canvas.table('Revenue').add({Missing:3})",
+            "Choose “Channel”, “Sales”",
+        ),
+        (
+            "canvas.addTable('Invalid', [], {headers:true})",
+            "Table options are header and footer",
+        ),
+        (
+            "canvas.addTable('Invalid', [], {footer:1})",
+            "Set each to true or false",
+        ),
+    ] {
+        let (code, error) = w.cli(&["run", "--eval", source], None).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(error.contains(message), "{error}");
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+    }
+    let source = "const t = canvas.addTable('Case', [['Name', 'name']]); t.find('name')";
+    assert!(
+        w.cli(&["run", "--eval", source], None)
+            .unwrap_err()
+            .1
+            .contains("Use a column letter")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_find_uses_shown_headings_before_letters() {
+    let mut w = Window::open();
+    let source = r#"
+const t = canvas.addTable("Letters", [["","A","B"],["Sam",10,20]]);
+t.find(t.header[1]).clear();
+print(t.range("A2:C2").values);
+const s = canvas.addTable("Spaces", [["'Sales ","Sales"],[10,20]]);
+try { s.find(s.header[0]).clear(); } catch(e) { print(e.message.includes("Several")); }
+print(s.range("A2:B2").values);
+const u = canvas.addTable("Unique", [["'Sales "],[30]]);
+print(u.find(u.header[0]).values);
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[\"Sam\",null,20]]\ntrue\n[[10,20]]\n[[\"Sales \"],[30]]\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_lists_keep_metadata_and_json() {
+    let mut w = Window::open();
+    let source = "print(canvas.tables.filter(t => t.used).map(t => [t.name,t.size,t.pivot_of])); print(canvases);";
+    let out = w.cli(&["run", "--eval", source], None).unwrap();
+    let mut lines = out.lines();
+    assert_eq!(
+        lines.next().unwrap(),
+        "[[\"Revenue\",\"A1:D6\",null],[\"Summary\",\"A1:D6\",null]]"
+    );
+    let all: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(all[0]["tables"][0]["size"], "A1:D6");
+    assert_eq!(all[0]["tables"][0]["used"], "A1:D6");
+    assert_eq!(all[0]["charts"], json!([]));
+    let out = w
+        .cli(&["run", "--eval", "print(canvas.tables[0])"], None)
+        .unwrap();
+    let table: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!(table["used"], "A1:D6");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_clear_never_formats_empty_rows() {
+    let mut w = Window::open();
+    let source = "canvas.addTable('Styles', [['Price','Rate'],['$10','10%'],[]]); canvas.table('Styles').range('A2:A3').clear();";
+    w.cli(&["run", "--eval", source], None).unwrap();
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(t.sheet.style(Pos::new(0, 2)), Style::default());
+    assert_eq!(t.sheet.style(Pos::new(1, 2)), Style::default());
+    assert_eq!(t.sheet.style(Pos::new(1, 1)).format, Format::Percent);
+    w.shortcut('z');
+    assert_eq!(w.input(2, 0, 1), "$10");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_listing_reports_keep_added_fields() {
+    let mut w = Window::open();
+    let source = r#"
+const report = canvases.flatMap(c => c.tables.map(t => ({...t, canvas:c.name})));
+print(report.filter(t => t.used).length);
+const t = canvas.tables[0]; t.owner = "Sam"; print(t);
+const c = canvas; c.period = "March"; print(c);
+"#;
+    let out = w.cli(&["run", "--eval", source], None).unwrap();
+    let mut lines = out.lines();
+    assert_eq!(lines.next().unwrap(), "2");
+    let table: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(table["owner"], "Sam");
+    assert_eq!(table["size"], "A1:D6");
+    let canvas: Json = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(canvas["period"], "March");
+    assert_eq!(canvas["tables"][0]["used"], "A1:D6");
+    assert_eq!(canvas["charts"], json!([]));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_model_listed_tables_follow_growth() {
+    let mut w = Window::open();
+    let source = r#"
+const t = canvas.getTables().find(t => t.name === "Summary");
+print(t.addRows([["Tax",90]]).size, t.size, t.used);
+print(t.getRange(t.size).getValues().at(-1));
+t.getCell("E8").setValue(1); print(t.size, t.used);
+t.getRange("F9").setValues([[2]]); print(t.size, t.used);
+"#;
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "A1:D7 A1:D7 A1:D7\n[\"Tax\",90,null,90]\nA1:E8 A1:E8\nA1:F9 A1:F9\n"
+    );
+}
+
 #[test]
 fn an_agent_finds_every_canvas_and_table() {
     let mut w = Window::open();

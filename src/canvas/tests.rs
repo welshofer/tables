@@ -73,6 +73,321 @@ struct Window {
     rt: Runtime<Canvas>,
 }
 
+#[test]
+fn handles_keep_starting_row_boundaries() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet.clear(Rect::new(Pos::new(3, 0), Pos::new(3, 5)));
+        t.sheet.restyle(Rect::cell(Pos::new(3, 5)), |st| {
+            st.wrap = true;
+            st.size = Some(48);
+        });
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_down(x, y);
+    for dx in [-104.0, -110.0] {
+        w.rt.pointer_move(x + dx, y);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    }
+    w.rt.pointer_up(x - 110.0, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].cols, 3);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].cols, 4);
+}
+
+#[test]
+fn handles_and_column_commands_copy_shared_formats() {
+    for command in ["click", "drag", "before", "after"] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.rt.update(|s, _| {
+            let t = &mut s.project_mut().tables[0];
+            t.header_col = true;
+            t.footer = true;
+            for (row, format) in [(1, Format::Currency), (2, Format::Checkbox)] {
+                t.sheet
+                    .restyle(Rect::new(Pos::new(1, row), Pos::new(3, row)), |st| {
+                        st.format = format;
+                        st.fill = Some(Tint::Purple);
+                        st.bold = true;
+                        st.align = Some(HAlign::Right);
+                    });
+            }
+            for (col, tint) in [(1, Tint::Blue), (2, Tint::Orange), (3, Tint::Green)] {
+                for row in [0, 5] {
+                    t.sheet
+                        .restyle(Rect::cell(Pos::new(col, row)), |st| st.fill = Some(tint));
+                }
+            }
+        });
+        w.rt.frame(FRAME);
+        match command {
+            "click" => w.rt.click("table-0-add-column"),
+            "drag" => {
+                let (x, y) = w.at("table-0-add-column");
+                w.drag((x, y), (x + 104.0, y));
+            }
+            "before" => w.menu("table-0-col-1", "col-left"),
+            _ => w.menu("table-0-col-3", "col-right"),
+        }
+        w.rt.frame(FRAME);
+        let t = &w.rt.state.project().tables[0];
+        let col = if command == "before" { 1 } else { 4 };
+        for row in [1, 2] {
+            let style = t.sheet.style(Pos::new(col, row));
+            assert_eq!(style, t.sheet.style(Pos::new(2, row)));
+        }
+        for row in [0, 5] {
+            assert_eq!(t.sheet.style(Pos::new(col, row)).fill, None);
+        }
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].cols, 4);
+    }
+}
+
+#[test]
+fn handles_follow_pinned_headings() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].freeze_col = true;
+        p.tables[0].freeze_row = true;
+        p.pan_to([-70.0, -100.0]);
+    });
+    w.rt.frame(FRAME);
+    assert!((w.at("table-0-add-column").1 - w.at("table-0-col-3").1 - 0.5).abs() < 0.01);
+    assert!((w.at("table-0-add-row").0 - w.at("table-0-row-2").0 - 0.5).abs() < 0.01);
+    w.rt.click("table-0-add-column");
+    w.rt.click("table-0-add-row");
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.cols, t.rows), (5, 7));
+}
+
+#[test]
+fn handles_do_nothing_while_another_one_is_dragged() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 34.0);
+    w.rt.frame(FRAME);
+    w.rt.update(|_, tx| tx.focus("table-0-add-column", true));
+    w.press(Key::Enter);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y + 34.0);
+    w.rt.frame(1.0);
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.cols, t.rows), (4, 6));
+    assert!(t.sheet.cells().keys().all(|at| at.col < 4 && at.row < 6));
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[0].cols, 4);
+}
+
+#[test]
+fn handles_keep_blank_noted_cells() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2]
+            .sheet
+            .set_note(Pos::new(3, 5), Some("Keep this note."))
+    });
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-2-resize");
+    w.drag((x, y), (x - 500.0, y - 300.0));
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!((t.cols, t.rows), (4, 6));
+    assert_eq!(t.sheet.note(Pos::new(3, 5)), Some("Keep this note."));
+}
+
+#[test]
+fn edge_handles_click_preview_shrink_and_undo_at_every_zoom() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let mut w = Window::open();
+        w.rt.set_viewport((2300.0, 1500.0), 2.0);
+        w.rt.click("table-0-B2");
+        w.rt.update(|s, tx| {
+            s.project().tables[1].position.set([1500.0, 0.0]);
+            s.zoom_at(zoom, [layout::EDGE; 2], tx);
+        });
+        w.rt.frame(FRAME);
+        let size = |w: &Window| {
+            let t = &w.rt.state.project().tables[0];
+            (t.cols, t.rows)
+        };
+        for (key, click, grown, delta) in [
+            ("table-0-add-column", (5, 6), (6, 6), [208.0, 68.0]),
+            ("table-0-add-row", (4, 7), (4, 8), [208.0, 68.0]),
+        ] {
+            w.rt.click(key);
+            w.rt.frame(FRAME);
+            assert_eq!(size(&w), click, "{key}, {zoom}");
+            w.shortcut('z');
+            assert_eq!(size(&w), (4, 6));
+            let (x, y) = w.at(key);
+            let (dx, dy) = (delta[0] * zoom, delta[1] * zoom);
+            w.rt.pointer_move(x, y);
+            w.rt.pointer_down(x, y);
+            w.rt.frame(FRAME);
+            w.rt.pointer_move(x + dx, y + dy);
+            w.rt.frame(FRAME);
+            assert_eq!(size(&w), grown, "live preview: {key}, {zoom}");
+            assert_eq!(w.rt.state.resizing, Some(0));
+            w.rt.pointer_up(x + dx, y + dy);
+            w.rt.frame(FRAME);
+            assert_eq!(size(&w), grown);
+            w.shortcut('z');
+            assert_eq!(size(&w), (4, 6), "one undo: {key}, {zoom}");
+            let mut redo = KeyEvent::from(Key::Command('z'));
+            redo.mods = Mods::CMD | Mods::SHIFT;
+            w.rt.key(redo);
+            w.rt.frame(FRAME);
+            assert_eq!(size(&w), grown);
+            let (x, y) = w.at(key);
+            w.drag((x, y), (x - 1000.0 * zoom, y - 500.0 * zoom));
+            assert_eq!(size(&w), (4, 6), "occupied cells stop shrinking");
+            w.shortcut('z');
+            assert_eq!(size(&w), grown);
+            w.shortcut('z');
+            assert_eq!(size(&w), (4, 6));
+        }
+        let all = w.rt.elements();
+        let rect = |key: &str| {
+            all.iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [cx, cy, cw, ch] = rect("table-0-add-column");
+        let [rx, ry, rw, rh] = rect("table-0-add-row");
+        let [tx, ty, tw, th] = rect("table-0");
+        assert!(cx >= tx + tw && cy >= ty && cy + ch < ty + th);
+        assert!(ry >= ty + th && rx >= tx && rx + rw < tx + tw);
+        assert_eq!([cw, ch, rw, rh], [24.0 * zoom; 4]);
+    }
+}
+
+#[test]
+fn edge_handles_keep_footer_styles_filters_hidden_rows_and_saved_edits() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.run("footer");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet
+            .restyle(Rect::new(B2, Pos::new(1, 4)), |style| style.italic = true);
+        t.hidden_rows.insert(3);
+        t.hidden_cols.insert(2);
+        p.recalculate();
+    });
+    w.menu("table-0-col-0", "filter:0:1");
+    let (x, y) = w.at("table-0-add-row");
+    w.drag((x, y), (x + 90.0, y + 68.0));
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.cols, t.rows), (4, 8));
+    assert_eq!(t.sheet.input(Pos::new(1, 7)), "=SUM(B2:B7)");
+    assert!(t.is_footer(7) && t.sheet.style(Pos::new(1, 5)).italic);
+    assert_eq!((&t.hidden_rows, &t.hidden_cols), (&[3].into(), &[2].into()));
+    assert_eq!(t.visible_rows().collect::<Vec<_>>(), [0, 1, 7]);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    w.rt.click("table-0-add-row");
+    w.rt.click("table-0-add-column");
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().tables[0].clone();
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 102.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].rows, 10);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y + 102.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[0].same(&before));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.cols, t.rows), (5, 7));
+    assert_eq!(t.sheet.input(Pos::new(1, 6)), "=SUM(B2:B6)");
+    assert!(t.is_footer(6) && t.sheet.style(Pos::new(1, 5)).italic);
+    assert_eq!(t.visible_rows().collect::<Vec<_>>(), [0, 1, 6]);
+    assert_eq!((&t.hidden_rows, &t.hidden_cols), (&[3].into(), &[2].into()));
+}
+
+#[test]
+fn edge_handles_follow_hover_selection_keyboard_and_voiceover_but_not_pivots() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    let opacity = |w: &Window, key: &str| {
+        w.rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("{key}-mark")))
+            .unwrap()
+            .opacity
+    };
+    for handle in ["resize", "add-row", "add-column"] {
+        assert_eq!(opacity(&w, &format!("table-0-{handle}")), 0.0);
+        assert_eq!(opacity(&w, &format!("table-1-{handle}")), 1.0);
+    }
+    let (x, y) = w.at("table-0-A2");
+    w.rt.pointer_move(x, y);
+    w.rt.frame(FRAME);
+    for handle in ["resize", "add-row", "add-column"] {
+        assert_eq!(opacity(&w, &format!("table-0-{handle}")), 1.0);
+    }
+    w.rt.pointer_move(500.0, 600.0);
+    w.rt.frame(FRAME);
+    assert_eq!(opacity(&w, "table-0-add-row"), 0.0);
+    w.rt.click("table-0-title");
+    w.rt.pointer_move(500.0, 600.0);
+    w.rt.frame(FRAME);
+    assert_eq!(opacity(&w, "table-0-add-row"), 1.0);
+    assert_eq!(opacity(&w, "table-1-resize"), 0.0);
+    w.rt.click("table-0-B2");
+    for (key, label) in [
+        ("table-0-add-column", "Add Column"),
+        ("table-0-add-row", "Add Row"),
+    ] {
+        let all = w.rt.elements();
+        let e = all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        assert_eq!(e.accessible_name.as_deref(), Some(label));
+        assert!(e.help.as_ref().unwrap().contains("or drag to add several"));
+        assert!(w.rt.accessibility_action(key, Action::Click, None));
+        w.rt.frame(FRAME);
+    }
+    assert_eq!(
+        (
+            w.rt.state.project().tables[0].cols,
+            w.rt.state.project().tables[0].rows
+        ),
+        (5, 7)
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    w.rt.update(|_, tx| tx.focus("table-0-add-row", true));
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables[0].rows, 7);
+    w.press(Key::Text(" ".into()));
+    assert_eq!(w.rt.state.project().tables[0].rows, 8);
+    w.rt.click("table-0-title");
+    w.run("add-pivot");
+    for handle in ["resize", "add-row", "add-column"] {
+        assert!(w.rt.find(&format!("table-2-{handle}")).is_none());
+    }
+}
+
 impl Window {
     fn open() -> Self {
         let mut rt = build().headless_runtime((1330.0, 740.0), Env::new(false, 2.0));

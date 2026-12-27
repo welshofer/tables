@@ -33,20 +33,41 @@ impl Table {
         above.chain(below).take(2).collect()
     }
 
-    /// Gives cells of these rows that have no look of their own the one that the rows beside them
-    /// share.
-    fn dress(&mut self, first: u32, count: u32) {
-        let beside = self.neighbors(first, count, |_| true);
+    /// Gives new columns the shared look of their neighbors.
+    pub(super) fn dress_columns(&mut self, first: u32, count: u32) {
+        self.dress(first, count, true);
+    }
+
+    fn dress(&mut self, first: u32, count: u32, cols: bool) {
+        let beside = if cols {
+            // One on each side, or two on the same one at an edge.
+            let ordinary = |c: &u32| !(self.header_col && *c == 0);
+            let left: Vec<_> = (0..first).rev().take_while(ordinary).take(2).collect();
+            let right = (first + count..self.cols).take(2);
+            let mut all: Vec<_> = left.into_iter().chain(right).collect();
+            all.sort_by_key(|c| c.abs_diff(first).min(c.abs_diff(first + count - 1)));
+            all.truncate(2);
+            all
+        } else {
+            self.neighbors(first, count, |_| true)
+        };
         let Some(nearest) = beside.first() else {
             return;
         };
-        for col in 0..self.cols {
-            let style = self.sheet.style(Pos::new(col, *nearest));
-            let same = |row: &u32| self.sheet.style(Pos::new(col, *row)) == style;
+        for across in 0..if cols { self.rows } else { self.cols } {
+            let pos = |along| {
+                if cols {
+                    Pos::new(along, across)
+                } else {
+                    Pos::new(across, along)
+                }
+            };
+            let style = self.sheet.style(pos(*nearest));
+            let same = |n: &u32| self.sheet.style(pos(*n)) == style;
             if style == Style::default() || !beside.iter().all(same) {
                 continue;
             }
-            for at in (first..first + count).map(|row| Pos::new(col, row)) {
+            for at in (first..first + count).map(pos) {
                 if self.sheet.cell(at).is_none() {
                     self.sheet.put(
                         at,
@@ -77,7 +98,7 @@ impl Table {
         }
         for Fresh { rows, formulas } in &mut fresh {
             let count = rows.end - rows.start;
-            self.dress(rows.start, count);
+            self.dress(rows.start, count, false);
             let beside = self.neighbors(rows.start, count, |row| !self.is_blank(row));
             *formulas = self.shared(&beside);
         }
@@ -156,7 +177,7 @@ impl Project {
     /// up to there take them in.
     pub(super) fn go_on(&mut self, i: usize, first: u32, count: u32) {
         let table = &mut self.tables[i];
-        table.dress(first, count);
+        table.dress(first, count, false);
         for rule in &mut table.rules {
             let [_, _, top, bottom] = &mut rule.area;
             // A rule for a single row is about that row.

@@ -68,6 +68,14 @@ static RESIZE: Icon = Icon::svg(
     "resize-table",
     r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 12l8-8M9 12l3-3"/></svg>"#,
 );
+static ADD_COLUMN: Icon = Icon::svg(
+    "add-column",
+    r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4v8M10 4v8"/></svg>"#,
+);
+static ADD_ROW: Icon = Icon::svg(
+    "add-row",
+    r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h8M4 10h8"/></svg>"#,
+);
 
 pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     cx.keyboard_focus_only();
@@ -1305,30 +1313,87 @@ fn table(
                 .inert(),
         );
     }
-    let grip = el()
-        .key(format!("table-{i}-resize"))
+    let in_use = selected || project.cells_selected() && project.active.0 == i;
+    let grip = |name: &str, glyph: &'static Icon| {
+        el().key(format!("table-{i}-{name}"))
+            .size(24.0, 24.0)
+            .center()
+            .child(
+                el().key(format!("table-{i}-{name}-mark"))
+                    .size(18.0, 18.0)
+                    .group_opacity(if in_use { 1.0 } else { 0.0 }, 1.0)
+                    .group_motion(Spring::NONE, Spring::NONE)
+                    .radius(9.0)
+                    .fill(t.panel)
+                    .border(1.0, t.edge)
+                    .shadow(1.0, 4.0, t.shadow)
+                    .center()
+                    .child(icon(glyph, 14.0).color(color)),
+            )
+    };
+    let corner = grip("resize", &RESIZE)
         .label(format!("Resize {}", table.name))
         .help("Drag to resize rows and columns")
         .absolute(width - 12.0, height - 12.0)
-        .size(24.0, 24.0)
-        .center()
         .cursor(Cursor::ResizeNwse)
-        .child(
-            el().size(18.0, 18.0)
-                .radius(9.0)
-                .fill(t.panel)
-                .border(1.0, t.edge)
-                .shadow(1.0, 4.0, t.shadow)
-                .center()
-                .child(icon(&RESIZE, 14.0).color(color)),
-        )
-        .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, d, tx));
+        .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, None, d, tx));
+    let edge = |cols: bool| {
+        let (name, glyph, x, y, cursor) = if cols {
+            (
+                "Column",
+                &ADD_COLUMN,
+                width,
+                TITLE + dy + (HEAD - 24.0) / 2.0,
+                Cursor::ResizeColumn,
+            )
+        } else {
+            (
+                "Row",
+                &ADD_ROW,
+                dx + (GUTTER - 24.0) / 2.0,
+                height,
+                Cursor::ResizeRow,
+            )
+        };
+        grip(&format!("add-{}", name.to_lowercase()), glyph)
+            .role("button")
+            .label(format!("Add {name}"))
+            .help(format!(
+                "Click to add a {}, or drag to add several",
+                name.to_lowercase()
+            ))
+            .focusable(true)
+            .absolute(x, y)
+            .cursor(cursor)
+            .a11y_actions(&[rune::a11y::Action::Click])
+            .on_key(move |s: &mut Canvas, ev, tx| {
+                if ev.mods.cmd
+                    || ev.mods.ctrl
+                    || ev.mods.alt
+                    || !(matches!(ev.key, rune::Key::Enter)
+                        || matches!(&ev.key, rune::Key::Text(v) if v == " "))
+                {
+                    return false;
+                }
+                s.add_end(i, cols, tx);
+                true
+            })
+            .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, Some(cols), d, tx))
+    };
     el().key(format!("table-{i}"))
         .size(width, height)
         .radius(10.0)
+        .hover_group()
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
-        .children(table.pivot.is_none().then_some(grip))
+        .children(
+            table
+                .pivot
+                .is_none()
+                .then(|| vec![corner, edge(true), edge(false)])
+                .into_iter()
+                .flatten(),
+        )
 }
 
 pub(super) fn alignment(align: Option<HAlign>, value: &Value) -> HAlign {

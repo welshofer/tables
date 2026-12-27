@@ -258,7 +258,7 @@ impl Project {
             rows = rows.max(chart.range.max.row + 1);
         }
         for (p, cell) in target.sheet.cells() {
-            if !cell.input.is_empty() {
+            if !cell.input.is_empty() || cell.note.is_some() {
                 cols = cols.max(p.col + 1);
                 rows = rows.max(p.row + 1);
             }
@@ -571,7 +571,39 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn resize(&mut self, i: usize, d: &mut Drag, tx: &mut Tx) {
+    pub(super) fn add_end(&mut self, i: usize, cols: bool, tx: &mut Tx) {
+        // A drag that is stopped puts back the size it began with.
+        let dragging = self.pressing || self.pull.is_some() || !self.drag_origins.is_empty();
+        if dragging || self.resizing.is_some() || self.project().tables[i].pivot.is_some() {
+            return;
+        }
+        self.deselect_chart();
+        self.end_rename(true);
+        self.finish(true, tx);
+        self.raise(i);
+        let p = &mut self.projects[self.current];
+        p.far = None;
+        if cols {
+            if p.tables[i].cols >= MAX_TABLE_COLS || p.free_columns() == 0 {
+                self.notice = Some("There is no room for another column.");
+                return;
+            }
+            let at = p.tables[i].cols;
+            p.tables[i].cols += 1;
+            p.tables[i].dress_columns(at, 1);
+        } else {
+            if p.tables[i].rows >= MAX_TABLE_ROWS {
+                self.notice = Some("This table has reached the row limit.");
+                return;
+            }
+            p.add_rows(i, 1);
+        }
+        p.recalculate();
+        self.changed();
+        tx.instant();
+    }
+
+    pub(super) fn resize(&mut self, i: usize, axis: Option<bool>, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
             self.deselect_chart();
             self.end_rename(true);
@@ -582,19 +614,25 @@ impl Canvas {
             let p = &self.projects[self.current];
             let hidden = p.tables.iter();
             let hidden = hidden.map(|t| [t.hidden_rows.clone(), t.hidden_cols.clone()]);
-            self.put_away = (hidden.collect(), p.active);
             let t = &p.tables[i];
+            self.put_away = (hidden.collect(), p.active, Some(t.clone()));
             d.data = t.x(t.cols);
+            d.data_xy = [0.0, (0..t.rows).map(|r| t.height(r)).sum()];
             let (cols, rows) = self.project().minimum_size(i);
             d.data_rect = [t.cols as f32, t.rows as f32, cols as f32, rows as f32];
             tx.instant();
             return;
         }
+        d.data_xy[0] = d.data_xy[0].max(d.dx.hypot(d.dy));
+        let click = axis.is_some()
+            && d.phase == Phase::Up
+            && !d.cancelled()
+            && d.data_xy[0] <= DRAG_THRESHOLD;
         let p = &mut self.projects[self.current];
         let [dx, dy] = p.logical([d.dx, d.dy]);
         let limit = MAX_TABLE_COLS.min(p.free_columns() + p.tables[i].cols);
         // For a moment of the preview a filter may leave nothing to see of another table.
-        let (hidden, active) = self.put_away.clone();
+        let (hidden, active) = (self.put_away.0.clone(), self.put_away.1);
         for (t, hidden) in p.tables.iter_mut().zip(hidden) {
             [t.hidden_rows, t.hidden_cols] = hidden;
         }
@@ -605,11 +643,21 @@ impl Canvas {
             (x as u32, y as u32)
         } else {
             (
-                t.cols_for_width(d.data + dx, limit),
-                t.rows_for_height(
-                    (0..y as u32).map(|r| t.height(r)).sum::<f32>() + dy,
-                    MAX_TABLE_ROWS,
-                ),
+                match axis {
+                    Some(false) => x as u32,
+                    _ if click => x as u32 + 1,
+                    _ => t.cols_for_width(d.data + dx, limit),
+                },
+                match axis {
+                    Some(true) => y as u32,
+                    _ if click => y as u32 + 1,
+                    _ => self
+                        .put_away
+                        .2
+                        .as_ref()
+                        .unwrap()
+                        .rows_for_height(d.data_xy[1] + dy, MAX_TABLE_ROWS),
+                },
             )
         };
         let size = (
@@ -621,6 +669,10 @@ impl Canvas {
         t.keep_some();
         if d.phase == Phase::Up {
             self.resizing = None;
+            self.put_away.2 = None;
+            if !d.cancelled() && t.cols > x as u32 {
+                t.dress_columns(x as u32, t.cols - x as u32);
+            }
             // Keep formatting during the preview so Escape restores it too.
             if !d.cancelled() && (t.cols < x as u32 || t.rows < y as u32) {
                 let outside: Vec<_> = t

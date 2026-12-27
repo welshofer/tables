@@ -41,7 +41,12 @@ impl Project {
         } else {
             ""
         };
-        format!("{p}, {shown}{formula}{note}")
+        let link = if self.cell_link(i, p).is_some() {
+            ", link"
+        } else {
+            ""
+        };
+        format!("{p}, {shown}{formula}{link}{note}")
     }
 
     /// `Column B, Sales`
@@ -97,6 +102,10 @@ impl Canvas {
     /// Tells VoiceOver what a key, Find or Undo selected. True if it has to go somewhere else, as
     /// the keyboard went to a field or button or came back.
     pub(super) fn say_selection(&mut self, tx: &mut Tx) -> bool {
+        self.link_draft = tx.text_focused()
+            && tx.focused().is_some_and(|key| {
+                key != "quick-query" && key != Place::Cell.key() && key != Place::Bar.key()
+            });
         let cell = |key: &str| key == Place::Cell.key() || key == Place::Bar.key();
         let elsewhere = tx.focused().is_some_and(|key| !cell(key));
         let moved = std::mem::replace(&mut self.elsewhere, elsewhere) != elsewhere;
@@ -169,6 +178,7 @@ impl Canvas {
                     at: None,
                     clicks: 1 + u32::from(again),
                     shift: false,
+                    cmd: false,
                     cancelled: false,
                 };
                 self.pointer(i, target, press, tx);

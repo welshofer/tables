@@ -776,6 +776,7 @@ fn charts_and_the_selection_stay_inside_a_pivot_table_that_shrinks() {
             at: None,
             clicks: 1,
             shift: false,
+            cmd: false,
             cancelled: false,
         };
         s.pointer(i, commands::Target::Row(4), press(rune::Phase::Down), tx);

@@ -56,6 +56,8 @@ const BAR: &[(&str, &[Row])] = &[
         "Edit",
         &[
             Do("Paste Values", "paste-values", "cmd+shift+v"),
+            Do("Open Link", "open-link", "cmd+alt+o"),
+            Do("Copy Link", "copy-link", ""),
             Do("Duplicate", "duplicate", "cmd+d"),
             Do("Delete", "delete", ""),
             Line,
@@ -558,6 +560,7 @@ impl Canvas {
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
             "autocomplete" => true,
+            "open-link" | "copy-link" => self.active_link().is_some(),
             "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
             "show-rows" | "show-cols" => p.has_hidden(id == "show-cols"),
             "copy-style" => self.can_copy_style(),
@@ -614,6 +617,7 @@ impl Canvas {
         }
         match id {
             "autocomplete" => self.toggle_completion(tx),
+            "open-link" | "copy-link" => self.link_action(id, tx),
             "undo" | "redo" => self.undo(id == "redo", tx),
             "new" => self.new_project(tx),
             "duplicate-canvas" => self.canvas_action("duplicate", tx),

@@ -1080,6 +1080,7 @@ fn table(
                 let chosen = range.is_some() && p == project.active.1;
                 let mut style = table.sheet.style(p);
                 let value = project.results.value(i, p);
+                let linked = project.cell_link(i, p).is_some();
                 if !table.rules.is_empty() {
                     table.highlight(p, &value, &project.results.display(i, p), &mut style);
                 }
@@ -1102,6 +1103,9 @@ fn table(
                     if !typing && (!wraps || value.as_num().is_ok()) {
                         fits = overflow::fit(project, cell.0, cell.1, &style, &cols, busy);
                     }
+                    if linked && matches!(fits, Fit::Over(_, _)) {
+                        fits = Fit::Cut;
+                    }
                     match &fits {
                         Fit::Short(short) => {
                             whole = Some(std::mem::replace(&mut shown, short.clone()))
@@ -1115,6 +1119,7 @@ fn table(
                     let ink = match (&value, style.color) {
                         (Value::Err(_), _) => t.danger,
                         (_, Some(tint)) => t.ink(tint),
+                        _ if linked && style.fill.is_none() => t.accent,
                         _ => t.text_on(style.fill),
                     };
                     // As many lines as fit. A row someone made lower shows fewer.
@@ -1123,7 +1128,7 @@ fn table(
                     font.line_height = rows::line(&style);
                     let all = 0..shown.len();
                     let lines = [
-                        (style.underline, DecorationLine::Underline),
+                        (style.underline || linked, DecorationLine::Underline),
                         (style.strike, DecorationLine::Strikethrough),
                     ];
                     let lines = lines.into_iter().filter(|(on, _)| *on);

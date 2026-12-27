@@ -962,6 +962,11 @@ impl Calc {
         self.links.get(&p).map(|url| &**url)
     }
 
+    fn forget(&mut self, p: Pos) {
+        self.values.remove(&p);
+        self.links.remove(&p);
+    }
+
     pub fn value(&self, p: Pos) -> Value {
         self.values
             .get(&p)

@@ -1,12 +1,15 @@
 //! The inspector of a pivot table: which columns of its source become its rows and its columns, and
 //! which ones are summed up.
 
-use super::{Group, How, Measure, Pivot, changes_cells};
+use super::{Every, Group, How, Measure, Pivot, Source, changes_cells};
 use crate::canvas::rules::{remove, small};
 use crate::canvas::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Value, col_name};
 use crate::theme::{Theme, font, icons};
-use rune::{Cursor, El, PopupEntry, PopupItem, PopupMenu, Tx, col, el, icon, row, text};
+use rune::{
+    Align, Cursor, El, Key, PopupEntry, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row,
+    text, text_input,
+};
 use uuid::Uuid;
 
 const STALE: &str = "The fields changed while the menu was open. Choose again.";
@@ -65,9 +68,14 @@ impl Pivot {
             shift(&mut self.values, n, id);
         } else {
             let [own, other] = self.groups(part);
-            match id {
-                "across" if n < own.len() => other.push(own.remove(n)),
-                _ => shift(own, n, id),
+            let every = Every::DATES.into_iter().find(|e| e.name() == id);
+            if let (Some(every), Some(g)) = (every, own.get_mut(n)) {
+                g.every = every;
+            } else {
+                match id {
+                    "across" if n < own.len() => other.push(own.remove(n)),
+                    _ => shift(own, n, id),
+                }
             }
         }
     }
@@ -99,17 +107,31 @@ impl Project {
 
     /// The columns that can become a field of a part, with what they are called.
     fn free_fields(&self, i: usize, part: Part) -> Vec<(u32, String)> {
-        let (Some(pivot), Some(source)) = (&self.tables[i].pivot, self.pivot_source(i)) else {
+        let (Some(pivot), Some(source)) = (&self.tables[i].pivot, self.group_source(i)) else {
             return vec![];
         };
-        // A column can be summed up in several ways, but grouping by it twice says nothing new.
         let used = |col: u32| {
             let mut groups = pivot.rows.iter().chain(&pivot.cols);
-            part != Part::Values && groups.any(|g| g.col == col)
+            part != Part::Values
+                && groups.any(|g| g.col == col)
+                && source
+                    .rows()
+                    .all(|r| !matches!(source.value(col, r), Value::Num(_)))
         };
-        let free = (0..self.tables[source].cols).filter(|col| !used(*col));
-        free.map(|col| (col, self.field_name(source, col)))
+        let free = (0..source.t.cols).filter(|col| !used(*col));
+        free.map(|col| (col, self.field_name(source.i, col)))
             .collect()
+    }
+
+    pub(in crate::canvas) fn group_source(&self, i: usize) -> Option<Source<'_>> {
+        let i = self.pivot_source(i)?;
+        let t = &self.tables[i];
+        Some(Source {
+            t,
+            i,
+            results: &self.results,
+            cols: (0..t.cols).collect(),
+        })
     }
 
     /// Adds up a column with numbers and counts any other.
@@ -142,6 +164,21 @@ struct Opened {
     reshaped: u64,
 }
 
+pub(in crate::canvas) struct Draft {
+    was: Opened,
+    part: Part,
+    n: usize,
+    text: TextEdit,
+}
+
+impl Draft {
+    pub(in crate::canvas) fn at(&self, p: &Project) -> Option<usize> {
+        let i = p.tables.iter().position(|t| t.id == self.was.table)?;
+        (p.reshaped == self.was.reshaped && p.tables[i].pivot.as_ref() == Some(&self.was.pivot))
+            .then_some(i)
+    }
+}
+
 impl Canvas {
     fn opened(&self, i: usize) -> Option<Opened> {
         let table = &self.project().tables[i];
@@ -166,6 +203,7 @@ impl Canvas {
     }
 
     fn change_pivot(&mut self, i: usize, change: impl FnOnce(&mut Pivot), tx: &mut Tx) {
+        self.ranging = None;
         self.finish(true, tx);
         self.notice = None;
         let p = self.project_mut();
@@ -188,9 +226,13 @@ impl Canvas {
             let Some(col) = picked else { return };
             let Some(i) = s.still(&was, tx) else { return };
             let how = s.project().usual(i, col);
+            let every = s
+                .project()
+                .group_source(i)
+                .map_or(Every::Unique, |source| source.usual(col));
             let add = |pivot: &mut Pivot| match part {
                 Part::Values => pivot.values.push(Measure { col, how }),
-                _ => pivot.groups(part)[0].push(Group { col }),
+                _ => pivot.groups(part)[0].push(Group { col, every }),
             };
             s.change_pivot(i, add, tx);
         });
@@ -212,6 +254,26 @@ impl Canvas {
             }
             menu = menu.separator();
         }
+        let groups = match part {
+            Part::Cols => &pivot.cols,
+            _ => &pivot.rows,
+        };
+        if let Some(g) = groups.get(n).filter(|_| part != Part::Values)
+            && let Some(source) = self.project().group_source(i)
+        {
+            let choices = source.choices(g.col);
+            for &every in &choices {
+                let id = every.name();
+                let name = match every {
+                    Every::Unique if !choices.contains(&Every::Day) => "Unique Values",
+                    _ => every.name(),
+                };
+                let checked = every == g.every
+                    || matches!((every, g.every), (Every::Range(_), Every::Range(_)));
+                menu = menu.item(PopupItem::new(id, name).checked(checked));
+            }
+            menu = menu.separator();
+        }
         menu = menu
             .item(PopupItem::new("up", "Move Up").enabled(n > 0))
             .item(PopupItem::new("down", "Move Down").enabled(n + 1 < count));
@@ -225,9 +287,52 @@ impl Canvas {
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
             let Some(id) = id else { return };
             if let Some(i) = s.still(&was, tx) {
-                s.change_pivot(i, |pivot| pivot.change(part, n, id), tx);
+                if id == Every::Range(10.0).name() {
+                    let g = match part {
+                        Part::Cols => was.pivot.cols[n],
+                        _ => was.pivot.rows[n],
+                    };
+                    let size = match g.every {
+                        Every::Range(size) => size,
+                        _ => 10.0,
+                    };
+                    let mut text = TextEdit::new(size.to_string());
+                    text.set_selection(0, text.text.len());
+                    s.ranging = Some(Draft { was, part, n, text });
+                    tx.focus("pivot-range", false);
+                    tx.instant();
+                } else {
+                    s.change_pivot(i, |pivot| pivot.change(part, n, id), tx);
+                }
             }
         });
+    }
+
+    fn set_range(&mut self, tx: &mut Tx) {
+        let size = self
+            .ranging
+            .as_ref()
+            .and_then(|d| d.text.text.trim().parse::<f64>().ok());
+        let Some(size) = size.filter(|n| n.is_finite() && *n > 0.0) else {
+            self.refuse(
+                "Type a range size greater than zero, such as 10 or 0.5.",
+                tx,
+            );
+            return;
+        };
+        let d = self.ranging.take().unwrap();
+        if let Some(i) = self.still(&d.was, tx) {
+            let change = |p: &mut Pivot| p.groups(d.part)[0][d.n].every = Every::Range(size);
+            self.change_pivot(i, change, tx);
+        }
+        tx.blur();
+    }
+
+    pub(in crate::canvas) fn end_range(&mut self, commit: bool, tx: &mut Tx) {
+        if commit && self.ranging.is_some() {
+            self.set_range(tx);
+        }
+        self.ranging = None;
     }
 }
 
@@ -266,10 +371,19 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
         return col();
     };
     let name = |col| p.field_name(source, col);
+    let group = |g: &Group| {
+        let name = name(g.col);
+        let name = match g.every {
+            Every::Unique => name,
+            Every::Range(size) => format!("{name}, Ranges of {size}"),
+            every => format!("{name}, {}", every.name()),
+        };
+        (name, None)
+    };
     let parts = Part::ALL.map(|part| {
         let fields: Vec<_> = match part {
-            Part::Rows => pivot.rows.iter().map(|g| (name(g.col), None)).collect(),
-            Part::Cols => pivot.cols.iter().map(|g| (name(g.col), None)).collect(),
+            Part::Rows => pivot.rows.iter().map(group).collect(),
+            Part::Cols => pivot.cols.iter().map(group).collect(),
             Part::Values => {
                 let values = pivot.values.iter();
                 values.map(|m| (name(m.col), Some(m.how))).collect()
@@ -299,6 +413,45 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 .children(how.map(|how| small(how.name().into(), t.accent)))
                 .child(icon(&icons::CHEVRON, 12.0).color(t.muted))
                 .on_press(move |s: &mut Canvas, tx: &mut Tx| s.choose_field(i, part, n, tx));
+            let range = s
+                .ranging
+                .as_ref()
+                .filter(|d| d.at(p) == Some(i) && d.part == part && d.n == n);
+            let choose = match range {
+                Some(d) => {
+                    let input = text_input(&d.text, font(12.0, 400.0))
+                        .key("pivot-range")
+                        .label(format!("Range Size for {name}"))
+                        .single_line()
+                        .align_y(Align::Center)
+                        .h(26.0)
+                        .grow(1.0)
+                        .px(8.0)
+                        .color(t.text)
+                        .on_edit_opt(|s: &mut Canvas| s.ranging.as_mut().map(|d| &mut d.text))
+                        .on_submit(Canvas::set_range)
+                        .on_focus_change(|s: &mut Canvas, on, tx| {
+                            if !on {
+                                s.end_range(false, tx);
+                            }
+                        })
+                        .on_input_key(|s: &mut Canvas, ev, tx| {
+                            if ev.key != Key::Escape {
+                                return false;
+                            }
+                            s.ranging = None;
+                            tx.blur();
+                            tx.instant();
+                            true
+                        });
+                    row()
+                        .grow(1.0)
+                        .items_center()
+                        .child(small("Range Size".into(), t.muted))
+                        .child(input)
+                }
+                None => choose,
+            };
             let remove = remove(
                 t,
                 format!("pivot-remove-{}-{n}", part.key()),
@@ -326,9 +479,9 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             let hint = text(hint).font(font(11.5, 400.0)).color(t.muted);
             hint.w_full().wrap()
         });
-        // Every column can be summed up as often as someone likes, but only group once.
         let grouped = pivot.rows.len() + pivot.cols.len();
-        let none = part != Part::Values && grouped >= p.tables[source].cols as usize;
+        let full = grouped >= p.tables[source].cols as usize;
+        let none = part != Part::Values && full && p.free_fields(i, part).is_empty();
         let add = el()
             .key(format!("pivot-add-{}", part.key()))
             .role("button")

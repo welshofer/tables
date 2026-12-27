@@ -480,6 +480,15 @@ impl<'a> Plot<'a> {
     }
 
     fn number(&self, at: Pos) -> Option<f64> {
+        let t = &self.p.tables[self.table];
+        let source = self.p.pivot_source(self.table);
+        let cols = source.map_or(0, |i| self.p.tables[i].cols);
+        if t.pivot
+            .iter()
+            .any(|p| at.col < p.rows.iter().filter(|g| g.col < cols).count() as u32)
+        {
+            return None;
+        }
         // A leading date column labels categories rather than plotting
         // spreadsheet date serials alongside measurements.
         if at.col == self.range.min.col

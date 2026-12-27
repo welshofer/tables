@@ -194,6 +194,12 @@ Tables picks what is most likely wanted: rows for the first column that repeats 
 - **Add Field** beside **Values** sums up a column. Click the field to count instead, also only different values, or for the average, median, minimum, maximum, product, standard deviation or variance. The same column can be there more than once.
 - Click a field to move it up or down, or from rows to columns. The × takes it out.
 
+Click a date field in **Rows** or **Columns** to group it by **Day**, **Week**, **Month**, **Quarter**, **Year** or **Weekday**, and by **Hour** if there are times. A new field starts with what fits its dates best. Add the same field again for months within years. **Group Numbers by Range** puts numbers into groups of the size you type: with 10, the number 9.99 is in **0–10** and 10 is in **10–20**.
+
+Times without dates offer **Hour**, with names such as “9 AM”; durations stay unique or use number ranges, and the same number field can appear twice with different range sizes. Press Return to keep a range size or Escape to cancel it; unfinished drafts end when you leave the field or undo, and never follow a field that moves or goes away.
+
+Decimal range borders use the same rounding as **FLOOR**.
+
 A row with totals at the end of the source isn’t counted again. If one is, turn on **Table → Footer Row** for the source. When columns are added to the source or deleted there, a pivot table goes along. Copied together with its source, it reads the copy. If you delete the source, it stays as an ordinary table with what it showed last.
 
 ### Selection and formatting

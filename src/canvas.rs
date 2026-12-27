@@ -480,6 +480,7 @@ struct Canvas {
     choice: TextEdit,
     noting: Option<notes::Draft>,
     wording: Option<charts::words::Draft>,
+    ranging: Option<pivot::options::Draft>,
     /// What Copy Style took.
     look: Option<painter::Look>,
     /// What VoiceOver was told is selected.
@@ -591,6 +592,7 @@ impl Canvas {
             choice: TextEdit::new(""),
             noting: None,
             wording: None,
+            ranging: None,
             look: None,
             heard: None,
             elsewhere: false,
@@ -938,6 +940,7 @@ impl Canvas {
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.completion = Default::default();
+        self.end_range(commit, tx);
         self.end_note();
         self.end_text();
         if self.editing.take().is_none() {
@@ -970,6 +973,9 @@ impl Canvas {
 
     /// Whether someone types in a cell, a note or a text box.
     fn is_typing(&self) -> bool {
+        if self.ranging.is_some() {
+            return true;
+        }
         self.editing.is_some() || self.noting.is_some() || self.wording.is_some()
     }
 

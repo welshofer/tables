@@ -9,7 +9,7 @@ use super::{Canvas, Project, Table, names};
 use crate::engine::functions::{median, variance};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{ErrorKind, literal_text};
-use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value, col_name};
+use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value, col_name, date};
 use rune::{LiveRegion, Tx};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -37,6 +37,99 @@ pub(super) struct Pivot {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Group {
     pub(super) col: u32,
+    #[serde(default)]
+    pub(super) every: Every,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Every {
+    #[default]
+    Unique,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+    Weekday,
+    Hour,
+    #[serde(untagged)]
+    Range(f64),
+}
+
+impl Every {
+    const DATES: [Self; 8] = [
+        Self::Unique,
+        Self::Day,
+        Self::Week,
+        Self::Month,
+        Self::Quarter,
+        Self::Year,
+        Self::Weekday,
+        Self::Hour,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Unique => "Unique Dates",
+            Self::Day => "Day",
+            Self::Week => "Week",
+            Self::Month => "Month",
+            Self::Quarter => "Quarter",
+            Self::Year => "Year",
+            Self::Weekday => "Weekday",
+            Self::Hour => "Hour",
+            Self::Range(_) => "Group Numbers by Range",
+        }
+    }
+
+    fn bucket(self, n: f64) -> Option<f64> {
+        if let Self::Range(size) = self {
+            let [times, _] = crate::engine::functions::around(n / size, n, size);
+            let times = if n < 0.0 && times == 0.0 { -1.0 } else { times };
+            let ends = [times * size, (times + 1.0) * size];
+            return ends.into_iter().all(f64::is_finite).then_some(times);
+        }
+        let (y, m, _) = date::civil(n)?;
+        Some(match self {
+            Self::Unique | Self::Range(_) => return None,
+            Self::Day => n.floor(),
+            Self::Week => n.floor() - date::weekday(n) as f64,
+            Self::Month => date::serial(y, m, 1),
+            Self::Quarter => date::serial(y, (m - 1) / 3 * 3 + 1, 1),
+            Self::Year => date::serial(y, 1, 1),
+            Self::Weekday => date::weekday(n) as f64,
+            Self::Hour => n.floor() * 24.0 + (n.rem_euclid(1.0) * 24.0 + 1e-9).floor().min(23.0),
+        })
+    }
+
+    fn label(self, key: &Key) -> Option<String> {
+        if self == Self::Hour
+            && let Key(Value::Text(hour), true) = key
+        {
+            return date::pattern(hour.parse::<f64>().ok()? / 24.0, "h am/pm");
+        }
+        let Key(Value::Num(n), true) = key else {
+            return None;
+        };
+        match self {
+            Self::Unique => None,
+            Self::Day => date::pattern(*n, "mmm d, yyyy"),
+            Self::Week => date::pattern(*n, "mmmm d, yyyy").map(|s| format!("Week of {s}")),
+            Self::Month => date::pattern(*n, "mmmm yyyy"),
+            Self::Quarter => date::civil(*n).map(|(y, m, _)| format!("Q{} {y}", (m - 1) / 3 + 1)),
+            Self::Year => date::civil(*n).map(|(y, _, _)| y.to_string()),
+            Self::Weekday => date::pattern(n + 1.0, "dddd"),
+            Self::Hour => date::pattern(n / 24.0, "mmm d, yyyy h am/pm"),
+            Self::Range(size) => {
+                let number = |n: f64| match n.abs() >= 1e15 {
+                    true => n.to_string(),
+                    false => crate::engine::value::general(n, 15),
+                };
+                Some(format!("{}–{}", number(n * size), number((n + 1.0) * size)))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,13 +191,13 @@ impl How {
     }
 }
 
-/// A value to group by. Text is the same in any case, and what has no value comes last.
+/// Text ignores case, blanks come last, and the flag separates grouped numbers.
 #[derive(Clone, Debug)]
-struct Key(Value);
+struct Key(Value, bool);
 
 impl Key {
     fn new(value: Value) -> Self {
-        Self(match value {
+        let value = match value {
             // 0.1 + 0.2 is 0.3, but whole numbers are exact, like those of an account.
             Value::Num(n) if n.fract() != 0.0 => {
                 Value::Num(format!("{n:.14e}").parse().unwrap_or(n))
@@ -112,7 +205,8 @@ impl Key {
             Value::Num(n) => Value::Num(n + 0.0),
             Value::Text(text) => Value::text(text.to_lowercase()),
             value => value,
-        })
+        };
+        Self(value, false)
     }
 
     /// Numbers, then text, then the rest, as in a sorted column.
@@ -136,6 +230,7 @@ impl Ord for Key {
             (Value::Err(a), Value::Err(b)) => a.text().cmp(b.text()),
             _ => self.rank().cmp(&other.rank()),
         }
+        .then_with(|| self.1.cmp(&other.1))
     }
 }
 
@@ -338,6 +433,87 @@ impl Source<'_> {
             _ => self.results.display(self.i, Pos::new(col, row)),
         }
     }
+
+    fn clock_kind(&self, col: u32, row: u32) -> u8 {
+        match self.results.format(self.i, Pos::new(col, row)) {
+            Format::Custom(p) if date::elapsed(p.text()) => 2,
+            Format::Custom(p) if date::hours_only(p.text()) => 1,
+            _ => 0,
+        }
+    }
+
+    fn dates(&self, col: u32) -> impl Iterator<Item = f64> + '_ {
+        self.rows()
+            .filter_map(move |row| match self.value(col, row) {
+                Value::Num(n)
+                    if self.results.format(self.i, Pos::new(col, row)).kind() == Format::Date
+                        && date::civil(n).is_some() =>
+                {
+                    (self.clock_kind(col, row) == 0).then_some(n)
+                }
+                _ => None,
+            })
+    }
+
+    fn usual(&self, col: u32) -> Every {
+        let mut dates = self.dates(col);
+        let Some(first) = dates.next() else {
+            return Every::Unique;
+        };
+        let (lo, hi) = dates.fold((first, first), |(lo, hi), n| (lo.min(n), hi.max(n)));
+        let (y, m, d) = date::civil(lo).unwrap();
+        let time = lo.rem_euclid(1.0);
+        if hi > date::serial(y + 2, m, d) + time {
+            Every::Year
+        } else if hi > date::serial(y, m + 2, d) + time {
+            Every::Month
+        } else {
+            Every::Day
+        }
+    }
+
+    pub(super) fn choices(&self, col: u32) -> Vec<Every> {
+        let clock = self
+            .rows()
+            .any(|r| self.clock_kind(col, r) == 1 && matches!(self.value(col, r), Value::Num(_)));
+        if self.dates(col).next().is_some() {
+            let times = clock || self.dates(col).any(|n| n.rem_euclid(1.0) != 0.0);
+            Every::DATES
+                .into_iter()
+                .filter(|e| *e != Every::Hour || times)
+                .collect()
+        } else if clock {
+            vec![Every::Unique, Every::Hour]
+        } else if self
+            .rows()
+            .any(|r| matches!(self.value(col, r), Value::Num(_)))
+        {
+            vec![Every::Unique, Every::Range(10.0)]
+        } else {
+            vec![Every::Unique]
+        }
+    }
+
+    fn key(&self, g: Group, row: u32) -> Key {
+        let value = self.value(g.col, row);
+        let clock = self.clock_kind(g.col, row);
+        if g.every == Every::Hour
+            && clock == 1
+            && let Value::Num(n) = value
+            && let Some(hour) = g.every.bucket(n.rem_euclid(1.0))
+        {
+            return Key(Value::text(format!("{hour:02.0}")), true);
+        }
+        if let Value::Num(n) = value
+            && (matches!(g.every, Every::Range(_))
+                || clock == 0
+                    && self.results.format(self.i, Pos::new(g.col, row)).kind() == Format::Date)
+            && let Some(n) = g.every.bucket(n)
+        {
+            return Key(Value::Num(n + 0.0), true);
+        }
+        Key::new(value)
+    }
 }
 
 impl Table {
@@ -420,8 +596,10 @@ impl Pivot {
         let best = kinds
             .iter()
             .min_by_key(|(groups, day, col)| (!groups, *day, *col));
+        let col = best.map_or(0, |(.., col)| *col);
         let group = Group {
-            col: best.map_or(0, |(.., col)| *col),
+            col,
+            every: source.usual(col),
         };
         values.retain(|m| m.col != group.col);
         values.truncate(3);
@@ -473,9 +651,17 @@ impl Pivot {
     /// them.
     pub(super) fn make(&self, source: &Source, room: u32) -> Result<Made, String> {
         let has = |col: &u32| *col < source.t.cols;
-        let columns =
-            |groups: &[Group]| -> Vec<u32> { groups.iter().map(|g| g.col).filter(has).collect() };
+        let columns = |groups: &[Group]| -> Vec<Group> {
+            groups.iter().copied().filter(|g| has(&g.col)).collect()
+        };
         let (down, across) = (columns(&self.rows), columns(&self.cols));
+        if down
+            .iter()
+            .chain(&across)
+            .any(|g| matches!(g.every, Every::Range(size) if !size.is_finite() || size <= 0.0))
+        {
+            return Err("Type a range size greater than zero, such as 10 or 0.5.".into());
+        }
         let values: Vec<_> = self.values.iter().filter(|m| has(&m.col)).collect();
         if down.is_empty() && across.is_empty() && values.is_empty() {
             return Err("Choose what this pivot table shows.".into());
@@ -484,20 +670,17 @@ impl Pivot {
         // Every group with the first of its rows, the first row with each value, which says how it
         // is written, and what is in each cell. None stands for all groups.
         let mut groups: [BTreeSet<Vec<Key>>; 2] = Default::default();
-        let mut firsts: BTreeMap<(u32, Key), u32> = BTreeMap::new();
+        let mut firsts: BTreeMap<(usize, Key), u32> = BTreeMap::new();
         let mut tallies: BTreeMap<[Option<Vec<Key>>; 2], Vec<Tally>> = BTreeMap::new();
         for row in source.rows() {
-            let key = |cols: &[u32]| -> Vec<Key> {
-                cols.iter()
-                    .map(|&col| Key::new(source.value(col, row)))
-                    .collect()
-            };
+            let key =
+                |cols: &[Group]| -> Vec<Key> { cols.iter().map(|&g| source.key(g, row)).collect() };
             let own = [key(&down), key(&across)];
             for (group, own) in groups.iter_mut().zip(&own) {
                 group.insert(own.clone());
             }
-            for &col in down.iter().chain(&across) {
-                let first = firsts.entry((col, Key::new(source.value(col, row))));
+            for (n, &g) in down.iter().chain(&across).enumerate() {
+                let first = firsts.entry((n, source.key(g, row)));
                 first.or_insert(row);
             }
             for (all_down, all_across) in
@@ -520,7 +703,7 @@ impl Pivot {
         } else {
             lines
         };
-        let first = |col: u32, key: &Key| firsts[&(col, key.clone())];
+        let first = |n: usize, key: &Key| firsts[&(n, key.clone())];
         // One stack of values for each group across, and one for all of them.
         let stacks: Vec<_> = match across.is_empty() {
             true => vec![None],
@@ -555,8 +738,8 @@ impl Pivot {
             ..Style::default()
         };
         let field = |col| source.t.field(source.results, source.i, col);
-        for (n, &col) in down.iter().enumerate() {
-            put(n, 0, &Value::text(field(col)), bold);
+        for (n, g) in down.iter().enumerate() {
+            put(n, 0, &Value::text(field(g.col)), bold);
         }
         let titles: Vec<_> = values
             .iter()
@@ -565,7 +748,11 @@ impl Pivot {
         for (n, stack) in stacks.iter().enumerate() {
             let group = stack.map(|keys| {
                 let texts = across.iter().zip(keys);
-                let texts = texts.map(|(&col, key)| source.text(col, first(col, key)));
+                let texts = texts.enumerate().map(|(n, (g, key))| {
+                    g.every
+                        .label(key)
+                        .unwrap_or_else(|| source.text(g.col, first(down.len() + n, key)))
+                });
                 texts.collect::<Vec<_>>().join(" · ")
             });
             let group = group.or_else(|| (!across.is_empty()).then(|| TOTAL.into()));
@@ -597,10 +784,13 @@ impl Pivot {
             match key {
                 // A group within a group only says once which one that is.
                 Some(key) => {
-                    for (n, &col) in down.iter().enumerate() {
+                    for (n, g) in down.iter().enumerate() {
                         if before.is_none_or(|before| before[..=n] != key[..=n]) {
-                            let at = Pos::new(col, first(col, &key[n]));
-                            let value = source.value(col, at.row);
+                            let at = Pos::new(g.col, first(n, &key[n]));
+                            let label = g.every.label(&key[n]);
+                            let value = label
+                                .map(Value::text)
+                                .unwrap_or_else(|| source.value(g.col, at.row));
                             match value {
                                 Value::Num(_) => put(n, line, &value, source.look(at)),
                                 Value::Empty => {
@@ -748,7 +938,13 @@ impl Project {
             true => self.results.display(i, Pos::new(col, 0)),
             false => String::new(),
         };
-        (0..t.cols).map(heading).collect()
+        let mut headings: Vec<_> = (0..t.cols).map(heading).collect();
+        if let Some(pivot) = &t.pivot {
+            for (g, name) in pivot.rows.iter().zip(&mut headings) {
+                *name = format!("{name} [{:?}]", g.every);
+            }
+        }
+        headings
     }
 
     /// Whether a range of a table is there, also after a pivot table got smaller.

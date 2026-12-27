@@ -41,6 +41,9 @@ mod notes_tests;
 mod objects_tests;
 #[path = "persistence_tests.rs"]
 mod persistence_tests;
+#[cfg(unix)]
+#[path = "pivot_tests.rs"]
+mod pivot_tests;
 #[path = "project_tests.rs"]
 mod project_tests;
 #[path = "rows_tests.rs"]

@@ -6,7 +6,7 @@ fn words(w: &Window) -> &Chart {
 }
 
 impl Window {
-    fn act(&mut self, id: &str) {
+    pub(super) fn act(&mut self, id: &str) {
         self.rt.update(|s, tx| s.act(id, tx));
         self.rt.frame(FRAME);
     }

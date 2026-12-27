@@ -210,7 +210,10 @@ impl Project {
     // but still includes every physical row for structural commands.
     fn whole_columns(&self) -> bool {
         let t = &self.tables[self.active.0];
-        self.far.is_some_and(|p| p.row + 1 == t.rows) && self.active.1.row == t.first_row()
+        let (first, last) = (t.first_row(), t.rows - 1);
+        // If a footer is all there is to see, it could just as well be only that row.
+        let only_footer = first == last && t.is_footer(last);
+        self.far.is_some_and(|p| p.row == last) && self.active.1.row == first && !only_footer
     }
 
     /// Makes a table larger, if it is smaller than this. Whole columns that are selected stay so.

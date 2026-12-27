@@ -87,9 +87,6 @@ impl Project {
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
         self.splice(splice);
-        if above_footer {
-            self.stretch_footer(self.active.0, at, count as u32);
-        }
         let table = &mut self.tables[self.active.0];
         (table.footer, table.header_col) = (footer, header_col);
         if cols {
@@ -97,6 +94,10 @@ impl Project {
         } else {
             table.rows = new_length as u32;
         }
+        if above_footer {
+            self.stretch_footer(self.active.0, at, at, count as u32);
+        }
+        let table = &mut self.tables[self.active.0];
         if count < 0 {
             let mut active = self.active.1;
             if cols {
@@ -111,8 +112,16 @@ impl Project {
         Ok(())
     }
 
-    /// Adds rows at the end of a table, or above its footer.
+    /// Adds rows at the end of a table, or above its footer, whose totals then cover them.
     pub(super) fn add_rows(&mut self, i: usize, count: u32) {
+        let last = self.tables[i].rows - 1;
+        if self.make_rows(i, count) {
+            self.stretch_footer(i, last, last, count);
+        }
+    }
+
+    /// Adds rows at the end of a table and says whether a footer went down for them.
+    pub(super) fn make_rows(&mut self, i: usize, count: u32) -> bool {
         let table = &self.tables[i];
         let last = table.rows - 1;
         if table.is_footer(last) {
@@ -124,21 +133,30 @@ impl Project {
                 count: count.into(),
             });
             self.active = active;
-            if active.0 == i && active.1.row == last {
-                self.active.1.row += count;
+            self.tables[i].rows += count;
+            if active.0 == i {
+                let corners = std::iter::once(&mut self.active.1).chain(&mut self.far);
+                for corner in corners.filter(|corner| corner.row == last) {
+                    corner.row += count;
+                }
             }
-            self.stretch_footer(i, last, count);
+            return true;
         }
         self.tables[i].rows += count;
+        false
     }
 
-    /// Totals in a footer that moved down from row `at` also cover the rows added above it.
-    fn stretch_footer(&mut self, i: usize, at: u32, count: u32) {
-        let Table { sheet, name, .. } = &mut self.tables[i];
-        let row = (0..sheet.used().0).map(|col| Pos::new(col, at + count));
+    /// Totals in a footer also cover `count` new rows from `first` on, if they covered those
+    /// above them. `below` is the row below the last one that had something in it.
+    pub(super) fn stretch_footer(&mut self, i: usize, below: u32, first: u32, count: u32) {
+        let Table {
+            sheet, name, rows, ..
+        } = &mut self.tables[i];
+        let footer = *rows - 1;
+        let row = (0..sheet.used().0).map(|col| Pos::new(col, footer));
         for pos in row.collect::<Vec<_>>() {
-            if let Some(cell) = sheet.cell(pos).filter(|cell| cell.is_formula() && at > 0) {
-                let input = names::stretched(&cell.input, name, at - 1, count);
+            if let Some(cell) = sheet.cell(pos).filter(|cell| cell.is_formula()) {
+                let input = names::stretched(&cell.input, name, below, first, count);
                 sheet.enter(pos, &input);
             }
         }
@@ -146,6 +164,7 @@ impl Project {
 
     fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
+        self.spliced.push((target, edit));
         self.splice_charts(target, edit);
         self.tables[target].splice_rules(edit);
         if !edit.cols {

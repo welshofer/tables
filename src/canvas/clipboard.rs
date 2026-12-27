@@ -4,7 +4,7 @@
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, names};
 use crate::actions;
-use crate::engine::{Cell, Pos, Rect, Sheet, Value, delimited};
+use crate::engine::{Cell, Pos, Rect, Sheet, Splice, Value, delimited};
 use rune::Tx;
 
 pub(super) struct Clipboard {
@@ -17,6 +17,8 @@ pub(super) struct Clipboard {
     // A formula may recalculate before Paste Values is requested.
     cells: Vec<(Cell, Value)>,
     cut: bool,
+    /// Whether some of the cells aren't where they were any more.
+    moved: bool,
 }
 
 fn positions(cols: &[u32], rows: &[u32]) -> impl Iterator<Item = Pos> {
@@ -36,11 +38,18 @@ pub(super) fn same_text(saved: &str, text: &str) -> bool {
 }
 
 impl Clipboard {
+    /// Whether cells stand somewhere else after rows or columns were added or deleted.
+    fn check(&mut self, edit: Splice) {
+        let list = if edit.cols { &self.cols } else { &self.rows };
+        self.moved |= list.iter().any(|n| edit.moved(*n) != Some(*n));
+    }
+
     fn unchanged(&self, source: &Sheet) -> bool {
         let blank = Cell::default();
-        positions(&self.cols, &self.rows)
-            .map(|p| source.cell(p).unwrap_or(&blank))
-            .eq(self.cells.iter().map(|(cell, _)| cell))
+        !self.moved
+            && positions(&self.cols, &self.rows)
+                .map(|p| source.cell(p).unwrap_or(&blank))
+                .eq(self.cells.iter().map(|(cell, _)| cell))
     }
 
     fn write(
@@ -90,6 +99,36 @@ impl Clipboard {
 }
 
 impl Canvas {
+    /// Notices when cut cells have gone somewhere else since the last time, whoever added rows or
+    /// columns before them. In their old place there could be the same formula by now.
+    pub(super) fn check_cut(&mut self) {
+        for (p, project) in self.projects.iter_mut().enumerate() {
+            for (table, edit) in project.spliced.drain(..) {
+                if let Some(clip) = &mut self.clip
+                    && (clip.project, clip.table) == (p, table)
+                {
+                    clip.check(edit);
+                }
+            }
+        }
+    }
+
+    /// How large the table is that copied cells come from.
+    pub(super) fn clip_size(&self) -> Option<(u32, u32)> {
+        let clip = self.clip.as_ref()?;
+        let table = self.projects.get(clip.project)?.tables.get(clip.table)?;
+        Some((table.cols, table.rows))
+    }
+
+    /// Undo and redo bring back a table as it was. If it had another size before, cut cells may be
+    /// anywhere.
+    pub(super) fn lose_cut(&mut self, before: Option<(u32, u32)>) {
+        let moved = self.clip_size() != before;
+        if let Some(clip) = &mut self.clip {
+            clip.moved |= moved;
+        }
+    }
+
     /// Whether the canvas has the clipboard, rather than a text field or something on top.
     pub(super) fn clipboard_active(&self, tx: &Tx) -> bool {
         #[cfg(target_os = "macos")]
@@ -136,6 +175,8 @@ impl Canvas {
         if !self.cell_clipboard_active(tx) {
             return;
         }
+        // What was added before now has nothing to do with these cells.
+        self.check_cut();
         let project = self.project();
         let table = project.active.0;
         let sheet = &project.tables[table].sheet;
@@ -159,6 +200,7 @@ impl Canvas {
             cols,
             rows,
             cut,
+            moved: false,
         });
         self.table_clip = None;
     }
@@ -193,6 +235,7 @@ impl Canvas {
     }
 
     fn paste_block(&mut self, text: &str, values_only: bool, tx: &mut Tx) {
+        self.check_cut();
         if self
             .clip
             .as_ref()
@@ -216,7 +259,7 @@ impl Canvas {
         let limit = MAX_TABLE_COLS.min(project.tables[i].cols + project.free_columns());
         // Check the whole destination before resizing or clearing a cut source.
         if w > (limit - at.col) as usize || h > (MAX_TABLE_ROWS - at.row) as usize {
-            self.notice = Some("The pasted cells would exceed the table size limit.");
+            self.refuse("The pasted cells would exceed the table size limit.", tx);
             return;
         }
         let target = &project.tables[i];
@@ -235,7 +278,7 @@ impl Canvas {
             dest_rows = target.landing(at.row, MAX_TABLE_ROWS, h, false);
             dest_cols = target.landing(at.col, limit, w, true);
             if dest_rows.len() != h || dest_cols.len() != w {
-                self.notice = Some("The pasted cells would exceed the table size limit.");
+                self.refuse("The pasted cells would exceed the table size limit.", tx);
                 return;
             }
         }
@@ -246,7 +289,10 @@ impl Canvas {
             // Adding rows would change the formulas about to be moved.
             let moving = clip.is_some_and(|c| c.cut && c.project == self.current);
             if moving || target.rows + over > MAX_TABLE_ROWS {
-                self.notice = Some("There isn’t enough room above the footer. Add rows first.");
+                self.refuse(
+                    "There isn’t enough room above the footer. Add rows first.",
+                    tx,
+                );
                 return;
             }
             project.add_rows(i, over);
@@ -264,7 +310,9 @@ impl Canvas {
                 let source = &mut project.tables[c.table];
                 let mut cells = positions(&c.cols, &c.rows);
                 if !c.unchanged(&source.sheet) || cells.any(|p| !source.visible(p)) {
-                    self.notice = Some("The cut cells changed. Cut them again to move them.");
+                    let why = "The cut cells changed. Cut them again to move them.";
+                    self.notice = Some(why);
+                    tx.announce(why, rune::LiveRegion::Assertive);
                     return;
                 }
                 if i != c.table {

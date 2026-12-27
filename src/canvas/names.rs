@@ -179,17 +179,23 @@ pub(super) fn shifted(input: &str, dc: i64, dr: i64) -> String {
     rewrite(input, |r| r.reference.shifted(dc, dr))
 }
 
-/// Ranges in the formula's own `table` that end at row `last` go on for `count` more.
-pub(super) fn stretched(input: &str, table: &str, last: u32, count: u32) -> String {
+/// Ranges in the formula's own `table` that begin above row `below` and end above the `count` new
+/// rows from `first` on, or among them, go on to the last of these.
+pub(super) fn stretched(input: &str, table: &str, below: u32, first: u32, count: u32) -> String {
     rewrite(input, |r| {
         let mut to = r.reference;
         let own = r.name.as_ref().is_none_or(|name| same(name, table));
         let end = to.end.as_mut().filter(|_| own);
-        if let Some(row) = end
-            .and_then(|end| end.row.as_mut())
-            .filter(|row| row.at == last)
-        {
-            row.at += count;
+        let end = end.and_then(|end| end.row.as_mut());
+        if let (Some(start), Some(end)) = (&mut to.start.row, end) {
+            // B9:B2 ends with row 9 as well.
+            let (high, low) = match start.at > end.at {
+                true => (end.at, start),
+                false => (start.at, end),
+            };
+            if high < below && (first..first + count).contains(&(low.at + 1)) {
+                low.at = first + count - 1;
+            }
         }
         Some(to)
     })

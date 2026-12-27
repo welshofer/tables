@@ -489,3 +489,229 @@ fn a_new_table_never_moves_the_view_of_someone_at_work() {
     let s = &w.rt.state;
     assert_eq!((s.current, s.projects[0].tables.len()), (0, 7));
 }
+
+#[test]
+fn an_agent_adds_rows_at_the_end_of_a_table() {
+    let mut w = Window::open();
+    let add = |w: &mut Window, table: &str, rows: Json| {
+        w.agent("add_rows", json!({"table": table, "rows": rows}))
+    };
+    let below = add(&mut w, "Summary", json!([["Tax", 90]])).unwrap();
+    assert_eq!(
+        (&below["range"], &below["size"]),
+        (&json!("A7:B7"), &json!("A1:D7"))
+    );
+
+    // Above a footer, whose totals grow with it, and so does what is selected there.
+    w.rt.click("table-0-B6");
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    let rows = json!([
+        ["Partners", 1000, 400, "=B6-C6"],
+        ["Print", 500, 100, "=B7-C7"]
+    ]);
+    let above = add(&mut w, "Revenue", rows).unwrap();
+    assert_eq!(
+        (&above["range"], &above["size"]),
+        (&json!("A6:D7"), &json!("A1:D8"))
+    );
+    let project = w.rt.state.project();
+    assert_eq!(project.tables[0].sheet.input(Pos::new(1, 7)), "=SUM(B2:B7)");
+    assert_eq!(project.active, (0, Pos::new(1, 7)));
+    assert_eq!(project.results.display(1, B2), "$12,000.00");
+
+    // Empty rows are used before any are added, and count from then on.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[1];
+        (t.rows, t.footer) = (10, true);
+        t.sheet.enter(Pos::new(1, 9), "=SUM(B2:B7)");
+    });
+    let within = add(&mut w, "Summary", json!([["Rent", 70]])).unwrap();
+    assert_eq!(
+        (&within["range"], &within["size"]),
+        (&json!("A8:B8"), &json!("A1:D10"))
+    );
+    assert_eq!(w.input(1, 1, 9), "=SUM(B2:B8)");
+    add(&mut w, "Summary", json!([["Food", 1], ["Fun", 2]])).unwrap();
+    assert_eq!(w.input(1, 1, 10), "=SUM(B2:B10)");
+    // Also if they reach a bit further than what is there.
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[1].sheet;
+        (6..10).for_each(|row| sheet.clear(Rect::new(Pos::new(0, row), Pos::new(3, row))));
+        sheet.enter(Pos::new(1, 10), "=SUM(B2:B7)");
+    });
+    add(&mut w, "Summary", json!([["Food", 1], ["Fun", 2]])).unwrap();
+    assert_eq!(w.input(1, 1, 10), "=SUM(B2:B8)");
+
+    for _ in 0..6 {
+        w.shortcut('z');
+    }
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!((t.rows, t.sheet.input(Pos::new(1, 5))), (6, "=SUM(B2:B5)"));
+
+    // Nothing there yet, and a range written from the bottom up.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[1];
+        t.sheet = Sheet::default();
+        (t.rows, t.footer) = (6, true);
+        t.sheet.enter(Pos::new(1, 5), "=SUM(B$2:B1)");
+    });
+    add(&mut w, "Summary", json!([["a", 10], ["b", 20], ["c", 30]])).unwrap();
+    assert_eq!(w.input(1, 1, 5), "=SUM(B$3:B1)");
+    assert_eq!(
+        w.rt.state.project().results.display(1, Pos::new(1, 5)),
+        "60"
+    );
+    // One of cells further down has nothing to do with it.
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[1].rows = 12;
+        p.tables[1].sheet.clear(Rect::cell(Pos::new(1, 5)));
+        p.tables[1].sheet.enter(Pos::new(1, 11), "=SUM(B5:B7)");
+    });
+    // Neither with the free rows nor with the one that has to be added.
+    add(&mut w, "Summary", json!(vec![[1, 1]; 9])).unwrap();
+    assert_eq!(w.rt.state.project().tables[1].rows, 13);
+    assert_eq!(w.input(1, 1, 12), "=SUM(B5:B7)");
+
+    // A single row closes nothing.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[1];
+        (t.rows, t.sheet.header, t.footer) = (1, false, true);
+    });
+    for place in ["A2:B2", "A3:B3"] {
+        let below = add(&mut w, "Summary", json!([["Lunch", 12]])).unwrap();
+        assert_eq!(below["range"], place);
+    }
+}
+
+#[test]
+fn what_someone_copied_or_cut_survives_an_agent() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    let add = |w: &mut Window| {
+        let args = json!({"table": "Revenue", "rows": [["Print", 1, null, "=B6-C6"]]});
+        w.agent("add_rows", args).unwrap();
+    };
+    w.rt.click("table-1-D2");
+    w.shortcut('x');
+    add(&mut w);
+    w.rt.click("table-1-D3");
+    w.shortcut('v');
+    let moved = [1, 2].map(|row| w.input(1, 3, row));
+    assert_eq!(moved, ["", "=B2-C2"]);
+    // Formulas stay formulas, also from the footer.
+    w.rt.click("table-0-D7");
+    w.shortcut('c');
+    add(&mut w);
+    w.rt.click("table-1-D4");
+    w.shortcut('v');
+    assert_eq!(w.input(1, 3, 3), "=B4-C4");
+    // Cut cells that stand somewhere else by then have to be cut again, even if what is in their
+    // old place looks the same.
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        let sum = crate::engine::Cell {
+            input: "=B6-C6".into(),
+            ..Default::default()
+        };
+        sheet.put(Pos::new(3, 7), sum);
+    });
+    let refused = |w: &mut Window| {
+        w.rt.click("table-1-D5");
+        w.shortcut('v');
+        assert_eq!([w.input(0, 3, 7), w.input(0, 3, 8)], ["=B6-C6"; 2]);
+        let notice = w.rt.state.notice.unwrap();
+        assert!(notice.starts_with("The cut cells changed"), "{notice}");
+    };
+    w.rt.click("table-0-D8");
+    w.shortcut('x');
+    add(&mut w);
+    refused(&mut w);
+    // The same after going back and forth, and with rows that someone adds.
+    w.shortcut('z');
+    w.rt.click("table-0-D8");
+    w.shortcut('x');
+    w.act("redo");
+    refused(&mut w);
+    w.shortcut('z');
+    w.rt.click("table-0-D8");
+    w.shortcut('x');
+    w.act("row-above");
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.enter(Pos::new(3, 7), "=B6-C6");
+    });
+    refused(&mut w);
+    // Cells above them haven't moved.
+    w.rt.click("table-0-A2");
+    w.shortcut('x');
+    add(&mut w);
+    w.rt.click("table-1-D5");
+    w.shortcut('v');
+    assert_eq!([w.input(0, 0, 1), w.input(1, 3, 4)], ["", "Online"]);
+}
+
+#[test]
+fn rows_stay_where_they_are_while_the_pointer_is_on_them() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    let args = json!({"table": "Revenue", "rows": [["Print", 1]]});
+    let ((x, y), (to, _)) = (w.at("table-0-B6"), w.at("table-0-D6"));
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(to, y);
+    w.rt.frame(FRAME);
+    let busy = w.agent("add_rows", args.clone()).unwrap_err();
+    assert!(busy.contains("in the middle of something"), "{busy}");
+    w.rt.pointer_up(to, y);
+    w.rt.frame(FRAME);
+    w.agent("add_rows", args.clone()).unwrap();
+    // The footer is still what is selected.
+    let row = |row| Rect::new(Pos::new(1, row), Pos::new(3, row));
+    assert_eq!(w.rt.state.project().range(), row(6));
+    // Whatever is selected of a footer that is all there is to see, new rows don't join it, also
+    // if they were there before and a filter hid them.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.hidden_rows = (0..6).collect();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-row-6");
+    w.agent("add_rows", args.clone()).unwrap();
+    let row = |row| Rect::new(Pos::new(0, row), Pos::new(3, row));
+    assert_eq!(w.rt.state.project().range(), row(7));
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.hidden_rows.clear();
+        t.sheet.header = false;
+        t.sheet.clear(Rect::new(Pos::new(0, 0), Pos::new(3, 6)));
+        p.recalculate();
+    });
+    w.menu("table-0-col-0", "filter:0:filled");
+    w.rt.click("table-0-row-7");
+    let wrote = w.agent("add_rows", args.clone()).unwrap();
+    assert_eq!(wrote["range"], "A1:B1");
+    assert_eq!(w.rt.state.project().range(), row(7));
+    // Too many rows change nothing.
+    let args = json!({"table": "Revenue", "rows": vec![[1]; 2000]});
+    let error = w.agent("add_rows", args).unwrap_err();
+    assert!(error.contains("beyond"), "{error}");
+    assert_eq!(w.rt.state.project().tables[0].rows, 8);
+}
+
+#[test]
+fn a_whole_column_stays_one_when_its_only_visible_row_is_the_last() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.header = false;
+        p.recalculate();
+    });
+    w.rt.click("table-0-col-1");
+    let whole = |p: &Project| (p.active.1.row, p.far.map(|far| far.row));
+    // Total is only in the last row.
+    w.rt.update(|s, _| s.project_mut().filter_command("filter:0:5"));
+    assert_eq!(whole(w.rt.state.project()), (5, Some(5)));
+    w.rt.update(|s, _| s.project_mut().filter_command("filter-clear"));
+    assert_eq!(whole(w.rt.state.project()), (0, Some(5)));
+}

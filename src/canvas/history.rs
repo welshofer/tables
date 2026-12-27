@@ -277,6 +277,7 @@ impl Canvas {
     }
 
     fn record_step(&mut self, merge: bool) {
+        self.check_cut();
         if !self.settled() {
             return;
         }
@@ -356,7 +357,7 @@ impl Canvas {
     }
 
     fn go_to(&mut self, to: &State, at: Uuid) {
-        let tables = self.table_ids();
+        let (tables, size) = (self.table_ids(), self.clip_size());
         // Move canvases whole, so one that returns keeps its link and its place on screen.
         for i in (0..self.projects.len()).rev() {
             let id = self.projects[i].id;
@@ -398,6 +399,7 @@ impl Canvas {
         if self.table_ids() != tables {
             self.clip = None;
         }
+        self.lose_cut(size);
         self.chart_data = None;
         self.picking = None;
         self.tab_run = None;

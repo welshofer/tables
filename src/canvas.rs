@@ -309,6 +309,8 @@ struct Project {
     tables_expanded: bool,
     order: Vec<usize>,
     results: calc::Results,
+    /// Rows and columns that were added or deleted lately, for cells that someone has cut.
+    spliced: Vec<(usize, crate::engine::Splice)>,
     zoom: f32,
     pan: Live<[f32; 2]>,
     dot_offset: Live<[f32; 2]>,
@@ -336,6 +338,7 @@ impl Project {
             tables,
             tables_expanded: true,
             results: calc::Results::default(),
+            spliced: vec![],
             zoom: 1.0,
             pan: Live::new([0.0; 2]),
             dot_offset: Live::new([0.0; 2]),
@@ -454,6 +457,8 @@ struct Canvas {
     drag_origins: Vec<(usize, [f32; 2])>,
     /// Whether the canvas itself is being dragged.
     panning: bool,
+    /// Whether the pointer is down on a cell or a heading.
+    pressing: bool,
     /// Where zooming began, for as long as nothing else happens.
     anchor: Option<layout::Anchor>,
     /// Where the canvas was when fingers began to scroll, whether zooming had taken it there, and
@@ -556,6 +561,7 @@ impl Canvas {
             menus: Default::default(),
             drag_origins: vec![],
             panning: false,
+            pressing: false,
             anchor: None,
             touched: None,
             guides: vec![],

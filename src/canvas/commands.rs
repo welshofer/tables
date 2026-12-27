@@ -158,6 +158,7 @@ impl Canvas {
     }
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
+        self.pressing = d.phase != Phase::Up && !d.cancelled;
         let p = self.project();
         let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
         if self.pick_chart_data(i, start, end, d, tx) {

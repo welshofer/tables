@@ -3,12 +3,297 @@ use serde_json::{Value as Json, json};
 
 impl Window {
     pub(super) fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
+        self.caller(tool, args, "Claude")
+    }
+
+    fn caller(&mut self, tool: &str, args: Json, client: &str) -> Result<Json, String> {
         let mut reply = Err(String::new());
         self.rt.frame(FRAME);
         self.rt
-            .update(|s, tx| reply = agent::call(s, tool, args, Some("Claude"), tx));
+            .update(|s, tx| reply = agent::call(s, tool, args, Some(client), tx));
         self.rt.frame(FRAME);
         reply
+    }
+
+    fn cli(&mut self, args: &[&str], input: Option<&str>) -> Result<String, (i32, String)> {
+        let (code, out, err) = self.cli_output(args, input);
+        assert!(code == 0 || out.is_empty());
+        if code == 0 { Ok(out) } else { Err((code, err)) }
+    }
+
+    fn cli_output(&mut self, args: &[&str], input: Option<&str>) -> (i32, String, String) {
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (mut out, mut err) = (vec![], vec![]);
+        let code = cli::execute(
+            &args,
+            || Ok(input.map(str::to_owned)),
+            |tool, args| self.caller(tool, args.clone(), "Command Line"),
+            &mut out,
+            &mut err,
+        );
+        let out = String::from_utf8(out).unwrap();
+        let err = String::from_utf8(err).unwrap();
+        (code, out, err)
+    }
+}
+
+#[test]
+fn command_line_commands_use_the_real_tools_and_one_undo_step() {
+    let mut w = Window::open();
+    let list = w.cli(&["list"], None).unwrap();
+    let expected = "Sales overview (open)\n  Revenue  A1:D6\n  Summary  A1:D6\n";
+    assert_eq!(list, expected);
+    let raw = w.cli(&["list", "--json"], None).unwrap();
+    let tools = w.cli(&["tools"], None).unwrap();
+    for tool in (SERVICE.tools)() {
+        let name = tool["name"].as_str().unwrap();
+        assert!(tools.lines().any(|line| line.starts_with(name)));
+    }
+    for help in ["help", "--help"] {
+        assert!(w.cli(&[help], None).unwrap().contains("write TABLE START"));
+    }
+    let call = w.cli(&["call", "list_canvases"], None).unwrap();
+    assert_eq!(raw, call);
+    let args = r#"{"function":"2x","x":[1,2]}"#;
+    let call = w.cli(&["call", "evaluate_function", args], None).unwrap();
+    let values: Json = serde_json::from_str(&call).unwrap();
+    assert_eq!(values["values"], json!([[1, 2], [2, 4]]));
+    let write = ["write", "Revenue", "B2", "=SUM(B3:B5)", "12", "yes"];
+    let expected = "Revenue B2:D2\nB2  $7,200.00\n";
+    assert_eq!(w.cli(&write, None).unwrap(), expected);
+    for (col, input) in [(1, "=SUM(B3:B5)"), (2, "12"), (3, "yes")] {
+        assert_eq!(w.input(0, col, 1), input);
+    }
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$7,200.00");
+    let said = &w.rt.state.said.as_ref().unwrap().message;
+    assert_eq!(said, "Command Line wrote 3 cells in “Revenue”.");
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+
+    let csv = "Item,Price\nTea,12\nTotal,=SUM(B2:B2)";
+    let mut make = vec!["create", "Prices", "--canvas-name", "Sales overview"];
+    make.extend(["--no-header", "--footer"]);
+    assert_eq!(w.cli(&make, Some(csv)).unwrap(), "Prices A1:B3\nB3  12\n");
+    assert!(!w.rt.state.project().tables[2].sheet.header && w.rt.state.project().tables[2].footer);
+    let add = ["add", "Prices", "Coffee", "-4"];
+    assert_eq!(w.cli(&add, None).unwrap(), "Prices A3:B3\n");
+    assert_eq!(
+        w.cli(&["read", "Prices", "--markdown"], None).unwrap(),
+        "| Item | Price |\n| --- | --- |\n| Tea | 12 |\n| Coffee | -4 |\n| Total | 8 |\n"
+    );
+    let args = ["read", "Prices", "B4", "--markdown", "--formulas"];
+    w.cli(&["write", "Prices", "B4", "=B2*B3*1"], None).unwrap();
+    assert!(w.cli(&args, None).unwrap().starts_with("| =B2\\*B3\\*1 |"));
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].rows, 3);
+    w.cli(&["add", "Prices"], Some("Coffee,-4\nMilk,3"))
+        .unwrap();
+    assert_eq!(w.rt.state.project().tables[2].rows, 5);
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    w.cli(&["write", "Revenue", "B2", "--", "--json", "-label"], None)
+        .unwrap();
+    assert_eq!((w.input(0, 1, 1), w.input(0, 2, 1)), ("--json", "-label"));
+    let chart = charts::Chart::new(0, Rect::cell(B2), [0.0; 2]);
+    w.rt.state.project_mut().charts.push(chart);
+    w.rt.state.project_mut().charts[0].title = Some("Margin".into());
+    let mut reply = w.agent("list_canvases", json!({})).unwrap();
+    reply["canvases"][0]["google"] = json!(true);
+    reply["canvases"][0]["tables"][1]["name"] = json!("Q");
+    reply["canvases"][0]["tables"][1]["pivot_of"] = json!("Revenue");
+    let empty = json!({"name": "Empty", "tables": []});
+    reply["canvases"].as_array_mut().unwrap().push(empty);
+    let (mut out, mut err) = (vec![], vec![]);
+    let call = |_: &str, _: &Json| Ok(reply.clone());
+    let input = || panic!("Input was read.");
+    let args = ["list".into()];
+    let code = cli::execute(&args, input, call, &mut out, &mut err);
+    assert_eq!(code, 0);
+    assert!(err.is_empty());
+    let expected = "Sales overview (open) (Google Sheets)\n  Revenue  A1:D6\n  Q        A1:D6 (pivot)\n  Chart: Margin\n\nEmpty\n";
+    assert_eq!(String::from_utf8(out).unwrap(), expected);
+}
+
+#[test]
+fn command_line_formats_round_trip_inputs_and_survive_reopening() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let rows = vec![
+        vec!["Comma, and \"quotes\"", "Two\nlines", "=1+2", "-label"],
+        vec!["2026-03-01", "-12", "'=literal", "a|b"],
+    ];
+    let input = json!(rows).to_string();
+    w.cli(&["create", "Source", "--json"], Some(&input))
+        .unwrap();
+    w.cli(&["create", "Copy"], Some("")).unwrap();
+    let check = ["read", "Copy", "A1:D2", "--formulas", "--json"];
+    for flag in [None, Some("--tsv"), Some("--json")] {
+        let mut read = vec!["read", "Source", "A1:D2", "--formulas"];
+        let mut write = vec!["write", "Copy", "A1"];
+        if let Some(flag) = flag {
+            read.push(flag);
+            write.push(flag);
+        }
+        let text = w.cli(&read, None).unwrap();
+        w.cli(&write, Some(&text)).unwrap();
+        let copied = w.cli(&check, None).unwrap();
+        assert_eq!(serde_json::from_str::<Json>(&copied).unwrap(), json!(rows));
+    }
+    let shown = w.cli(&["read", "Copy", "C1:C2"], None).unwrap();
+    assert_eq!(shown, "3\n=literal\n");
+    w.cli(&["write", "Source", "A1"], Some("sep=;\na;b"))
+        .unwrap();
+    assert_eq!(
+        w.cli(&["read", "Source", "A1:A2"], None).unwrap(),
+        "sep=;\na;b\n"
+    );
+    w.cli(&["write", "Source", "A1", ""], None).unwrap();
+    let blank = w.cli(&["read", "Source", "A1"], None).unwrap();
+    assert_eq!(blank, "\n");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let saved = w.cli(&check, None).unwrap();
+    assert_eq!(serde_json::from_str::<Json>(&saved).unwrap(), json!(rows));
+}
+
+#[test]
+fn command_line_reads_large_tables_and_json_numbers_are_exact() {
+    use crate::engine::Value;
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.rows = 1251;
+        t.sheet.enter(Pos::new(3, 1250), "=1+2");
+        t.sheet
+            .restyle(Rect::cell(B2), |style| style.format = Format::Percent);
+        p.recalculate();
+    });
+    w.cli(&["write", "Revenue", "B2", "-12"], None).unwrap();
+    assert_eq!(w.rt.state.project().results.value(0, B2), Value::Num(-0.12));
+    let args = ["write", "Revenue", "B2", "--json"];
+    let wrote = w.cli(&args, Some("[[-0.25]]")).unwrap();
+    assert_eq!(serde_json::from_str::<Json>(&wrote).unwrap()["range"], "B2");
+    assert_eq!(w.rt.state.project().results.value(0, B2), Value::Num(-0.25));
+    // As in the formula bar, so that writing it back means the same.
+    let share = w
+        .cli(&["read", "Revenue", "B2", "--formulas"], None)
+        .unwrap();
+    assert_eq!(share, "-25%\n");
+    w.cli(&["write", "Revenue", "B2"], Some(&share)).unwrap();
+    assert_eq!(w.rt.state.project().results.value(0, B2), Value::Num(-0.25));
+    // Not even a split second gets lost.
+    w.cli(&["write", "Revenue", "C2"], Some("2026-01-05"))
+        .unwrap();
+    w.cli(
+        &["write", "Revenue", "C2", "--json"],
+        Some("[[46027.000001]]"),
+    )
+    .unwrap();
+    let args = ["read", "Revenue", "C2", "--formulas"];
+    assert_eq!(w.cli(&args, None).unwrap(), "46027.000001\n");
+    // In one go, since anyone could sort the table between two parts of it.
+    let args = ["read", "Revenue", "--json", "--formulas"].map(str::to_owned);
+    let (mut out, mut asked) = (vec![], vec![]);
+    let call = |tool: &str, args: &Json| {
+        asked.push(args.clone());
+        w.caller(tool, args.clone(), "Command Line")
+    };
+    let input = || panic!("Input was read.");
+    assert_eq!(cli::execute(&args, input, call, &mut out, &mut vec![]), 0);
+    assert_eq!(asked, [json!({"table": "Revenue", "all": true})]);
+    let rows: Json = serde_json::from_slice(&out).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1251);
+    assert_eq!(rows[1250][3], "=1+2");
+}
+
+#[test]
+fn command_line_mistakes_have_exit_two_and_tool_errors_keep_the_message() {
+    let mut w = Window::open();
+    let mut args = vec!["write", "Revenue", "B2", "=1/0"];
+    for json in [false, true] {
+        args.extend(json.then_some("--json"));
+        let (code, out, err) = w.cli_output(&args, None);
+        assert_eq!(code, 0);
+        assert!(err.contains("B2  #DIV/0!") && err.contains("Summary::B2"));
+        assert!(err.lines().all(|line| line.contains("#DIV/0!")));
+        if json {
+            let result: Json = serde_json::from_str(&out).unwrap();
+            assert_eq!(result["results"]["B2"], "#DIV/0!");
+        } else {
+            assert_eq!(out, "Revenue B2\nB2  #DIV/0!\n");
+        }
+    }
+    let long = "1\n".repeat(2001);
+    let wrong: &[(&[&str], Option<&str>)] = &[
+        (&["unknown"], None),
+        (&["list", "extra"], None),
+        (&["read"], None),
+        (&["read", "Revenue", "bad"], None),
+        (&["read", "Revenue", "--tsv", "--json"], None),
+        (&["read", "Revenue", "--unknown"], None),
+        (&["write", "Revenue", "A1:B2", "1"], None),
+        (&["write", "Revenue", "B2", "--tsv", "1"], None),
+        (&["write", "Revenue", "B2"], None),
+        (&["write", "Revenue", "B2"], Some("")),
+        (&["add", "Revenue", "--json"], Some("[]")),
+        (&["add", "Revenue", "--json"], Some("[[{}]]")),
+        (&["add", "Revenue"], Some("\"unfinished")),
+        (&["add", "Revenue"], Some(&long)),
+        (&["create", "Extra", "value"], Some("")),
+        (&["create", "Extra", "--canvas-name"], Some("")),
+        (&["call", "unknown"], None),
+        (&["call", "read_table", "bad"], None),
+        (&["call", "read_table", "[]"], None),
+    ];
+    for &(args, input) in wrong {
+        let (code, message) = w.cli(args, input).unwrap_err();
+        assert_eq!(code, 2, "{args:?}: {message}");
+        let hint = "tables --canvas help";
+        assert!(message.contains(hint), "{args:?}: {message}");
+    }
+    let args = json!({"table": "Missing"});
+    let message = w.agent("read_table", args).unwrap_err();
+    let error = w.cli(&["read", "Missing"], None).unwrap_err();
+    assert_eq!(error, (1, message + "\n"));
+    w.rt.click("table-0-B2");
+    w.keys("19");
+    for (args, input) in [
+        (vec!["write", "Revenue", "C2", "20"], None),
+        (vec!["add", "Revenue", "20"], None),
+        (vec!["create", "Busy"], Some("")),
+    ] {
+        let (code, message) = w.cli(&args, input).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("typing in B2"), "{message}");
+    }
+    assert_eq!(w.input(0, 2, 1), "$1900");
+}
+
+#[test]
+fn command_line_closed_pipes_do_not_panic_or_read_standard_input() {
+    use std::io::{self, Write};
+    struct Pipe(bool);
+    impl Write for Pipe {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .then_some(bytes.len())
+                .ok_or(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    for writes in [false, true] {
+        let mut err = vec![];
+        let args = ["help".into()];
+        let input = || panic!("Input was read.");
+        let call = |_: &str, _: &Json| panic!("A tool was called.");
+        let code = cli::execute(&args, input, call, &mut Pipe(writes), &mut err);
+        assert_eq!((code, err), (0, vec![]));
     }
 }
 

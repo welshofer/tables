@@ -259,3 +259,33 @@ codex mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Table
 ```
 
 Then ask for something like "Which channel in my Sales overview has the best margin?" or "Add these receipts to Expenses." What an agent changes shows at once, with a line at the bottom that names it, and each change is one Command-Z. While you type in a cell or drag something, an agent has to wait. The app opens behind your window if it is closed. Only programs that run as you can reach it, through a file beside your workspace and not over the network. Canvases with **Sync Automatically** keep syncing with Google Sheets for as long as the app is open, also when an agent opened it.
+
+### Command line
+
+Scripts in Terminal can work with your canvases as well. The app’s program has commands for that; give its long path a short name first:
+
+```sh
+alias tc='"/Applications/Tables Canvas.app/Contents/MacOS/Tables" --canvas'
+tc list
+```
+
+```text
+Sales overview (open)
+  Revenue  A1:D6
+  Summary  A1:D6
+```
+
+```sh
+tc read Revenue B2:D9                          # what the cells show, as CSV
+tc read Revenue --formulas --markdown          # what was typed, as a Markdown table
+tc write Revenue B2 '=SUM(B3:B5)' 12 yes       # a row of cells
+curl -fsS https://example.com/prices.csv | tc add Prices
+tc create Prices --footer < prices.csv
+```
+
+- **Reading.** `read TABLE [RANGE]` prints CSV. `--tsv`, `--json` and `--markdown` choose another form.
+- **Writing.** `write TABLE START` and `add TABLE` take values after them. Without any they read rows from standard input, as `create NAME` does: CSV, or with `--tsv` or `--json` tab-separated text or a JSON list of rows. Values count as if you typed them. They print where they wrote and what the formulas there come to. Put `--` before a value that looks like an option.
+- **Names.** A table on the open canvas comes first. `list --json` has ids for names that occur twice, and `create --canvas-name` chooses the canvas.
+- **Everything else.** `tools` lists what agents can do, and `call TOOL '{…}'` runs one of those and prints its JSON. `help` has more examples.
+
+What a command changes shows at once, and each command is one Command-Z. While you type in a cell, it is refused. Errors go to standard error. The exit code is 1 if something went wrong in the app and 2 if the command itself is wrong. A formula that ends in an error is reported, but was written.

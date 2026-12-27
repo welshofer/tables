@@ -87,6 +87,16 @@ pub fn within(
     } else {
         (text, sep)
     };
+    checked(text, sep, most)
+}
+
+/// Reads an explicit delimiter without interpreting cell text as a separator directive.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn checked(
+    text: &str,
+    sep: char,
+    most: (usize, usize),
+) -> Result<Vec<Vec<String>>, &'static str> {
     let (rows, quoted) = parse(text, sep, most);
     if quoted {
         return Err("A quoted field is missing its closing quote.");

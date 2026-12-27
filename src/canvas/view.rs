@@ -416,6 +416,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
         .align_y(Align::Center)
         .no_focus_ring()
         .on_edit(|s: &mut Canvas| &mut s.input)
+        .on_input_change(Canvas::complete_text)
         .on_input_key(Canvas::edit_key)
         .on_pressing_change(|s: &mut Canvas, on, _| s.fresh &= !on)
         .text_highlights(links.editing_chips())

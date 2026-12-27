@@ -161,3 +161,220 @@ fn a_cell_that_holds_plain_text_keeps_what_was_typed() {
     let p = w.rt.state.project();
     assert_eq!(p.tables[0].sheet.input(B2), "=sum(Revenue::b2");
 }
+
+#[test]
+fn text_completion_accepts_replaces_declines_and_undoes_one_entry() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-A3");
+    w.keys("On");
+    assert_eq!(w.formula(), "Online");
+    assert_eq!(w.rt.state.input.range(), (2, 6));
+    assert!(w.rt.take_announcements().iter().any(|(text, _)| {
+        text.contains("Suggested “Online”.") && text.contains("Return or Tab")
+    }));
+    w.press(Key::Backspace);
+    assert_eq!(w.formula(), "On");
+    w.keys("site\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Onsite"
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Retail"
+    );
+    w.keys("On");
+    w.press(Key::Tab);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Online"
+    );
+    w.rt.click("table-0-A4");
+    w.keys("On");
+    w.keys("ward\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 3)),
+        "Onward"
+    );
+    w.rt.click("table-0-A5");
+    w.keys("On");
+    assert_eq!(w.formula(), "Onward");
+    w.press(Key::Delete);
+    w.press(Key::Backspace);
+    assert_eq!(w.formula(), "O");
+    w.keys("n\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 4)),
+        "Onward"
+    );
+}
+
+#[test]
+fn text_completion_uses_only_visible_body_text_in_the_same_column() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet.enter(Pos::new(0, 0), "Header");
+        t.sheet.enter(Pos::new(0, 1), "Éclair");
+        t.sheet.enter(Pos::new(0, 3), "École");
+        t.sheet.enter(Pos::new(0, 4), "Hidden");
+        t.sheet.enter(Pos::new(0, 5), "Footer");
+        t.sheet.enter(Pos::new(1, 2), "Beside");
+        t.sheet.enter(Pos::new(2, 1), "12345");
+        t.sheet.enter(Pos::new(2, 3), "=\"Formula\"");
+        t.hidden_rows.insert(4);
+        t.footer = true;
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A3");
+    w.keys("é");
+    assert_eq!(w.formula(), "éclair");
+    assert_eq!(w.rt.state.input.range(), (2, 7));
+    w.press(Key::Escape);
+    for typed in ["He", "Hi", "Fo", "Be", "=É", "12"] {
+        w.keys(typed);
+        assert_eq!(w.formula(), typed);
+        w.press(Key::Escape);
+    }
+    w.rt.click("table-0-C3");
+    for typed in ["12", "For"] {
+        w.keys(typed);
+        assert_eq!(w.formula(), typed);
+        w.press(Key::Escape);
+    }
+    w.rt.click("table-0-A1");
+    w.keys("É");
+    assert_eq!(w.formula(), "É");
+}
+
+#[test]
+fn text_completion_setting_is_saved_and_older_files_default_to_on() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-A3");
+    w.rt.update(|s, tx| s.act("autocomplete", tx));
+    w.keys("On");
+    assert_eq!(w.formula(), "On");
+    w.press(Key::Escape);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert!(!w.rt.state.autocompleting);
+    w.rt.click("table-0-A3");
+    w.keys("On");
+    assert_eq!(w.formula(), "On");
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| s.act("autocomplete", tx));
+    w.keys("On\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Online"
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    old["version"] = (persistence::VERSION - 1).into();
+    old.as_object_mut().unwrap().remove("autocompleting");
+    std::fs::write(file.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(file.open().rt.state.autocompleting);
+}
+
+#[test]
+fn text_completion_keeps_its_offer_when_the_editor_moves() {
+    for bar in [true, false] {
+        let mut w = Window::open();
+        w.rt.click("table-0-A3");
+        w.keys("On");
+        if bar {
+            w.rt.click("formula");
+        } else {
+            w.rt.update(|s, tx| s.zoom_at(0.2, [layout::EDGE; 2], tx));
+            w.rt.frame(FRAME);
+        }
+        assert_eq!(w.rt.state.editing, Some(Place::Bar));
+        w.press(Key::Delete);
+        assert_eq!(w.formula(), "On");
+        w.press(Key::Enter);
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+            "On"
+        );
+    }
+}
+
+#[test]
+fn text_completion_skips_header_columns_and_recognized_totals() {
+    let mut actual = vec![];
+    for (cell, typed, heading) in [("A3", "On", true), ("A5", "To", false)] {
+        let mut w = Window::open();
+        w.rt.click(&format!("table-0-{cell}"));
+        if heading {
+            w.rt.update(|s, tx| s.act("header-col", tx));
+        }
+        w.keys(typed);
+        actual.push(w.formula().to_owned());
+    }
+    assert_eq!(actual, ["On", "To"]);
+}
+
+#[test]
+fn text_completion_measures_visible_distance() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.rows = 7;
+        t.hidden_rows.extend([2, 3]);
+        t.sheet.enter(Pos::new(0, 6), "Onsite");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A5");
+    w.keys("On");
+    assert_eq!(w.formula(), "Online");
+}
+
+#[test]
+fn text_completion_never_offers_for_an_apostrophe_including_inherited_text() {
+    for plain in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-A3");
+        if plain {
+            w.rt.update(|s, tx| s.act("text", tx));
+        }
+        w.keys("'On");
+        assert_eq!(w.formula(), "'On");
+        w.press(Key::Enter);
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+            "'On"
+        );
+    }
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet
+            .restyle(Rect::new(Pos::new(0, 1), Pos::new(0, 2)), |style| {
+                style.format = Format::Text
+            });
+        t.sheet.enter(Pos::new(0, 1), "Thomas");
+        t.sheet.enter(Pos::new(0, 2), "'t Hooft");
+        t.sheet.enter(Pos::new(0, 3), "");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A4");
+    w.keys("'t");
+    assert_eq!(w.formula(), "'t");
+    w.press(Key::Enter);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 3)),
+        "'t"
+    );
+}

@@ -6,6 +6,7 @@ mod picker;
 mod radial;
 mod resize;
 mod scatter;
+mod temporal;
 pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At, view};
@@ -502,8 +503,7 @@ impl<'a> Plot<'a> {
                 t.col_visible(col)
                     && (first..=range.max.row).filter(shown).any(|row| {
                         let at = Pos::new(col, row);
-                        p.results.format(table, at).kind() != Format::Date
-                            && matches!(p.results.value(table, at), Value::Num(n) if n.is_finite())
+                        matches!(p.results.value(table, at), Value::Num(n) if n.is_finite())
                     })
             });
             if plot.x.is_none() {
@@ -525,8 +525,17 @@ impl<'a> Plot<'a> {
                 let at = Pos::new(col, row);
                 let Some(n) = plot.number(at) else { continue };
                 let format = p.results.format(table, at);
+                let format = if kind == ChartKind::Scatter {
+                    temporal::unit(format, n)
+                } else {
+                    format
+                };
                 unit = match unit {
-                    Some(previous) if previous != format => Some(Format::Auto),
+                    Some(previous) if previous != format => Some(if kind == ChartKind::Scatter {
+                        temporal::common(previous, format)
+                    } else {
+                        Format::Auto
+                    }),
                     _ => Some(format),
                 };
                 plot.min = plot.min.min(n);
@@ -566,13 +575,7 @@ impl<'a> Plot<'a> {
             return None;
         }
         match self.p.results.value(self.table, at) {
-            Value::Num(n)
-                if n.is_finite()
-                    && (self.x.is_none()
-                        || self.p.results.format(self.table, at).kind() != Format::Date) =>
-            {
-                Some(n)
-            }
+            Value::Num(n) if n.is_finite() => Some(n),
             _ => None,
         }
     }
@@ -825,16 +828,6 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
             .child(picker::series(&plot, chart, s.chart_data.is_some(), t))
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::options(chart, plot.series.len(), t));
-        if chart.kind == ChartKind::Scatter {
-            section = section.child(
-                text("Scatter shows numeric measurements. Dates and times are not plotted.")
-                    .label("Scatter shows numeric measurements. Dates and times are not plotted.")
-                    .w_full()
-                    .wrap()
-                    .font(font(12.0, 450.0))
-                    .color(t.muted),
-            );
-        }
     }
     if s.chart_data.is_none() {
         section = section

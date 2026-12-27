@@ -35,6 +35,8 @@ struct Page {
     id: Uuid,
     content: Rc<Content>,
     place: Place,
+    /// The time and the luck that its results come from.
+    moment: (u64, f64),
 }
 
 #[derive(Clone)]
@@ -154,7 +156,8 @@ impl Page {
         p.far = self.place.far;
         p.selected.clone_from(&self.place.selected);
         p.chart = self.place.chart;
-        p.recalculate();
+        p.results.at(self.moment, &p.tables);
+        p.refresh();
     }
 }
 
@@ -253,6 +256,7 @@ impl Canvas {
                         .filter(|page| page.content.matches(p))
                         .map_or_else(|| Rc::new(Content::of(p)), |page| page.content.clone()),
                     place: Place::of(p),
+                    moment: p.results.moment(),
                 })
                 .collect(),
             deleted: self.deleted.iter().map(|p| p.id).collect(),

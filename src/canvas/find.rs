@@ -222,6 +222,9 @@ impl Canvas {
     }
 
     fn replace(&mut self, cells: Vec<(Hit, Cell)>) {
+        if cells.is_empty() {
+            return;
+        }
         let p = self.project_mut();
         for ((table, at), cell) in cells {
             p.tables[table].sheet.put(at, cell);

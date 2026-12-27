@@ -23,6 +23,26 @@ pub(super) struct Results {
 
 impl Results {
     pub(super) fn run(&mut self, tables: &[Table]) {
+        self.prepare(tables);
+        self.calc.run(&self.sheet, now_serial());
+    }
+
+    /// The same once more after some cells changed, at the same moment and with the same luck.
+    pub(super) fn again(&mut self, tables: &[Table]) {
+        self.at(self.calc.moment(), tables);
+    }
+
+    /// The same as at an earlier moment.
+    pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
+        self.prepare(tables);
+        self.calc.again(&self.sheet, moment);
+    }
+
+    pub(super) fn moment(&self) -> (u64, f64) {
+        self.calc.moment()
+    }
+
+    fn prepare(&mut self, tables: &[Table]) {
         self.sheet = Sheet::default();
         self.bands.clear();
         let mut left = 0;
@@ -31,6 +51,7 @@ impl Results {
             self.bands.push(Rect::new(Pos::new(left, 0), end));
             left += t.cols;
         }
+        self.calc.bands = self.bands.iter().map(|band| band.min.col).collect();
         for (i, table) in tables.iter().enumerate() {
             for (&p, cell) in table.sheet.cells() {
                 // A resize preview can temporarily hide formatted empty cells.
@@ -44,7 +65,6 @@ impl Results {
                 self.sheet.put(self.address(i, p), cell);
             }
         }
-        self.calc.run(&self.sheet, now_serial());
     }
 
     /// Every cell with an error: its table, its place there, and what is wrong.
@@ -157,6 +177,22 @@ mod tests {
         results.run(&tables);
         assert_eq!(results.value(1, A1), Value::Num(10.0));
         assert_eq!(tables[1].sheet.input(A1), input);
+    }
+
+    #[test]
+    fn a_cell_keeps_its_random_number_while_others_change() {
+        let mut tables = pair();
+        let mut results = Results::default();
+        tables[1].sheet.enter(B2, "=RAND()");
+        results.run(&tables);
+        let before = results.value(1, B2);
+        tables[0].sheet.enter(B2, "=RAND()");
+        tables[0].cols = 7;
+        results.again(&tables);
+        assert_eq!(results.value(1, B2), before);
+        assert_ne!(results.value(0, B2), before);
+        results.run(&tables);
+        assert_ne!(results.value(1, B2), before);
     }
 
     #[test]

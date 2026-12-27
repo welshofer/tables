@@ -148,9 +148,13 @@ impl Canvas {
             && (0..t.cols).any(|c| !input(c).is_empty())
             && !(0..t.cols).any(total)
         {
+            let typed = self.raw() != self.input.text;
             let p = self.project_mut();
             p.tables[i].rows += 1;
-            p.recalculate();
+            // Otherwise what was typed is worked out in a moment, together with the new row.
+            if !typed {
+                p.recalculate();
+            }
         }
     }
 }

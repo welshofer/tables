@@ -578,8 +578,11 @@ impl Canvas {
             self.project_mut().far = None;
             self.raise(i);
             self.resizing = Some(i);
-            let t = &self.projects[self.current].tables[i];
-            self.put_away = [t.hidden_rows.clone(), t.hidden_cols.clone()];
+            let p = &self.projects[self.current];
+            let hidden = p.tables.iter();
+            let hidden = hidden.map(|t| [t.hidden_rows.clone(), t.hidden_cols.clone()]);
+            self.put_away = (hidden.collect(), p.active);
+            let t = &p.tables[i];
             d.data = t.x(t.cols);
             let (cols, rows) = self.project().minimum_size(i);
             d.data_rect = [t.cols as f32, t.rows as f32, cols as f32, rows as f32];
@@ -589,8 +592,13 @@ impl Canvas {
         let p = &mut self.projects[self.current];
         let [dx, dy] = p.logical([d.dx, d.dy]);
         let limit = MAX_TABLE_COLS.min(p.free_columns() + p.tables[i].cols);
+        // For a moment of the preview a filter may leave nothing to see of another table.
+        let (hidden, active) = self.put_away.clone();
+        for (t, hidden) in p.tables.iter_mut().zip(hidden) {
+            [t.hidden_rows, t.hidden_cols] = hidden;
+        }
+        p.active = active;
         let t = &mut p.tables[i];
-        [t.hidden_rows, t.hidden_cols] = self.put_away.clone();
         let [x, y, min_cols, min_rows] = d.data_rect;
         let (cols, rows) = if d.cancelled() {
             (x as u32, y as u32)
@@ -629,15 +637,18 @@ impl Canvas {
             if t.footer && added > 0 {
                 t.rows -= added;
                 p.add_rows(i, added);
-                p.recalculate();
             }
             if i == p.active.0 {
                 p.active.1 = p.tables[i].clamp(p.active.1);
             }
-            p.refresh_filters();
         }
-        if changed {
+        if d.phase == Phase::Up && !d.cancelled() && size != (x as u32, y as u32) {
             p.recalculate();
+        } else if changed {
+            // With the same luck, so that Escape changes nothing.
+            p.results.again(&p.tables);
+            p.refresh_filters();
+            p.fit_rows();
         } else if d.phase != Phase::Up {
             tx.live_only();
         }

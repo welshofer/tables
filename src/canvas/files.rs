@@ -53,7 +53,7 @@ fn read(path: &Path) -> Result<Table, &'static str> {
 }
 
 impl Canvas {
-    fn refuse(&mut self, message: &'static str, tx: &mut Tx) {
+    pub(super) fn refuse(&mut self, message: &'static str, tx: &mut Tx) {
         self.notice = Some(message);
         tx.announce(message, LiveRegion::Assertive);
     }

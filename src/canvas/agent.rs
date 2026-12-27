@@ -3,7 +3,7 @@
 //! something is one step to undo.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Table, calc, count, names, persistence};
+use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
 use crate::mcp::{self, tool};
@@ -15,6 +15,7 @@ use serde_json::{Map, Value as Json, json};
 const READ_LIMIT: u32 = 5_000;
 /// The most results or errors one edit reports.
 const REPORT_LIMIT: usize = 100;
+const BUSY: &str = "The person is in the middle of something in Tables. Try again in a moment.";
 /// The columns of a new table are as wide as their contents, up to this.
 const WIDE: f32 = 320.0;
 
@@ -96,6 +97,14 @@ fn tools() -> Vec<Json> {
             }),
         ),
         tool(
+            "add_rows",
+            "Add rows at the end of a table: below the last filled one, and above a footer, whose \
+             totals then cover them as well. Returns the same as write_cells.",
+            false,
+            &["table", "rows"],
+            json!({"table": table, "rows": rows}),
+        ),
+        tool(
             "create_table",
             "Add a table to a canvas, in the nearest free place. Its columns are as wide as their \
              contents need.",
@@ -129,6 +138,7 @@ pub(super) fn call(
         }
         "read_table" => read(s, from(args)?),
         "write_cells" => write(s, from(args)?, &who, tx),
+        "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
@@ -165,7 +175,6 @@ pub(super) fn spoken(client: Option<&str>) -> String {
 /// Whether an agent may change a canvas now. It waits while someone is in the middle of something
 /// there, so that what they type, drag or compare stays what they see.
 fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
-    let busy = "The person is in the middle of something in Tables. Try again in a moment.";
     #[cfg(target_os = "macos")]
     if s.projects[p].google.is_some() && s.google_in_use() {
         return Err("Google Sheets is open or being updated there. Try again in a moment.".into());
@@ -175,7 +184,7 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
     }
     // Undo takes a whole gesture as one step, wherever else something happens meanwhile.
     if !s.settled() {
-        return Err(busy.into());
+        return Err(BUSY.into());
     }
     if p != s.current {
         return Ok(());
@@ -193,7 +202,7 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
     let typing = s.is_typing() || (tx.text_focused() && !find);
     match typing || s.busy() || s.panning || s.chart_data.is_some() {
         false => Ok(()),
-        true => Err(busy.into()),
+        true => Err(BUSY.into()),
     }
 }
 
@@ -203,7 +212,7 @@ fn canvas(s: &Canvas, name: Option<&str>) -> Result<usize, String> {
         return Ok(s.current);
     };
     let is = |id: &str| s.projects.iter().position(|p| p.id.to_string() == id);
-    let named = |(_, p): &(usize, &super::Project)| names::same(&p.name, name.trim());
+    let named = |(_, p): &(usize, &Project)| names::same(&p.name, name.trim());
     let mut named = s.projects.iter().enumerate().filter(named).map(|(i, _)| i);
     match (is(name), named.next(), named.next()) {
         (Some(i), ..) | (None, Some(i), None) => Ok(i),
@@ -509,6 +518,17 @@ struct Write {
     rows: Rows,
 }
 
+/// How far cells can go in a table: the first column and the first row that can't be there.
+fn limit(project: &Project, t: &Table) -> (u32, u32) {
+    let cols = MAX_TABLE_COLS.min(t.cols + project.free_columns());
+    (cols, MAX_TABLE_ROWS)
+}
+
+fn beyond(t: &Table, (cols, rows): (u32, u32)) -> String {
+    let last = Pos::new(cols - 1, rows - 1);
+    format!("“{}” can’t have cells beyond {last}.", t.name)
+}
+
 fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
     let (p, i) = find(s, &a.table)?;
     free(s, p, tx)?;
@@ -518,33 +538,116 @@ fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
     let start = start.filter(Rect::is_single).map(|r| r.min);
     let start = start.ok_or_else(|| format!("{:?} isn’t a cell. Write one like B2.", a.start))?;
     let wrote = block(start, &a.rows)?;
-    let cols = MAX_TABLE_COLS.min(t.cols + project.free_columns());
-    if wrote.max.col >= cols || wrote.max.row >= MAX_TABLE_ROWS {
-        let last = Pos::new(cols - 1, MAX_TABLE_ROWS - 1);
-        return Err(format!("“{}” can’t have cells beyond {last}.", t.name));
+    let limit = limit(project, t);
+    if wrote.max.col >= limit.0 || wrote.max.row >= limit.1 {
+        return Err(beyond(t, limit));
     }
-    let footer = t.is_footer(t.rows - 1);
-    if footer && wrote.max.row >= t.rows {
+    if t.is_footer(t.rows - 1) && wrote.max.row >= t.rows {
         return Err(format!(
-            "Row {} is the footer of “{}”, so nothing goes below it.",
+            "Row {} is the footer of “{}”, so nothing goes below it. Use add_rows to add some \
+             above it.",
             t.rows, t.name
         ));
     }
     let before = s.project().active;
     s.record();
+    let what = count(filled(&a.rows), "cell");
+    Ok(put(
+        s,
+        (p, i),
+        wrote,
+        &a.rows,
+        before,
+        |name| format!("{who} wrote {what} in “{name}”."),
+        tx,
+    ))
+}
+
+/// How many cells an agent has something for.
+fn filled(rows: &Rows) -> usize {
+    let cells = rows.iter().flatten();
+    cells.filter(|value| !value.is_null()).count()
+}
+
+/// Enters what an agent wrote and ends the step.
+fn put(
+    s: &mut Canvas,
+    (p, i): (usize, usize),
+    wrote: Rect,
+    rows: &Rows,
+    before: (usize, Pos),
+    said: impl FnOnce(&str) -> String,
+    tx: &mut Tx,
+) -> Json {
     let project = &mut s.projects[p];
     // A single row closes nothing, and neither does what now goes below it.
-    project.tables[i].footer = footer;
-    project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
     let t = &mut project.tables[i];
-    let formulas = enter(&mut t.sheet, start, &a.rows);
+    t.footer = t.is_footer(t.rows - 1);
+    project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
+    let formulas = enter(&mut project.tables[i].sheet, wrote.min, rows);
     project.recalculate();
-    let name = &s.projects[p].tables[i].name;
-    let cells = a.rows.iter().flatten().filter(|value| !value.is_null());
-    let cells = count(cells.count(), "cell");
-    let said = format!("{who} wrote {cells} in “{name}”.");
+    let said = said(&project.tables[i].name);
     done(s, said, before, tx);
-    Ok(report(s, p, i, Some(wrote), &formulas))
+    report(s, p, i, Some(wrote), &formulas)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Append {
+    table: String,
+    rows: Rows,
+}
+
+/// The row below the last filled one, above a footer.
+fn end(t: &Table, body: u32) -> u32 {
+    let cells = t.sheet.cells().iter();
+    let cells =
+        cells.filter(|(at, cell)| at.row < body && at.col < t.cols && !cell.input.is_empty());
+    let filled = cells.map(|(at, _)| at.row + 1).max().unwrap_or(0);
+    filled.max(u32::from(t.sheet.header)).min(body)
+}
+
+fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
+    let (p, i) = find(s, &a.table)?;
+    free(s, p, tx)?;
+    if p == s.current && s.pressing {
+        // The row under the pointer would become another one.
+        return Err(BUSY.into());
+    }
+    let project = &s.projects[p];
+    let t = &project.tables[i];
+    let footer = t.is_footer(t.rows - 1);
+    let body = t.rows - u32::from(footer);
+    let start = Pos::new(0, end(t, body));
+    let wrote = block(start, &a.rows)?;
+    let added = (wrote.max.row + 1).saturating_sub(body);
+    let limit = limit(project, t);
+    if wrote.max.col >= limit.0 || t.rows.saturating_add(added) > limit.1 {
+        return Err(beyond(t, limit));
+    }
+    let before = s.project().active;
+    s.record();
+    let project = &mut s.projects[p];
+    if footer {
+        if added > 0 {
+            project.make_rows(i, added);
+        }
+        // Totals take in the new rows, also where there was room for them. Without any row so
+        // far, those that begin with the first new one do.
+        let none = start.row == u32::from(project.tables[i].sheet.header);
+        let below = start.row + u32::from(none);
+        project.stretch_footer(i, below, start.row, wrote.rows());
+    }
+    let what = count(wrote.rows() as usize, "row");
+    Ok(put(
+        s,
+        (p, i),
+        wrote,
+        &a.rows,
+        before,
+        |name| format!("{who} added {what} to “{name}”."),
+        tx,
+    ))
 }
 
 /// Ends what is one step to undo. `before` is what was selected when it began.

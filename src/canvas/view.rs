@@ -871,22 +871,95 @@ fn table(
         .clip_rounded(10.0)
         .child(title(s, i, t, width));
     let marked = t.heading(tint);
-    let heading = |key: String, label: String, on: bool, target: Target| {
+    // An arrow stays where whole columns or rows are selected, since its menu is about them.
+    let whole = |target: Target| {
+        range.is_some_and(|r| {
+            let [down, across] = s.project().whole();
+            match target {
+                Target::Column(c) => down && !across && (r.min.col..=r.max.col).contains(&c),
+                Target::Row(row) => across && !down && (r.min.row..=r.max.row).contains(&row),
+                _ => false,
+            }
+        })
+    };
+    let filtered = |c: u32| table.filter.as_ref().is_some_and(|f| f.on(c).is_some());
+    let heading = |key: String, label: String, on: bool, target: Target, w: f32, h: f32| {
+        let space: f32 = match target {
+            Target::Column(c) if c == table.last_col() && c + 1 < table.cols => 28.0,
+            _ => 0.0,
+        };
+        let points = match target {
+            Target::Row(r) if r >= 999 => 8.0,
+            Target::Row(r) if r >= 99 => 9.0,
+            _ => 11.0,
+        };
         let (role, name) = match target {
             Target::Column(c) => ("columnheader", project.column_name(i, c)),
             Target::Row(r) => ("rowheader", format!("Row {}", r + 1)),
             _ => ("button", "Select all cells".into()),
         };
-        let heading = text(label)
+        let mut heading = text(label)
             .key(key)
             .role(role)
             .label(name)
-            .font(font(11.0, if on { 650.0 } else { 500.0 }))
+            .size(w, h)
+            .pr(space.min((w - 24.0).max(0.0)))
+            .font(font(points, if on { 650.0 } else { 500.0 }))
             .align(Align::Center)
             .align_y(Align::Center)
             .fill(if on { marked } else { t.header })
             .color(if on { color } else { t.muted })
+            .hover_group_pointer()
             .cursor(Cursor::Default);
+        let menu = match target {
+            Target::Column(c) => Some((format!("Column {}", col_name(c)), format!("col-{c}"))),
+            Target::Row(r) => Some((format!("Row {}", r + 1), format!("row-{r}"))),
+            _ => None,
+        };
+        if let Some((name, key)) = menu {
+            heading = heading.a11y_action(
+                "menu",
+                format!("Menu for {name}"),
+                move |s: &mut Canvas, tx| s.heading_menu(i, target, tx),
+            );
+            let is_row = matches!(target, Target::Row(_));
+            let stays = whole(target);
+            if is_row {
+                heading = heading.pr(12.0);
+            }
+            if is_row || w - space >= 52.0 {
+                let high = 24.0_f32.min(h - if is_row { 7.0 } else { 0.0 });
+                heading = heading.child(
+                    el().key(format!("table-{i}-menu-{key}"))
+                        .label(format!("Menu for {name}"))
+                        .help(format!("Open the menu for {name}."))
+                        .absolute(
+                            w - space - if is_row { 12.0 } else { 19.0 },
+                            (h - high) / 2.0,
+                        )
+                        .size(if is_row { 11.0 } else { 14.0 }, high)
+                        .center()
+                        .cursor(Cursor::Pointer)
+                        .child(
+                            icon(&icons::CHEVRON, 10.0)
+                                .key(format!("table-{i}-menu-{key}-mark"))
+                                .role("presentation")
+                                .color(if on { color } else { t.muted })
+                                .group_opacity(if stays { 1.0 } else { 0.0 }, 1.0)
+                                .group_motion(Spring::NONE, Spring::NONE),
+                        )
+                        .on_drag(move |s: &mut Canvas, d, tx| {
+                            d.data = d.data.max(d.dx.hypot(d.dy));
+                            if d.phase == rune::Phase::Up
+                                && !d.cancelled()
+                                && d.data <= super::layout::DRAG_THRESHOLD
+                            {
+                                s.heading_menu(i, target, tx);
+                            }
+                        }),
+                );
+            }
+        }
         selectable(spoken::pressable(heading), i, target)
     };
     let top = TITLE + HEAD;
@@ -958,9 +1031,10 @@ fn table(
                         String::new(),
                         false,
                         Target::All,
+                        GUTTER - 1.0,
+                        HEAD - 1.0,
                     )
-                    .absolute(0.0, 0.0)
-                    .size(GUTTER - 1.0, HEAD - 1.0),
+                    .absolute(0.0, 0.0),
                 );
             }
             for (&Line { r, h, .. }, cells) in lined().zip(&mut cells) {
@@ -971,10 +1045,11 @@ fn table(
                         (r + 1).to_string(),
                         on,
                         Target::Row(r),
+                        GUTTER - 1.0,
+                        h - 1.0,
                     )
                     .row_index(r as usize + 1)
-                    .absolute(0.0, 0.0)
-                    .size(GUTTER - 1.0, h - 1.0),
+                    .absolute(0.0, 0.0),
                 );
             }
         }
@@ -982,21 +1057,21 @@ fn table(
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
-                let filtered = table.filter.as_ref().is_some_and(|f| f.on(c).is_some());
                 heads.push(
                     heading(
                         format!("table-{i}-col-{c}"),
-                        if filtered {
+                        if filtered(c) {
                             format!("{} ▾", col_name(c))
                         } else {
                             col_name(c)
                         },
-                        on || filtered,
+                        on || filtered(c),
                         Target::Column(c),
+                        w - 1.0,
+                        HEAD - 1.0,
                     )
                     .column_index(c as usize + 1)
-                    .absolute(x, 0.0)
-                    .size(w - 1.0, HEAD - 1.0),
+                    .absolute(x, 0.0),
                 );
             }
             for (&Line { slot, r, y, h }, cells) in lined().zip(&mut cells) {

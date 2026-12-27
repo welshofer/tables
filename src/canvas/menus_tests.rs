@@ -14,6 +14,71 @@ fn flatten(items: &[MenuItem<Canvas>]) -> Vec<MenuItem<Canvas>> {
 }
 
 impl Window {
+    fn heading_key(&mut self) {
+        let mut key = KeyEvent::from(Key::Function(10));
+        key.mods.shift = true;
+        self.rt.key(key);
+        self.rt.frame(FRAME);
+    }
+
+    fn headings() -> Self {
+        let mut rt = build()
+            .in_window_popup_menus(true)
+            .headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
+        rt.use_clipboard(&rune::clipboard::memory());
+        rt.frame(FRAME);
+        Self { rt }
+    }
+
+    fn popup(&self) -> rune::PopupMenu {
+        self.rt
+            .popup_menu()
+            .cloned()
+            .or_else(|| self.rt.state.menu.as_ref().map(|m| m.menu().clone()))
+            .expect("the heading menu is open")
+    }
+
+    fn heading_title(&self, id: &str) -> String {
+        self.popup().find(id).unwrap().title().to_owned()
+    }
+
+    fn dismiss_popup(&mut self) {
+        if self.rt.state.menu.is_none() {
+            self.rt.resolve_popup(None).unwrap();
+        } else {
+            self.rt.update(|s, tx| {
+                s.menu = None;
+                tx.resolve_popup_menu(None);
+            });
+        }
+        self.rt.frame(FRAME);
+    }
+
+    fn heading_anchor(&mut self, key: &str) {
+        let all = self.rt.elements();
+        let rect = all
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        let menu = self.rt.state.menu.as_ref().unwrap();
+        assert_eq!(menu.anchor(), &rune::PopupAnchor::Key(key.into()));
+        assert_eq!(menu.anchor_rect(), Some(rect));
+        assert_eq!(
+            (menu.point().x, menu.point().y),
+            (rect[0], rect[1] + rect[3])
+        );
+    }
+
+    fn arrow_opacity(&self, key: &str) -> f32 {
+        self.rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(&format!("{key}-mark")))
+            .unwrap()
+            .opacity
+    }
+
     // From the menu bar as it is now. A dimmed item can't be chosen.
     fn item(&self, id: &str) -> MenuItem<Canvas> {
         let mut items = flatten(&self.rt.state.menu_items()).into_iter();
@@ -52,6 +117,387 @@ impl Window {
         }
         w
     }
+}
+
+#[test]
+fn heading_keys_use_visible_axes() {
+    let mut w = Window::headings();
+    w.rt.update(|s, _| _ = s.project_mut().tables[0].hidden_cols.insert(0));
+    w.rt.click("table-0-row-1");
+    w.heading_key();
+    w.heading_anchor("table-0-row-1");
+    w.dismiss_popup();
+    w.rt.update(|s, _| s.project_mut().tables[0].hidden_rows.extend([0, 5]));
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B2"), w.at("table-0-B5"));
+    w.heading_key();
+    w.heading_anchor("table-0-col-1");
+}
+
+#[test]
+fn heading_keys_reveal_offscreen_headers() {
+    for (name, pan) in [("col-1", [18.0, -66.0]), ("row-1", [-34.0, 18.0])] {
+        let mut w = Window::headings();
+        let key = format!("table-0-{name}");
+        w.rt.click(&key);
+        w.rt.update(|s, _| s.project().pan_to(pan));
+        w.rt.frame(FRAME);
+        w.heading_key();
+        let menu = w.rt.state.menu.as_ref().unwrap();
+        let r = menu.anchor_rect().unwrap();
+        let stage = w.rt.presented("canvas").unwrap().0;
+        assert!((0..2).all(|a| r[a] >= stage[a] && r[a] + r[a + 2] <= stage[a] + stage[a + 2]));
+        w.heading_anchor(&key);
+    }
+}
+
+#[test]
+fn heading_filter_choices_work_without_matching_rows() {
+    let mut w = Window::headings();
+    w.rt.update(|s, _| s.project_mut().tables[0].sheet.header = false);
+    w.menu("table-0-col-0", "filter:0:blank");
+    assert!(w.rt.find("table-0-A2").is_none());
+    w.rt.click("table-0-menu-col-0");
+    let menu = w.popup();
+    for id in ["filter:0:1", "filter:0:filled", "filter-more:0"] {
+        assert!(menu.find(id).unwrap().is_enabled(), "{id}");
+    }
+    w.pick("filter:0:1");
+    assert!(w.rt.find("table-0-A2").is_some());
+}
+
+#[test]
+fn heading_arrows_leave_room_for_hidden_columns() {
+    let mut w = Window::headings();
+    w.rt.update(|s, _| _ = s.project_mut().tables[0].hidden_cols.insert(3));
+    w.rt.frame(FRAME);
+    let arrow = w.rt.presented("table-0-menu-col-2").unwrap().0;
+    let hidden = w.rt.presented("table-0-hidden-column-3").unwrap().0;
+    assert!(arrow[0] + arrow[2] <= hidden[0]);
+    w.rt.click("table-0-menu-col-2");
+    w.heading_anchor("table-0-col-2");
+}
+
+#[test]
+fn heading_filter_status_is_distinct_from_selection_arrows() {
+    let mut w = Window::headings();
+    w.menu("table-0-col-1", "filter:1:filled");
+    w.rt.click("table-0-row-1");
+    w.rt.pointer_move(1000.0, 600.0);
+    w.rt.frame(FRAME);
+    let items = w.rt.elements();
+    let head = items
+        .iter()
+        .find(|e| e.key.as_deref() == Some("table-0-col-1"))
+        .unwrap();
+    assert_eq!(head.text.as_deref(), Some("B ▾"));
+    assert!(head.accessible_name.as_ref().unwrap().ends_with("filtered"));
+    assert_eq!(w.arrow_opacity("table-0-menu-col-1"), 0.0);
+    assert_eq!(w.arrow_opacity("table-0-menu-row-1"), 1.0);
+}
+
+#[test]
+fn heading_titles_say_what_will_happen() {
+    let mut w = Window::headings();
+    w.rt.update(|s, _| _ = s.project_mut().tables[0].hidden_cols.insert(1));
+    w.rt.click("table-0-menu-row-1");
+    assert_eq!(w.heading_title("fit-columns"), "Fit 3 Columns");
+    // On a footer a row goes above it, whatever the command is called elsewhere.
+    let mut w = Window::headings();
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    w.rt.click("table-0-menu-row-5");
+    assert_eq!(w.heading_title("row-below"), "Add Row Above Footer");
+    w.pick("row-below");
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(t.sheet.input(Pos::new(1, 6)), "=SUM(B2:B6)");
+}
+
+#[test]
+fn heading_arrows_follow_hover_selection_and_zoom_without_overlapping() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let mut w = Window::headings();
+        w.rt.set_viewport((2300.0, 1500.0), 2.0);
+        w.rt.update(|s, tx| {
+            s.project().tables[1].position.set([1500.0, 0.0]);
+            s.zoom_at(zoom, [layout::EDGE; 2], tx);
+        });
+        w.rt.frame(FRAME);
+        assert_eq!(w.arrow_opacity("table-0-menu-col-1"), 0.0);
+        let (x, y) = w.at("table-0-col-1");
+        w.rt.pointer_move(x, y);
+        w.rt.frame(FRAME);
+        assert_eq!(w.arrow_opacity("table-0-menu-col-1"), 1.0);
+        w.rt.pointer_move(1000.0, 1200.0);
+        w.rt.frame(FRAME);
+        assert_eq!(w.arrow_opacity("table-0-menu-col-1"), 0.0);
+        w.rt.click("table-0-col-1");
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().range().to_string(), "B1:B6");
+        w.rt.pointer_move(1000.0, 1200.0);
+        w.rt.frame(FRAME);
+        // Its menu is about columns, so the rows stay calm.
+        assert_eq!(w.arrow_opacity("table-0-menu-col-1"), 1.0);
+        assert_eq!(w.arrow_opacity("table-0-menu-row-2"), 0.0);
+        w.rt.click("table-0-menu-col-1");
+        w.rt.frame(FRAME);
+        w.heading_anchor("table-0-col-1");
+        w.pick("col-right");
+        assert_eq!(w.rt.state.project().tables[0].cols, 5);
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].cols, 4);
+        w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+        assert_eq!(w.rt.state.project().range().to_string(), "A2:D4");
+        for row in 1..=3 {
+            assert_eq!(w.arrow_opacity(&format!("table-0-menu-row-{row}")), 1.0);
+        }
+        let all = w.rt.elements();
+        let rect = |key: &str| {
+            all.iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let arrow = rect("table-0-menu-col-1");
+        let divider = rect("table-0-resize-col-1");
+        assert!(arrow[0] + arrow[2] <= divider[0]);
+        let arrow = rect("table-0-menu-row-2");
+        let divider = rect("table-0-resize-row-2");
+        assert!(arrow[1] + arrow[3] <= divider[1]);
+        w.rt.click("table-0-menu-row-2");
+        w.rt.frame(FRAME);
+        w.heading_anchor("table-0-row-2");
+        assert_eq!(w.heading_title("delete-rows"), "Delete 3 Rows");
+        w.pick("row-below");
+        assert_eq!(w.rt.state.project().tables[0].rows, 9);
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    }
+    let mut w = Window::headings();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.set_width(1, 32.0);
+        p.tables[0].rows = 1002;
+        p.tables[0].hidden_rows.extend(0..999);
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-0-menu-col-1").is_none());
+    let all = w.rt.elements();
+    let number = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("table-0-row-999"))
+        .unwrap();
+    assert_eq!(number.text.as_deref(), Some("1000"));
+    assert!(number.text_size.unwrap()[0] <= number.rect[2] - 12.0);
+    w.rt.click("table-0-menu-row-999");
+    w.rt.frame(FRAME);
+    assert!(w.popup().find("fit-rows").is_some());
+}
+
+#[test]
+fn heading_menus_match_right_clicks_offer_table_commands_and_name_counts() {
+    for (arrow, heading) in [
+        ("table-0-menu-col-1", "table-0-col-1"),
+        ("table-0-menu-row-2", "table-0-row-2"),
+    ] {
+        let mut w = Window::headings();
+        w.rt.click(arrow);
+        w.rt.frame(FRAME);
+        let menu = w.popup();
+        w.dismiss_popup();
+        let (x, y) = w.at(heading);
+        w.rt.secondary_down(x, y);
+        w.rt.secondary_up(x, y);
+        w.rt.frame(FRAME);
+        assert_eq!(w.popup(), menu, "the same menu: {heading}");
+        let ids = "row-above row-below col-left col-right delete-cols delete-rows fit-columns \
+                   fit-rows freeze-row freeze-col sort-more filter-more header header-col footer \
+                   banded gridlines fill-down fill-right";
+        for id in ids.split(' ') {
+            assert!(menu.find(id).is_some(), "missing {id} for {heading}");
+        }
+        if heading.contains("-col-") {
+            for id in ["sort-up", "sort-down", "hide-cols", "filter:1:filled"] {
+                assert!(menu.find(id).unwrap().is_enabled(), "{id}");
+            }
+            assert!(menu.find("header").unwrap().is_checked());
+            w.pick("sort-up");
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$1600");
+            w.shortcut('z');
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+            w.rt.click(arrow);
+            w.pick("filter:1:filled");
+            assert!(w.rt.state.project().tables[0].filter.is_some());
+            w.shortcut('z');
+            assert!(w.rt.state.project().tables[0].filter.is_none());
+            w.rt.update(|s, _| s.project_mut().tables[0].sheet.set_width(1, 300.0));
+            w.rt.frame(FRAME);
+            w.rt.click(arrow);
+            w.pick("fit-columns");
+            assert!(w.rt.state.project().tables[0].sheet.width(1) < 300.0);
+            w.shortcut('z');
+            assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 300.0);
+            w.rt.update(|s, _| _ = s.project_mut().tables[0].hidden_rows.insert(0));
+            w.rt.click(arrow);
+            assert_eq!(w.heading_title("row-above"), "Add 6 Rows Above");
+            w.dismiss_popup();
+        } else {
+            assert!(menu.find("hide-rows").unwrap().is_enabled());
+            assert_eq!(menu.find("delete-rows").unwrap().title(), "Delete Row");
+            w.pick("fit-rows");
+            w.rt.click(arrow);
+            w.pick("hide-rows");
+            assert!(w.rt.state.project().tables[0].hidden_rows.contains(&2));
+            w.shortcut('z');
+            assert!(!w.rt.state.project().tables[0].hidden_rows.contains(&2));
+        }
+    }
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.drag(w.at("table-0-col-0"), w.at("table-0-col-2"));
+    w.rt.click("table-0-menu-col-1");
+    w.rt.frame(FRAME);
+    let menu = w.popup();
+    for (id, title) in [
+        ("delete-cols", "Delete 3 Columns"),
+        ("hide-cols", "Hide 3 Columns"),
+        ("col-right", "Add 3 Columns After"),
+        ("fit-columns", "Fit 3 Columns"),
+    ] {
+        assert_eq!(menu.find(id).unwrap().title(), title);
+        assert_eq!(w.item(id).title(), title);
+    }
+    w.pick("hide-cols");
+    assert_eq!(w.rt.state.project().tables[0].hidden_cols, [0, 1, 2].into());
+    w.shortcut('z');
+    assert!(w.rt.state.project().tables[0].hidden_cols.is_empty());
+    w.rt.update(|s, _| _ = s.project_mut().tables[0].heights.insert(2, 90.0));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-menu-row-2");
+    w.pick("fit-rows");
+    assert!(!w.rt.state.project().tables[0].heights.contains_key(&2));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].heights[&2], 90.0);
+    w.rt.click("table-0-menu-row-0");
+    w.pick("footer");
+    assert!(w.rt.state.project().tables[0].footer);
+    w.shortcut('z');
+    assert!(!w.rt.state.project().tables[0].footer);
+    w.rt.click("table-0-menu-row-0");
+    w.pick("footer");
+    w.rt.frame(1.0);
+    drop(w);
+    assert!(file.open().rt.state.project().tables[0].footer);
+}
+
+#[test]
+fn heading_arrow_drags_do_nothing_and_keyboard_and_voiceover_open_the_menu() {
+    use rune::a11y::{Action, ActionData};
+    let mut w = Window::headings();
+    let place = |w: &Window| (w.rt.state.project().active, w.rt.state.project().far);
+    let closed = |w: &Window| w.rt.popup_menu().is_none() && w.rt.state.menu.is_none();
+    let was = place(&w);
+    for key in ["table-0-menu-col-1", "table-0-menu-row-2"] {
+        let (x, y) = w.at(key);
+        w.drag((x, y), (x + 90.0, y + 68.0));
+        assert!(place(&w) == was && closed(&w));
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x + 90.0, y);
+        w.rt.frame(FRAME);
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_up(x, y);
+        w.rt.frame(FRAME);
+        assert!(place(&w) == was && closed(&w));
+        w.rt.pointer_down(x, y);
+        w.press(Key::Escape);
+        w.rt.pointer_up(x, y);
+        w.rt.frame(FRAME);
+        assert!(closed(&w));
+    }
+    for (heading, label) in [
+        ("table-0-col-1", "Menu for Column B"),
+        ("table-0-row-1", "Menu for Row 2"),
+    ] {
+        w.rt.click(heading);
+        w.rt.frame(FRAME);
+        w.heading_key();
+        w.heading_anchor(heading);
+        w.dismiss_popup();
+        let tree = w.rt.accessibility_tree();
+        let node = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(heading))
+            .unwrap();
+        let action = node
+            .1
+            .custom_actions()
+            .iter()
+            .find(|a| a.description == label)
+            .unwrap()
+            .id;
+        assert!(w.rt.accessibility_action(
+            heading,
+            Action::CustomAction,
+            Some(ActionData::CustomAction(action))
+        ));
+        w.rt.frame(FRAME);
+        w.heading_anchor(heading);
+        assert!(w.popup().find("fit-rows").is_some());
+        w.dismiss_popup();
+    }
+}
+
+#[test]
+fn heading_menus_are_about_what_shows_and_leave_other_controls_alone() {
+    let mut w = Window::headings();
+    // Row 6 is hidden: B1:D5 is all there is to see of three columns.
+    w.rt.click("table-0-B1");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].hidden_rows.insert(5);
+        (p.active, p.far) = ((0, Pos::new(1, 0)), Some(Pos::new(3, 4)));
+    });
+    w.rt.frame(FRAME);
+    w.heading_key();
+    assert_eq!(w.heading_title("delete-cols"), "Delete 3 Columns");
+    w.dismiss_popup();
+    w.shortcut('z');
+    // Only the header and row 2 are left, and both are selected by their numbers.
+    w.menu("table-0-col-0", "filter:0:1");
+    w.drag(w.at("table-0-row-0"), w.at("table-0-row-1"));
+    w.heading_key();
+    assert!(w.heading_title("delete-rows").contains("Rows"));
+    w.heading_anchor("table-0-row-0");
+    w.dismiss_popup();
+    // A button that has the keyboard gets the key.
+    w.rt.click("table-0-B2");
+    w.rt.update(|_, tx| tx.focus("new-canvas", true));
+    w.rt.frame(FRAME);
+    w.heading_key();
+    assert!(w.rt.popup_menu().is_none() && w.rt.state.menu.is_none());
+}
+
+#[test]
+fn heading_sorts_keep_hidden_cells_with_their_rows() {
+    let mut w = Window::headings();
+    w.rt.update(|s, _| s.project_mut().tables[0].hidden_cols.extend([2, 3]));
+    w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+    w.rt.update(|s, tx| s.command("sort-up:1", tx));
+    let input = |col| w.rt.state.project().tables[0].sheet.input(Pos::new(col, 3));
+    assert_eq!([input(1), input(2)], ["$4800", "$1900"]);
+    // A column of which row 6 is hidden is sorted as a whole, also past a blank.
+    let mut w = Window::headings();
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.sheet.enter(Pos::new(1, 3), "");
+        t.hidden_rows.insert(5);
+        s.project_mut().recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B1"), w.at("table-0-B5"));
+    w.menu("table-0-col-1", "sort-up");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$1600");
 }
 
 #[test]

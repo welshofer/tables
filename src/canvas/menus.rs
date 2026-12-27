@@ -367,16 +367,39 @@ impl Canvas {
     }
 
     pub(super) fn menu_title(&self, id: &str) -> Option<String> {
-        let r = self.project().range();
-        let count = |n: u32, one: &str, many: &str| match n {
-            1 => format!("Delete {one}"),
-            n => format!("Delete {n} {many}"),
+        let p = self.project();
+        let r = p.structure_range();
+        let t = &p.tables[p.active.0];
+        let below = if t.is_footer(r.max.row) {
+            "Above Footer"
+        } else {
+            "Below"
+        };
+        let count = |verb: &str, n: u32, one: &str, many: &str| match n {
+            1 => format!("{verb} {one}"),
+            n => format!("{verb} {n} {many}"),
         };
         Some(match id {
             "sidebar" if self.sidebar => "Hide Sidebar".into(),
             "inspector" if self.inspector => "Hide Inspector".into(),
-            "delete-rows" => count(r.rows(), "Row", "Rows"),
-            "delete-cols" => count(r.cols(), "Column", "Columns"),
+            "delete-rows" => count("Delete", r.rows(), "Row", "Rows"),
+            "delete-cols" => count("Delete", r.cols(), "Column", "Columns"),
+            "row-above" => format!("{} Above", count("Add", r.rows(), "Row", "Rows")),
+            "row-below" => format!("{} {below}", count("Add", r.rows(), "Row", "Rows")),
+            "col-left" => format!("{} Before", count("Add", r.cols(), "Column", "Columns")),
+            "col-right" => format!("{} After", count("Add", r.cols(), "Column", "Columns")),
+            "fit-columns" => count(
+                "Fit",
+                t.visible_cols()
+                    .filter(|c| (r.min.col..=r.max.col).contains(c))
+                    .count() as u32,
+                "Column",
+                "Columns",
+            ),
+            "fit-rows" => {
+                let rows = (r.min.row..=r.max.row).filter(|&row| t.row_visible(row));
+                count("Fit", rows.count() as u32, "Row", "Rows")
+            }
             "hide-rows" | "hide-cols" => {
                 let delete = self.menu_title(&id.replace("hide", "delete"))?;
                 delete.replace("Delete", "Hide")
@@ -397,7 +420,7 @@ impl Canvas {
         }
     }
 
-    fn checked(&self, id: &str) -> Option<bool> {
+    pub(super) fn checked(&self, id: &str) -> Option<bool> {
         let p = self.project();
         let cells = p.cells_selected() && p.active_visible();
         let (i, pos) = p.active;
@@ -548,6 +571,8 @@ impl Canvas {
             "fill-down" | "fill-right" => self.can_fill_selection(id == "fill-right"),
             "function" => cells && p.style().format != Format::Text,
             "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
+            "filter-more" => p.cells_selected(),
+            _ if id.starts_with("filter:") || id.starts_with("filter-more:") => p.cells_selected(),
             _ if id.starts_with("add-chart") => p.cells_selected() || p.selected.len() == 1,
             _ if id.starts_with("align-") => p.selected.len() >= 2,
             _ if id.starts_with("distribute-") => p.selected.len() >= 3,

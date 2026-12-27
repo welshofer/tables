@@ -230,6 +230,20 @@ impl Project {
         }
     }
 
+    /// Whether whole columns and whole rows are selected, as far as they show. Where nothing else
+    /// shows, those whose hidden part is selected as well.
+    pub(super) fn whole(&self) -> [bool; 2] {
+        let (t, r) = (&self.tables[self.active.0], self.structure_range());
+        let down =
+            r.min.row <= t.first_row() && r.max.row >= t.visible_rows().next_back().unwrap_or(0);
+        let across = r.min.col <= t.first_col() && r.max.col >= t.last_col();
+        let all = [r.rows() == t.rows, r.cols() == t.cols];
+        match down && across && all[0] != all[1] {
+            true => all,
+            false => [down, across],
+        }
+    }
+
     pub(super) fn structure_range(&self) -> Rect {
         let mut r = self.range();
         if self.whole_columns() {

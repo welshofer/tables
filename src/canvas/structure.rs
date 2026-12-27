@@ -243,11 +243,15 @@ impl Project {
         if !(r.min.col..=r.max.col).contains(&col) {
             return Err("Choose a column in the selection.");
         }
-        // A single column heading sorts complete rows. A multi-column
-        // rectangle leaves its neighbours in place, as in the original grid.
-        let region = if r.rows() > 1 && r.cols() > 1 {
+        let [columns, rows] = self.whole();
+        let all = Rect::new(Pos::new(0, r.min.row), Pos::new(table.cols - 1, r.max.row));
+        // A single column heading sorts complete rows, and so do row headings, with what is hidden
+        // in them. A multi-column rectangle leaves its neighbours in place, as in the original grid.
+        let region = if rows && r.rows() > 1 {
+            sheet.sort_within(all)
+        } else if r.rows() > 1 && r.cols() > 1 {
             sheet.sort_within(r)
-        } else if r.rows() == table.rows && table.rows > 1 {
+        } else if columns && table.rows > 1 {
             sheet.sort_within(Rect::new(
                 Pos::new(0, 0),
                 Pos::new(table.cols - 1, table.rows - 1),

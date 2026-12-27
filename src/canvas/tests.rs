@@ -821,7 +821,7 @@ impl Window {
     }
 
     fn pick(&mut self, action: &str) {
-        if rune::popup_menu_supported() {
+        if self.rt.state.menu.is_none() {
             self.rt.resolve_popup(Some(action)).unwrap();
         } else {
             // Rune's fallback only mounts children once their parent is open.

@@ -288,6 +288,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         poll: Some(Canvas::poll),
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
+    .in_window_popup_menus(rune::is_headless())
     .transparent(cfg!(target_os = "macos"))
     .titlebar(Titlebar::new(view::BAR))
     .on_close_request(Canvas::confirm_close)
@@ -1012,6 +1013,22 @@ impl Canvas {
         }
         if self.editing.is_some() || tx.text_focused() {
             return false;
+        }
+        if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
+            && self.project().cells_selected()
+            && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+            // A button that has the keyboard has a menu of its own.
+            && tx.focused().is_none_or(|key| key.starts_with("table-") && !key.contains("-add-"))
+        {
+            let p = self.project();
+            let (i, at) = p.active;
+            let target = match p.whole() {
+                [true, _] => commands::Target::Column(at.col),
+                [_, true] => commands::Target::Row(at.row),
+                _ => commands::Target::Cell(at),
+            };
+            self.heading_menu(i, target, tx);
+            return true;
         }
         // A button may have taken the keyboard. What is typed next still belongs to the text.
         if self.type_on(ev, tx) {

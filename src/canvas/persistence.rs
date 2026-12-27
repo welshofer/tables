@@ -27,7 +27,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // group unique values.
 // Before 12 there were no scatter charts, and before 13 charts and text boxes had no persistent ids.
 // Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
-pub(super) const VERSION: u32 = 15;
+pub(super) const VERSION: u32 = 16;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -175,6 +175,8 @@ struct SavedTable {
     position: [f32; 2],
     tint: Tint,
     #[serde(default)]
+    design: super::table_styles::Design,
+    #[serde(default)]
     header_col: bool,
     #[serde(default)]
     footer: bool,
@@ -216,6 +218,7 @@ impl From<&Project> for SavedProject {
                 rows: t.rows,
                 position: t.position.get(),
                 tint: t.tint,
+                design: t.design,
                 header_col: t.header_col,
                 footer: t.footer,
                 banded: t.banded,
@@ -352,6 +355,7 @@ impl SavedProject {
                 // Past the edge nobody could reach it.
                 position: Live::new(t.position.map(|v| v.max(0.0))),
                 tint: t.tint,
+                design: t.design,
                 header_col: t.header_col,
                 footer: t.footer,
                 banded: t.banded,

@@ -46,6 +46,7 @@ mod spoken;
 mod structure;
 mod suggest;
 mod table_controls;
+mod table_styles;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -81,6 +82,7 @@ struct Table {
     rows: u32,
     position: Live<[f32; 2]>,
     tint: Tint,
+    design: table_styles::Design,
     /// The first column names its rows. Whether the first row names its columns is in the sheet.
     header_col: bool,
     /// The last row closes the table, as totals do: it stays last and is never sorted or hidden.
@@ -134,6 +136,7 @@ impl Table {
             rows: INITIAL_ROWS,
             position: Live::new([0.0; 2]),
             tint: Tint::Blue,
+            design: table_styles::Design::default(),
             header_col: false,
             footer: false,
             banded: false,
@@ -180,6 +183,7 @@ impl Table {
             rows,
             position: _,
             tint,
+            design,
             header_col,
             footer,
             banded,
@@ -204,6 +208,7 @@ impl Table {
             && sheet.same(&other.sheet)
             && (*cols, *rows) == (other.cols, other.rows)
             && *tint == other.tint
+            && *design == other.design
             && (*header_col, *footer) == (other.header_col, other.footer)
             && (*banded, *gridlines) == (other.banded, other.gridlines)
             && (*freeze_row, *freeze_col) == (other.freeze_row, other.freeze_col)
@@ -231,6 +236,7 @@ impl Clone for Table {
             rows: self.rows,
             position: Live::new(self.position.get()),
             tint: self.tint,
+            design: self.design,
             header_col: self.header_col,
             footer: self.footer,
             banded: self.banded,

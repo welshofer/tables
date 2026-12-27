@@ -1107,6 +1107,7 @@ fn table_styles_follow_whole_table_selection_and_the_panels_collapse_independent
     w.rt.click("table-0-title");
     w.rt.click("select-tables");
     w.rt.click("inspector-toggle");
+    w.reveal_control("table-tint-Teal");
     w.rt.click("table-banded");
     w.rt.click("table-tint-Teal");
     assert!(

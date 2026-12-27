@@ -194,6 +194,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         .w_full()
         .gap(8.0)
         .child(text("Table style").font(font(13.0, 600.0)).color(t.text))
+        .child(super::table_styles::gallery(s, t))
         .children(
             [
                 ("show-title", "Show Title"),

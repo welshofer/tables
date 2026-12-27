@@ -889,6 +889,7 @@ fn table(
     let project = s.project();
     let tint = table.tint;
     let color = t.ink(tint);
+    let palette = table.design.palette(t, tint);
     let selected = project.selected.contains(&i);
     let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
     let highlights = links.highlights(i);
@@ -899,7 +900,7 @@ fn table(
         .row_count(table.rows as usize)
         .column_count(table.cols as usize)
         .size(width, height)
-        .fill(t.edge)
+        .fill(palette.lines)
         .clip_rounded(10.0)
         .children(table.show_title.then(|| title(s, i, t, width)));
     let marked = t.heading(tint);
@@ -1032,19 +1033,7 @@ fn table(
         }
         x += w;
     }
-    let paint = |p: Pos, slot: usize, style: &Style| {
-        if let Some(tint) = style.fill {
-            t.fill(tint)
-        } else if (table.sheet.header && p.row == 0) || (table.header_col && p.col == 0) {
-            t.fill(tint)
-        } else if table.is_footer(p.row) {
-            t.bg.mix(t.fill(tint), 0.6)
-        } else if table.banded && slot % 2 == 0 {
-            t.bg.mix(t.fill(tint), 0.42)
-        } else {
-            t.bg
-        }
-    };
+    let paint = |p: Pos, slot: usize, style: &Style| palette.paint(t, table, p, slot, style);
     let gap = if table.gridlines { 1.0 } else { 0.0 };
     // What is in a row is kept together, as VoiceOver moves in a table by its rows.
     let together = |key: String, y: f32, h: f32, inside: Vec<El>| {
@@ -1503,6 +1492,14 @@ fn table(
         .hover_group()
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
+        .child(
+            el().key(format!("table-{i}-outline"))
+                .absolute(0.0, 0.0)
+                .size(width, height)
+                .radius(10.0)
+                .border(1.0, palette.outline)
+                .inert(),
+        )
         .children(captions::view(s, i, t, width, height))
         .children((!table.show_title).then(|| title(s, i, t, width)))
         .children(

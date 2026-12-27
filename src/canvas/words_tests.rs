@@ -272,7 +272,7 @@ fn what_is_being_typed_ends_before_something_else_begins() {
 fn a_text_box_is_typed_moved_and_made_wider_like_everything_else() {
     let workspace = persistence_tests::Workspace::new();
     let mut w = workspace.open();
-    w.rt.click("add-text");
+    w.tool("add-text");
     w.rt.frame(FRAME);
     // Backspace has nothing to delete yet, and what is typed doesn't reach the tables.
     w.press(Key::Backspace);
@@ -337,7 +337,7 @@ fn a_text_box_takes_styles_while_it_is_typed_and_keeps_them() {
     let workspace = persistence_tests::Workspace::new();
     let mut w = workspace.open();
     w.rt.click("inspector-toggle");
-    w.rt.click("add-text");
+    w.tool("add-text");
     w.rt.frame(FRAME);
     let line = words(&w).size[1];
     // Neither a command nor a button in the inspector ends the typing.
@@ -388,13 +388,17 @@ fn a_text_box_takes_styles_while_it_is_typed_and_keeps_them() {
 fn what_is_typed_in_a_text_box_survives_buttons_and_deleting_it() {
     let mut w = Window::open();
     w.rt.click("inspector-toggle");
-    w.rt.click("add-text");
+    w.tool("add-text");
     w.rt.frame(FRAME);
     w.keys("Fair");
     // These may take the keyboard away for a moment, but no key gets lost.
     let toggles = ["sidebar-toggle", "inspector-toggle", "inspector-toggle"];
     for button in toggles.iter().chain(&["zoom-in", "reset", "gather"]) {
-        w.rt.click(button);
+        if matches!(*button, "reset" | "gather") {
+            w.tool(button);
+        } else {
+            w.rt.click(button);
+        }
         w.rt.frame(FRAME);
         w.keys("!");
         let typed = &w.rt.state.wording.as_ref().unwrap().text.text;
@@ -413,12 +417,12 @@ fn what_is_typed_in_a_text_box_survives_buttons_and_deleting_it() {
 
     // Adding one ends the choice of data for a chart.
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-edit");
     w.rt.frame(FRAME);
     assert!(w.rt.state.chart_data.is_some());
-    w.rt.click("add-text");
+    w.tool("add-text");
     w.rt.frame(FRAME);
     w.keys("Net");
     w.rt.click("table-0-B3");
@@ -464,7 +468,7 @@ fn a_style_goes_from_a_cell_to_others_and_to_a_text_box() {
     assert_eq!(style(&w, B2), before);
 
     // A text box takes it while someone is typing, and has one to give.
-    w.rt.click("add-text");
+    w.tool("add-text");
     w.rt.frame(FRAME);
     w.keys("Total");
     alt(&mut w, 'v');

@@ -68,7 +68,7 @@ fn escape_restores_the_whole_group_and_double_click_still_renames() {
 fn inspector_distributes_then_aligns_the_same_three_tables() {
     let mut w = Window::open();
     w.rt.click("add-table");
-    w.rt.click("reset");
+    w.tool("reset");
     // Place the third title a quarter of the way across, on its own row.
     let (left, _) = w.at("table-0-title");
     let (right, _) = w.at("table-1-title");

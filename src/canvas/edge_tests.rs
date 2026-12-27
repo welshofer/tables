@@ -95,7 +95,7 @@ fn fit_and_gather_show_everything_from_the_corner() {
     // When it would make everything smaller, it is what goes out of view.
     assert_eq!(set(&mut w, [[3000.0, 100.0], [3482.0, 100.0]]), 1.0);
     assert_eq!(w.first(), [18.0, 118.0]);
-    w.rt.click("gather");
+    w.tool("gather");
     w.rt.frame(FRAME);
     assert_eq!((w.first(), w.place(0)), (CORNER, [0.0; 2]));
 }
@@ -142,7 +142,7 @@ fn tables_and_charts_stop_at_the_edges_of_the_canvas() {
     assert_ne!(both(&w), [[0.0, 0.0], [510.0, 40.0]]);
 
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.update(|s, _| _ = s.project().charts[0].position.set([133.7, 300.0]));
     w.rt.frame(FRAME);
     let chart = |w: &Window| {
@@ -247,7 +247,7 @@ fn a_cell_or_table_opened_from_the_overview_begins_in_the_corner() {
 fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.menu("project-0", "duplicate");
     w.menu("project-1", "duplicate");
     w.menu("project-2", "delete");

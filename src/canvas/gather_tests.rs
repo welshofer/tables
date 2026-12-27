@@ -64,7 +64,7 @@ fn gather_fits_a_dense_canvas_without_changing_data_or_stacking() {
     p.recalculate();
     let before = google::Snapshot::capture(p);
     let stacking = p.order.clone();
-    w.rt.click("gather");
+    w.tool("gather");
     w.rt.frame(FRAME);
     let p = w.rt.state.project();
     check_packing(p, w.rt.state.viewport);
@@ -78,7 +78,7 @@ fn gather_fits_a_dense_canvas_without_changing_data_or_stacking() {
     let camera = (p.zoom, p.pan.get());
     w.rt.click("zoom-actual");
     w.rt.frame(FRAME);
-    w.rt.click("gather");
+    w.tool("gather");
     w.rt.frame(FRAME);
     let p = w.rt.state.project();
     assert_eq!(rectangles(p), packed);
@@ -99,7 +99,9 @@ fn wide_tables_gather_in_multiple_columns_in_a_narrow_window() {
     }
     p.recalculate();
     rt.frame(FRAME);
-    rt.click("gather");
+    rt.click("arrange");
+    rt.frame(FRAME);
+    rt.resolve_popup(Some("gather")).unwrap();
     rt.frame(FRAME);
     let p = rt.state.project();
     check_packing(p, rt.state.viewport);
@@ -126,7 +128,7 @@ fn gather_groups_formula_neighbors_and_anchors_their_charts() {
     p.tables.push(summary);
     p.charts.push(charts::Chart::new(0, p.range(), [0.0, 0.0]));
     p.recalculate();
-    w.rt.click("gather");
+    w.tool("gather");
     w.rt.frame(FRAME);
     let p = w.rt.state.project();
     check_packing(p, w.rt.state.viewport);
@@ -151,7 +153,7 @@ fn gather_and_disclosures_survive_relaunch_per_canvas() {
         w.rt.click("add-table");
         w.rt.frame(FRAME);
     }
-    w.rt.click("gather");
+    w.tool("gather");
     w.rt.frame(FRAME);
     let p = w.rt.state.project();
     let packed = rectangles(p);

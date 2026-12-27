@@ -236,7 +236,7 @@ fn after_anything_else_it_zooms_in_on_what_is_under_the_pointer() {
         }),
         // These can leave the canvas just where it is, or show another part of it.
         ("resetting the layout", 0.5, |w, &mut (x, y)| {
-            w.rt.click("reset");
+            w.tool("reset");
             let ev = WheelEvent::new(-1.0, -2.0).precise(true);
             w.rt.wheel_event(ev.at(x, y));
         }),
@@ -352,7 +352,7 @@ fn it_goes_on_about_a_pointer_that_moves_on() {
 fn what_is_dragged_stays_with_the_pointer_when_someone_scrolls_with_option() {
     let mut w = Window::open();
     w.inland();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.click("table-0-B2");
     w.rt.frame(FRAME);
     let drag = |w: &mut Window, (x, y): (f32, f32)| {
@@ -520,7 +520,7 @@ fn names_in_the_overview_are_whole_when_it_opens_and_while_panning() {
 #[test]
 fn a_name_goes_beside_its_table_only_where_nothing_else_is() {
     let mut w = Window::open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     let far = [0.0, 3000.0];
     for (places, beside) in [
         ([[0.0, 0.0], [3000.0, 0.0], far], 2),
@@ -581,7 +581,7 @@ fn zoomed_out_grid_shows_distant_cells_and_keeps_frozen_headers() {
     t.freeze_row = true;
     t.freeze_col = true;
     p.recalculate();
-    w.rt.click("reset");
+    w.tool("reset");
     w.rt.frame(FRAME);
     let (x, y) = w.at("table-0-S30");
     assert!(w.rt.find("table-0-S60").is_none());
@@ -656,7 +656,7 @@ fn column_and_table_resize_use_logical_dimensions_at_half_size() {
 #[test]
 fn chart_move_and_resize_follow_the_pointer_at_half_size() {
     let mut w = half_size();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let (x, y) = w.at("chart-0-title");
     w.drag((x, y), (x - 24.0, y - 24.0));

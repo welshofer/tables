@@ -47,7 +47,7 @@ fn scatter_pairs_use_numeric_spacing_and_follow_edits() {
         ],
     );
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.click("chart-type-scatter");
     w.rt.frame(FRAME);
     assert!(w.rt.find("chart-0-point-B2").is_none());
@@ -259,7 +259,7 @@ fn every_chart_edge_and_corner_anchors_the_opposite_side() {
         ("se", [0., 0.], [24., 16.]),
     ] {
         let mut w = Window::open();
-        w.rt.click("add-chart");
+        w.tool("add-chart");
         w.rt.frame(FRAME);
         let p = w.rt.state.project();
         let [x, y] = p.charts[0].position.get();
@@ -293,7 +293,7 @@ fn every_chart_edge_and_corner_anchors_the_opposite_side() {
 fn resize_reflows_live_and_escape_restores_geometry_after_clamping() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.click("chart-type-line");
     w.inland();
     let nw = w.at("chart-0-resize-nw");
@@ -328,7 +328,7 @@ fn resize_reflows_live_and_escape_restores_geometry_after_clamping() {
 #[test]
 fn dragging_an_unselected_chart_border_resizes_only_that_axis() {
     let mut w = Window::open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.keys("\x1b");
     w.inland();
     assert!(w.rt.state.project().chart.is_none());
@@ -344,7 +344,7 @@ fn dragging_an_unselected_chart_border_resizes_only_that_axis() {
 fn chart_type_switches_in_place_and_preserves_the_full_source() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.inland();
     let (x, y) = w.at("chart-0-resize-nw");
     w.drag((x, y), (x - 80.0, y - 30.0));
@@ -414,7 +414,7 @@ fn chart_type_switches_in_place_and_preserves_the_full_source() {
 #[test]
 fn layout_and_new_objects_respect_a_resized_chart() {
     let mut w = Window::open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let (x, y) = w.at("chart-0-resize-nw");
     w.drag((x, y), (x - 260.0, y - 80.0));
@@ -444,7 +444,7 @@ fn chart_slices_follow_visible_positive_values_and_series_tracks_insertions() {
     p.tables[0].sheet.enter(Pos::new(1, 2), "0");
     p.recalculate();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-type-pie");
     w.rt.frame(FRAME);
@@ -472,7 +472,7 @@ fn chart_slices_follow_visible_positive_values_and_series_tracks_insertions() {
 fn chart_follows_data_and_moves_independently() {
     let mut w = Window::open();
     w.drag(w.at("table-0-A1"), w.at("table-0-C4"));
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let p = w.rt.state.project();
     assert_eq!(p.chart, Some(0));
@@ -493,7 +493,7 @@ fn chart_follows_data_and_moves_independently() {
 fn chart_data_previews_and_applies_ranges_without_changing_cells() {
     let mut w = Window::open();
     w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-edit");
     w.rt.frame(FRAME);
@@ -523,7 +523,7 @@ fn chart_data_previews_and_applies_ranges_without_changing_cells() {
 fn chart_splices_track_the_same_cells_and_can_be_relinked() {
     let mut w = Window::open();
     w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("table-0-B2");
     w.rt.state.structure("row-above");
@@ -546,7 +546,7 @@ fn chart_splices_track_the_same_cells_and_can_be_relinked() {
 fn automatic_chart_uses_only_visible_body_rows_and_updates_formula_values() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     assert_eq!(w.rt.state.project().charts[0].range.to_string(), "A1:D5");
     assert!(w.rt.find("chart-0-bar-B6").is_none());
@@ -568,7 +568,7 @@ fn automatic_chart_uses_only_visible_body_rows_and_updates_formula_values() {
 #[test]
 fn escape_cancels_chart_movement_and_delete_leaves_the_source_intact() {
     let mut w = Window::open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let (x, y) = w.at("chart-0-bar-B2");
     w.rt.pointer_move(x, y);
@@ -594,7 +594,7 @@ fn escape_cancels_chart_movement_and_delete_leaves_the_source_intact() {
 #[test]
 fn escape_while_resizing_a_chart_puts_it_back_exactly_and_keeps_what_can_be_redone() {
     let mut w = Window::open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     // At 75%, a point on screen isn't a whole one on the canvas.
     w.rt.click("zoom-out");
     w.rt.click("zoom-out");
@@ -632,7 +632,7 @@ fn escape_while_resizing_a_chart_puts_it_back_exactly_and_keeps_what_can_be_redo
 fn a_double_click_only_starts_typing_where_the_second_press_stays() {
     for (add, key) in [("add-chart", "chart-0-title"), ("add-text", "chart-0")] {
         let mut w = Window::open();
-        w.rt.click(add);
+        w.tool(add);
         w.rt.frame(FRAME);
         w.press(Key::Escape);
         let place = |w: &Window| w.rt.state.project().charts[0].position.get();
@@ -681,7 +681,7 @@ fn stacked_series_stand_on_each_other_and_hang_below_zero() {
         s.project_mut().recalculate();
     });
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let bars =
         |w: &Window, row: u32| ["B", "C", "D"].map(|col| w.at(&format!("chart-0-bar-{col}{row}")));
@@ -736,7 +736,7 @@ fn values_stay_on_the_card_and_never_cover_each_other() {
         &[["$1234567", "", ""], ["$600000", "", ""], blank, blank],
     );
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-values");
     w.rt.click("chart-type-bar");
@@ -778,7 +778,7 @@ fn a_chart_can_have_a_title_of_its_own_and_goes_back_to_its_tables_name() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let title = |w: &Window| w.rt.state.project().chart_title(0).to_owned();
     assert_eq!(title(&w), "Revenue");

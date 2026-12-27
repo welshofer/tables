@@ -48,9 +48,9 @@ static ADD: Icon = Icon::svg(
     "add-table",
     r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11"/></svg>"#,
 );
-static CHART: Icon = Icon::svg(
-    "add-chart",
-    r#"<svg viewBox="0 0 18 18" fill="currentColor"><rect x="2" y="8" width="3.5" height="8" rx="1"/><rect x="7.25" y="2" width="3.5" height="14" rx="1"/><rect x="12.5" y="5" width="3.5" height="11" rx="1"/></svg>"#,
+static INSERT: Icon = Icon::svg(
+    "insert",
+    r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2.5" y="2.5" width="15" height="15" rx="3"/><path d="M6 10h8M10 6v8"/></svg>"#,
 );
 pub(super) static WORDS: Icon = Icon::svg(
     "add-text",
@@ -180,7 +180,16 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(toolbar(s, &t, if s.sidebar { 0.0 } else { lights }, w - left).fill(t.bg))
+        .child(
+            toolbar(
+                s,
+                &t,
+                if s.sidebar { 0.0 } else { lights },
+                w - left,
+                s.toolbar_alignment(w),
+            )
+            .fill(t.bg),
+        )
         .child(rule())
         .child(formula(s, &t, &links).fill(t.bg))
         .child(rule())
@@ -199,7 +208,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             effects,
         ));
     }
-    root = root.child(main);
+    root = root.key("canvas-root").child(main);
     root = root.children(formulas::browser(s, &t, w, h));
     root = root.children(suggest::popup(s, &t));
     if let Some(quick) = &s.quick {
@@ -554,15 +563,17 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
     .child(field.grow(1.0).min_w(0.0).h_full())
 }
 
-fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
+fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> El {
     let p = s.project();
     let formatting = p.cells_selected() && p.active_visible();
     // The buttons lose their labels before the canvas loses its name.
-    let compact = width - lights < if formatting { 1000.0 } else { 760.0 };
+    let space = width - lights;
+    let compact = space < if formatting { 960.0 } else { 640.0 };
     let mut bar = row()
         .key("toolbar")
         .role("toolbar")
         .label("Canvas tools")
+        .on_key(Canvas::toolbar_key)
         .w_full()
         .h(BAR)
         .items_center()
@@ -573,6 +584,8 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
     if !s.sidebar {
         bar = bar.child(
             ui::icon_button(t, "sidebar-toggle", "Show Sidebar", &icons::SIDEBAR, false)
+                .tab_always(true)
+                .help(s.command_tip("sidebar"))
                 .on_press(Canvas::toggle_sidebar),
         );
     }
@@ -590,7 +603,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
         );
     }
     if formatting {
-        bar = bar.child(inspector::quick_format(s, t, width - lights < 600.0));
+        bar = bar.child(inspector::quick_format(s, t, compact, !alignment));
     }
     bar = bar.child(
         el().key("window-drag")
@@ -602,7 +615,9 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
         .key("add-table")
         .role("button")
         .label("Add Table")
-        .help("Add Table")
+        .help(format!("Add {}", s.command_tip("add-table")))
+        .focusable(true)
+        .tab_always(true)
         .h(29.0)
         .px(9.0)
         .items_center()
@@ -613,50 +628,38 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32) -> El {
     if !compact {
         add = add.child(text("Add Table").font(font(13.0, 550.0)).color(t.on_accent));
     }
-    let mut chart = ui::icon_button(t, "add-chart", "Add Chart", &CHART, false)
-        .gap(5.0)
-        .px(6.0);
-    if !compact {
-        chart = chart.child(text("Add Chart").font(font(13.0, 500.0)).color(t.text));
-    }
-    let mut gather = ui::icon_button(t, "gather", "Gather", &GATHER, false)
-        .help("Gather all tables and charts and fit them in the window")
-        .preserve_focus_on_press(s.is_typing())
-        .gap(5.0)
-        .px(6.0);
-    if !compact {
-        gather = gather.child(text("Gather").font(font(13.0, 500.0)).color(t.text));
-    }
-    let mut reset = ui::icon_button(t, "reset", "Reset Layout", &icons::RECOVER, false)
-        .help("Reset layout to rows at the current zoom")
-        .preserve_focus_on_press(s.is_typing())
-        .gap(5.0)
-        .px(6.0);
-    if width - lights >= 1000.0 {
-        reset = reset.child(text("Reset Layout").font(font(13.0, 500.0)).color(t.text));
-    }
+    let menu = |key, title: &'static str, glyph| {
+        let mut button = ui::icon_button(t, key, title, glyph, false)
+            .tab_always(true)
+            .press_on_return()
+            .preserve_focus_on_press(s.is_typing() || s.renaming.is_some())
+            .gap(5.0)
+            .px(6.0)
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.toolbar_menu(title, tx));
+        if !compact {
+            button = button
+                .child(text(title).font(font(13.0, 500.0)).color(t.text))
+                .child(icon(&icons::CHEVRON, 11.0).color(t.muted));
+        }
+        button
+    };
     bar.child(if p.free_columns() >= INITIAL_COLS {
-        add.on_press(Canvas::add_table).cursor(Cursor::Pointer)
+        add.on_press(|s: &mut Canvas, tx: &mut Tx| s.act("add-table", tx))
+            .cursor(Cursor::Pointer)
     } else {
-        add.opacity(0.5)
-            .help("The canvas has reached its column limit.")
+        add.disabled(true)
+            .opacity(0.5)
+            .help("Add Table. The canvas has reached its column limit.")
     })
-    .child(if p.cells_selected() || p.selected.len() == 1 {
-        chart.on_press(Canvas::add_chart)
-    } else {
-        chart
-            .disabled(true)
-            .opacity(0.45)
-            .help("Select data in one table first")
-    })
-    .children((!compact).then(|| {
-        ui::icon_button(t, "add-text", "Add Text Box", &WORDS, false).on_press(Canvas::add_text)
-    }))
-    .child(gather.on_press(Canvas::gather))
-    .child(reset.on_press(Canvas::reset_layout))
+    .child(menu("insert", "Insert", &INSERT))
+    .child(menu("arrange", "Arrange", &GATHER))
     .child(
-        ui::icon_button(t, "quick", "Quick Actions (⌘K)", &icons::MORE, false)
-            .on_press(Canvas::show_quick),
+        ui::icon_button(t, "quick", "More", &icons::MORE, false)
+            .tab_always(true)
+            .press_on_return()
+            .preserve_focus_on_press(s.is_typing() || s.renaming.is_some())
+            .help("More Commands (Quick Actions: ⌘K)")
+            .on_press(|s: &mut Canvas, tx: &mut Tx| s.toolbar_menu("More", tx)),
     )
     .child(el().size(1.0, 18.0).fill(t.edge))
     .child(inspector::toggle(s, t, compact))
@@ -700,7 +703,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     .on_edit(|s: &mut Canvas| &mut s.title)
     .on_input_key(Canvas::rename_key)
     .on_focus_change(move |s: &mut Canvas, on, _| {
-        if !on && s.renaming == Some(target) {
+        if !on && s.renaming == Some(target) && s.menu.is_none() {
             s.end_rename(true);
         }
     })

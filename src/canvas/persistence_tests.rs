@@ -380,7 +380,7 @@ fn reopen_preserves_the_selected_chart_and_filtered_frozen_source() {
     w.rt.state.project_mut().filter_command("filter:0:2");
     w.rt.frame(FRAME);
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.key(Key::Right.into());
     w.rt.frame(FRAME);
@@ -412,7 +412,7 @@ fn reopen_preserves_the_selected_chart_and_filtered_frozen_source() {
 fn resized_chart_keeps_its_position_and_size_on_reopen_and_duplicate() {
     let file = Workspace::new();
     let mut w = file.open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
     let [x, y] = w.rt.state.project().charts[0].position.get();
@@ -436,7 +436,7 @@ fn resized_chart_keeps_its_position_and_size_on_reopen_and_duplicate() {
 fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_file() {
     let file = Workspace::new();
     let mut w = file.open();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
     drop(w);
@@ -472,7 +472,7 @@ fn chart_inspector_choices_survive_autosave_and_reopen() {
     let file = Workspace::new();
     let mut w = file.open();
     w.drag(w.at("table-0-A1"), w.at("table-0-D5"));
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
 
     // Reopen after each action so a series-only change must trigger its own save.
@@ -561,7 +561,7 @@ fn reopened_chart_preview_can_still_be_cancelled() {
     let file = Workspace::new();
     let mut w = file.open();
     w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-edit");
     w.rt.frame(FRAME);

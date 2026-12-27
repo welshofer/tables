@@ -1041,6 +1041,10 @@ impl Canvas {
             self.focus_inspector(tx);
             return true;
         }
+        if ev.key == Key::Function(5) && ev.mods.ctrl {
+            tx.focus_next_in("toolbar", true);
+            return true;
+        }
         if ev.mods.alt
             && let Key::Command(c) = ev.key
         {
@@ -1069,6 +1073,17 @@ impl Canvas {
         }
         if self.editing.is_some() || tx.text_focused() {
             return false;
+        }
+        if (ev.key == Key::Enter || matches!(&ev.key, Key::Text(text) if text == " "))
+            && let Some(group) = match tx.focused() {
+                Some("insert") => Some("Insert"),
+                Some("arrange") => Some("Arrange"),
+                Some("quick") => Some("More"),
+                _ => None,
+            }
+        {
+            self.toolbar_menu(group, tx);
+            return true;
         }
         if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
             && self.project().cells_selected()

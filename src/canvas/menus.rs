@@ -8,7 +8,7 @@ use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
 use crate::engine::{Format, HAlign, VAlign};
 use crate::quick::Action;
-use rune::{AppHandle, LiveRegion, MenuItem, Tx};
+use rune::{AppHandle, LiveRegion, MenuItem, PopupItem, PopupMenu, Tx};
 
 pub(super) enum Row {
     /// Title, command and shortcut.
@@ -196,6 +196,9 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Arrange",
         &[
+            Do("Gather Tables and Charts", "gather", ""),
+            Do("Reset Layout", "reset", ""),
+            Line,
             More(
                 "Align Tables",
                 &[
@@ -215,9 +218,6 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Vertically", "distribute-vertical", ""),
                 ],
             ),
-            Line,
-            Do("Gather Tables and Charts", "gather", ""),
-            Do("Reset Layout", "reset", ""),
         ],
     ),
     (
@@ -297,7 +297,9 @@ fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<Me
             Line => MenuItem::separator(),
             More(title, rows) => {
                 let children = build(rows, looks);
-                let enabled = children.iter().any(MenuItem::is_enabled);
+                let enabled = children
+                    .iter()
+                    .any(|item| !item.is_separator() && item.is_enabled());
                 MenuItem::submenu(title, children).enabled(enabled)
             }
             Do(title, id, keys) => {
@@ -342,6 +344,146 @@ pub(super) fn initial() -> Vec<MenuItem<Canvas>> {
 }
 
 impl Canvas {
+    pub(super) fn toolbar_alignment(&self, width: f32) -> bool {
+        let p = self.project();
+        let left = if self.sidebar {
+            super::sidebar::WIDTH
+        } else {
+            0.0
+        };
+        p.cells_selected() && p.active_visible() && width - left < 760.0
+    }
+
+    pub(super) fn toolbar_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == rune::Key::Escape {
+            if let Some(place) = self.editing {
+                tx.focus(place.key(), true);
+            } else if !self.go_on_typing(tx) {
+                tx.blur();
+            }
+            return true;
+        }
+        let arrow = crate::grid::arrow(&ev.key).filter(|_| ev.mods == rune::Mods::default());
+        if ev.key == rune::Key::Tab || arrow.is_some() {
+            let back = arrow.map_or(ev.mods.shift, |(x, y)| x + y < 0);
+            let scope = if ev.key == rune::Key::Tab {
+                "canvas-root"
+            } else {
+                "toolbar"
+            };
+            if back {
+                tx.focus_previous_in(scope, true);
+            } else {
+                tx.focus_next_in(scope, true);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn popup_rows(&self, rows: &[Row]) -> PopupMenu {
+        rows.iter().fold(PopupMenu::new(), |menu, row| match *row {
+            Line => menu.separator(),
+            More(title, rows) => {
+                let children = self.popup_rows(rows);
+                let enabled = rows_enabled(&children);
+                menu.submenu_enabled(title, children, enabled)
+            }
+            Do(title, id, keys) => {
+                let mut item =
+                    PopupItem::new(id, self.menu_title(id).unwrap_or_else(|| title.into()))
+                        .enabled(self.available(id))
+                        .checked(self.checked(id).unwrap_or(false));
+                if let Ok(keys) = keys.parse() {
+                    item = item.key_equivalent(keys);
+                }
+                menu.item(item)
+            }
+        })
+    }
+
+    pub(super) fn toolbar_menu(&mut self, group: &str, tx: &mut Tx) {
+        let p = self.project();
+        let target = |p: &super::Project| {
+            (
+                p.id,
+                p.tables[p.active.0].id,
+                p.active.1,
+                p.far,
+                p.selected.clone(),
+                p.chart,
+            )
+        };
+        let captured = target(p);
+        let rows = BAR
+            .iter()
+            .find(|(title, _)| *title == group)
+            .map(|(_, rows)| *rows);
+        let menu = match rows {
+            Some(rows) => self.popup_rows(rows),
+            None => {
+                let rows = BAR.iter().find(|(title, _)| *title == "Format").unwrap().1;
+                let mut menu = PopupMenu::new();
+                if self.toolbar_alignment(self.window.0)
+                    && let Some(row @ More("Align Text", _)) =
+                        rows.iter().find(|row| matches!(row, More("Align Text", _)))
+                {
+                    menu = self.popup_rows(std::slice::from_ref(row)).separator();
+                }
+                menu.entries.extend(
+                    self.popup_rows(&[Do("Quick Actions…", "quick", "cmd+k")])
+                        .entries,
+                );
+                menu
+            }
+        };
+        let key = match group {
+            "Insert" => "insert",
+            "Arrange" => "arrange",
+            _ => "quick",
+        };
+        tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
+            if let Some(id) = id {
+                for commit in [true, false] {
+                    if captured != target(s.project()) {
+                        let message = "The selection changed. Choose the command again.";
+                        s.notice = Some(message);
+                        tx.announce(message, LiveRegion::Assertive);
+                        return;
+                    }
+                    if commit && !matches!(id, "function" | "gather" | "reset") {
+                        s.finish(true, tx);
+                    }
+                }
+                s.act(id, tx);
+                s.go_on_typing(tx);
+            } else if let Some(place) = s.editing {
+                tx.focus(place.key(), true);
+            } else {
+                s.go_on_typing(tx);
+            }
+        });
+    }
+
+    pub(super) fn command_tip(&self, id: &str) -> String {
+        fn find(rows: &[Row], id: &str) -> Option<(&'static str, &'static str)> {
+            rows.iter().find_map(|row| match *row {
+                Do(title, command, keys) if command == id => Some((title, keys)),
+                More(_, rows) => find(rows, id),
+                _ => None,
+            })
+        }
+        let Some((title, keys)) = BAR.iter().find_map(|(_, rows)| find(rows, id)) else {
+            return id.into();
+        };
+        let title = self.menu_title(id).unwrap_or_else(|| title.into());
+        if keys.is_empty() {
+            title
+        } else {
+            format!("{title} ({})", keycaps(keys))
+        }
+    }
+
     pub(super) fn with_menus(mut self, handle: AppHandle<Self>) -> Self {
         self.menus.handle = Some(handle);
         self
@@ -763,6 +905,14 @@ impl Canvas {
         }
         p.refresh();
     }
+}
+
+fn rows_enabled(menu: &PopupMenu) -> bool {
+    menu.entries().iter().any(|entry| match entry {
+        rune::PopupEntry::Item(item) => item.is_enabled(),
+        rune::PopupEntry::Submenu { enabled, .. } => *enabled,
+        _ => false,
+    })
 }
 
 type Setting = (fn(&Table) -> bool, fn(&mut Table, bool));

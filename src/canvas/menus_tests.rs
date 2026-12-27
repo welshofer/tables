@@ -86,6 +86,14 @@ impl Window {
         items.find(|i| i.item_id() == id).unwrap()
     }
 
+    /// Control-F5 goes to the first button of the toolbar.
+    fn toolbar(&mut self) {
+        let mut key = KeyEvent::from(Key::Function(5));
+        key.mods.ctrl = true;
+        self.rt.key(key);
+        self.rt.frame(FRAME);
+    }
+
     fn choose(&mut self, id: &str) {
         let item = self.item(id);
         assert!(item.is_enabled(), "{id} is dimmed");
@@ -111,7 +119,7 @@ impl Window {
                 w.shortcut('a');
             }
             "chart" => {
-                w.rt.click("add-chart");
+                w.tool("add-chart");
                 w.rt.frame(FRAME);
             }
             "caption" => w.choose("show-caption"),
@@ -835,6 +843,219 @@ fn scientific_and_fraction_decimals_use_the_effective_format() {
 }
 
 #[test]
+fn toolbar_menus_share_commands_and_work_with_keyboard_and_voiceover() {
+    let mut w = Window::headings();
+    let items = flatten(&w.rt.state.menu_items());
+    w.rt.update(|_, tx| tx.focus("insert", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    let menu = w.popup();
+    for id in [
+        "add-table",
+        "add-pivot",
+        "add-chart",
+        "add-chart-bar",
+        "add-chart-line",
+        "add-chart-area",
+        "add-chart-pie",
+        "add-chart-donut",
+        "add-text",
+        "function",
+        "note",
+    ] {
+        let popup = menu.find(id).unwrap();
+        let bar = items.iter().find(|item| item.item_id() == id).unwrap();
+        assert_eq!(popup.title(), bar.title());
+        assert_eq!(popup.is_enabled(), bar.is_enabled());
+        assert_eq!(
+            popup.key_equivalent_shortcut(),
+            bar.key_equivalent_shortcut()
+        );
+    }
+    w.pick("add-chart-line");
+    assert_eq!(w.rt.state.project().charts[0].kind, charts::ChartKind::Line);
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+    let items = flatten(&w.rt.state.menu_items());
+    assert!(w.rt.accessibility_action("arrange", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    for id in ["gather", "reset", "align-left", "distribute-horizontal"] {
+        let popup = w.popup();
+        assert_eq!(
+            popup.find(id).unwrap().is_enabled(),
+            items
+                .iter()
+                .find(|item| item.item_id() == id)
+                .unwrap()
+                .is_enabled()
+        );
+    }
+    w.pick("gather");
+    w.rt.click("table-0-title");
+    w.shortcut('a');
+    w.rt.click("insert");
+    w.rt.frame(FRAME);
+    assert!(!w.popup().find("add-chart").unwrap().is_enabled());
+    assert!(!w.popup().find("note").unwrap().is_enabled());
+    w.dismiss_popup();
+    w.rt.click("table-0-B2");
+    w.tool("add-text");
+    w.keys("A heading\x1b");
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("A heading")
+    );
+}
+
+#[test]
+fn toolbar_fits_three_widths_in_both_themes_with_panels_and_exposes_states() {
+    for dark in [false, true] {
+        for width in [740.0, 1000.0, 1330.0] {
+            for sidebar in [false, true] {
+                for inspector in [false, true] {
+                    let mut rt = build()
+                        .in_window_popup_menus(true)
+                        .headless_runtime((width, 440.0), Env::new(dark, 2.0));
+                    rt.update(|s, _| {
+                        s.sidebar = sidebar;
+                        s.inspector = inspector;
+                    });
+                    rt.frame(FRAME);
+                    let elements = rt.elements();
+                    let bar = elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some("toolbar"))
+                        .unwrap()
+                        .rect;
+                    let mut buttons = Vec::new();
+                    for key in [
+                        "add-table",
+                        "insert",
+                        "arrange",
+                        "quick",
+                        "inspector-toggle",
+                        "format",
+                        "bold",
+                        "italic",
+                        "left",
+                        "center",
+                        "right",
+                    ] {
+                        if let Some(e) = elements.iter().find(|e| e.key.as_deref() == Some(key)) {
+                            assert!(
+                                e.rect[0] >= bar[0] && e.rect[0] + e.rect[2] <= width,
+                                "{key} at {width}, sidebar {sidebar}, inspector {inspector}: {:?}",
+                                e.rect
+                            );
+                            assert!(e.help.as_ref().is_some_and(|help| !help.is_empty()));
+                            buttons.push(e.rect);
+                        }
+                    }
+                    buttons.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                    assert!(
+                        buttons
+                            .windows(2)
+                            .all(|pair| pair[0][0] + pair[0][2] <= pair[1][0] + 0.1)
+                    );
+                    if width == 740.0 {
+                        let mut w = Window { rt };
+                        w.rt.click("quick");
+                        w.rt.frame(FRAME);
+                        assert!(w.popup().find("quick").is_some());
+                        let menu = w.popup();
+                        w.dismiss_popup();
+                        w.rt.update(|_, tx| tx.focus("quick", true));
+                        w.rt.frame(FRAME);
+                        w.press(Key::Enter);
+                        assert_eq!(w.popup(), menu);
+                        w.pick("center");
+                        assert_eq!(w.rt.state.project().style().align, Some(HAlign::Center));
+                    }
+                }
+            }
+        }
+    }
+    let mut w = Window::open();
+    let toggled = |w: &Window| {
+        let tree = w.rt.accessibility_tree();
+        let node = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("bold"))
+            .unwrap();
+        node.1.toggled()
+    };
+    let before = toggled(&w);
+    assert_eq!(
+        w.rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("bold"))
+            .unwrap()
+            .help
+            .as_deref(),
+        Some("Bold (⌘B)")
+    );
+    w.rt.click("bold");
+    assert_ne!(before, toggled(&w));
+}
+
+#[test]
+fn toolbar_menus_refuse_changed_canvases_tables_and_selections() {
+    for change in 0..4 {
+        let mut w = Window::headings();
+        w.rt.click("insert");
+        w.rt.frame(FRAME);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            match change {
+                0 => p.active.1 = Pos::new(2, 2),
+                1 => p.tables[p.active.0].id = Uuid::new_v4(),
+                2 => p.id = Uuid::new_v4(),
+                _ => p.selected.push(0),
+            }
+        });
+        w.pick("add-table");
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+        assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+    }
+    let mut w = Window::headings();
+    w.rt.click("insert");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.order.push(p.tables.len());
+        p.tables.push(Table::new("Other", Sheet::default()));
+        p.recalculate();
+    });
+    w.pick("add-table");
+    assert_eq!(w.rt.state.project().tables.len(), 4);
+    assert!(w.rt.state.notice.is_none());
+}
+
+#[test]
+fn toolbar_menus_leave_unfinished_names_and_restore_the_name_field() {
+    for project in [false, true] {
+        for key in ["insert", "arrange", "quick"] {
+            let mut w = Window::headings();
+            if project {
+                w.choose("rename-canvas");
+            } else {
+                w.rt.click("table-0-rename");
+            }
+            w.keys("Half");
+            w.rt.click(key);
+            w.rt.frame(FRAME);
+            assert!(w.rt.state.renaming.is_some());
+            w.dismiss_popup();
+            w.keys(" Name\n");
+            let p = w.rt.state.project();
+            let name = if project { &p.name } else { &p.tables[0].name };
+            assert_eq!(name, "Half Name");
+            assert_eq!(p.tables[0].sheet.input(B2), "$4800");
+        }
+    }
+}
+
+#[test]
 fn scientific_and_fraction_filter_changes_invalidate_decimal_eligibility() {
     let mut s = Canvas::new();
     let tx = &mut Tx::default();
@@ -856,4 +1077,130 @@ fn scientific_and_fraction_filter_changes_invalidate_decimal_eligibility() {
     assert!(s.available("more-decimals"));
     s.format("more-decimals", tx);
     assert_eq!(s.project().results.display(0, Pos::new(1, 2)), "3.200E+03");
+}
+
+#[test]
+fn toolbar_keyboard_regions_navigation_and_escape_keep_the_cells_selected() {
+    let mut w = Window::headings();
+    w.rt.set_full_keyboard_access(false);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+    let before = (w.rt.state.project().active, w.rt.state.project().far);
+    w.toolbar();
+    w.press(Key::Tab);
+    w.press(Key::Right);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("italic")));
+    w.press(Key::Escape);
+    let p = w.rt.state.project();
+    assert_eq!((p.active, p.far), before);
+}
+
+#[test]
+fn toolbar_arrows_reach_menus_without_full_keyboard_access_and_keep_shortcuts() {
+    let mut w = Window::headings();
+    w.rt.click("table-0-B2");
+    w.rt.set_full_keyboard_access(false);
+    w.rt.update(|_, tx| tx.focus("add-table", true));
+    for key in ["insert", "arrange", "quick", "inspector-toggle"] {
+        w.press(Key::Right);
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(key)));
+    }
+    let rows = w.rt.state.project().tables[0].rows;
+    let mut ev = KeyEvent::from(Key::Up);
+    ev.mods.alt = true;
+    w.rt.key(ev);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].rows, rows + 1);
+}
+
+#[test]
+fn toolbar_escape_returns_to_an_unfinished_cell_after_space_opens_a_menu() {
+    let mut w = Window::headings();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.toolbar();
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("format")));
+    for _ in 0..7 {
+        w.press(Key::Right);
+    }
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("insert")));
+    w.keys(" ");
+    w.popup();
+    w.press(Key::Escape);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("cell-input")));
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    for key in ["insert", "arrange", "quick"] {
+        let mut w = Window::headings();
+        w.rt.click("table-0-B2");
+        w.keys("12");
+        w.rt.update(|_, tx| tx.focus(key, true));
+        w.press(Key::Enter);
+        w.popup();
+        assert_eq!(&*w.rt.state.input.text, "12");
+    }
+}
+
+#[test]
+fn separator_only_submenus_are_disabled_and_the_arrange_inspector_is_named() {
+    let mut w = Window::selecting("chart");
+    let items = w.rt.state.menu_items();
+    let sizes = items
+        .iter()
+        .find(|item| item.title() == "Text Size")
+        .unwrap();
+    assert!(!sizes.is_enabled());
+    w.rt.click("table-0-title");
+    let all = w.rt.elements();
+    let toggle = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("inspector-toggle"))
+        .unwrap();
+    assert_eq!(toggle.accessible_name.as_deref(), Some("Arrange Inspector"));
+}
+
+#[test]
+fn toolbar_escape_restores_text_box_cut_and_paste() {
+    let mut w = Window::headings();
+    w.tool("add-text");
+    w.keys("Keep\x1b");
+    w.press(Key::Enter);
+    w.toolbar();
+    w.press(Key::Escape);
+    w.shortcut('x');
+    assert!(w.rt.state.wording.as_ref().unwrap().text.text.is_empty());
+    w.shortcut('v');
+    assert_eq!(&*w.rt.state.wording.as_ref().unwrap().text.text, "Keep");
+}
+
+#[test]
+fn toolbar_number_format_opens_on_return_during_an_edit() {
+    let mut w = Window::headings();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.toolbar();
+    w.press(Key::Enter);
+    assert!(w.popup().find("number").is_some());
+    w.press(Key::Escape);
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    for id in ["text", "note"] {
+        let mut w = Window::headings();
+        w.rt.click("table-0-B2");
+        w.choose("delete");
+        w.rt.update(|s, _| {
+            s.project_mut()
+                .keep_rows(0, 1, Some(filters::Keep::only("".into())))
+        });
+        w.keys("00123");
+        if id == "text" {
+            w.rt.click("format");
+            w.pick(id);
+        } else {
+            w.tool(id);
+        }
+        let p = w.rt.state.project();
+        assert_ne!(p.tables[0].sheet.style(Pos::new(1, 0)).format, Format::Text);
+        assert!(w.rt.state.noting.is_none());
+        assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+    }
 }

@@ -28,13 +28,11 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
     let mut button = row()
         .key("inspector-toggle")
         .role("button")
-        .label(name)
+        .label(format!("{name} Inspector"))
         .checked(s.inspector)
-        .help(if s.inspector {
-            "Hide inspector"
-        } else {
-            "Show inspector"
-        })
+        .help(s.command_tip("inspector"))
+        .focusable(true)
+        .tab_always(true)
         .h(30.0)
         .px(7.0)
         .items_center()
@@ -63,7 +61,7 @@ impl Canvas {
     }
 }
 
-pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
+pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool) -> El {
     let p = s.project();
     let (i, pos) = p.active;
     let style = p.style();
@@ -75,12 +73,14 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
         false => button,
     };
     let cmd = |id: &'static str, label, glyph, on| {
-        let button = ui::icon_button(t, id, label, glyph, on);
+        let button = ui::icon_button(t, id, label, glyph, on)
+            .tab_always(true)
+            .checked(on)
+            .help(s.command_tip(id));
         dim(button.on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(id, tx)))
     };
     let format = ui::format_button(t, p.results.format(i, pos), compact).on_press(
         |s: &mut Canvas, tx: &mut Tx| {
-            s.finish(true, tx);
             let p = s.project();
             let target = (p.id, p.tables[p.active.0].id, p.range());
             tx.popup_menu(formats::menu(s), "format", move |s: &mut Canvas, id, tx| {
@@ -91,7 +91,18 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
                         tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
                         return;
                     }
+                    s.finish(true, tx);
+                    let p = s.project();
+                    if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                        s.notice = Some("The selection changed. Choose the format again.");
+                        tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                        return;
+                    }
                     s.act(id, tx);
+                } else if let Some(place) = s.editing {
+                    tx.focus(place.key(), true);
+                } else {
+                    s.go_on_typing(tx);
                 }
             });
         },
@@ -99,7 +110,7 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
     let type_tools = ui::tool_group(t)
         .child(cmd("bold", "Bold", &icons::BOLD, style.bold))
         .child(cmd("italic", "Italic", &icons::ITALIC, style.italic));
-    let alignment = ui::tool_group(t)
+    let alignment_tools = ui::tool_group(t)
         .child(cmd(
             "left",
             "Align Left",
@@ -121,9 +132,9 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
     row()
         .items_center()
         .gap(8.0)
-        .child(ui::tool_group(t).child(dim(format)))
+        .child(ui::tool_group(t).child(dim(format.tab_always(true).press_on_return())))
         .child(type_tools)
-        .child(alignment)
+        .children(alignment.then_some(alignment_tools))
 }
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {

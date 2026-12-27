@@ -220,16 +220,18 @@ impl Step {
             .tables
             .iter()
             .filter(|t| twin(&to.tables, t.id).is_none());
-        let edited = to
+        let mut edited: Vec<_> = to
             .tables
             .iter()
-            .filter(|t| twin(&from.tables, t.id).is_some_and(|i| !from.tables[i].same(t)));
+            .filter(|t| twin(&from.tables, t.id).is_some_and(|i| !from.tables[i].same(t)))
+            .collect();
+        // Those that only made room aren't what it was about.
+        let more = |t: &&Table| twin(&from.tables, t.id).is_some_and(|i| !from.tables[i].alike(t));
+        if edited.iter().any(more) {
+            edited.retain(more);
+        }
         let names = |tables: Vec<&Table>| tables.iter().map(|t| t.name.clone()).collect();
-        let lists: [Vec<String>; 3] = [
-            names(came.collect()),
-            names(left.collect()),
-            names(edited.collect()),
-        ];
+        let lists: [Vec<String>; 3] = [names(came.collect()), names(left.collect()), names(edited)];
         match lists.each_ref().map(Vec::as_slice) {
             [[name], [], _] => format!("Brought back “{name}”."),
             [[], [name], _] => format!("Removed “{name}”."),
@@ -267,8 +269,9 @@ impl Canvas {
 
     /// Turns whatever changed since the last call into one step. Runs after every handled
     /// event, but waits for a drag to finish so that a whole gesture is a single step.
-    pub(super) fn record(&mut self) {
-        self.record_step(false);
+    /// Says whether something had to make room for it.
+    pub(super) fn record(&mut self) -> bool {
+        self.record_step(false)
     }
 
     /// The same for what just came from Google.
@@ -281,15 +284,20 @@ impl Canvas {
         !self.initial_layout && self.resizing.is_none() && self.drag_origins.is_empty()
     }
 
-    fn record_step(&mut self, merge: bool) {
+    fn record_step(&mut self, merge: bool) -> bool {
         self.check_cut();
         if !self.settled() {
-            return;
+            return false;
         }
-        let after = self.state();
+        let mut after = self.state();
+        let moved = self.push_aside(&after);
+        if moved {
+            self.changed();
+            after = self.state();
+        }
         let before = self.history.now.replace(after.clone());
         let Some(before) = before.filter(|b| !after.same_content(b)) else {
-            return;
+            return false;
         };
         let at = after.changed(&before);
         let h = &mut self.history;
@@ -304,6 +312,30 @@ impl Canvas {
         }
         h.redo.clear();
         h.parked.clear();
+        moved
+    }
+
+    /// Moves what tables would cover that have grown since the last step.
+    fn push_aside(&self, after: &State) -> bool {
+        let mut moved = false;
+        for p in &self.projects {
+            let before = self.history.now.as_ref().and_then(|now| now.page(p.id));
+            let Some((before, after)) = before.zip(after.page(p.id)) else {
+                continue;
+            };
+            if Rc::ptr_eq(&before.content, &after.content) {
+                continue;
+            }
+            // One that someone moved is where they want it.
+            let grown = p.tables.iter().enumerate().filter_map(|(i, t)| {
+                let place = t.position.get();
+                let mut twins = before.content.tables.iter();
+                let twin = twins.find(|twin| twin.id == t.id && twin.position.get() == place)?;
+                Some((i, twin.size()))
+            });
+            moved |= p.push_aside(&grown.collect::<Vec<_>>());
+        }
+        moved
     }
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {

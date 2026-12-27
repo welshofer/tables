@@ -148,8 +148,13 @@ impl Table {
         Pos::new(p.col.min(self.cols - 1), p.row.min(self.rows - 1))
     }
 
-    // Name every field, so that adding one means deciding whether undo restores it.
     fn same(&self, other: &Self) -> bool {
+        self.alike(other) && self.position.get() == other.position.get()
+    }
+
+    /// The same but for its place.
+    // Name every field, so that adding one means deciding whether undo restores it.
+    fn alike(&self, other: &Self) -> bool {
         let Self {
             id,
             sheet_id: _,
@@ -157,7 +162,7 @@ impl Table {
             sheet,
             cols,
             rows,
-            position,
+            position: _,
             tint,
             header_col,
             footer,
@@ -180,7 +185,6 @@ impl Table {
             && *name == other.name
             && sheet.same(&other.sheet)
             && (*cols, *rows) == (other.cols, other.rows)
-            && position.get() == other.position.get()
             && *tint == other.tint
             && (*header_col, *footer) == (other.header_col, other.footer)
             && (*banded, *gridlines) == (other.banded, other.gridlines)

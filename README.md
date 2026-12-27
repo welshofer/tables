@@ -297,6 +297,8 @@ Ask “Make the header green” or “Rename this table and fit column C.” `fo
 
 Ask “Chart this revenue.” `create_chart` adds a linked chart and `change_chart` changes its title, type, data or supported options without moving your view or selection; omitted fields stay as they are. Use `column:B` for a series when a heading conflicts with a column letter; reported series identifiers can be reused. Pie and Donut charts do not offer stacking, value-label or legend settings. `list_canvases` keeps titles in `charts` and adds `objects` with permanent ids and details for charts and text boxes. Older files open with repaired ids saved immediately, and duplicates get new ids.
 
+Ask “Add a bold heading” or “Write an explanation beside these tables.” `create_text` makes a text box with its words, size and bold style; `change_text` changes one by its `text_box` id without moving your view, selection or inspector. Give either `text` or its `title` alias, not both; use `change_chart` for charts. Each change is one undo step and is saved with the canvas.
+
 ### Command line
 
 Scripts in Terminal can work with your canvases as well. The app’s program has commands for that; give its long path a short name first:

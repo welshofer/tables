@@ -46,7 +46,7 @@ fn high(words: &str, style: &Style, width: f32) -> f32 {
 }
 
 impl Chart {
-    fn words(position: [f32; 2]) -> Self {
+    pub(in crate::canvas) fn words(position: [f32; 2]) -> Self {
         let mut words = Self::new(0, Rect::cell(Pos::new(0, 0)), position);
         words.unlink();
         words.kind = ChartKind::Text;
@@ -81,13 +81,9 @@ impl Canvas {
         let viewport = self.world_viewport();
         let p = self.project_mut();
         let words = Chart::words([0.0; 2]);
-        // With room for some more lines.
-        let at = p.place_object([WIDTH, 140.0], viewport);
-        words.position.set(at);
         p.selected.clear();
         p.far = None;
-        p.chart = Some(p.charts.len());
-        p.charts.push(words);
+        p.chart = Some(p.place_chart(words, viewport));
         self.edit_text(tx);
     }
 

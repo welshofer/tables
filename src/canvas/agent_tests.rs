@@ -216,6 +216,143 @@ fn mcp_c1_reported_series_round_trips_and_ambiguous_letters_are_rejected() {
 }
 
 #[test]
+fn mcp_c2_default_size_is_a_no_op_and_keeps_redo() {
+    let mut w = Window::open();
+    let text = w.agent("create_text", json!({"text": "Note"})).unwrap();
+    w.rt.update(|s, tx| {
+        s.select_chart(0, tx);
+        s.format("size:13", tx);
+    });
+    assert_eq!(w.rt.state.project().charts[0].style.size, None);
+    w.agent(
+        "change_text",
+        json!({"text_box": text["id"], "text": "Edited"}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    assert!(
+        w.agent("change_text", json!({"text_box": text["id"], "size": 13}))
+            .is_err()
+    );
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Edited")
+    );
+}
+
+#[test]
+fn mcp_c2_adds_and_edits_words_without_changing_the_persons_place() {
+    let mut w = Window::open();
+    let place = history::Place::of(w.rt.state.project());
+    let view = (w.rt.state.project().pan.get(), w.rt.state.inspector);
+    let made = w
+        .agent(
+            "create_text",
+            json!({"text": "Revenue", "size": 28, "bold": true}),
+        )
+        .unwrap();
+    let height = w.rt.state.project().charts[0].size[1];
+    let edited = w
+        .agent(
+            "change_text",
+            json!({"text_box": made["id"], "text": "Sales", "size": 36}),
+        )
+        .unwrap();
+    assert_eq!(edited["id"], made["id"]);
+    let p = w.rt.state.project();
+    let c = &p.charts[0];
+    assert!(c.kind == charts::ChartKind::Text && c.unlinked && c.style.bold);
+    assert_eq!(c.title.as_deref(), Some("Sales"));
+    assert!(c.size[1] > height);
+    assert!(place == history::Place::of(p));
+    assert_eq!((p.pan.get(), w.rt.state.inspector), view);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Revenue")
+    );
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
+fn mcp_c2_text_boxes_save_duplicate_and_work_with_the_keyboard() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let made = w
+        .agent("create_text", json!({"text": "Heading", "size": 24}))
+        .unwrap();
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let list = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(list["canvases"][0]["objects"][0]["id"], made["id"]);
+    let active = w.rt.state.project().active;
+    w.rt.update(|s, tx| s.select_chart(0, tx));
+    let at = w.rt.state.project().charts[0].position.get();
+    w.press(Key::Right);
+    assert_eq!(
+        w.rt.state.project().charts[0].position.get(),
+        [at[0] + 1.0, at[1]]
+    );
+    w.press(Key::Enter);
+    w.keys("Edited");
+    w.press(Key::Escape);
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Edited")
+    );
+    w.rt.update(|s, tx| s.duplicate_objects(tx));
+    let list = w.agent("list_canvases", json!({})).unwrap();
+    assert_ne!(list["canvases"][0]["objects"][1]["id"], made["id"]);
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().active, active);
+    w.rt.frame(1.0);
+    assert!(!w.rt.state.save_status().2);
+}
+
+#[test]
+fn mcp_c2_wrong_kinds_conflicting_words_and_busy_drafts_are_errors() {
+    let mut w = Window::open();
+    let text = w.agent("create_text", json!({"text": "Note"})).unwrap();
+    let chart = w
+        .agent("create_chart", json!({"table": "Revenue"}))
+        .unwrap();
+    let args = json!({"text_box": chart["id"], "text": "Wrong"});
+    assert!(
+        w.agent("change_text", args)
+            .unwrap_err()
+            .contains("change_chart")
+    );
+    let args = json!({"chart": text["id"], "title": "Wrong"});
+    assert!(
+        w.agent("change_chart", args)
+            .unwrap_err()
+            .contains("change_text")
+    );
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    let cases = json!([
+        {"text_box": text["id"], "title": "One", "text": "Two"},
+        {"text_box": text["id"], "text": null, "bold": true},
+        {"text_box": text["id"], "title": null, "size": 28},
+        {"text_box": text["id"], "size": null, "text": "Changed"},
+        {"text_box": text["id"], "size": 0}, {"text_box": "missing", "text": "Wrong"},
+        {"text_box": text["id"]}, {"text_box": text["id"], "color": "Green"}
+    ]);
+    for args in cases.as_array().unwrap() {
+        assert!(w.agent("change_text", args.clone()).is_err());
+        assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    }
+    w.rt.update(|s, tx| s.select_chart(0, tx));
+    w.press(Key::Enter);
+    w.keys("Draft");
+    let args = json!({"text_box": text["id"], "text": "Lost"});
+    assert!(w.agent("change_text", args).is_err());
+    assert_eq!(w.rt.state.wording.as_ref().unwrap().text.text, "Draft");
+}
+
+#[test]
 fn mcp_c1_charts_are_linked_and_edit_without_moving_the_person() {
     let mut w = Window::open();
     let place = history::Place::of(w.rt.state.project());

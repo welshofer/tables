@@ -139,6 +139,65 @@ fn the_dot_follows_a_frozen_column_and_hides_under_it() {
 }
 
 #[test]
+fn frozen_cells_are_filled_only_where_the_pointer_is_over_them() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.position.set([0.0; 2]);
+        (t.rows, t.freeze_row, t.freeze_col) = (12, true, true);
+        let inputs = [["Name", "Count"], ["a", "7"], ["", ""], ["c", ""]];
+        for (row, inputs) in (0..).zip(inputs) {
+            for (col, input) in (0..).zip(inputs) {
+                t.sheet.enter(Pos::new(col, row), input);
+            }
+        }
+        t.sheet.enter(Pos::new(1, 8), "x");
+    });
+    // The dot of a cell, with this much of B2 left beside the frozen column and under the row.
+    let show = |w: &mut Window, active: Pos, left: [f32; 2]| {
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let [width, height] = [p.tables[2].width(1), p.tables[2].height(1)];
+            p.pan.set([left[0] - width, left[1] - height - view::TITLE]);
+            (p.active, p.far) = ((2, active), None);
+            p.recalculate();
+        });
+        // Later than a double-click.
+        w.rt.frame(1.0);
+        w.at("table-2-fill")
+    };
+    let pull = |w: &mut Window, (x, y): (f32, f32), dx: f32, dy: f32| {
+        w.drag((x, y), (x + dx, y + dy));
+        w.shown("B1:C3").join(",")
+    };
+    // A click fills nothing, also when it moves a little.
+    for (dx, dy) in [(0.0, 0.0), (0.0, 3.5), (0.0, -3.5), (3.5, 0.0), (-3.5, 0.0)] {
+        let dot = show(&mut w, B2, [6.0; 2]);
+        assert_eq!(pull(&mut w, dot, dx, dy), "Count,,7,,,", "{dx} {dy}");
+    }
+    // A pull along a row or a column stays in it.
+    let dot = show(&mut w, B2, [6.0; 2]);
+    assert_eq!(pull(&mut w, dot, -4.0, 10.0), "Count,,7,,,");
+    let dot = show(&mut w, Pos::new(0, 3), [6.0; 2]);
+    assert_eq!(pull(&mut w, dot, 0.0, 10.0), "Count,,7,,,");
+    assert_eq!(w.shown("A4:B4"), ["c", ""]);
+    let dot = show(&mut w, B2, [6.0; 2]);
+    assert_eq!(pull(&mut w, dot, 60.0, -4.0), "Count,,7,7,,");
+    let dot = show(&mut w, B2, [6.0; 2]);
+    assert_eq!(pull(&mut w, dot, -4.0, 30.0), "Count,,7,7,7,");
+    // One from below goes to the first row that shows, and only then to the header.
+    for i in 0..20 {
+        let under = -8.0 - i as f32 / 7.0;
+        let dot = show(&mut w, Pos::new(1, 8), [6.0, under]);
+        assert_eq!(pull(&mut w, dot, 0.0, -217.0), "Count,,7,7,x,", "{under}");
+    }
+    let dot = show(&mut w, B2, [6.0; 2]);
+    assert_eq!(pull(&mut w, dot, 0.0, -20.0), "7,,7,7,x,");
+    assert_eq!(w.shown("A1:A2"), ["Name", "a"]);
+}
+
+#[test]
 fn fill_down_and_right_copy_the_first_cells_and_a_double_click_follows_the_next_column() {
     let mut w = Window::open();
     w.column(&["Week 1", "b", "c", "d"]);
@@ -160,6 +219,41 @@ fn fill_down_and_right_copy_the_first_cells_and_a_double_click_follows_the_next_
     assert_eq!(w.shown("B1:B6"), ["1", "2", "3", "4", "", ""]);
     assert_eq!(w.rt.state.project().active, (2, Pos::new(1, 0)));
     assert_eq!(w.rt.state.project().tables[2].sheet.input(A1), "Week 1");
+}
+
+#[test]
+fn a_click_on_the_dot_fills_nothing_and_a_second_one_only_if_it_stays() {
+    let mut w = Window::open();
+    w.column(&["Week 1", "b", "c", "d"]);
+    w.enter("B1", "Row");
+    w.enter("B2", "=ROW()");
+    // In a low row, the dot is close to the cell above as well.
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].heights.insert(1, 20.0);
+    });
+    w.rt.click("table-2-B2");
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-2-fill");
+    let mut press = |clicks: u32, far: f32, end: f32| {
+        w.rt.frame(1.0);
+        w.rt.pointer_move(x, y);
+        for _ in 1..clicks {
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_up(x, y);
+        }
+        w.rt.pointer_down(x, y);
+        for by in [far, end] {
+            w.rt.pointer_move(x, y + by);
+            w.rt.frame(FRAME);
+        }
+        w.rt.pointer_up(x, y + end);
+        w.rt.frame(FRAME);
+        w.shown("B1:B5").join(",")
+    };
+    assert_eq!(press(1, 3.5, 3.5), "Row,2,,,");
+    assert_eq!(press(1, -3.5, -3.5), "Row,2,,,");
+    assert_eq!(press(2, 100.0, 0.0), "Row,2,,,");
+    assert_eq!(press(2, -3.5, -3.5), "Row,2,3,4,");
 }
 
 #[test]

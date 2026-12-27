@@ -45,6 +45,15 @@ impl Drop for Session {
     }
 }
 
+/// Whether this is the app someone is using right now. Ask on the main thread.
+pub fn in_front() -> bool {
+    unsafe extern "C" {
+        fn tables_app_in_front() -> bool;
+    }
+    // SAFETY: it only reads a property, and only on the main thread.
+    unsafe { tables_app_in_front() }
+}
+
 /// What only AppKit knows about scrolling.
 pub mod scrolling {
     unsafe extern "C" {

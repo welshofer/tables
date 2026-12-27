@@ -3,7 +3,8 @@
 //! something is one step to undo.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Table, calc, count, names, persistence};
+use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Table, calc, count, names, persistence};
+use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
 use crate::mcp::{self, tool};
 use rune::Tx;
@@ -14,6 +15,8 @@ use serde_json::{Map, Value as Json, json};
 const READ_LIMIT: u32 = 5_000;
 /// The most results or errors one edit reports.
 const REPORT_LIMIT: usize = 100;
+/// The columns of a new table are as wide as their contents, up to this.
+const WIDE: f32 = 320.0;
 
 type Reply = Result<Json, String>;
 
@@ -92,6 +95,21 @@ fn tools() -> Vec<Json> {
                 "rows": rows,
             }),
         ),
+        tool(
+            "create_table",
+            "Add a table to a canvas, in the nearest free place. Its columns are as wide as their \
+             contents need.",
+            false,
+            &["name"],
+            json!({
+                "name": {"type": "string", "description": "Unlike the other tables of the canvas, as formulas use it."},
+                "canvas": {"type": "string", "description": "A canvas's id or name. Default: the open one."},
+                "rows": rows,
+                "header_row": {"type": "boolean", "description": "The first row names the columns. Default: true."},
+                "header_column": {"type": "boolean", "description": "The first column names the rows. Default: false."},
+                "footer_row": {"type": "boolean", "description": "The last row holds totals. Default: false."},
+            }),
+        ),
     ]
 }
 
@@ -111,6 +129,7 @@ pub(super) fn call(
         }
         "read_table" => read(s, from(args)?),
         "write_cells" => write(s, from(args)?, &who, tx),
+        "create_table" => create(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -175,6 +194,23 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
     match typing || s.busy() || s.panning || s.chart_data.is_some() {
         false => Ok(()),
         true => Err(busy.into()),
+    }
+}
+
+/// A canvas by its id or name.
+fn canvas(s: &Canvas, name: Option<&str>) -> Result<usize, String> {
+    let Some(name) = name else {
+        return Ok(s.current);
+    };
+    let is = |id: &str| s.projects.iter().position(|p| p.id.to_string() == id);
+    let named = |(_, p): &(usize, &super::Project)| names::same(&p.name, name.trim());
+    let mut named = s.projects.iter().enumerate().filter(named).map(|(i, _)| i);
+    match (is(name), named.next(), named.next()) {
+        (Some(i), ..) | (None, Some(i), None) => Ok(i),
+        (None, None, _) => Err(format!(
+            "There is no canvas {name:?}. Call list_canvases for names and ids."
+        )),
+        _ => Err(format!("Several canvases are named {name:?}. Use an id.")),
     }
 }
 
@@ -433,22 +469,20 @@ fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
 }
 
 /// What an agent needs to check an edit: what its formulas came to, and every error on the canvas.
-fn report(s: &Canvas, p: usize, i: usize, wrote: Rect, formulas: &[Pos]) -> Json {
+fn report(s: &Canvas, p: usize, i: usize, wrote: Option<Rect>, formulas: &[Pos]) -> Json {
     let project = &s.projects[p];
     let t = &project.tables[i];
-    let shown = |at: &Pos| (at.to_string(), json!(project.results.display(i, *at)));
-    let results: Map<_, _> = formulas.iter().take(REPORT_LIMIT).map(shown).collect();
-    let mut out = json!({
-        "id": t.id,
-        "name": t.name,
-        "size": all(t).to_string(),
-        "range": wrote.to_string(),
-        "results": results,
-    });
-    if formulas.len() > REPORT_LIMIT {
-        out["more_results"] = json!(formulas.len() - REPORT_LIMIT);
+    let mut out = json!({"id": t.id, "name": t.name, "size": all(t).to_string()});
+    if let Some(r) = wrote {
+        let shown = |at: &Pos| (at.to_string(), json!(project.results.display(i, *at)));
+        let results: Map<_, _> = formulas.iter().take(REPORT_LIMIT).map(shown).collect();
+        out["range"] = json!(r.to_string());
+        out["results"] = Json::Object(results);
+        if formulas.len() > REPORT_LIMIT {
+            out["more_results"] = json!(formulas.len() - REPORT_LIMIT);
+        }
+        hidden(t, r, &mut out);
     }
-    hidden(t, wrote, &mut out);
     let errors: Vec<_> = project.results.errors().collect();
     let told = errors.iter().take(REPORT_LIMIT).map(|&(table, at, e)| {
         let place = match table == i {
@@ -510,7 +544,7 @@ fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
     let cells = count(cells.count(), "cell");
     let said = format!("{who} wrote {cells} in “{name}”.");
     done(s, said, before, tx);
-    Ok(report(s, p, i, wrote, &formulas))
+    Ok(report(s, p, i, Some(wrote), &formulas))
 }
 
 /// Ends what is one step to undo. `before` is what was selected when it began.
@@ -522,4 +556,94 @@ fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
     s.notice = None;
     s.say(said, tx);
     tx.instant();
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    name: String,
+    canvas: Option<String>,
+    #[serde(default)]
+    rows: Rows,
+    header_row: Option<bool>,
+    #[serde(default)]
+    header_column: bool,
+    #[serde(default)]
+    footer_row: bool,
+}
+
+fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
+    let p = canvas(s, a.canvas.as_deref())?;
+    free(s, p, tx)?;
+    let (name, project) = (a.name.trim(), &s.projects[p]);
+    if name.is_empty() {
+        return Err("A table needs a name.".into());
+    }
+    if project.tables.iter().any(|t| names::same(&t.name, name)) {
+        return Err(format!(
+            "“{}” already has a table named {name:?}. Choose another name.",
+            project.name
+        ));
+    }
+    let start = Pos::new(0, 0);
+    let blank = a.rows.iter().flatten().all(Json::is_null);
+    let wrote = match blank {
+        true => None,
+        false => Some(block(start, &a.rows)?),
+    };
+    // Empty rows and columns count as well. Someone may want to fill them in.
+    let wide = a.rows.iter().map(Vec::len).max().filter(|cols| *cols > 0);
+    let last = match wide {
+        Some(cols) => Pos::new(cols as u32 - 1, a.rows.len() as u32 - 1),
+        None => Pos::new(INITIAL_COLS - 1, INITIAL_ROWS - 1),
+    };
+    if last.col >= MAX_TABLE_COLS || last.row >= MAX_TABLE_ROWS {
+        return Err(format!(
+            "A table has at most {MAX_TABLE_COLS} columns and {MAX_TABLE_ROWS} rows."
+        ));
+    }
+    if a.footer_row && last.row == 0 {
+        return Err("A footer needs rows above it.".into());
+    }
+    if last.col >= project.free_columns() {
+        return Err(format!(
+            "“{}” has room for {} more.",
+            project.name,
+            count(project.free_columns() as usize, "column")
+        ));
+    }
+    let mut table = Table::new(name, Sheet::default());
+    (table.cols, table.rows) = (last.col + 1, last.row + 1);
+    table.sheet.header = a.header_row.unwrap_or(true);
+    (table.header_col, table.footer) = (a.header_column, a.footer_row);
+    let formulas = enter(&mut table.sheet, start, &a.rows);
+    let before = s.project().active;
+    s.record();
+    // It comes into view, unless someone is looking at something else there.
+    let shows = p == s.current && !(s.in_front)();
+    let viewport = s.viewport;
+    let project = &mut s.projects[p];
+    let i = project.tables.len();
+    table.tint = Table::tint_for(i);
+    // How wide it gets depends on what its formulas come to.
+    project.tables.push(table);
+    project.recalculate();
+    for col in 0..=last.col {
+        let width = project.fitted_width(i, col).min(WIDE);
+        if width > DEFAULT_COL_WIDTH {
+            project.tables[i].sheet.set_width(col, width);
+        }
+    }
+    project.fit_rows();
+    let table = project.tables.pop().expect("the new table");
+    let pan = project.pan.get();
+    let at = project.place_object(table.size(), project.logical(viewport));
+    if !shows {
+        project.pan_to(pan);
+    }
+    table.position.set(at);
+    project.tables.push(table);
+    project.order.push(i);
+    done(s, format!("{who} made the table “{name}”."), before, tx);
+    Ok(report(s, p, i, wrote, &formulas))
 }

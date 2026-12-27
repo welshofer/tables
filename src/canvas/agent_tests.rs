@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 impl Window {
@@ -513,10 +514,144 @@ fn command_line_scripts_blanks_stay_and_formulas_that_show_nothing_too() {
         w.cli(&["run", "--eval", source], None).unwrap(),
         "null null 4 [[\"1\",\"=A2*2\"],[\"2\",\"=A3*2\"]]\n"
     );
-    let source = "const t = canvas.addTable('Blank', [[0, '=IF(A1=0,\"\",A1*2)']], {header:false}); const r = t.range('A1:B1'); r.values = r.values; r.values = [[1, '']]; t.cell('A1').value = 3; print(t.cell('B1').value); r.values = [[3, null]]; print(t.cell('B1').value); t.cell('B1').input = '4';";
+    let source = "const t = canvas.addTable('Blank', [[0, '=IF(A1=0,\"\",A1*2)']], {header:false}); const r = t.range('A1:B1'); r.values = r.values; r.values = [[1, '']]; t.cell('A1').value = 3; print(t.cell('B1').value); r.values = [[3, null]]; print(t.cell('B1').value); t.cell('B1').text = '4';";
     let (code, out, err) = w.cli_output(&["run", "--eval", source], None);
     assert_eq!((code, out.as_str()), (1, "6\nnull\n"));
-    assert!(err.contains("Set value or values."));
+    assert!(err.contains("Set value or input."));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_inputs_copy_exactly_without_shifting() {
+    let mut w = Window::open();
+    let source = "const a = canvas.addTable('Source', [[\"'007\",'=1+2'],[\"'TRUE\",'=B1+1']], {header:false}).range('A1:B2'); const b = canvas.addTable('Copy', [], {header:false}).range('C3:D4'); b.inputs = a.inputs; print(b.inputs);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[\"'007\",\"=1+2\"],[\"'TRUE\",\"=B1+1\"]]\n"
+    );
+    assert_eq!(w.input(3, 3, 3), "=B1+1");
+    w.shortcut('z');
+    assert_eq!(w.input(3, 2, 2), "");
+    // 7 stays 7 where percentages show, and an explicit blank isn't filled with a formula.
+    let source = "const t = canvas.addTable('Rates', [[7, '10%']], {header:false}); t.range('B1').inputs = t.range('A1').inputs; const q = canvas.addTable('Qty', [['Qty','Double'],[1,'=A2*2'],[2,'=A3*2'],[]]); q.range('A4:B4').values = [[3, null]]; q.add([[4, null]]); print(t.cell('B1').value, q.cell('B4').value, q.cell('B5').value, q.cell('A5').value);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "7 null null 4\n"
+    );
+    let source = "const a = canvas.addTable('From', [['7.50', null, 'x']], {header:false}); a.cell('C1').value = 'y'; const t = canvas.addTable('To', [['10%','=A1*2','x'],['20%','=A2*2','y'],[]]); t.range('A3:C3').inputs = a.range('A1:C1').inputs; print(t.range('A3:C3').values);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[7.5,null,\"y\"]]\n"
+    );
+    let args = json!({"table": "To", "start": "C3", "rows": [["2026-03-01T14:05"]], "exact": true});
+    w.agent("write_cells", args).unwrap();
+    let p = w.rt.state.project();
+    let text = p.results.value(p.tables.len() - 1, Pos::new(2, 2));
+    assert_eq!(text, crate::engine::Value::text("2026-03-01T14:05"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_inputs_keep_text_text_and_formulas_formulas() {
+    let mut w = Window::open();
+    let texts = ["00501", "501", "=1+1", "2026-03-01T14:05", "'x"];
+    let source = "canvas.addTable('Codes', Array(5).fill(['', '', '']), {header:false});";
+    w.cli(&["run", "--eval", source], None).unwrap();
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[2].sheet;
+        let area = Rect::new(Pos::new(0, 0), Pos::new(1, 4));
+        sheet.restyle(area, |s| s.format = Format::Text);
+        for (row, text) in texts.iter().enumerate() {
+            sheet.enter(Pos::new(0, row as u32), text);
+        }
+        s.project_mut().recalculate();
+    });
+    // Into cells for text as it is, and into others so that it stays text, also on the way back.
+    let source = "const t = canvas.table('Codes'), a = t.range('A1:A5'), b = t.range('B1:B5'), c = t.range('C1:C5'); b.inputs = a.inputs; c.inputs = b.inputs; b.inputs = c.inputs; print(t.range('A1:C5').values);";
+    let row = |text| format!("[\"{text}\",\"{text}\",\"{text}\"]");
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        format!("[{}]\n", texts.map(row).join(","))
+    );
+    assert_eq!([w.input(2, 1, 0), w.input(2, 2, 0)], ["00501", "'00501"]);
+    // What the command line reads and writes is what someone sees and types.
+    let read = ["read", "Codes", "A1:A5", "--formulas", "--json"];
+    let typed = w.cli(&read, None).unwrap();
+    w.cli(&["write", "Codes", "A1", "--json"], Some(&typed))
+        .unwrap();
+    assert_eq!(w.cli(&read, None).unwrap(), typed);
+    assert_eq!(w.input(2, 0, 0), "00501");
+    // Numbers, dates and formulas are themselves again after a cell for text, a percentage or a time,
+    // to the last digit, and nothing of a pop-up menu gets in the way.
+    let inputs = [
+        "7",
+        "0.1234567890123456",
+        "0.5000000000000004",
+        "0.0000000001",
+        "Jan 5, 2026 7:08 PM",
+        "$5",
+        "12%",
+        "TRUE",
+        "'",
+        "=1+1",
+    ];
+    for format in [
+        Format::Text,
+        Format::Percent,
+        Format::Custom(Pattern::new("h:mm")),
+        Format::Menu(Pattern::new("=1+1\n7\n$5")),
+    ] {
+        w.rt.update(|s, _| {
+            let sheet = &mut s.project_mut().tables[2].sheet;
+            let area = Rect::new(Pos::new(0, 0), Pos::new(1, 9));
+            sheet.clear(area);
+            sheet.restyle(area, |s| *s = Style::default());
+            sheet.restyle(Rect::new(Pos::new(1, 0), area.max), |s| s.format = format);
+        });
+        let values = |w: &Window, col| {
+            let p = w.rt.state.project();
+            (0..10)
+                .map(|row| p.results.value(2, Pos::new(col, row)))
+                .collect::<Vec<_>>()
+        };
+        let run = |w: &mut Window, source: &str| {
+            let source = format!(
+                "const t = canvas.table('Codes'), a = t.range('A1:A10'), b = t.range('B1:B10'); {source}"
+            );
+            w.cli(&["run", "--eval", &source], None).unwrap();
+        };
+        let typed = json!(inputs.map(|input| [input]));
+        run(&mut w, &format!("a.inputs = {typed};"));
+        let was = values(&w, 0);
+        run(
+            &mut w,
+            "b.inputs = a.inputs; a.values = Array(10).fill([null]); a.inputs = b.inputs;",
+        );
+        assert_eq!(values(&w, 1), was, "{format:?}");
+        assert_eq!(values(&w, 0), was, "{format:?}");
+        assert_eq!(was[8], crate::engine::Value::text(""));
+    }
+    w.rt.update(|s, _| {
+        let area = Rect::new(Pos::new(0, 0), Pos::new(1, 0));
+        let sheet = &mut s.project_mut().tables[2].sheet;
+        sheet.restyle(area, |s| s.format = Format::Text);
+    });
+    let source =
+        "const r = canvas.table('Codes').range('A1:B1'); r.inputs = [[7, true]]; print(r.values);";
+    let out = w.cli(&["run", "--eval", source], None).unwrap();
+    assert_eq!(out, "[[7,true]]\n");
+    let args = json!({"table": "Codes", "plain": true, "exact": true});
+    assert!(
+        w.agent("read_table", args)
+            .unwrap_err()
+            .contains("not both")
+    );
+    // A formula stays one in a cell for text, and an unfinished one stays unfinished.
+    let source = "const t = canvas.table('Codes'); t.cell('C1').input = '=1+1'; t.cell('B1').input = t.cell('C1').input; t.cell('C2').input = t.cell('B1').input; t.cell('C3').input = '=SUM(1'; print(t.cell('B1').value, t.cell('C2').value, t.cell('C3').input);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "2 2 =SUM(1\n"
+    );
 }
 
 #[cfg(target_os = "macos")]

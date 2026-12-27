@@ -30,6 +30,19 @@ impl Pattern {
         self.0
     }
 
+    pub fn fraction(self) -> bool {
+        let first = signs(sections(self.0)[0]);
+        first
+            .windows(2)
+            .any(|pair| place(&pair[0]) && pair[1] == ('/', false))
+    }
+
+    pub fn scientific(self) -> bool {
+        signs(sections(self.0)[0])
+            .windows(2)
+            .any(|pair| matches!(pair, [('E' | 'e', false), ('+' | '-', false)]))
+    }
+
     /// The common format that this one is a variety of.
     pub fn kind(self) -> Format {
         let first = signs(sections(self.0)[0]);
@@ -66,7 +79,7 @@ impl Pattern {
 
     /// The same with this many decimals. A date has none.
     pub fn with_decimals(self, places: u8) -> Self {
-        if self.kind() == Format::Date {
+        if self.kind() == Format::Date || self.fraction() {
             return self;
         }
         let zeros = "0".repeat(places.into());

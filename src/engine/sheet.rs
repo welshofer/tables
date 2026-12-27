@@ -331,7 +331,13 @@ impl Sheet {
             input = value::as_shown(&input);
         }
         if cell.style.format != Format::Text && !clicked && !input.starts_with('=') {
-            let (value, format) = value::parse_literal(&input);
+            let (value, format) = match value::mixed_fraction(&input) {
+                Some((n, format)) => {
+                    input = n.to_string();
+                    (Value::num(n), format)
+                }
+                None => value::parse_literal(&input),
+            };
             if cell.style.format.kind() == Format::Percent
                 && format == Format::Auto
                 && matches!(value, Value::Num(_))

@@ -167,6 +167,7 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             Do("Automatic Format", "auto", ""),
             More("Number", formats::NUMBERS),
+            More("Fraction", formats::FRACTIONS),
             More("Currency", formats::MONEY),
             Do("Percent", "percent", ""),
             More("Date and Time", formats::DATES),
@@ -457,6 +458,7 @@ impl Canvas {
             "text" => format(Format::Text),
             "checkbox" => format(Format::Checkbox),
             "rating" => format(Format::Rating),
+            "fraction" => Some(cells && formats::is(p.results.format(i, pos), id)),
             "choices" => Some(cells && menu),
             #[cfg(target_os = "macos")]
             _ if live(id).is_some() => {
@@ -550,6 +552,7 @@ impl Canvas {
             return false;
         }
         match id {
+            "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
@@ -675,7 +678,7 @@ impl Canvas {
             "zoom-reset" => self.zoom(Zoom::Actual, tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
-            "wrap" | "top" | "middle" | "bottom" | "rating" => self.format(id, tx),
+            "wrap" | "top" | "middle" | "bottom" | "rating" | "fraction" => self.format(id, tx),
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),
             "bold" | "italic" | "underline" | "strike" | "bigger" | "smaller" | "left"

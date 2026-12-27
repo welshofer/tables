@@ -2,7 +2,7 @@
 use super::{Canvas, charts, controls, formats, organize, pivot, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
-use crate::{actions, ui};
+use crate::ui;
 use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::ScrollBar;
 
@@ -76,22 +76,24 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
     };
     let cmd = |id: &'static str, label, glyph, on| {
         let button = ui::icon_button(t, id, label, glyph, on);
-        dim(button.on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(id, tx)))
+        dim(button.on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(id, tx)))
     };
     let format = ui::format_button(t, p.results.format(i, pos), compact).on_press(
         |s: &mut Canvas, tx: &mut Tx| {
             s.finish(true, tx);
             let p = s.project();
-            let now = p.results.format(p.active.0, p.active.1);
-            tx.popup_menu(
-                actions::format_menu(now),
-                "format",
-                |s: &mut Canvas, id, tx| {
-                    if let Some(id) = id {
-                        s.format(id, tx);
+            let target = (p.id, p.tables[p.active.0].id, p.range());
+            tx.popup_menu(formats::menu(s), "format", move |s: &mut Canvas, id, tx| {
+                if let Some(id) = id {
+                    let p = s.project();
+                    if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                        s.notice = Some("The selection changed. Choose the format again.");
+                        tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                        return;
                     }
-                },
-            );
+                    s.act(id, tx);
+                }
+            });
         },
     );
     let type_tools = ui::tool_group(t)
@@ -236,14 +238,19 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("text", "Text", Format::Text),
         ("checkbox", "Checkbox", Format::Checkbox),
         ("rating", "Rating", Format::Rating),
+        ("fraction", "Fraction", Format::Number),
     ];
     let menu = match style.format {
         Format::Menu(own) => Some(own),
         _ => None,
     };
-    let options = formats
-        .iter()
-        .map(|&(id, name, f)| (id, name, menu.is_none() && f == current.kind()));
+    let options = formats.iter().map(|&(id, name, f)| {
+        let on = match id {
+            "fraction" => formats::fractional(current),
+            _ => f == current.kind() && !formats::fractional(current),
+        };
+        (id, name, menu.is_none() && on)
+    });
     let options: Vec<_> = options
         .chain([("choices", "Menu", menu.is_some())])
         .collect();
@@ -290,8 +297,16 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .mt(4.0)
                 .gap(6.0)
                 .child(section("Decimals").grow(1.0))
-                .child(button("fewer-decimals", "−", 34.0, false).help("Fewer Decimals"))
-                .child(button("more-decimals", "+", 34.0, false).help("More Decimals")),
+                .child(
+                    button("fewer-decimals", "−", 34.0, false)
+                        .help("Fewer Decimals")
+                        .disabled(!s.available("fewer-decimals")),
+                )
+                .child(
+                    button("more-decimals", "+", 34.0, false)
+                        .help("More Decimals")
+                        .disabled(!s.available("more-decimals")),
+                ),
         )
         .child(
             row()

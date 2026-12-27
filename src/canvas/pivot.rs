@@ -1143,7 +1143,7 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     row-below col-left col-right delete-rows delete-cols hide-rows hide-cols fill-down fill-right \
     filter-more header header-col footer highlight paste-style clear-style bold italic underline \
     strike bigger smaller left center right top middle bottom wrap auto number currency percent \
-    date text checkbox rating choices more-decimals fewer-decimals";
+    date text checkbox rating choices fraction more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
     CHANGES.split(' ').any(|change| change == id)

@@ -1,11 +1,54 @@
 //! Varieties of the common number formats: currencies, ways to write a date and a number. Each is
 //! a pattern, written as Google Sheets writes it.
 
-use super::Canvas;
 use super::menus::Row::{self, Do, Line};
-use crate::engine::Format;
+use super::{Canvas, Project};
+use crate::engine::{Format, Pos, Value};
 use crate::theme::{Theme, font, icons};
 use rune::{Cursor, El, PopupItem, PopupMenu, Tx, icon, row, text};
+
+pub(super) type DecimalCache = ((usize, Pos), Option<Pos>, Option<Pos>);
+
+impl Project {
+    pub(super) fn decimal_cell(&self) -> Option<Pos> {
+        let (i, active) = self.active;
+        let eligible =
+            |pos| self.tables[i].visible(pos) && !fractional(self.results.format(i, pos));
+        let numeric = |pos| {
+            eligible(pos)
+                && matches!(self.results.value(i, pos), Value::Num(_))
+                && matches!(
+                    self.results.format(i, pos).kind(),
+                    Format::Auto | Format::Number | Format::Currency | Format::Percent
+                )
+        };
+        if numeric(active) {
+            return Some(active);
+        }
+        if let Some((at, far, found)) = self.decimal_cache.get()
+            && (at, far) == (self.active, self.far)
+        {
+            return found;
+        }
+        // A whole fractional column is scanned once, not on every frame.
+        let found = self
+            .range()
+            .iter()
+            .find(|&pos| numeric(pos))
+            .or_else(|| {
+                self.range().iter().find(|&pos| {
+                    eligible(pos)
+                        && matches!(
+                            self.results.format(i, pos).kind(),
+                            Format::Number | Format::Currency | Format::Percent
+                        )
+                })
+            })
+            .or_else(|| self.range().iter().find(|&pos| eligible(pos)));
+        self.decimal_cache.set(Some((self.active, self.far, found)));
+        found
+    }
+}
 
 pub(super) const MONEY: &[Row] = &[
     Do("US Dollar", "currency", ""),
@@ -55,8 +98,49 @@ pub(super) const NUMBERS: &[Row] = &[
     Do("1.23E+03", "pattern:0.00E+00", ""),
 ];
 
+pub(super) const FRACTIONS: &[Row] = &[
+    Do("Up to 1 Digit", "fraction", ""),
+    Do("Up to 2 Digits", "pattern:# ??/??", ""),
+    Do("Up to 3 Digits", "pattern:# ???/???", ""),
+];
+
+pub(super) fn fractional(format: Format) -> bool {
+    matches!(format, Format::Custom(own) if own.fraction())
+}
+
+pub(super) fn scientific(format: Format) -> bool {
+    matches!(format, Format::Custom(own) if own.scientific())
+}
+
+pub(super) fn menu(s: &Canvas) -> PopupMenu {
+    let p = s.project();
+    let now = p.results.format(p.active.0, p.active.1);
+    let mut menu = PopupMenu::new();
+    for (id, title, kind) in [
+        ("auto", "Automatic", Format::Auto),
+        ("number", "Number", Format::Number),
+        ("currency", "Currency", Format::Currency),
+        ("percent", "Percent", Format::Percent),
+        ("date", "Date", Format::Date),
+        ("text", "Plain Text", Format::Text),
+    ] {
+        menu = menu.item(PopupItem::new(id, title).checked(now.kind() == kind));
+    }
+    menu.separator()
+        .item(
+            PopupItem::new("more-decimals", "More Decimals").enabled(s.available("more-decimals")),
+        )
+        .item(
+            PopupItem::new("fewer-decimals", "Fewer Decimals")
+                .enabled(s.available("fewer-decimals")),
+        )
+}
+
 /// The varieties of a format, if it has any.
 fn varieties(format: Format) -> Option<&'static [Row]> {
+    if fractional(format) {
+        return Some(FRACTIONS);
+    }
     match format.kind() {
         Format::Currency => Some(MONEY),
         Format::Date => Some(DATES),
@@ -67,6 +151,9 @@ fn varieties(format: Format) -> Option<&'static [Row]> {
 
 /// Whether a command gives cells the format they have.
 pub(super) fn is(format: Format, id: &str) -> bool {
+    if id == "fraction" {
+        return matches!(format, Format::Custom(own) if own.text() == "# ?/?");
+    }
     match format {
         Format::Currency => id == "currency",
         Format::Date => id == "date",
@@ -103,15 +190,24 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
             .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
                 s.finish(true, tx);
+                let p = s.project();
+                let target = (p.id, p.tables[p.active.0].id, p.range());
                 let menu = rows.iter().fold(PopupMenu::new(), |menu, row| match *row {
                     Do(title, id, _) => {
                         menu.item(PopupItem::new(id, title).checked(is(format, id)))
                     }
                     _ => menu.separator(),
                 });
-                tx.popup_menu(menu, "format-style", |s: &mut Canvas, id, tx| {
+                tx.popup_menu(menu, "format-style", move |s: &mut Canvas, id, tx| {
                     if let Some(id) = id {
-                        s.format(id, tx);
+                        let p = s.project();
+                        if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                            s.notice = Some("The selection changed. Choose the format again.");
+                            tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                            return;
+                        }
+
+                        s.act(id, tx);
                     }
                 });
             }),

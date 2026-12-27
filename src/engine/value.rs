@@ -197,7 +197,10 @@ impl Format {
 
 /// Escape strings that would otherwise change type when read back as cell input.
 pub fn literal_text(s: &str) -> String {
-    if s.starts_with(['=', '\'']) || !matches!(parse_literal(s).0, Value::Text(_)) {
+    if s.starts_with(['=', '\''])
+        || mixed_fraction(s).is_some()
+        || !matches!(parse_literal(s).0, Value::Text(_))
+    {
         format!("'{s}")
     } else {
         s.to_string()
@@ -207,7 +210,9 @@ pub fn literal_text(s: &str) -> String {
 /// What to type so that a cell shows exactly this. 007 becomes text.
 pub fn as_shown(text: &str) -> String {
     let (value, format) = parse_literal(text);
-    let same = !text.starts_with(['=', '\'']) && display(&value, format, None) == text;
+    let same = !text.starts_with(['=', '\''])
+        && mixed_fraction(text).is_none()
+        && display(&value, format, None) == text;
     if same {
         text.into()
     } else {
@@ -315,6 +320,34 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
         return (Value::Num(n), Format::Custom(Pattern::new(&own)));
     }
     (Value::text(input), Format::Auto)
+}
+
+/// Only new entries are recognized, so old text keeps its type when recalculated.
+pub(crate) fn mixed_fraction(s: &str) -> Option<(f64, Format)> {
+    if s.contains(['\n', '\r']) {
+        return None;
+    }
+    let s = s.trim();
+    let (neg, s) = s
+        .strip_prefix('-')
+        .map_or((false, s.strip_prefix('+').unwrap_or(s)), |s| (true, s));
+    let (whole, part) = s.split_once([' ', '\t'])?;
+    let (over, under) = part.trim().split_once('/')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if ![whole, over, under].into_iter().all(digits) {
+        return None;
+    }
+    let [whole, over, below] = [whole, over, under].map(|s| s.parse::<f64>().ok());
+    let (whole, over, below) = (whole?, over?, below?);
+    let n = whole + over / below;
+    if below <= 0.0 || over >= below || ![whole, over, below, n].into_iter().all(f64::is_finite) {
+        return None;
+    }
+    let marks = "?".repeat(under.len().clamp(1, 3));
+    Some((
+        if neg { -n } else { n },
+        Format::Custom(Pattern::new(&format!("# {marks}/{marks}"))),
+    ))
 }
 
 /// A plain or comma-grouped decimal. `1,2` and `inf` are not numbers.
@@ -488,6 +521,37 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::{Calc, Pos, Sheet};
+
+    #[test]
+    fn scientific_and_fraction_input_is_numeric_without_changing_dates() {
+        let at = Pos::new(0, 0);
+        let mut sheet = Sheet::default();
+        let mut calc = Calc::default();
+        for (typed, expected) in [
+            ("1 3/4", 1.75),
+            ("-1 3/4", -1.75),
+            ("-0 1/2", -0.5),
+            ("+2 1/16", 2.0625),
+            ("2 0/8", 2.0),
+            ("1.5E3", 1500.0),
+        ] {
+            sheet.enter(at, typed);
+            calc.run(&sheet, 0.0);
+            assert_eq!(calc.value(at), Value::Num(expected), "{typed}");
+        }
+        for typed in [
+            "3/4", "1 3/0", "1 4/3", "1 -3/4", "1 3/4/5", "1.5 3/4", "1\n3/4",
+        ] {
+            sheet.enter(at, typed);
+            calc.run(&sheet, 0.0);
+            assert_eq!(calc.value(at), Value::text(typed), "{typed}");
+        }
+        assert_eq!(parse_literal("'1 3/4").0, Value::text("1 3/4"));
+        assert_eq!(parse_literal("1 3/4").0, Value::text("1 3/4"));
+        assert_eq!(literal_text("1 3/4"), "'1 3/4");
+        assert_eq!(as_shown("1 3/4"), "'1 3/4");
+    }
 
     #[test]
     fn times_are_read_as_they_are_typed_and_other_text_is_left_alone() {

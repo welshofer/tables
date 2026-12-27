@@ -1,12 +1,12 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
 use super::view::{GUTTER, HEAD};
-use super::{Canvas, Table, names, pivot};
+use super::{Canvas, Table, formats, names, pivot};
 use crate::quick::{Action, Quick};
 use crate::{
     actions,
     edit::Place,
-    engine::{Pos, Rect, Style},
+    engine::{Format, Pos, Rect, Style, Value, value},
 };
 use rune::{Drag, Phase, PopupAnchor, PopupEntry, PopupItem, PopupMenu, Tx};
 
@@ -464,21 +464,65 @@ impl Canvas {
     }
 
     pub(super) fn format(&mut self, id: &str, tx: &mut Tx) {
+        let id = match id {
+            "fraction" => "pattern:# ?/?",
+            id => id,
+        };
         if self.wording.is_none() {
             self.finish(true, tx);
         }
         let p = self.project();
-        let (i, pos) = p.active;
-        let style = p.words().map_or_else(|| p.style(), |i| p.charts[i].style);
-        if let Some(change) = actions::style_change(id, style, || p.results.display(i, pos)) {
-            self.restyle(change, tx);
+        let (i, mut pos) = p.active;
+        if matches!(id, "more-decimals" | "fewer-decimals") {
+            let Some(next) = p.decimal_cell() else {
+                return;
+            };
+            pos = next;
+        }
+        let current = p.results.format(i, pos);
+        let style = p
+            .words()
+            .map_or_else(|| p.tables[i].sheet.style(pos), |i| p.charts[i].style);
+        let shown = || {
+            if (current != Format::Auto || style.decimals.is_some())
+                && !matches!(p.results.value(i, pos), Value::Num(_))
+            {
+                value::display(&Value::Num(1.0), current, style.decimals)
+            } else {
+                p.results.display(i, pos)
+            }
+        };
+        if let Some(change) = actions::style_change(id, style, shown) {
+            let decimals = matches!(id, "more-decimals" | "fewer-decimals");
+            self.restyle_with(
+                |style, format| {
+                    if decimals && formats::fractional(format) {
+                        return;
+                    }
+                    if decimals && formats::scientific(format) && style.format == Format::Auto {
+                        style.format = format;
+                    }
+                    change(style);
+                },
+                tx,
+            );
         }
     }
 
     pub(super) fn restyle(&mut self, change: impl Fn(&mut Style), tx: &mut Tx) {
+        self.restyle_with(|style, _| change(style), tx);
+    }
+
+    fn restyle_with(&mut self, change: impl Fn(&mut Style, Format), tx: &mut Tx) {
         self.end_rename(true);
         if self.project().words().is_some() {
-            return self.restyle_words(change, tx);
+            return self.restyle_words(
+                |style| {
+                    let format = style.format;
+                    change(style, format);
+                },
+                tx,
+            );
         }
         self.finish(true, tx);
         if self.is_fixed(tx) {
@@ -497,7 +541,7 @@ impl Canvas {
                 continue;
             }
             let mut cell = table.sheet.cell(pos).cloned().unwrap_or_default();
-            change(&mut cell.style);
+            change(&mut cell.style, p.results.format(p.active.0, pos));
             table.sheet.put(pos, cell);
         }
         p.recalculate();

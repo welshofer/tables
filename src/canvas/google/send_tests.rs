@@ -398,6 +398,7 @@ fn a_number_looks_like_in_google_and_more_decimals_keep_its_currency() {
     for (row, (_, shown)) in cells.iter().enumerate() {
         assert_eq!(s.project().results.display(0, at(row)), *shown);
     }
+
     s.project_mut().active = (0, at(0));
     s.format("more-decimals", &mut Tx::default());
     s.project_mut().active = (0, at(4));
@@ -427,6 +428,67 @@ fn a_number_looks_like_in_google_and_more_decimals_keep_its_currency() {
     let read: crate::engine::Style = serde_json::from_str(&saved).unwrap();
     assert_eq!(read, s.project().tables[0].sheet.style(at(4)));
     assert_eq!(s.listed(), 0);
+}
+
+#[test]
+fn scientific_and_fraction_formats_send_and_read_back_unchanged() {
+    let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["1.75", "12345"]])]);
+    let at = Pos::new(0, 0);
+    s.project_mut().active = (0, at);
+    s.format("fraction", &mut Tx::default());
+    s.project_mut().tables[0]
+        .sheet
+        .restyle(Rect::cell(at), |st| st.decimals = Some(2));
+    s.project_mut().active = (0, Pos::new(1, 0));
+    s.format("pattern:0.00E+00", &mut Tx::default());
+    s.format("more-decimals", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    for (col, kind, pattern) in [(0, "NUMBER", "# ?/?"), (1, "SCIENTIFIC", "0.000E+00")] {
+        let held = &google.cell(0, col, 0)["userEnteredFormat"]["numberFormat"];
+        assert_eq!(held["type"], kind);
+        assert_eq!(held["pattern"], pattern);
+    }
+    assert_eq!(s.sends(&mut google), done(0, 0));
+    let (back, _) = Canvas::linked(&google.sheets);
+    assert_eq!(back.project().results.display(0, at), "1 3/4");
+    assert_eq!(
+        back.project().results.display(0, Pos::new(1, 0)),
+        "1.235E+04"
+    );
+
+    let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["2", "=C1", "1.75"]])]);
+    let (b, c) = (Pos::new(1, 0), Pos::new(2, 0));
+    for (format, shown) in [("fraction", "1 3/4"), ("pattern:0.00E+00", "1.75E+00")] {
+        s.project_mut().active = (0, c);
+        s.project_mut().far = None;
+        s.format(format, &mut Tx::default());
+        s.project_mut().active = (0, at);
+        s.project_mut().far = Some(b);
+        s.format("more-decimals", &mut Tx::default());
+        let style = s.project().tables[0].sheet.style(b);
+        if format == "fraction" {
+            assert_eq!(style.decimals, None);
+            assert_eq!(s.project().results.display(0, b), shown);
+        } else {
+            assert!(matches!(style.format, Format::Custom(_)));
+        }
+        assert!(s.sends(&mut google).is_ok());
+        let (back, _) = Canvas::linked(&google.sheets);
+        assert_eq!(
+            back.project().results.display(0, b),
+            s.project().results.display(0, b)
+        );
+        assert_eq!(s.sends(&mut google), done(0, 0));
+    }
+    let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["1.75", "=A1"]])]);
+    s.project_mut().active = (0, b);
+    s.format("fewer-decimals", &mut Tx::default());
+    s.project_mut().active = (0, at);
+    s.format("fraction", &mut Tx::default());
+    assert!(s.sends(&mut google).is_ok());
+    let (back, _) = Canvas::linked(&google.sheets);
+    assert_eq!(back.project().results.display(0, b), "1 3/4");
+    assert_eq!(s.sends(&mut google), done(0, 0));
 }
 
 #[test]

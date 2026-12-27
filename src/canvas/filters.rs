@@ -253,6 +253,7 @@ impl Project {
     }
 
     pub(super) fn clear_filter(&mut self, i: usize) {
+        self.decimal_cache.set(None);
         let columns = self.active.0 == i && self.whole_columns();
         self.tables[i].filter = None;
         if columns {
@@ -261,6 +262,7 @@ impl Project {
     }
 
     pub(super) fn refresh_filters(&mut self) {
+        self.decimal_cache.set(None);
         let columns = self.whole_columns();
         for (i, t) in self.tables.iter_mut().enumerate() {
             t.keep_some();

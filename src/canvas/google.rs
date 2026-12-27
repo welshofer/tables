@@ -152,7 +152,7 @@ impl Finer {
 impl Snapshot {
     pub(super) fn capture(project: &Project) -> Self {
         let mut tables = Vec::with_capacity(project.tables.len());
-        for t in &project.tables {
+        for (i, t) in project.tables.iter().enumerate() {
             let mut sheet = SheetData::of(&t.sheet);
             // A shrink can leave remembered widths and preview-only styles.
             sheet
@@ -162,6 +162,19 @@ impl Snapshot {
                 .cells
                 .retain(|(c, r, _, _)| *c < t.cols && *r < t.rows);
             sheet.notes.retain(|(c, r, _)| *c < t.cols && *r < t.rows);
+            for (col, row, _, style) in &mut sheet.cells {
+                if style.format == crate::engine::Format::Auto && style.decimals.is_some() {
+                    let format = project
+                        .results
+                        .format(i, crate::engine::Pos::new(*col, *row));
+                    if super::formats::fractional(format) || super::formats::scientific(format) {
+                        style.format = format;
+                        if super::formats::fractional(format) {
+                            style.decimals = None;
+                        }
+                    }
+                }
+            }
             tables.push(Tab {
                 id: t.id,
                 sheet_id: t.sheet_id,

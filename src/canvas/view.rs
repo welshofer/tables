@@ -94,8 +94,12 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     let clip = p.culls_cells().then_some(viewport);
     let end = viewport[0] - p.pan.get()[0];
     let overview = (p.zoom < GRID_ZOOM).then(|| s.areas(&[], None));
+    let data = s
+        .chart_data
+        .filter(|data| p.has_cells(*data))
+        .map(|(i, _)| i);
     let mut world = el().w_full().h_full().live_offset(&p.pan);
-    for &i in &p.order {
+    for &i in p.order.iter().filter(|&&i| data != Some(i)) {
         let card = match &overview {
             Some(all) => overview_table(s, i, &t, all, end),
             None => table(s, i, &t, &links, clip),
@@ -103,9 +107,39 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
     }
     world = world.children(charts::views(s, &t));
+    if let Some(i) = data {
+        let card = match &overview {
+            Some(all) => overview_table(s, i, &t, all, end).on_press(Canvas::edit_chart),
+            None => table(s, i, &t, &links, clip),
+        };
+        world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
+    }
     world = world.children(cell_editor(s, &t, &links));
     world = world.children(notes::card(s, &t));
     world = world.children(guides::views(s, &t));
+    let name = match s.renaming {
+        Some(target @ Rename::Table(i)) => p
+            .tables
+            .get(i)
+            .map(|t| (target, &t.position, t.size()[0], 6.0)),
+        Some(target @ Rename::Chart(i)) => p
+            .charts
+            .get(i)
+            .map(|c| (target, &c.position, c.size[0], 7.0)),
+        _ => None,
+    };
+    if let Some((target, position, width, y)) = name {
+        world = world.child(
+            el().absolute(0.0, 0.0)
+                .live_offset(position)
+                .size(width, TITLE)
+                .child(
+                    name_field(s, &t, target)
+                        .absolute(9.0, y)
+                        .size(width - 18.0, 30.0),
+                ),
+        );
+    }
     let stage = el()
         .key("canvas")
         .h_full()
@@ -721,7 +755,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
         .gap(7.0)
         .fill(t.bg);
     if s.renaming == Some(Rename::Table(i)) {
-        return base.child(name_field(s, t, Rename::Table(i)));
+        return base;
     }
     if !table.show_title {
         return s.reachable(

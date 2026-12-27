@@ -88,7 +88,7 @@ impl Canvas {
     }
 
     /// Starts typing in the selected text box.
-    pub(super) fn edit_text(&mut self, tx: &mut Tx) {
+    pub(in crate::canvas) fn edit_text(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project();
@@ -189,6 +189,7 @@ impl Canvas {
 
 pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     let chart = &s.project().charts[i];
+    let (project, id) = (s.project().id, chart.id);
     let selected = s.project().chart == Some(i);
     let draft = s.wording.as_ref().filter(|draft| draft.chart == i);
     let (style, [w, mut h]) = (&chart.style, chart.size);
@@ -248,9 +249,14 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         .size(w, h)
         .radius(5.0)
         .cursor(Cursor::Grab)
+        .on_secondary_press(move |s: &mut Canvas, at, tx| s.chart_menu(project, id, at, tx))
         .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx))
         .child(words);
-    let mut card = s.reachable(card, At::Chart(i));
+    let mut card = s.reachable(card, At::Chart(i)).a11y_action(
+        "menu",
+        "Menu for Text Box",
+        move |s: &mut Canvas, tx| s.object_menu(project, id, true, tx),
+    );
     if let Some(fill) = style.fill {
         card = card.fill(t.fill(fill));
     }

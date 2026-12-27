@@ -1,0 +1,87 @@
+use super::{Canvas, ChartKind, Rename};
+use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
+use uuid::Uuid;
+
+impl Canvas {
+    pub(in crate::canvas) fn chart_menu(
+        &mut self,
+        project: Uuid,
+        chart: Uuid,
+        at: impl Into<PopupAnchor>,
+        tx: &mut Tx,
+    ) {
+        let Some((p, i)) = self.object_at(project, chart, true, tx) else {
+            return;
+        };
+        if p != self.current {
+            self.switch_project(p, tx);
+        }
+        self.select_chart(i, tx);
+        let words = self.project().charts[i].kind == ChartKind::Text;
+        let edit = if words { "Edit Text" } else { "Edit Data" };
+        let menu = PopupMenu::new().item(PopupItem::new("edit-object", edit));
+        let menu = if words {
+            menu
+        } else {
+            menu.item(PopupItem::new("rename-chart", "Rename Chart"))
+        };
+        let menu = menu
+            .separator()
+            .item(PopupItem::new("duplicate", "Duplicate"))
+            .item(PopupItem::new("delete", "Delete").destructive(true));
+        tx.popup_menu(menu, at, move |s: &mut Canvas, picked, tx| {
+            let Some(picked) = picked else { return };
+            let Some((p, i)) = s.object_at(project, chart, true, tx) else {
+                return;
+            };
+            let current_words = s.projects[p].charts[i].kind == ChartKind::Text;
+            if matches!(picked, "edit-object" | "rename-chart") && words != current_words {
+                s.notice = Some("This object has changed. Open its menu again.");
+                tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                return;
+            }
+            if p != s.current {
+                s.switch_project(p, tx);
+            }
+            if picked == "delete" {
+                s.select_chart(i, tx);
+            } else {
+                s.open_object(project, chart, true, tx);
+            }
+            match picked {
+                "edit-object" if words => s.edit_text(tx),
+                "edit-object" => s.edit_chart(tx),
+                "rename-chart" => s.rename(Rename::Chart(i), tx),
+                "duplicate" => s.duplicate_objects(tx),
+                "delete" => s.remove_chart(tx),
+                _ => {}
+            }
+        });
+    }
+
+    pub(in crate::canvas) fn object_menu(
+        &mut self,
+        project: Uuid,
+        id: Uuid,
+        chart: bool,
+        tx: &mut Tx,
+    ) {
+        let Some((p, i)) = self.object_at(project, id, chart, tx) else {
+            return;
+        };
+        if p != self.current {
+            self.switch_project(p, tx);
+        }
+        if chart {
+            self.open_object(project, id, true, tx);
+            self.chart_menu(project, id, format!("chart-{i}"), tx);
+        } else {
+            let selected = self.project().selected.clone();
+            self.open_object(project, id, false, tx);
+            if selected.contains(&i) {
+                self.project_mut().selected = selected;
+            }
+            self.table_menu(i, format!("table-{i}-title"), tx);
+        }
+    }
+}

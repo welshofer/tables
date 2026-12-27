@@ -2,6 +2,7 @@
 //! Values, visible rows, series names and units always come from the table.
 
 mod cartesian;
+mod menu;
 mod picker;
 mod radial;
 mod resize;
@@ -9,7 +10,7 @@ mod scatter;
 mod temporal;
 pub(super) mod words;
 
-use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At, view};
+use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At};
 use crate::engine::refs::{Axis, Corner, Reference};
 use crate::engine::{Format, Pos, Rect, Splice, Style, Value, col_name, value};
 use crate::theme::{Theme, font};
@@ -269,9 +270,22 @@ impl Canvas {
         }
     }
 
-    fn edit_chart(&mut self, tx: &mut Tx) {
+    pub(in crate::canvas) fn edit_chart(&mut self, tx: &mut Tx) {
+        self.project_mut().leave_overview();
         let p = self.project();
         let Some(i) = p.chart else { return };
+        if let Some((table, range)) = self.chart_data {
+            if !p.has_cells((table, range)) {
+                self.notice = Some("This data range isn’t there any more.");
+                tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+                return;
+            }
+            self.reveal_cell(table, range.min);
+            self.changed();
+            self.notice = None;
+            tx.instant();
+            return;
+        }
         let chart = &p.charts[i];
         let table_id = chart.table;
         let table = &p.tables[table_id];
@@ -678,6 +692,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
             }
             let source = source(s, i);
             let chart = &p.charts[i];
+            let (project, id) = (p.id, chart.id);
             let [w, h] = chart.size;
             let named = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
             let title = chart.title.as_deref().unwrap_or(named);
@@ -700,20 +715,22 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     if selected { 2.0 } else { 1.0 },
                     if selected { t.accent } else { t.edge },
                 )
+                .on_secondary_press(move |s: &mut Canvas, at, tx| s.chart_menu(project, id, at, tx))
                 .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx));
-            let card = s.reachable(card, At::Chart(i));
-            let card = card.child(match s.renaming == Some(Rename::Chart(i)) {
-                true => view::name_field(s, t, Rename::Chart(i))
-                    .absolute(9.0, 7.0)
-                    .size(w - 18.0, 30.0),
-                false => text(title.to_owned())
+            let card = s.reachable(card, At::Chart(i)).a11y_action(
+                "menu",
+                "Menu for Chart",
+                move |s: &mut Canvas, tx| s.object_menu(project, id, true, tx),
+            );
+            let card = card.child(
+                text(title.to_owned())
                     .key(format!("chart-{i}-title"))
                     .absolute(16.0, 12.0)
                     .size(w - 32.0, 24.0)
                     .font(font((16.0 * w / SIZE[0]).clamp(15.0, 19.0), 650.0))
                     .color(t.text)
                     .truncate_fade(),
-            });
+            );
             let card = match source {
                 Some((table, r)) => Plot::for_kind(p, table, r, chart.kind).draw(card, t, i),
                 None => message(

@@ -1103,6 +1103,19 @@ impl Canvas {
             return true;
         }
         if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
+            && !self.project().cells_selected()
+            && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+            && tx.focused().is_none()
+        {
+            let p = self.project();
+            let (id, chart) = match p.chart {
+                Some(i) => (p.charts[i].id, true),
+                None => (p.tables[*p.selected.last().unwrap()].id, false),
+            };
+            self.object_menu(p.id, id, chart, tx);
+            return true;
+        }
+        if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
             && self.project().cells_selected()
             && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
             // A button that has the keyboard has a menu of its own.

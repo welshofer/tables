@@ -353,3 +353,259 @@ fn sidebar_objects_preview_names_follow_the_plot() {
             .any(|a| a.title == "Go to Chart “Revenue”")
     );
 }
+
+fn menu_open(rt: &mut Runtime<Canvas>, key: &str) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(FRAME);
+}
+
+fn menu_pick(rt: &mut Runtime<Canvas>, action: &str) {
+    if rune::popup_menu_supported() {
+        rt.resolve_popup(Some(action)).unwrap();
+    } else {
+        rt.click(&format!("menu-item-{action}"));
+    }
+    rt.frame(FRAME);
+}
+
+#[test]
+fn sidebar_object_menus_duplicate_delete_and_edit_text() {
+    let mut rt = objects_window();
+    let key = chart_key(&rt, 0, 1);
+    choose(&mut rt, &key, "duplicate");
+    assert_eq!(rt.state.project().charts.len(), 3);
+    choose(&mut rt, "chart-2", "delete");
+    assert_eq!(rt.state.project().charts.len(), 2);
+    choose(&mut rt, &key, "edit-object");
+    rt.key(Key::Text("New plan".into()).into());
+    rt.key(Key::Escape.into());
+    rt.frame(FRAME);
+    assert_eq!(
+        rt.state.project().charts[1].title.as_deref(),
+        Some("New plan")
+    );
+    rt.key(Key::Command('z').into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().charts[1].title.as_deref(), Some("Plan"));
+}
+
+#[test]
+fn sidebar_object_menus_keep_ids_and_reject_a_changed_editor() {
+    let mut rt = objects_window();
+    let key = chart_key(&rt, 0, 1);
+    menu_open(&mut rt, &key);
+    rt.update(|s, _| {
+        let p = s.project_mut();
+        p.charts.remove(0);
+        p.chart = Some(0);
+    });
+    menu_pick(&mut rt, "duplicate");
+    let p = rt.state.project();
+    assert_eq!(p.charts.len(), 2);
+    assert_ne!(p.charts[0].id, p.charts[1].id);
+    assert!(p.charts.iter().all(|c| c.title.as_deref() == Some("Plan")));
+    menu_open(&mut rt, &key);
+    rt.update(|s, _| {
+        let chart = &mut s.project_mut().charts[0];
+        chart.kind = ChartKind::Column;
+        chart.size = super::super::charts::SIZE;
+    });
+    menu_pick(&mut rt, "edit-object");
+    assert_eq!(
+        rt.state.notice,
+        Some("This object has changed. Open its menu again.")
+    );
+    assert!(rt.state.wording.is_none() && rt.state.chart_data.is_none());
+}
+
+#[test]
+fn sidebar_object_menus_reveal_editors_and_keep_table_clipboard_commands() {
+    for (i, action, editor) in [
+        (Some(0), "rename-chart", "chart-name"),
+        (Some(1), "edit-object", "words"),
+        (None, "rename-table", "table-name"),
+        (Some(0), "edit-object", "table-1-A1"),
+    ] {
+        let mut rt = objects_window();
+        let key = i.map_or_else(|| "jump-table-0".into(), |i| chart_key(&rt, 0, i));
+        let p = rt.state.project_mut();
+        for c in &p.charts {
+            c.position.set([45_000.0, 8000.0]);
+        }
+        p.tables[0].position.set([45_000.0, 8000.0]);
+        p.zoom = 0.05;
+        rt.frame(FRAME);
+        choose(&mut rt, &key, action);
+        assert_eq!(rt.state.project().zoom, 1.0);
+        let (x, y) = rt.find(editor).unwrap();
+        assert!((WIDTH..1330.0).contains(&x) && (view::BAR..740.0).contains(&y));
+        if action == "rename-table" {
+            rt.key(Key::Enter.into());
+            rt.frame(FRAME);
+            rt.update(|s, tx| s.paste("Item\tQty\nPens\t9", tx));
+            rt.frame(FRAME);
+            assert_eq!(rt.state.project().tables.len(), 3);
+            assert_eq!(
+                rt.state.project().tables[0].sheet.input(Pos::new(0, 0)),
+                "Channel"
+            );
+        }
+    }
+    let mut rt = objects_window();
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt.click("canvas-search");
+    rt.key(Key::Text("Summary".into()).into());
+    rt.frame(FRAME);
+    choose(&mut rt, "jump-table-1", "copy");
+    choose(&mut rt, "jump-table-1", "paste");
+    assert_eq!(rt.state.project().tables.len(), 3);
+    choose(&mut rt, "jump-table-1", "cut");
+    assert_eq!(rt.state.project().tables.len(), 2);
+}
+
+#[test]
+fn sidebar_object_menus_keep_a_preview_and_do_not_pan_to_a_deleted_chart() {
+    let mut rt = preview_window();
+    let before = rt.state.chart_data;
+    let key = chart_key(&rt, 0, 0);
+    choose(&mut rt, &key, "edit-object");
+    assert_eq!(rt.state.chart_data, before);
+    let pan = rt.state.project().pan.get();
+    rt.state.project().charts[0]
+        .position
+        .set([45_000.0, 8000.0]);
+    rt.frame(FRAME);
+    choose(&mut rt, &key, "delete");
+    assert_eq!(rt.state.project().pan.get(), pan);
+    assert!(rt.state.project().charts.is_empty());
+    rt.key(Key::Command('z').into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().charts.len(), 1);
+    let mut rt = objects_window();
+    rt.state.project_mut().charts[1].title = Some("Q4\nPlan".into());
+    rt.click("canvas-search");
+    rt.key(Key::Text("Q4 Plan".into()).into());
+    rt.frame(FRAME);
+    assert!(rt.find(&chart_key(&rt, 0, 1)).is_some());
+}
+
+#[test]
+fn sidebar_object_menus_edit_the_real_source_above_a_copy() {
+    let mut rt = window();
+    rt.click("jump-table-0");
+    rt.update(|s, tx| s.act("add-chart", tx));
+    rt.frame(FRAME);
+    choose(&mut rt, "jump-table-0", "duplicate");
+    let key = chart_key(&rt, 0, 0);
+    choose(&mut rt, &key, "edit-object");
+    let (x, y) = rt.find("table-0-B2").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME);
+    assert_eq!(
+        rt.state.chart_data.unwrap(),
+        (0, crate::engine::Rect::cell(Pos::new(1, 1)))
+    );
+}
+
+#[test]
+fn sidebar_object_menus_table_name_is_not_covered_by_a_chart() {
+    let mut rt = window();
+    rt.click("jump-table-0");
+    rt.update(|s, tx| s.act("add-chart", tx));
+    let p = rt.state.project();
+    p.charts[0].position.set(p.tables[0].position.get());
+    rt.frame(FRAME);
+    choose(&mut rt, "jump-table-0", "rename-table");
+    rt.click("table-name");
+    rt.frame(FRAME);
+    assert!(rt.state.renaming == Some(Rename::Table(0)));
+    rt.key(Key::Command('a').into());
+    rt.key(Key::Text("Renamed".into()).into());
+    rt.key(Key::Enter.into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().tables[0].name, "Renamed");
+    assert_eq!(
+        rt.state.project().tables[0].sheet.input(Pos::new(0, 0)),
+        "Channel"
+    );
+}
+
+#[test]
+fn sidebar_object_menus_voiceover_and_shift_f10_reach_the_same_menu() {
+    use rune::a11y::{Action, ActionData};
+    for i in [0, 1] {
+        let mut rt = objects_window();
+        rt.set_system_screen_reader(true);
+        rt.click(&chart_key(&rt, 0, i));
+        rt.frame(FRAME);
+        let key = format!("chart-{i}");
+        let tree = rt.accessibility_tree();
+        let node = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(&key))
+            .unwrap();
+        let action = node
+            .1
+            .custom_actions()
+            .iter()
+            .find(|a| a.description.starts_with("Menu for"))
+            .unwrap()
+            .id;
+        assert!(rt.accessibility_action(
+            &key,
+            Action::CustomAction,
+            Some(ActionData::CustomAction(action))
+        ));
+        rt.frame(FRAME);
+        menu_pick(&mut rt, "duplicate");
+        assert_eq!(rt.state.project().charts.len(), 3);
+        rt.click(&chart_key(&rt, 0, i));
+        rt.frame(FRAME);
+        let mut event: rune::KeyEvent = Key::Function(10).into();
+        event.mods.shift = true;
+        rt.key(event);
+        rt.frame(FRAME);
+        menu_pick(&mut rt, "duplicate");
+        assert_eq!(rt.state.project().charts.len(), 4);
+    }
+}
+
+#[test]
+fn sidebar_object_menus_chart_name_stays_above_its_preview_source() {
+    let mut rt = preview_window();
+    let pending = rt.state.chart_data;
+    let p = rt.state.project();
+    p.charts[0].position.set(p.tables[1].position.get());
+    rt.frame(FRAME);
+    let key = chart_key(&rt, 0, 0);
+    choose(&mut rt, &key, "rename-chart");
+    rt.click("chart-name");
+    rt.frame(FRAME);
+    assert!(rt.state.renaming == Some(Rename::Chart(0)));
+    rt.key(Key::Command('a').into());
+    rt.key(Key::Text("Named".into()).into());
+    rt.key(Key::Enter.into());
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().charts[0].title.as_deref(), Some("Named"));
+    assert_eq!(rt.state.chart_data, pending);
+}
+
+#[test]
+fn sidebar_object_menus_overview_reopens_source_without_replacing_the_range() {
+    let mut rt = preview_window();
+    let pending = rt.state.chart_data;
+    rt.state.project().tables[0]
+        .position
+        .set([50_000.0, 50_000.0]);
+    rt.update(|s, tx| s.act("fit", tx));
+    rt.frame(FRAME);
+    assert!(rt.state.project().zoom < super::super::layout::GRID_ZOOM);
+    rt.click("table-1");
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().zoom, 1.0);
+    assert_eq!(rt.state.chart_data, pending);
+}

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value as Json, json};
 
 impl Window {
-    fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
+    pub(super) fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
         let mut reply = Err(String::new());
         self.rt.frame(FRAME);
         self.rt

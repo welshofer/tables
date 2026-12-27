@@ -30,6 +30,8 @@ mod organize;
 mod overflow;
 mod painter;
 mod persistence;
+#[cfg(unix)]
+mod pivot;
 mod rows;
 mod rules;
 mod sidebar;

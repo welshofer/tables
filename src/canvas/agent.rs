@@ -3,6 +3,7 @@
 //! something is one step to undo.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::pivot::{Group, How, Measure, Pivot, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
@@ -85,6 +86,35 @@ fn tools() -> Vec<Json> {
             }),
         ),
         tool(
+            "summarize_table",
+            "Group the rows of a table by what is in some of its columns, and sum up others for each \
+             group, as a pivot table does. Nothing changes. A row with totals at the end of the table \
+             isn't counted again, and the answer says which one that is.",
+            true,
+            &["table"],
+            json!({
+                "table": table,
+                "rows": {"type": "array", "items": {"type": "string"}, "description": "Columns whose \
+                    values become the rows of the result, by heading or by letter."},
+                "columns": {"type": "array", "items": {"type": "string"}, "description": "Columns \
+                    whose values become columns of the result."},
+                "values": {
+                    "type": "array",
+                    "description": "What to work out for each group.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column": {"type": "string"},
+                            "how": {"enum": ["sum", "count", "average", "min", "max"]},
+                        },
+                        "required": ["column", "how"],
+                        "additionalProperties": false,
+                    },
+                },
+                "plain": {"type": "boolean", "description": "Plain numbers and ISO dates instead of formatted text. Default: false."},
+            }),
+        ),
+        tool(
             "write_cells",
             "Write a block of cells. Cells beyond the last row or column make the table larger. Returns where it wrote, what the formulas there come \
              to, and the errors now on the canvas, up to 100 of each and how many more there are.",
@@ -137,6 +167,7 @@ pub(super) fn call(
             Ok(list(s))
         }
         "read_table" => read(s, from(args)?),
+        "summarize_table" => summarize(s, from(args)?),
         "write_cells" => write(s, from(args)?, &who, tx),
         "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
@@ -326,9 +357,9 @@ fn iso(serial: f64, format: Format) -> Option<String> {
     }
 }
 
-/// Whole numbers without a point.
+/// Whole numbers without a point, as far as they are exact.
 fn number(n: f64) -> Json {
-    match n.fract() == 0.0 && n.abs() < 1e15 {
+    match n.fract() == 0.0 && n.abs() <= 2f64.powi(53) {
         true => json!(n as i64),
         false => json!(n),
     }
@@ -423,6 +454,91 @@ fn read(s: &Canvas, a: Read) -> Reply {
         out["more"] = json!(format!("Read {rest} for the rest."));
     }
     Ok(out)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Summarize {
+    table: String,
+    #[serde(default)]
+    rows: Vec<String>,
+    #[serde(default)]
+    columns: Vec<String>,
+    #[serde(default)]
+    values: Vec<Wanted>,
+    #[serde(default)]
+    plain: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    column: String,
+    how: How,
+}
+
+/// A column by its heading, or by its letter.
+fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
+    let t = &project.tables[i];
+    let field = |col| t.field(&project.results, i, col);
+    let fields: Vec<_> = (0..t.cols).map(field).collect();
+    let mut named = (0..t.cols).filter(|col| names::same(&fields[*col as usize], name.trim()));
+    let letter = (0..t.cols).find(|col| names::same(&col_name(*col), name.trim()));
+    match (named.next(), named.next(), letter) {
+        (Some(col), None, _) | (_, _, Some(col)) => Ok(col),
+        (Some(_), Some(_), _) => Err(format!(
+            "Several columns of “{}” are headed {name:?}. Use a letter.",
+            t.name
+        )),
+        (None, ..) => Err(format!(
+            "“{}” has no column {name:?}. It has {}.",
+            t.name,
+            fields.join(", ")
+        )),
+    }
+}
+
+fn summarize(s: &Canvas, a: Summarize) -> Reply {
+    let (p, i) = find(s, &a.table)?;
+    let project = &s.projects[p];
+    let (t, results) = (&project.tables[i], &project.results);
+    let groups = |names: &[String]| -> Result<Vec<_>, String> {
+        let cols = names.iter().map(|name| column(project, i, name));
+        cols.map(|col| Ok(Group { col: col? })).collect()
+    };
+    let values = a.values.iter().map(|v| {
+        let col = column(project, i, &v.column)?;
+        Ok::<_, String>(Measure { col, how: v.how })
+    });
+    let pivot = Pivot {
+        rows: groups(&a.rows)?,
+        cols: groups(&a.columns)?,
+        values: values.collect::<Result<_, _>>()?,
+    };
+    let cols = pivot.fields().collect();
+    let source = Source {
+        t,
+        i,
+        results,
+        cols,
+    };
+    let made = pivot.make(&source, MAX_TABLE_COLS)?;
+    // As if it stood on a canvas of its own.
+    let mut table = Table::new("Summary", Sheet::default());
+    (table.cols, table.rows) = (made.cols, made.rows);
+    for (at, cell) in made.cells {
+        table.sheet.put(at, cell);
+    }
+    let mut results = calc::Results::default();
+    results.run(std::slice::from_ref(&table));
+    let cell = |at| match a.plain {
+        true => plain(&results.value(0, at), results.format(0, at)),
+        false => json!(results.display(0, at)),
+    };
+    let row = |row| (0..table.cols).map(move |col| Pos::new(col, row)).map(cell);
+    let rows: Vec<Vec<_>> = (0..table.rows).map(|r| row(r).collect()).collect();
+    let total = t.total_row(&project.results, i).map(|row| row + 1);
+    Ok(json!({"id": t.id, "name": t.name, "rows": rows, "left_out_total_row": total}))
 }
 
 type Rows = Vec<Vec<Json>>;

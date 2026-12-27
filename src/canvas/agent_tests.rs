@@ -404,3 +404,88 @@ fn an_agent_writes_on_another_canvas_while_someone_types_on_this_one() {
         assert_eq!((w.rt.state.current, sheet.input(Pos::new(0, 1))), at);
     }
 }
+
+#[test]
+fn an_agent_makes_a_table_in_a_free_place() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Item", "A longer description of it"],
+        ["Rent", 1200],
+        ["Total", "=SUM(B2:B2)"]
+    ]);
+    let args = json!({"name": " Costs ", "rows": rows, "footer_row": true});
+    let made = w.agent("create_table", args.clone()).unwrap();
+    assert_eq!(
+        (&made["name"], &made["size"]),
+        (&json!("Costs"), &json!("A1:B3"))
+    );
+    assert_eq!(made["results"], json!({"B3": "1200"}));
+    let project = w.rt.state.project();
+    let t = &project.tables[2];
+    assert!(t.sheet.header && t.footer && !t.header_col);
+    assert!(t.sheet.width(1) > t.sheet.width(0), "{}", t.sheet.width(1));
+    let [x, y] = t.position.get();
+    let [tw, th] = t.size();
+    for other in &project.tables[..2] {
+        let ([ox, oy], [ow, oh]) = (other.position.get(), other.size());
+        assert!(x >= ox + ow || ox >= x + tw || y >= oy + oh || oy >= y + th);
+    }
+    assert_eq!(project.active.0, 1, "What is selected stays selected");
+    assert!(w.rt.find("table-2-B3").is_some(), "It is in view");
+
+    let error = w.agent("create_table", args).unwrap_err();
+    assert!(error.contains("already has a table"), "{error}");
+    for (name, rows) in [
+        (" ", json!([])),
+        ("Wide", json!([vec![1; 101]])),
+        ("Only a footer", json!([["Total", 0]])),
+    ] {
+        let args = json!({"name": name, "rows": rows, "footer_row": true});
+        assert!(w.agent("create_table", args).is_err(), "{name}");
+    }
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    // Empty rows are there to be filled in.
+    for (name, rows, size) in [
+        (
+            "Form",
+            json!([["Name", null], [null, null], ["", ""]]),
+            "A1:B3",
+        ),
+        ("Grid", json!([[null, null, null]]), "A1:C1"),
+        ("Blank", json!([[], []]), "A1:D6"),
+    ] {
+        let args = json!({"name": name, "rows": rows});
+        assert_eq!(w.agent("create_table", args).unwrap()["size"], size);
+    }
+}
+
+#[test]
+fn a_new_table_never_moves_the_view_of_someone_at_work() {
+    let mut w = Window::open();
+    let make = |w: &mut Window, name: &str, canvas: Option<&str>| {
+        let args = json!({"name": name, "canvas": canvas});
+        w.agent("create_table", args).unwrap();
+    };
+    // Something fills the window, so the free place is outside.
+    let pan = |w: &Window| w.rt.state.project().pan.get();
+    w.rt.update(|s, _| s.in_front = || true);
+    let before = pan(&w);
+    for name in ["One", "Two", "Three", "Four"] {
+        make(&mut w, name, None);
+    }
+    assert_eq!(pan(&w), before);
+    w.rt.update(|s, _| s.in_front = || false);
+    make(&mut w, "Five", None);
+    assert_ne!(pan(&w), before);
+
+    // A canvas nobody is looking at stays where it was left, and undo goes there.
+    w.rt.click("new-canvas");
+    w.keys("Empty\n");
+    make(&mut w, "Six", Some("sales overview"));
+    let s = &w.rt.state;
+    assert_eq!((s.current, s.projects[0].tables.len()), (1, 8));
+    w.shortcut('z');
+    let s = &w.rt.state;
+    assert_eq!((s.current, s.projects[0].tables.len()), (0, 7));
+}

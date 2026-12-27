@@ -238,7 +238,7 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
-Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases (names, sizes, values, formulas, formatting and notes) and write cells. To add it to Claude Code or Codex:
+Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases (names, sizes, values, formulas, formatting and notes), write cells and make tables. To add it to Claude Code or Codex:
 
 ```sh
 claude mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Tables" --canvas mcp

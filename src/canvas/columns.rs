@@ -1,6 +1,6 @@
 //! Column geometry in table-local points, starting just after the row numbers.
 
-use super::{Canvas, Table, layout::pulled};
+use super::{Canvas, Project, Table, layout::pulled};
 use crate::engine::Pos;
 use crate::engine::sheet::{DEFAULT_COL_WIDTH, column_width};
 use crate::theme::styled_width;
@@ -37,15 +37,14 @@ impl Table {
     }
 }
 
-impl Canvas {
-    fn fitted_width(&self, i: usize, c: u32) -> f32 {
-        let project = self.project();
-        let table = &project.tables[i];
+impl Project {
+    pub(super) fn fitted_width(&self, i: usize, c: u32) -> f32 {
+        let table = &self.tables[i];
         let widest = table
             .visible_rows()
             .map(|row| {
                 let p = Pos::new(c, row);
-                styled_width(&project.results.display(i, p), &table.sheet.style(p))
+                styled_width(&self.results.display(i, p), &table.sheet.style(p))
             })
             .fold(0.0, f32::max);
         if widest == 0.0 {
@@ -55,7 +54,9 @@ impl Canvas {
             widest + 2.0 * 9.0 + 4.0
         }
     }
+}
 
+impl Canvas {
     pub(super) fn fit_columns(&mut self) {
         let i = self.project().active.0;
         let range = self.project().range();
@@ -63,7 +64,7 @@ impl Canvas {
             if !self.project().tables[i].col_visible(col) {
                 continue;
             }
-            let width = self.fitted_width(i, col);
+            let width = self.project().fitted_width(i, col);
             self.project_mut().tables[i].sheet.set_width(col, width);
         }
         self.project_mut().fit_rows();
@@ -85,7 +86,7 @@ impl Canvas {
         let width = column_width(match pulled(d, d.dx) {
             _ if d.cancelled() => d.data,
             Some(by) => d.data + by / self.project().zoom,
-            None if d.clicks == 2 && d.phase == Phase::Up => self.fitted_width(i, c),
+            None if d.clicks == 2 && d.phase == Phase::Up => self.project().fitted_width(i, c),
             None => d.data,
         });
         // As wide as before, it is also as if nobody had touched it.

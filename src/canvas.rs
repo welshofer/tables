@@ -420,6 +420,8 @@ struct Canvas {
     current: usize,
     deleted: Vec<Project>,
     history: history::History,
+    /// Tells whether this is the app in use.
+    in_front: fn() -> bool,
     clip: Option<clipboard::Clipboard>,
     table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
@@ -525,6 +527,10 @@ impl Canvas {
             current: 0,
             deleted: vec![],
             history: Default::default(),
+            #[cfg(target_os = "macos")]
+            in_front: tables_macos_auth::in_front,
+            #[cfg(not(target_os = "macos"))]
+            in_front: || false,
             clip: None,
             table_clip: None,
             notice: None,

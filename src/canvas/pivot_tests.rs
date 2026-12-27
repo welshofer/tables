@@ -88,6 +88,387 @@ impl Window {
 }
 
 #[test]
+fn fix34c_small_remainders_stay_amounts() {
+    let mut w = Window::open();
+    let data = json!({"name":"Remainder","rows":[["Kind","Amount"],
+        ["A",1000000000000000_i64],["A",-999999999999999_i64]]});
+    w.agent("create_table", data).unwrap();
+    let values = ["sum", "average"].map(|how| json!({"column":"Amount","how":how}));
+    let rows = w.summary(json!({"table":"Remainder","rows":["Kind"],"values":values,"plain":true}));
+    assert_eq!(rows[1..], ["A | 1 | 0.5", "Grand Total | 1 | 0.5"]);
+    w.go(2, 0, 1);
+    w.act("add-pivot");
+    w.choose_group("pivot-values-0", "Running Total");
+    w.choose_group("pivot-rows-0", "remove");
+    assert_eq!(w.pivoted()[1][1], "1");
+}
+
+#[test]
+fn fix34c_long_decimal_cancellation_has_no_share() {
+    let mut w = Window::open();
+    let mut rows = vec![["Kind", "Amount"]];
+    rows.extend(std::iter::repeat_n(["A", "0.01"], 1000));
+    rows.push(["B", "-10"]);
+    w.with_table("Cancellation", &rows);
+    let values = json!([{"column":"Amount","how":"sum"},{"column":"Amount","how":"sum","show_as":"grand_total"},
+        {"column":"Amount","how":"average"},{"column":"Amount","how":"average","show_as":"grand_total"}]);
+    let rows =
+        w.summary(json!({"table":"Cancellation","rows":["Kind"],"values":values,"plain":true}));
+    assert_eq!(rows[1], "A | 10 | null | 0.01 | null");
+    assert_eq!(rows[3], "Grand Total | 0 | null | 0 | null");
+}
+
+#[test]
+fn pivot2_calculated_balances_refuse_unreliable_shares() {
+    let mut w = Window::open();
+    let data = json!({"name":"Paid","rows":[["Kind","Amount"],["Invoice",19.99],["Invoice",19.99],
+        ["Partial",-1.01],["Partial",-1.01],["Balance","=-(B2+B4)"],["Balance","=-(B3+B5)"]]});
+    w.agent("create_table", data).unwrap();
+    let args = json!({"table":"Paid","rows":["Kind"],"values":[{"column":"Amount","how":"sum","show_as":"grand_total"}]});
+    let error = w.agent("summarize_table", args).unwrap_err();
+    assert!(error.contains("Show the amounts"));
+    let data = json!({"name":"Sales","rows":[["Customer","Transaction","Amount"],
+        ["A","Sale","=3*1.10"],["A","Refund",-3.30],["B","Sale",100]]});
+    w.agent("create_table", data).unwrap();
+    for mode in ["grand_total", "row_total", "column_total"] {
+        let rows = w.summary(
+            json!({"table":"Sales","rows":["Customer","Transaction"],"plain":true,
+            "values":[{"column":"Amount","how":"sum","show_as":mode}]}),
+        );
+        assert!(rows[3].ends_with("| 1"));
+    }
+    let args = json!({"table":"Sales","rows":["Customer"],
+        "values":[{"column":"Amount","how":"sum","show_as":"percent_difference"}]});
+    assert!(
+        w.agent("summarize_table", args)
+            .unwrap_err()
+            .contains("Show the amounts")
+    );
+}
+
+#[test]
+fn pivot2_empty_intersections_stay_empty() {
+    let mut w = Window::open();
+    let data = json!({"name":"Missing","rows":[["Kind","Quarter","Amount"],
+        ["A","Q1",10],["B","Q2",20],["C","Q1",5]]});
+    w.agent("create_table", data).unwrap();
+    let mut args = json!({"table":"Missing","rows":["Kind"],"columns":["Quarter"],"plain":true,
+        "values":[{"column":"Amount","how":"sum","show_as":"running_total"}]});
+    let rows = w.summary(args.clone());
+    assert_eq!(&rows[2..4], ["B | null | 20 | 30", "C | 15 | null | 35"]);
+    w.go(w.rt.state.project().tables.len() - 1, 2, 1);
+    w.keys("=1/0\n");
+    args["values"][0]["show_as"] = json!("column_total");
+    assert_eq!(w.summary(args)[2], "B | null | 1 | #DIV/0!");
+}
+
+#[test]
+fn fix34_zero_noise_and_rank_ties_preserve_small_values() {
+    let mut w = Window::open();
+    let data =
+        json!({"name":"Zero","rows":[["Kind","Amount"],["A",0.1],["B",0.2],["C",-0.1],["D",-0.2]]});
+    w.agent("create_table", data).unwrap();
+    let args = |table| {
+        json!({"table":table,"rows":["Kind"],
+        "values":[{"column":"Amount","how":"sum","show_as":"grand_total"}],"plain":true})
+    };
+    let rows = w.agent("summarize_table", args("Zero")).unwrap()["rows"].clone();
+    assert!(rows[1][1].is_null() && rows[4][1].is_null());
+    w.with_table("Small", &[["Kind", "Amount"], ["A", "1e-30"]]);
+    let small = w.agent("summarize_table", args("Small")).unwrap();
+    assert_eq!(small["rows"][1][1], json!(1));
+    let data = json!({"name":"Lost","rows":[["Kind","Amount"],["A",1e16],["A",0.3333333333333333],["A",-1e16]]});
+    w.agent("create_table", data).unwrap();
+    let rows = w.summary(json!({"table":"Lost","rows":["Kind"],"plain":true,
+        "values":[{"column":"Amount","how":"sum"}]}));
+    assert_eq!(rows[1], "A | 0.3333333333333333");
+    let data =
+        json!({"name":"Ties","rows":[["Kind","Amount"],["A","=0.1+0.2"],["B",0.3],["C",0.2]]});
+    w.agent("create_table", data).unwrap();
+    let rows = w.summary(json!({"table":"Ties","rows":["Kind"],
+        "values":[{"column":"Amount","how":"sum","show_as":"rank"}],"plain":true}));
+    assert_eq!(rows[1..4], ["A | 1", "B | 1", "C | 3"]);
+}
+
+#[test]
+fn fix34_ranks_and_date_differences_have_numeric_formats() {
+    let mut w = Window::open();
+    let data = json!({"name":"Formats","rows":[["Kind","Money","Percent","Date"],
+        ["A","$10","10%","1/1/2026"],["B","$20","20%","1/3/2026"]]});
+    w.agent("create_table", data).unwrap();
+    let args = |plain| {
+        json!({"table":"Formats","rows":["Kind"],"plain":plain,"values":[
+        {"column":"Money","how":"sum","show_as":"rank"},
+        {"column":"Percent","how":"sum","show_as":"rank"},
+        {"column":"Date","how":"sum","show_as":"rank"},
+        {"column":"Date","how":"sum","show_as":"difference"},
+        {"column":"Date","how":"sum","show_as":"percent_difference"}]})
+    };
+    let rows = w.agent("summarize_table", args(true)).unwrap()["rows"].clone();
+    assert_eq!(rows[1][3], json!(2));
+    assert_eq!(rows[2][4], json!(2));
+    let rows = w.agent("summarize_table", args(false)).unwrap()["rows"].clone();
+    assert!((1..4).all(|n| rows[1][n] == json!("2")));
+    assert_eq!(rows[2][4], json!("2"));
+    assert!(rows[2][5].as_str().unwrap().ends_with('%'));
+}
+
+#[test]
+fn fix34_column_parents_work_and_losing_a_parent_uses_grand_total() {
+    let mut w = Window::open();
+    let data = json!({"name":"Parents","rows":[["Region","Item","Sales"],["N","A",30],["N","B",70],["S","C",100]]});
+    w.agent("create_table", data).unwrap();
+    let args = json!({"table":"Parents","columns":["Region","Item"],
+        "values":[{"column":"Sales","how":"sum","show_as":"parent_group"}],"plain":true});
+    let reply = w.agent("summarize_table", args).unwrap();
+    assert_eq!(reply["rows"][1][1], json!(0.3));
+    assert_eq!(reply["rows"][1][2], json!(0.7));
+    w.go(2, 0, 1);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.choose_group("pivot-values-0", "% of Parent Group");
+    w.choose_group("pivot-rows-1", "across");
+    assert_eq!(w.pivoted()[1][1], "15.00%");
+    assert!(w.pivoted()[0][1].ends_with("% of Grand Total"));
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Sales · % of Grand Total, Sum. Values"))
+    );
+    w.rt.click("pivot-values-0");
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.popup_menu()
+            .unwrap()
+            .find("% of Parent Group")
+            .is_none()
+    );
+    assert!(
+        w.rt.popup_menu()
+            .unwrap()
+            .find("% of Grand Total")
+            .unwrap()
+            .is_checked()
+    );
+}
+
+#[test]
+fn comparisons_do_not_repeat_lookups_for_every_sibling() {
+    let mut w = Window::open();
+    let data: Vec<_> = (0..100).map(|n| n.to_string()).collect();
+    let rows: Vec<_> = data.iter().map(|n| [n.as_str(), n.as_str()]).collect();
+    w.with_table("Large", &[&[["Group", "Amount"]][..], &rows].concat());
+    let values = ["running_total", "rank", "percent_difference"]
+        .map(|mode| json!({"column":"Amount","how":"sum","show_as":mode}));
+    pivot::LOOKUPS.set(0);
+    w.summary(json!({"table":"Large","rows":["Group"],"values":values}));
+    let lookups = pivot::LOOKUPS.get();
+    assert!((400..=700).contains(&lookups), "{lookups} lookups");
+    for how in ["product", "deviation", "variance", "median"] {
+        pivot::CALCULATIONS.set(0);
+        w.summary(json!({"table":"Large","rows":["Group"],
+            "values":[{"column":"Amount","how":how,"show_as":"grand_total"}]}));
+        assert_eq!(pivot::CALCULATIONS.get(), 101, "{how}");
+    }
+}
+
+#[test]
+fn show_as_shares_running_totals_differences_and_ranks_use_sibling_groups() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Sales",
+        &[
+            ["Region", "Item", "Sales"],
+            ["North", "A", "$30"],
+            ["North", "B", "$70"],
+            ["South", "C", "$100"],
+        ],
+    );
+    let modes = "values grand_total row_total column_total parent_group running_total \
+        difference percent_difference rank";
+    let values: Vec<_> = modes
+        .split_whitespace()
+        .map(|mode| json!({"column": "Sales", "how": "sum", "show_as": mode}))
+        .collect();
+    let rows =
+        w.summary(json!({"table":"Sales","rows":["Region","Item"],"values":values,"plain":true}));
+    assert_eq!(
+        &rows[1..5],
+        [
+            "North | A | 30 | 0.15 | 1 | 0.15 | 0.3 | 30 | null | null | 2",
+            "null | B | 70 | 0.35 | 1 | 0.35 | 0.7 | 100 | 40 | 1.3333333333333333 | 1",
+            "South | C | 100 | 0.5 | 1 | 0.5 | 1 | 100 | null | null | 1",
+            "Grand Total | null | 200 | 1 | 1 | 1 | 1 | 200 | null | null | null",
+        ]
+    );
+    let average = w.summary(json!({"table": "Sales", "rows": ["Region"],
+        "values": [{"column": "Sales", "how": "average", "show_as": "grand_total"}],
+        "plain": true}));
+    assert_eq!(average[1], "North | 0.75");
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    for (n, mode) in [
+        "% of Grand Total",
+        "% of Row Total",
+        "% of Column Total",
+        "% of Parent Group",
+        "Running Total",
+        "Difference from Previous",
+        "% Difference from Previous",
+        "Rank",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.choose_group("pivot-add-values", "2");
+        w.choose_group(&format!("pivot-values-{}", n + 1), mode);
+    }
+    w.go(i, 2, 1);
+    w.keys("60\n");
+    assert_eq!(
+        w.pivoted()[2],
+        [
+            "", "B", "$70.00", "30.43%", "100.00%", "30.43%", "53.85%", "$130.00", "$10.00",
+            "16.67%", "1",
+        ]
+    );
+    let changed = w.pivoted();
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().pivoted(), changed);
+}
+
+#[test]
+fn show_as_uses_row_and_column_totals_and_handles_blanks_zero_and_ties() {
+    let mut w = Window::open();
+    w.with_table(
+        "Sales",
+        &[
+            ["Item", "Quarter", "Sales"],
+            ["A", "Q1", "10"],
+            ["A", "Q2", "20"],
+            ["B", "Q1", "30"],
+            ["B", "Q2", "40"],
+            ["C", "Q1", "50"],
+            ["C", "Q2", "50"],
+        ],
+    );
+    let mut summary = |mode: &str, rows: Json| {
+        w.agent(
+            "summarize_table",
+            json!({
+                "table": "Sales", "rows": rows, "columns": ["Quarter"], "plain": true,
+                "values": [{"column": "Sales", "how": "sum", "show_as": mode}],
+            }),
+        )
+        .unwrap()["rows"]
+            .clone()
+    };
+    let rows = json!(["Item"]);
+    assert_eq!(
+        summary("grand_total", rows.clone())[1],
+        json!(["A", 0.05, 0.1, 0.15])
+    );
+    assert_eq!(
+        summary("row_total", rows.clone())[1],
+        json!(["A", 1.0 / 3.0, 2.0 / 3.0, 1])
+    );
+    assert_eq!(
+        summary("column_total", rows.clone())[1],
+        json!(["A", 1.0 / 9.0, 2.0 / 11.0, 0.15])
+    );
+    assert_eq!(
+        summary("running_total", rows.clone())[3],
+        json!(["C", 90, 110, 200])
+    );
+    assert_eq!(
+        summary("running_total", rows.clone())[4],
+        json!(["Grand Total", 90, 110, 200])
+    );
+    assert_eq!(
+        summary("difference", rows.clone())[2],
+        json!(["B", 20, 20, null])
+    );
+    assert_eq!(
+        summary("percent_difference", rows.clone())[2],
+        json!(["B", 2, 1, null])
+    );
+    assert_eq!(summary("rank", rows.clone())[1], json!(["A", 3, 3, null]));
+    assert_eq!(
+        summary("rank", rows)[4],
+        json!(["Grand Total", null, null, null])
+    );
+    assert_eq!(
+        summary("running_total", json!([]))[1],
+        json!(["Grand Total", 90, 200, 200])
+    );
+    assert_eq!(
+        summary("difference", json!([]))[1],
+        json!(["Grand Total", null, 20, null])
+    );
+    w.with_table(
+        "Zero",
+        &[["Kind", "Sales"], ["A", "0"], ["B", "0"], ["C", ""]],
+    );
+    let reply = w
+        .agent(
+            "summarize_table",
+            json!({"table": "Zero", "rows": ["Kind"],
+        "values": [{"column": "Sales", "how": "sum", "show_as": "grand_total"},
+                   {"column": "Sales", "how": "sum", "show_as": "percent_difference"},
+                   {"column": "Sales", "how": "sum", "show_as": "rank"}], "plain": true}),
+        )
+        .unwrap();
+    assert_eq!(reply["rows"][2], json!(["B", null, null, 1]));
+    assert_eq!(reply["rows"][3], json!(["C", null, null, null]));
+}
+
+#[test]
+fn show_as_follows_edits_undo_keyboard_voiceover_and_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table("Sales", &[["Kind", "Sales"], ["A", "$25"], ["B", "$75"]]);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-values", "1");
+    let original = w.pivoted();
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|_, tx| tx.focus("pivot-values-1", false));
+    w.rt.frame(FRAME);
+    w.keys(" ");
+    w.pick("% of Grand Total");
+    assert_eq!(
+        w.pivoted()[0],
+        ["Kind", "Sales (Sum)", "Sum of Sales, % of Grand Total"]
+    );
+    assert_eq!(w.pivoted()[1], ["A", "$25.00", "25.00%"]);
+    assert_eq!(w.pivoted()[3], ["Grand Total", "$100.00", "100.00%"]);
+    w.shortcut('z');
+    assert_eq!(w.pivoted(), original);
+    assert!(w.rt.accessibility_action("pivot-values-1", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("% of Grand Total");
+    w.act("add-chart");
+    w.go(i, 1, 2);
+    w.keys("25\n");
+    assert_eq!(w.pivoted()[1], ["A", "$25.00", "50.00%"]);
+    assert_eq!(w.rt.state.project().charts.last().unwrap().range.max.row, 2);
+    let changed = w.pivoted();
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().pivoted(), changed);
+    let mut saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = json!(persistence::VERSION - 1);
+    let measures = &mut saved["projects"][0]["tables"][i + 1]["pivot"]["values"];
+    for measure in measures.as_array_mut().unwrap() {
+        measure.as_object_mut().unwrap().remove("show_as");
+    }
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    assert_eq!(file.open().pivoted()[1], ["A", "$25.00", "$25.00"]);
+}
+
+#[test]
 fn monthly_groups_follow_edits_undo_and_reopening() {
     let file = Workspace::new();
     let mut w = file.open();
@@ -145,7 +526,7 @@ fn monthly_groups_follow_edits_undo_and_reopening() {
     drop(w);
     assert_eq!(file.open().pivoted(), monthly);
     let mut saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
-    saved["version"] = json!(9);
+    saved["version"] = json!(persistence::VERSION - 1);
     let group = &mut saved["projects"][0]["tables"][source + 1]["pivot"]["rows"][0];
     group.as_object_mut().unwrap().remove("every");
     std::fs::write(file.path(), saved.to_string()).unwrap();
@@ -378,6 +759,7 @@ fn address_text_functions_do_not_make_a_pivot_value_cycle() {
         p.values = vec![Measure {
             col: 3,
             how: How::Sum,
+            show_as: pivot::ShowAs::Values,
         }];
     });
     w.go(i, 2, 1);
@@ -1359,10 +1741,15 @@ fn values_can_be_summed_up_with_statistics() {
     w.with_table("Orders", &ORDERS);
     w.act("add-pivot");
     let all = [How::Median, How::Product, How::Deviation, How::Variance];
-    let all = all.map(|how| Measure { col: 3, how });
+    let all = all.map(|how| Measure {
+        col: 3,
+        how,
+        show_as: pivot::ShowAs::Values,
+    });
     let unique = Measure {
         col: 1,
         how: How::Unique,
+        show_as: pivot::ShowAs::Values,
     };
     w.pivot(|p| p.values = [&[unique][..], &all].concat());
     let head = "Category|Category (Count Unique)|Amount (Median)|Amount (Product)|\

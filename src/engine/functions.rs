@@ -897,7 +897,7 @@ pub(super) fn sorted(mut ns: Vec<f64>) -> Vec<f64> {
 /// The digits of a number that someone wrote down, and their power of ten: whole numbers, and
 /// decimals of up to 11 digits. None for others, since a third, a quarter of an hour or a bill split
 /// in 31 parts has many more, and the last ones of a sum are noise.
-fn digits(n: f64) -> Option<(i128, i32)> {
+pub(crate) fn digits(n: f64) -> Option<(i128, i32)> {
     if n.fract() == 0.0 && n.abs() < 9e15 {
         return Some((n as i128, 0));
     }

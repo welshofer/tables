@@ -1,7 +1,7 @@
 //! The inspector of a pivot table: which columns of its source become its rows and its columns, and
 //! which ones are summed up.
 
-use super::{Every, Group, How, Measure, Pivot, Source, changes_cells};
+use super::{Every, Group, How, Measure, Pivot, ShowAs, Source, changes_cells};
 use crate::canvas::rules::{remove, small};
 use crate::canvas::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Value, col_name};
@@ -62,7 +62,15 @@ impl Pivot {
     /// What someone chose for the `n`th field of a part.
     fn change(&mut self, part: Part, n: usize, id: &str) {
         let how = How::ALL.into_iter().find(|how| how.name() == id);
-        if let (Some(how), Some(value)) = (how, self.values.get_mut(n)) {
+        let show = ShowAs::ALL.into_iter().find(|show| show.name() == id);
+        if let (Some(show), Some(value)) = (
+            show,
+            self.values.get_mut(n).filter(|_| part == Part::Values),
+        ) {
+            value.show_as = show;
+        } else if let (Some(how), Some(value)) =
+            (how, self.values.get_mut(n).filter(|_| part == Part::Values))
+        {
             value.how = how;
         } else if part == Part::Values {
             shift(&mut self.values, n, id);
@@ -231,7 +239,11 @@ impl Canvas {
                 .group_source(i)
                 .map_or(Every::Unique, |source| source.usual(col));
             let add = |pivot: &mut Pivot| match part {
-                Part::Values => pivot.values.push(Measure { col, how }),
+                Part::Values => pivot.values.push(Measure {
+                    col,
+                    how,
+                    show_as: ShowAs::Values,
+                }),
                 _ => pivot.groups(part)[0].push(Group { col, every }),
             };
             s.change_pivot(i, add, tx);
@@ -242,6 +254,7 @@ impl Canvas {
     fn choose_field(&mut self, i: usize, part: Part, n: usize, tx: &mut Tx) {
         let Some(was) = self.opened(i) else { return };
         let pivot = &was.pivot;
+        let cols = self.project().group_source(i).map_or(0, |s| s.t.cols);
         let count = match part {
             Part::Rows => pivot.rows.len(),
             Part::Cols => pivot.cols.len(),
@@ -252,6 +265,16 @@ impl Canvas {
             for how in How::ALL {
                 menu = menu.item(PopupItem::new(how.name(), how.name()).checked(how == now.how));
             }
+            let show = ShowAs::ALL
+                .into_iter()
+                .filter(|mode| pivot.showing(*mode, cols) == *mode)
+                .fold(PopupMenu::new(), |menu, mode| {
+                    menu.item(
+                        PopupItem::new(mode.name(), mode.name())
+                            .checked(mode == pivot.showing(now.show_as, cols)),
+                    )
+                });
+            menu = menu.submenu("Show As", show);
             menu = menu.separator();
         }
         let groups = match part {
@@ -386,7 +409,15 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             Part::Cols => pivot.cols.iter().map(group).collect(),
             Part::Values => {
                 let values = pivot.values.iter();
-                values.map(|m| (name(m.col), Some(m.how))).collect()
+                values
+                    .map(|m| {
+                        let name = match pivot.showing(m.show_as, p.tables[source].cols) {
+                            ShowAs::Values => name(m.col),
+                            mode => format!("{} · {}", name(m.col), mode.name()),
+                        };
+                        (name, Some(m.how))
+                    })
+                    .collect()
             }
         };
         let empty = fields.is_empty();

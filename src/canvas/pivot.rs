@@ -1443,6 +1443,9 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     date text checkbox rating choices fraction more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
+    if id == "transpose-table" {
+        return true;
+    }
     if matches!(id, "paste-transposed" | "paste-formats") {
         return true;
     }

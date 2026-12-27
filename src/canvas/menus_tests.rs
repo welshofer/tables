@@ -634,6 +634,10 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                 });
                 w.rt.frame(FRAME);
             }
+            if id == "transpose-table" {
+                w.rt.click("add-table");
+                w.rt.frame(FRAME);
+            }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {
                 // An unknown command panics in a debug build.

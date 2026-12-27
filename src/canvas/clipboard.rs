@@ -152,6 +152,12 @@ impl Canvas {
         }
     }
 
+    pub(super) fn cut_from(&self, table: usize) -> bool {
+        self.clip
+            .as_ref()
+            .is_some_and(|c| c.cut && c.project == self.current && c.table == table)
+    }
+
     /// Notices when cut cells have gone somewhere else since the last time, whoever added rows or
     /// columns before them. In their old place there could be the same formula by now.
     pub(super) fn check_cut(&mut self) {

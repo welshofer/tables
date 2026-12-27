@@ -50,6 +50,7 @@ mod table_controls;
 mod table_styles;
 #[cfg(test)]
 mod tests;
+mod transpose;
 mod view;
 
 #[cfg(unix)]

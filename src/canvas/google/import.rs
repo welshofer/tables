@@ -173,6 +173,7 @@ impl Canvas {
             self.projects.iter().any(|p| names::same(&p.name, s))
         });
         let project = import.project(name)?;
+        self.finish(true, tx);
         self.projects.push(project);
         self.google_show(self.projects.len() - 1, tx);
         if self.project().tables.len() > 1 {

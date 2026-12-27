@@ -702,6 +702,7 @@ impl Canvas {
 
     fn new_project(&mut self, tx: &mut Tx) {
         self.end_rename(true);
+        self.finish(true, tx);
         let name = (1..)
             .map(|n| format!("Canvas {n}"))
             .find(|name| !self.projects.iter().any(|p| names::same(&p.name, name)))
@@ -815,10 +816,16 @@ impl Canvas {
         let Some(target) = self.renaming else { return };
         let valid = self.name_error().is_none();
         self.renaming = None;
-        if !commit || !valid {
-            return;
+        if commit && valid {
+            self.name(target);
+            self.changed();
+            // What comes next is a step of its own.
+            self.record();
         }
-        self.changed();
+    }
+
+    /// Gives this the name that was typed.
+    fn name(&mut self, target: Rename) {
         let new = self.title.text.trim();
         let project = &mut self.projects[self.current];
         let i = match target {

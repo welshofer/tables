@@ -241,6 +241,7 @@ impl Canvas {
     }
 
     pub(super) fn deselect_chart(&mut self) {
+        self.end_text();
         self.chart_data = None;
         if self.project().chart.is_some() {
             self.project_mut().chart = None;
@@ -315,6 +316,7 @@ impl Canvas {
 
     pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
         // Undo brings back what was typed until now.
+        self.end_rename(true);
         self.end_text();
         self.chart_data = None;
         let p = self.project_mut();

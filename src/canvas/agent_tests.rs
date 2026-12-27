@@ -3,6 +3,366 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+fn mcp_mc1_source_edits_keep_filtered_selections_keyboard_accessible() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.keep_rows(
+            1,
+            3,
+            Some(filters::Keep::Rule(rules::Test::More, vec!["0".into()])),
+        );
+        p.active = (1, B2);
+        p.far = Some(Pos::new(1, 4));
+    });
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "5:5", "action": "delete"}),
+    )
+    .unwrap();
+    assert!(w.rt.state.project().tables[1].visible(w.rt.state.project().active.1));
+    assert_eq!(w.rt.state.project().range().min.row, 3);
+    w.press(Key::Down);
+    assert!(w.rt.state.project().tables[1].visible(w.rt.state.project().active.1));
+}
+
+#[test]
+fn mcp_mc1_unaffected_filtered_column_selections_stay_whole() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.keep_rows(0, 0, Some(filters::Keep::only("Online".into())));
+        p.active = (0, Pos::new(1, 0));
+        p.far = Some(Pos::new(1, 5));
+    });
+    w.agent(
+        "edit_columns",
+        json!({"table": "Summary", "range": "C:C", "action": "hide"}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().far, Some(Pos::new(1, 5)));
+}
+
+#[test]
+fn mcp_mc1_header_deletion_keeps_the_original_data_selection() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B3");
+    let kept = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "4:4", "action": "hide"}),
+    )
+    .unwrap();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "header", "action": "delete"}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 0)),
+        kept
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "");
+}
+
+#[test]
+fn mcp_mc1_explicit_insertions_do_not_expand_to_hidden_leading_rows() {
+    let mut w = Window::open();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "1:4", "action": "hide"}),
+    )
+    .unwrap();
+    let old = w.rt.state.project().tables[0]
+        .sheet
+        .input(Pos::new(0, 4))
+        .to_owned();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "5:6", "action": "insert_before"}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().tables[0].rows, 8);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 6)),
+        old
+    );
+}
+
+#[test]
+fn mcp_mc1_selections_keep_only_surviving_visible_cells() {
+    for action in ["delete", "hide"] {
+        for reverse in [false, true] {
+            let mut w = Window::open();
+            let header = w.rt.state.project().tables[0]
+                .sheet
+                .input(Pos::new(1, 0))
+                .to_owned();
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                p.active = (0, Pos::new(1, if reverse { 4 } else { 2 }));
+                p.far = Some(Pos::new(1, if reverse { 2 } else { 4 }));
+            });
+            w.agent(
+                "edit_rows",
+                json!({"table": "Revenue", "range": "5:5", "action": action}),
+            )
+            .unwrap();
+            assert_eq!(
+                w.rt.state.project().range(),
+                Rect::new(Pos::new(1, 2), Pos::new(1, 3))
+            );
+            assert_eq!(
+                w.rt.state.project().active.1.row,
+                if reverse { 3 } else { 2 }
+            );
+            w.press(Key::Backspace);
+            let last = w.rt.state.project().tables[0].rows - 1;
+            assert!(
+                w.rt.state.project().tables[0]
+                    .sheet
+                    .input(Pos::new(1, last))
+                    .starts_with("=SUM")
+            );
+            assert_eq!(
+                w.rt.state.project().tables[0].sheet.input(Pos::new(1, 0)),
+                header
+            );
+        }
+    }
+}
+
+#[test]
+fn mcp_mc1_source_edits_clamp_pivot_selections_before_charting_and_saving() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let i = w.rt.state.project().tables.len() - 1;
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (i, Pos::new(1, 0));
+        p.far = Some(Pos::new(1, p.tables[i].rows - 1));
+    });
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "5:5", "action": "delete"}),
+    )
+    .unwrap();
+    assert!(w.rt.state.project().range().max.row < w.rt.state.project().tables[i].rows);
+    w.rt.update(|s, tx| s.act("add-chart", tx));
+    w.rt.frame(1.0);
+    assert!(!w.rt.state.save_status().2);
+    drop(w);
+    assert!(!file.open().rt.state.project().charts.is_empty());
+}
+
+#[test]
+fn mcp_mc1_pivots_linked_tables_and_short_footers_are_protected() {
+    let mut w = Window::open();
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let name = w.rt.state.project().tables.last().unwrap().name.clone();
+    assert!(
+        w.agent(
+            "edit_rows",
+            json!({"table": name, "range": "2:2", "action": "insert_before"})
+        )
+        .is_err()
+    );
+    assert!(
+        w.agent(
+            "edit_rows",
+            json!({"table": name, "range": "2:2", "action": "hide"})
+        )
+        .is_err()
+    );
+    w.agent(
+        "create_table",
+        json!({"name": "Two", "rows": [["Heading"], [1]], "footer_row": true}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables.last().unwrap().clone();
+    assert!(
+        w.agent(
+            "edit_rows",
+            json!({"table": "Two", "range": "header", "action": "delete"})
+        )
+        .is_err()
+    );
+    assert!(before.same(w.rt.state.project().tables.last().unwrap()));
+    w.rt.state.project_mut().google = Some(
+        serde_json::from_value(json!({
+            "spreadsheet_id": "test", "account_id": "test",
+            "last_seen_version": null, "baseline": null
+        }))
+        .unwrap(),
+    );
+    w.rt.state.project_mut().tables[0].sheet_id = Some(7);
+    assert!(
+        w.agent(
+            "edit_columns",
+            json!({"table": "Revenue", "range": "B:B", "action": "delete"})
+        )
+        .unwrap_err()
+        .contains("Google Sheets")
+    );
+}
+
+#[test]
+fn mcp_mc1_inserts_deletes_rewrites_references_and_saves_with_undo() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let before = w.rt.state.project().tables[0].clone();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "3:4", "action": "insert_before"}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().tables[0].rows, before.rows + 2);
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM(Revenue::B2:B7)"
+    );
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[0]));
+    w.rt.click("table-0-B2");
+    w.agent(
+        "edit_columns",
+        json!({"table": "Revenue", "range": "B:B", "action": "insert_before"}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(2, 1)));
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(B2),
+        "=SUM(Revenue::C2:C5)"
+    );
+    let saved = w.rt.state.project().tables[0].clone();
+    let deleted = w
+        .agent(
+            "edit_columns",
+            json!({"table": "Revenue", "range": "C:C", "action": "delete"}),
+        )
+        .unwrap();
+    assert_eq!(deleted["deleted"]["C2"]["input"], "$4800");
+    assert_eq!(deleted["deleted"]["C2"]["value"], "$4,800.00");
+    assert!(
+        w.rt.state.project().tables[1]
+            .sheet
+            .input(B2)
+            .contains("#REF!")
+    );
+    w.shortcut('z');
+    assert!(saved.same(&w.rt.state.project().tables[0]));
+    w.rt.frame(1.0);
+    drop(w);
+    assert!(saved.same(&file.open().rt.state.project().tables[0]));
+}
+
+#[test]
+fn mcp_mc1_names_protect_headers_footers_and_invalid_ranges() {
+    let mut w = Window::open();
+    w.rt.update(|s, tx| {
+        s.project_mut().active = (0, B2);
+        if !s.project().tables[0].footer {
+            s.act("footer", tx);
+        }
+        if !s.project().tables[0].header_col {
+            s.act("header-col", tx);
+        }
+    });
+    let before = w.rt.state.project().tables[0].clone();
+    for (tool, range, action) in [
+        ("edit_rows", "1:2", "delete"),
+        ("edit_rows", "6:6", "delete"),
+        ("edit_columns", "A:A", "delete"),
+        ("edit_rows", "A1", "delete"),
+        ("edit_columns", "Z:Z", "insert_before"),
+        ("edit_rows", "1:6", "hide"),
+        ("edit_rows", "3:3", "move"),
+    ] {
+        assert!(
+            w.agent(
+                tool,
+                json!({"table": "Revenue", "range": range, "action": action})
+            )
+            .is_err(),
+            "{tool} {range} {action}"
+        );
+        assert!(before.same(&w.rt.state.project().tables[0]));
+    }
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "footer", "action": "delete"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().tables[0].footer);
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "header", "action": "delete"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().tables[0].sheet.header);
+    w.agent(
+        "edit_columns",
+        json!({"table": "Revenue", "range": "header", "action": "delete"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().tables[0].header_col);
+}
+
+#[test]
+fn mcp_mc1_hides_shows_only_requested_ranges_and_waits_for_drags() {
+    let mut w = Window::open();
+    let place = history::Place::of(w.rt.state.project());
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "3:4", "action": "hide"}),
+    )
+    .unwrap();
+    assert!(place == history::Place::of(w.rt.state.project()));
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "3:3", "action": "show"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().tables[0].hidden_rows.contains(&2));
+    assert!(w.rt.state.project().tables[0].hidden_rows.contains(&3));
+    let moment = w.rt.state.project().results.moment();
+    assert!(
+        w.agent(
+            "edit_rows",
+            json!({"table": "Revenue", "range": "3:3", "action": "show"})
+        )
+        .is_err()
+    );
+    assert_eq!(w.rt.state.project().results.moment(), moment);
+    let (x, y) = w.at("table-0-B2");
+    w.rt.pointer_down(x, y);
+    assert!(
+        w.agent(
+            "edit_columns",
+            json!({"table": "Revenue", "range": "C:C", "action": "hide"})
+        )
+        .is_err()
+    );
+    w.rt.pointer_up(x, y);
+    w.agent(
+        "edit_columns",
+        json!({"table": "Revenue", "range": "C:C", "action": "hide"}),
+    )
+    .unwrap();
+    assert!(w.rt.state.project().tables[0].hidden_cols.contains(&2));
+    w.agent(
+        "edit_columns",
+        json!({"table": "Revenue", "range": "C:C", "action": "show"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().tables[0].hidden_cols.contains(&2));
+}
+
+#[test]
 fn mcp_f1_controls_are_not_offered_and_existing_controls_keep_their_format() {
     let mut w = Window::open();
     let before = w.rt.state.project().tables[0].clone();

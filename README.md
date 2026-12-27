@@ -303,6 +303,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+Ask an agent to insert, delete, hide or show rows such as `3:5` or columns such as `B:C` with `edit_rows` and `edit_columns`. References follow the same edits as the menus, each call is one Command-Z, and deletions report what was removed. Deleting a header or footer requires its name, `header` or `footer`; showing a range removes only its manual hides. Moving rows and columns is not yet offered.
+
 Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases (names, sizes, values, formulas, formatting and notes), sum them up by groups, work out math functions, write cells, add rows and make tables. To add it to Claude Code or Codex:
 
 ```sh

@@ -10,6 +10,24 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 impl Table {
+    pub(super) fn can_hide_range(&self, cols: bool, r: Rect) -> bool {
+        if cols {
+            self.visible_cols().any(|c| c < r.min.col || c > r.max.col)
+        } else {
+            self.visible_rows()
+                .any(|row| row < r.min.row || row > r.max.row)
+        }
+    }
+
+    pub(super) fn show_range(&mut self, cols: bool, which: Range<u32>) {
+        let hidden = if cols {
+            &mut self.hidden_cols
+        } else {
+            &mut self.hidden_rows
+        };
+        hidden.retain(|n| !which.contains(n));
+    }
+
     pub(super) fn col_visible(&self, col: u32) -> bool {
         col < self.cols && !self.hidden_cols.contains(&col)
     }
@@ -101,11 +119,7 @@ impl Project {
     /// Whether something else can still be seen without the selected rows or columns.
     pub(super) fn can_hide(&self, cols: bool) -> bool {
         let (t, r) = (&self.tables[self.active.0], self.structure_range());
-        self.cells_selected()
-            && match cols {
-                true => t.visible_cols().any(|c| c < r.min.col || c > r.max.col),
-                false => t.visible_rows().any(|n| n < r.min.row || n > r.max.row),
-            }
+        self.cells_selected() && t.can_hide_range(cols, r)
     }
 
     pub(super) fn has_hidden(&self, cols: bool) -> bool {
@@ -119,7 +133,10 @@ impl Project {
 
     /// Hides the selected rows or columns and selects what comes next.
     pub(super) fn hide(&mut self, cols: bool) {
-        let r = self.structure_range();
+        self.hide_range(cols, self.structure_range());
+    }
+
+    pub(super) fn hide_range(&mut self, cols: bool, r: Rect) {
         let (i, mut at) = self.active;
         let t = &mut self.tables[i];
         if cols {
@@ -142,12 +159,8 @@ impl Project {
     /// Shows all rows or columns of the table again.
     pub(super) fn unhide(&mut self, cols: bool) {
         let t = &mut self.tables[self.active.0];
-        let hidden = if cols {
-            &mut t.hidden_cols
-        } else {
-            &mut t.hidden_rows
-        };
-        hidden.clear();
+        let end = if cols { t.cols } else { t.rows };
+        t.show_range(cols, 0..end);
         self.recalculate();
     }
 }
@@ -230,11 +243,7 @@ fn mark(
             s.finish(true, tx);
             let p = s.project_mut();
             let t = &mut p.tables[i];
-            let hidden = match cols {
-                true => &mut t.hidden_cols,
-                false => &mut t.hidden_rows,
-            };
-            hidden.retain(|n| !which.contains(n));
+            t.show_range(cols, which.clone());
             p.recalculate();
             s.changed();
             tx.instant();

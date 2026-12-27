@@ -26,7 +26,14 @@ impl Table {
 impl Project {
     /// The rows or columns a command adds or deletes, or why it can't. None for other commands.
     pub(super) fn restructuring(&self, id: &str) -> Result<Option<Splice>, &'static str> {
-        let r = self.structure_range();
+        self.restructuring_range(id, self.structure_range())
+    }
+
+    pub(super) fn restructuring_range(
+        &self,
+        id: &str,
+        r: Rect,
+    ) -> Result<Option<Splice>, &'static str> {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         let table = &self.tables[self.active.0];
         let (cols, at, count) = match id {
@@ -75,15 +82,19 @@ impl Project {
         Ok(Some(Splice { cols, at, count }))
     }
 
-    fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
-        let Some(splice) = self.restructuring(id)? else {
+    pub(super) fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
+        self.change_structure_range(id, self.structure_range())
+    }
+
+    pub(super) fn change_structure_range(&mut self, id: &str, r: Rect) -> Result<(), &'static str> {
+        let Some(splice) = self.restructuring_range(id, r)? else {
             if let Some((col, descending)) = self.sorting(id)? {
                 self.sort_rows(col, descending)?;
             }
             return Ok(());
         };
         let Splice { cols, at, count } = splice;
-        let (r, table) = (self.structure_range(), &self.tables[self.active.0]);
+        let table = &self.tables[self.active.0];
         let length = if cols { table.cols } else { table.rows };
         let new_length = i64::from(length) + count;
         let above_footer = !cols && count > 0 && table.is_footer(at);

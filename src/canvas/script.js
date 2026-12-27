@@ -27,9 +27,10 @@
         const [a, b, c, d] = [col(m[1]), Number(m[2]), col(m[3] || m[1]), Number(m[4] || m[2])];
         return {start: letter(Math.min(a, c)) + Math.min(b, d), col: Math.min(a, c), row: Math.min(b, d), cols: Math.abs(c - a) + 1, rows: Math.abs(d - b) + 1};
     }
-    function read(table, range, plain = true) {
+    function read(table, range, how = "plain") {
         // At once, so that nobody can change the table between two parts of it.
-        const args = {table, plain, all: true};
+        const args = {table, all: true};
+        if (how) args[how] = true;
         if (range !== undefined) args.range = range;
         return tool("read_table", args);
     }
@@ -49,7 +50,7 @@
         return rows;
     }
     function fixed() {
-        throw new Error("Set value or values. What shows and what was typed can only be read.");
+        throw new Error("Set value or input. The text is what shows.");
     }
     class Cells {
         constructor(table, address, single) {
@@ -60,33 +61,31 @@
                 throw new Error(`“${address}” isn’t a cell. Use one like B2.`);
         }
         get values() { return read(this.table, this.address).rows; }
-        set values(rows) {
+        set values(rows) { this.write(rows, false); }
+        write(rows, exact) {
             cells(rows);
             if (rows.length > this.bounds.rows || rows.some(row => row.length > this.bounds.cols))
                 throw new Error("The cells don’t fit in this range.");
             let current = [];
-            try { current = this.values; }
+            try { current = exact ? this.inputs : this.values; }
             // A write can grow the table beyond the cells that can be read.
             catch (error) { if (!error.message.includes("only has the cells ")) throw error; }
             const same = (v, r, c) => v === current[r]?.[c];
             if (rows.every((row, r) => row.every((v, c) => same(v, r, c)))) return;
-            // An empty cell is sent as well, or a formula of the rows above could go on into it. ""
-            // can be what a formula came to.
-            rows = rows.map((row, r) => row.map((v, c) => v === null ? "" : same(v, r, c) ? null : v));
-            tool("write_cells", {table: this.table, start: this.bounds.start, rows});
+            // An empty cell is sent as well, or a formula of the rows above could go on into it. As a
+            // value, "" can be what a formula came to.
+            rows = rows.map((row, r) => row.map((v, c) =>
+                v === null || exact && v === "" ? "" : same(v, r, c) ? null : v));
+            tool("write_cells", {table: this.table, start: this.bounds.start, rows, exact});
         }
-        get inputs() {
-            const data = read(this.table, this.address, false);
-            const {col, row} = this.bounds;
-            return data.rows.map((values, r) => values.map((text, c) => data.inputs?.[letter(col + c) + (row + r)] ?? text));
-        }
-        set inputs(rows) { fixed(); }
+        get inputs() { return read(this.table, this.address, "exact").rows; }
+        set inputs(rows) { this.write(rows, true); }
         get value() { return this.values[0]?.[0] ?? null; }
         set value(value) { this.values = [[value]]; }
-        get text() { return read(this.table, this.address, false).rows[0]?.[0] ?? ""; }
+        get text() { return read(this.table, this.address, "").rows[0]?.[0] ?? ""; }
         set text(text) { fixed(); }
         get input() { return this.inputs[0]?.[0] ?? ""; }
-        set input(text) { fixed(); }
+        set input(text) { this.inputs = [[text]]; }
     }
     class Table {
         constructor(data) { this.id = data.id; this.name = data.name; }

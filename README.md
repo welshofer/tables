@@ -319,7 +319,7 @@ print("Added", args[0]);
 - `canvases` gives a fresh list of canvases, with names, ids, tables and which one is open. `canvas` is the open one. Use `canvasNamed("Budget")` or `canvases.find(…)` for another.
 - `canvas.table("Revenue")` finds a table. Its `name` and `size` describe it. `cell("B2")` has `value`, `text` and `input`: the value, what shows and what was typed. Dates are text such as `"2026-03-01"`.
 - Set a cell’s `value`, or read and set `range("A2:B4").values` as rows of cells. A number is the value itself. `null` empties a cell.
-- Text set as a value counts as typed: `"=A2*2"` is a formula, `"12%"` a percentage and `"'007"` stays text. A range’s `inputs` are what was typed in each cell.
+- Text set as a value counts as typed: `"=A2*2"` is a formula, `"12%"` a percentage and `"'007"` stays text. A range’s `inputs`, or a cell’s `input`, are what was typed; set them to copy text, numbers and formulas exactly, whatever the format of the cells.
 - `rows` gives one object per row, using the headings as names. Empty or repeated headings use column letters. The header and footer aren’t included. `add({Channel: "Phone", Sales: 900})` adds a row by heading; `add([["Phone", 900]])` adds rows of cells.
 - `canvas.addTable("Prices", [["Item", "Price"], ["Tea", 4]], {header: true, footer: false})` makes a table in one step. `tool("summarize_table", {table: "Revenue", …})` runs any tool that agents have.
 

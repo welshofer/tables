@@ -88,6 +88,9 @@ fn tools() -> Vec<Json> {
                 "styles": {"type": "boolean", "description": "Also return formatting. Default: false."},
                 "all": {"type": "boolean", "description": "Return everything at once, for programs. \
                     Default: false, which returns 5,000 cells at most and says how to go on."},
+                "exact": {"type": "boolean", "description": "Return in rows what write_cells takes \
+                    with exact, to give other cells the same numbers, text and formulas. Not \
+                    together with plain. Default: false."},
             }),
         ),
         tool(
@@ -146,6 +149,9 @@ fn tools() -> Vec<Json> {
                 "table": table,
                 "start": {"type": "string", "description": "The block's top left cell, such as B2."},
                 "rows": rows,
+                "exact": {"type": "boolean", "description": "The rows are what read_table returned \
+                    with exact, and mean the same here: 7 isn’t 7% where percentages show, and text \
+                    stays text. Default: false."},
             }),
         ),
         tool(
@@ -382,6 +388,8 @@ struct Read {
     styles: bool,
     #[serde(default)]
     all: bool,
+    #[serde(default)]
+    exact: bool,
 }
 
 /// What was entered, as someone would type it again. Not even a split second gets lost.
@@ -390,6 +398,25 @@ fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
     let text = editable(input, t.sheet.style(at).format);
     match [input, &text].map(|text| parse_literal(text).0) {
         [Value::Num(a), Value::Num(b)] if (a - b).abs() > 1e-9 => input.into(),
+        _ => text,
+    }
+}
+
+/// What `keep` takes to give another cell the same number, text or formula, whatever its format is.
+/// Text that would read as something else has an apostrophe.
+fn exactly(t: &Table, at: Pos) -> Cow<'_, str> {
+    let input = t.sheet.input(at);
+    let format = t.sheet.style(at).format;
+    if format == Format::Text {
+        let other = input.starts_with(['=', '\'']) || parse_literal(input).0 != Value::text(input);
+        return match other && !input.is_empty() {
+            true => format!("'{input}").into(),
+            false => input.into(),
+        };
+    }
+    let text = editable(input, format);
+    match [input, &text].map(|text| parse_literal(text).0) {
+        [Value::Num(a), Value::Num(b)] if a != b => input.into(),
         _ => text,
     }
 }
@@ -452,6 +479,9 @@ fn hidden(t: &Table, r: Rect, out: &mut Json) {
 }
 
 fn read(s: &Canvas, a: Read) -> Reply {
+    if a.plain && a.exact {
+        return Err("Use plain to read values, or exact to copy cells, not both.".into());
+    }
     let (p, i) = find(s, &a.table)?;
     let (project, t) = (&s.projects[p], &s.projects[p].tables[i]);
     let mut out = json!({
@@ -495,9 +525,10 @@ fn read(s: &Canvas, a: Read) -> Reply {
             if let Some(note) = t.sheet.note(at) {
                 notes.insert(at.to_string(), json!(note));
             }
-            cells.push(match a.plain {
-                true => plain(&project.results.value(i, at), project.results.format(i, at)),
-                false => json!(shown),
+            cells.push(match (a.plain, a.exact) {
+                (true, _) => plain(&project.results.value(i, at), project.results.format(i, at)),
+                (_, true) => json!(exactly(t, at)),
+                _ => json!(shown),
             });
         }
         rows.push(cells);
@@ -674,15 +705,46 @@ fn spaced(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Puts cells into a sheet and says which of them are formulas.
-fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
+/// Gives a cell what `exactly` said about another one.
+fn keep(sheet: &mut Sheet, at: Pos, text: &str) {
+    let mut cell = sheet.cell(at).cloned().unwrap_or_default();
+    let formula = text.len() > 1 && text.starts_with('=');
+    let (value, format) = parse_literal(text);
+    let words = match value {
+        Value::Text(words) if !formula => Some(words),
+        _ => None,
+    };
+    if cell.style.format == Format::Text {
+        // Only text is itself in a cell for text.
+        if let Some(words) = words.as_ref().filter(|words| !words.is_empty()) {
+            cell.input = (**words).into();
+            return sheet.put(at, cell);
+        }
+        cell.style.format = Format::Auto;
+    }
+    // $5, 12% and dates bring their look along where there is none yet.
+    let plain = formula || words.is_some() || format == Format::Auto;
+    let looks = !plain && cell.style.format == Format::Auto;
+    // As it is: 7 isn't 7% where percentages show, and what a pop-up menu offers doesn't matter.
+    cell.input = text.into();
+    sheet.put(at, cell);
+    if looks {
+        sheet.enter(at, text);
+    }
+}
+
+/// Puts cells into a sheet and says which of them are formulas. Exact ones are from `exactly`.
+fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows, exact: bool) -> Vec<Pos> {
     let mut formulas = vec![];
     for (r, row) in rows.iter().enumerate() {
         for (c, value) in row.iter().enumerate() {
             let at = Pos::new(start.col + c as u32, start.row + r as u32);
             let input = match value {
                 Json::Null => continue,
-                Json::String(text) if sheet.style(at).format == Format::Text => text.clone(),
+                Json::Number(n) if exact => n.to_string(),
+                Json::String(text) if exact || sheet.style(at).format == Format::Text => {
+                    text.clone()
+                }
                 Json::String(text) => names::tidy(&spaced(text)),
                 Json::Bool(on) => on.to_string().to_uppercase(),
                 // The value itself: 0.12 is 12% where percentages show, although someone would
@@ -694,8 +756,9 @@ fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
                     continue;
                 }
             };
-            match input.is_empty() {
-                true => sheet.clear(Rect::cell(at)),
+            match exact {
+                _ if input.is_empty() => sheet.clear(Rect::cell(at)),
+                true => keep(sheet, at, &input),
                 false => sheet.enter(at, &input),
             }
             if sheet.cell(at).is_some_and(|cell| cell.is_formula()) {
@@ -745,6 +808,8 @@ struct Write {
     table: String,
     start: String,
     rows: Rows,
+    #[serde(default)]
+    exact: bool,
 }
 
 /// How far cells can go in a table: the first column and the first row that can't be there.
@@ -784,7 +849,7 @@ fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
         s,
         (p, i),
         wrote,
-        &a.rows,
+        (&a.rows, a.exact),
         before,
         |name| format!("{who} wrote {what} in “{name}”."),
         tx,
@@ -802,7 +867,7 @@ fn put(
     s: &mut Canvas,
     (p, i): (usize, usize),
     wrote: Rect,
-    rows: &Rows,
+    (rows, exact): (&Rows, bool),
     before: (usize, Pos),
     said: impl FnOnce(&str) -> String,
     tx: &mut Tx,
@@ -819,7 +884,7 @@ fn put(
         true => vec![],
         false => t.before_entry(wrote.min.row..=wrote.max.row),
     };
-    let mut formulas = enter(&mut t.sheet, wrote.min, rows);
+    let mut formulas = enter(&mut t.sheet, wrote.min, rows, exact);
     let written = |at: Pos| {
         let col = at.col.checked_sub(wrote.min.col);
         let row = &rows[(at.row - wrote.min.row) as usize];
@@ -884,7 +949,7 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
         s,
         (p, i),
         wrote,
-        &a.rows,
+        (&a.rows, false),
         before,
         |name| format!("{who} added {what} to “{name}”."),
         tx,
@@ -960,7 +1025,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
     (table.cols, table.rows) = (last.col + 1, last.row + 1);
     table.sheet.header = a.header_row.unwrap_or(true);
     (table.header_col, table.footer) = (a.header_column, a.footer_row);
-    let formulas = enter(&mut table.sheet, start, &a.rows);
+    let formulas = enter(&mut table.sheet, start, &a.rows, false);
     let before = s.project().active;
     s.record();
     // It comes into view, unless someone is looking at something else there.

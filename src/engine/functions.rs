@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::calendar;
 use super::date;
+use super::engineering;
 use super::eval::{Arg, Env, Res};
 use super::maths;
 use super::money;
@@ -37,14 +38,27 @@ pub const COMMON: [&str; 12] = [
 pub const FUNCTIONS: &[Function] = functions! {
     "ABS" "number" "Size of a number without its sign";
     "ACOS" "number" "Angle in radians with this cosine";
+    "ACOSH" "number" "Inverse hyperbolic cosine";
     "AND" "condition, …" "True when every condition is true";
+    "ARABIC" "text" "Turns a Roman numeral into a number";
     "ASIN" "number" "Angle in radians with this sine";
+    "ASINH" "number" "Inverse hyperbolic sine";
     "ATAN" "number" "Angle in radians with this tangent";
     "ATAN2" "x, y" "Angle in radians of a point seen from zero";
+    "ATANH" "number" "Inverse hyperbolic tangent";
     "AVEDEV" "range, …" "Mean distance from the mean";
     "AVERAGE" "range, …" "Mean of the numbers";
     "AVERAGEIF" "range, criterion, [average_range]" "Mean of the cells that match";
     "AVERAGEIFS" "average_range, range, criterion, …" "Mean of the cells that match every criterion";
+    "BASE" "number, radix, [places]" "Writes a number in another number system";
+    "BIN2DEC" "number" "Turns a binary number into a decimal number";
+    "BIN2HEX" "number, [places]" "Turns a binary number into hexadecimal";
+    "BIN2OCT" "number, [places]" "Turns a binary number into octal";
+    "BITAND" "number1, number2" "Keeps the bits set in both numbers";
+    "BITLSHIFT" "number, shift" "Moves a number’s bits to the left";
+    "BITOR" "number1, number2" "Keeps the bits set in either number";
+    "BITRSHIFT" "number, shift" "Moves a number’s bits to the right";
+    "BITXOR" "number1, number2" "Keeps the bits set in just one number";
     "CEILING" "number, [multiple]" "Rounds up to a multiple";
     "CEILING.MATH" "number, [multiple], [mode]" "Rounds up to a multiple, or negative numbers away from zero";
     "CHAR" "code" "The character with a number";
@@ -59,6 +73,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "CONFIDENCE" "alpha, standard_deviation, size" "Half the width of a normal confidence interval";
     "CONFIDENCE.NORM" "alpha, standard_deviation, size" "Half the width of a normal confidence interval";
     "CONFIDENCE.T" "alpha, standard_deviation, size" "Half the width of a sample confidence interval";
+    "CONVERT" "number, from_unit, to_unit" "Converts a number between units of the same kind";
     "CORREL" "y_range, x_range" "How closely two sets of numbers follow each other";
     "COS" "angle" "Cosine of an angle in radians";
     "COSH" "number" "Hyperbolic cosine";
@@ -80,6 +95,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "DAYS" "end, start" "Days between two dates";
     "DB" "cost, salvage, life, period, [months]" "Loss of value at a fixed rate";
     "DDB" "cost, salvage, life, period, [factor]" "Loss of value at twice the even rate";
+    "DEC2BIN" "number, [places]" "Writes a decimal number in binary";
+    "DEC2HEX" "number, [places]" "Writes a decimal number in hexadecimal";
+    "DEC2OCT" "number, [places]" "Writes a decimal number in octal";
+    "DECIMAL" "text, radix" "Turns a number in another number system into decimal";
     "DEGREES" "angle" "Turns radians into degrees";
     "DEVSQ" "range, …" "Adds the squared distances from the mean";
     "DOLLAR" "number, [places]" "Writes a number as dollars";
@@ -101,6 +120,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "GCD" "number, …" "Largest number that divides them all";
     "GEOMEAN" "range, …" "Geometric mean";
     "HARMEAN" "range, …" "Harmonic mean";
+    "HEX2BIN" "number, [places]" "Turns a hexadecimal number into binary";
+    "HEX2DEC" "number" "Turns a hexadecimal number into decimal";
+    "HEX2OCT" "number, [places]" "Turns a hexadecimal number into octal";
     "HLOOKUP" "value, range, row, [sorted]" "Finds a value in the first row";
     "HOUR" "time" "Hour of a time";
     "IF" "condition, if_true, [if_false]" "Chooses between two values";
@@ -163,6 +185,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "NOW" "" "Current date and time";
     "NPER" "rate, payment, present_value, [future_value], [at_start]" "Number of payments";
     "NPV" "rate, range, …" "Net present value of cash flows";
+    "OCT2BIN" "number, [places]" "Turns an octal number into binary";
+    "OCT2DEC" "number" "Turns an octal number into decimal";
+    "OCT2HEX" "number, [places]" "Turns an octal number into hexadecimal";
     "ODD" "number" "Rounds away from zero to an odd number";
     "OR" "condition, …" "True when any condition is true";
     "PEARSON" "range1, range2" "How closely two sets of numbers follow each other";
@@ -191,6 +216,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";
+    "ROMAN" "number, [form]" "Writes a number as a Roman numeral";
     "ROUND" "number, [places]" "Rounds to a number of places";
     "ROUNDDOWN" "number, [places]" "Rounds toward zero";
     "ROUNDUP" "number, [places]" "Rounds away from zero";
@@ -208,6 +234,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SMALL" "range, n" "The nth smallest number";
     "SPARK" "range, …" "Draws the numbers as a small line";
     "SQRT" "number" "Square root";
+    "SQRTPI" "number" "Square root of a number times pi";
     "STANDARDIZE" "number, mean, standard_deviation" "Distance from the mean in standard deviations";
     "STDEV" "range, …" "Standard deviation of a sample";
     "STDEVP" "range, …" "Standard deviation of everything there is";
@@ -1314,6 +1341,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
+            .or_else(|| engineering::call(&a, name))
             .or_else(|| statistics::call(&a, name))
             .or_else(|| calendar::call(&a, name))
             .or_else(|| words::call(&a, name))

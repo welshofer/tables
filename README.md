@@ -245,6 +245,10 @@ You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the si
 
 Functions for statistics cover correlation and regression, covariance, percentiles and ranks, skewness and kurtosis, and the normal and Student’s t distributions with their inverses and confidence intervals. **NORM.S.DIST** takes other arguments in Google Sheets, so a cell with it isn’t sent there. Use **NORMSDIST** instead.
 
+**CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.
+
+Unit names include `day`, `bushel`, `Pica2` and `Pica3` (also with `^`), and `u` uses the CODATA 2022 atomic mass. Bit shifts require a whole-number shift from −53 to 53.
+
 Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
 
 Statistics keep their accuracy for constant samples and very small probabilities, with rounding noise removed at trimmed-mean and exclusive-percentile boundaries.

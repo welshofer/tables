@@ -463,6 +463,136 @@ fn statistics_review_ranges_and_rounding() {
 }
 
 #[test]
+fn conversion_review_regressions() {
+    check(&[
+        ("=CONVERT(1,\"day\",\"sec\")", "86400"),
+        ("=CONVERT(1,\"yr\",\"day\")", "365.25"),
+        ("=CONVERT(1,\"bushel\",\"m3\")=0.03523907016688", "TRUE"),
+        ("=ROUND(CONVERT(144,\"Pica2\",\"pica2\"),9)", "1"),
+        ("=ROUND(CONVERT(144,\"Pica^2\",\"pica^2\"),9)", "1"),
+        ("=ROUND(CONVERT(1728,\"Pica3\",\"pica3\"),9)", "1"),
+        ("=ROUND(CONVERT(1728,\"Pica^3\",\"pica^3\"),9)", "1"),
+        ("=CONVERT(1,\"pICA2\",\"m2\")", "#N/A"),
+        ("=BITLSHIFT(8,1.5)", "#NUM!"),
+        ("=BITRSHIFT(8,1.5)", "#NUM!"),
+        ("=BITLSHIFT(0,53.5)", "#NUM!"),
+        ("=BITRSHIFT(0,-53.5)", "#NUM!"),
+        ("=BITLSHIFT(0,53)", "0"),
+        ("=BITRSHIFT(0,-53)", "0"),
+        ("=HEX2DEC(1000000000000000)", "#NUM!"),
+        ("=HEX2DEC(\"1E15\")", "7701"),
+        ("=CONVERT(1,\"u\",\"kg\")=1.66053906892E-27", "TRUE"),
+        (
+            "=ABS(ATANH(-0.9999999999999999)+18.714973875118524)<1E-12",
+            "TRUE",
+        ),
+        ("=ROUND(SQRTPI(1E308)/1.772453850905516E154,9)", "1"),
+    ]);
+}
+
+#[test]
+fn unit_conversions_follow_excel_groups_and_prefixes() {
+    for (formula, expected) in [
+        ("=CONVERT(1,\"lbm\",\"kg\")", 0.45359237),
+        ("=CONVERT(1,\"mi\",\"m\")", 1609.344),
+        ("=CONVERT(1,\"hr\",\"sec\")", 3600.0),
+        ("=CONVERT(1,\"atm\",\"Pa\")", 101325.0),
+        ("=CONVERT(1,\"lbf\",\"N\")", 4.4482216152605),
+        ("=CONVERT(1,\"cal\",\"J\")", 4.1868),
+        ("=CONVERT(1,\"HP\",\"W\")", 745.6998715822702),
+        ("=CONVERT(1,\"ga\",\"T\")", 0.0001),
+        ("=CONVERT(32,\"F\",\"C\")", 0.0),
+        ("=CONVERT(1,\"mC\",\"C\")", 0.001),
+        ("=CONVERT(491.67,\"Rank\",\"K\")", 273.15),
+        ("=CONVERT(80,\"Reau\",\"C\")", 100.0),
+        ("=CONVERT(1,\"uk_gal\",\"L\")", 4.54609),
+        ("=CONVERT(1,\"ha\",\"m2\")", 10000.0),
+        ("=CONVERT(1,\"kibyte\",\"byte\")", 1024.0),
+        ("=CONVERT(1,\"Gibit\",\"byte\")", 134217728.0),
+        ("=CONVERT(1,\"mph\",\"m/s\")", 0.44704),
+        ("=CONVERT(1,\"cm\",\"mm\")", 10.0),
+        ("=CONVERT(1,\"km2\",\"m^2\")", 1000000.0),
+        ("=CONVERT(1,\"cm^3\",\"L\")", 0.001),
+        ("=CONVERT(1,\"pica\",\"Picapt\")", 12.0),
+        ("=CONVERT(1,\"stone\",\"lbm\")", 14.0),
+    ] {
+        let s = sheet(&[("Z1", formula)]);
+        let Value::Num(actual) = calc(&s).value(pos("Z1")) else {
+            panic!("{formula}");
+        };
+        assert!(
+            (actual - expected).abs() <= expected.abs().max(1.0) * 1e-12,
+            "{formula}"
+        );
+    }
+}
+
+#[test]
+fn number_systems_bitwise_and_roman_follow_excel() {
+    check(&[
+        ("=ROUND(ASINH(SINH(1)),10)", "1"),
+        ("=ROUND(ACOSH(COSH(2)),10)", "2"),
+        ("=ROUND(ATANH(TANH(0.5)),10)", "0.5"),
+        ("=ROUND(SQRTPI(25),6)", "8.862269"),
+        ("=ACOSH(0)", "#NUM!"),
+        ("=ATANH(1)", "#NUM!"),
+        ("=SQRTPI(-1)", "#NUM!"),
+        ("=ASINH(1,2)", "#VALUE!"),
+        ("=BASE(7,2,4)", "0111"),
+        ("=BASE(35,36)", "Z"),
+        ("=DECIMAL(\"FF\",16)", "255"),
+        ("=BIN2DEC(\"1111111111\")", "-1"),
+        ("=BIN2HEX(\"1000000000\")", "FFFFFFFE00"),
+        ("=BIN2OCT(\"1111111111\")", "7777777777"),
+        ("=DEC2BIN(-512)", "1000000000"),
+        ("=DEC2HEX(-1,1)", "FFFFFFFFFF"),
+        ("=DEC2OCT(-1)", "7777777777"),
+        ("=HEX2BIN(\"F\",8)", "00001111"),
+        ("=HEX2DEC(\"FFFFFFFFFF\")", "-1"),
+        ("=HEX2OCT(\"F\",4)", "0017"),
+        ("=OCT2BIN(\"10\",6)", "001000"),
+        ("=OCT2DEC(\"7777777777\")", "-1"),
+        ("=OCT2HEX(\"10\",4)", "0008"),
+        ("=BITAND(6,3)", "2"),
+        ("=BITOR(6,3)", "7"),
+        ("=BITXOR(6,3)", "5"),
+        ("=BITLSHIFT(6,2)", "24"),
+        ("=BITRSHIFT(24,2)", "6"),
+        ("=BITLSHIFT(8,-1)", "4"),
+        ("=BITRSHIFT(8,-1)", "16"),
+        ("=ROMAN(499,0)", "CDXCIX"),
+        ("=ROMAN(499,1)", "LDVLIV"),
+        ("=ROMAN(499,2)", "XDIX"),
+        ("=ROMAN(499,3)", "VDIV"),
+        ("=ROMAN(499,4)", "ID"),
+        ("=ROMAN(499,FALSE)", "ID"),
+        ("=ROMAN(0)", ""),
+        ("=ARABIC(ROMAN(3999))", "3999"),
+        ("=ARABIC(\"-iv\")", "-4"),
+        ("=CONVERT(1,\"m\",\"s\")", "#N/A"),
+        ("=CONVERT(1,\"unknown\",\"m\")", "#N/A"),
+        ("=CONVERT(\"cat\",\"m\",\"ft\")", "#VALUE!"),
+        ("=CONVERT(1,\"kim\",\"m\")", "#N/A"),
+        ("=BASE(9007199254740992,16)", "#NUM!"),
+        ("=BASE(1,37)", "#NUM!"),
+        ("=DECIMAL(\"2\",2)", "#NUM!"),
+        ("=BIN2DEC(\"11111111111\")", "#NUM!"),
+        ("=DEC2BIN(512)", "#NUM!"),
+        ("=DEC2HEX(16,1)", "#NUM!"),
+        ("=DEC2OCT(8,0)", "#NUM!"),
+        ("=HEX2BIN(\"200\")", "#NUM!"),
+        ("=BITAND(1.5,1)", "#NUM!"),
+        ("=BITAND(281474976710656,1)", "#NUM!"),
+        ("=BITLSHIFT(281474976710655,1)", "#NUM!"),
+        ("=BITRSHIFT(1,54)", "#NUM!"),
+        ("=ROMAN(4000)", "#VALUE!"),
+        ("=ROMAN(1,5)", "#VALUE!"),
+        ("=ARABIC(\"--I\")", "#VALUE!"),
+        ("=ARABIC(REPT(\"M\",256))", "#VALUE!"),
+    ]);
+}
+
+#[test]
 fn typed_text_becomes_the_value_it_looks_like() {
     for (input, want) in [
         ("$1,200", "$1,200.00"),

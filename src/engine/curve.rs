@@ -52,7 +52,7 @@ const KNOWN: &[Known] = known! {
     "tanh" 1..=1 => |a| a[0].tanh();
     "asinh" 1..=1 => |a| a[0].asinh();
     "acosh" 1..=1 => |a| a[0].acosh();
-    "atanh" 1..=1 => |a| if a[0].abs() < 1.0 { a[0].atanh() } else { f64::NAN };
+    "atanh" 1..=1 => |a| super::maths::atanh(a[0]);
     "exp" 1..=1 => |a| a[0].exp();
     "ln" 1..=1 => |a| log(a[0], E);
     "log" 1..=2 => |a| log(a[0], a.get(1).copied().unwrap_or(10.0));
@@ -605,6 +605,7 @@ mod tests {
         atan(ln x) @ 0 = NaN
         atan(x^-1) @ 0 = NaN
         atan(atanh x) @ 1 = NaN
+        atanh x @ -0.9999999999999999 = -18.714973875118524
         sqrt(x)^0 @ -1 = NaN
         1^sqrt(x) @ -1 = NaN
         log(8, x) @ 0 = NaN

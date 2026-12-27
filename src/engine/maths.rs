@@ -5,6 +5,15 @@ use super::value::{ErrorKind, Value, round_half_up};
 
 type Res<T> = Result<T, ErrorKind>;
 
+pub(super) fn atanh(n: f64) -> f64 {
+    // Keep precision close to either end of the interval.
+    if n.abs() < 1.0 {
+        (n.ln_1p() - (-n).ln_1p()) / 2.0
+    } else {
+        f64::NAN
+    }
+}
+
 /// Rounds away from zero to the next multiple of 2, or to the one after `shift`.
 fn next_even(n: f64, shift: f64) -> f64 {
     let whole = n.abs().ceil();
@@ -83,6 +92,9 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
     if name == "CORREL" && a.len() != 2 {
         return Some(Err(ErrorKind::Value));
     }
+    if matches!(name, "ACOSH" | "ASINH" | "ATANH" | "SQRTPI") && a.len() != 1 {
+        return Some(Err(ErrorKind::Value));
+    }
     // The number arguments, cut to whole numbers.
     let whole = |i| a.num(i).map(f64::trunc);
     Some(match name {
@@ -129,8 +141,12 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
         "DEGREES" => a.num(0).map(f64::to_degrees),
         "RADIANS" => a.num(0).map(f64::to_radians),
         "ACOS" => a.num(0).map(f64::acos),
+        "ACOSH" => a.num(0).map(f64::acosh),
         "ASIN" => a.num(0).map(f64::asin),
+        "ASINH" => a.num(0).map(f64::asinh),
         "ATAN" => a.num(0).map(f64::atan),
+        "ATANH" => a.num(0).map(atanh),
+        "SQRTPI" => a.num(0).map(|n| n.sqrt() * std::f64::consts::PI.sqrt()),
         "ATAN2" => (|| match (a.num(0)?, a.num(1)?) {
             (0.0, 0.0) => Err(ErrorKind::Div0),
             (x, y) => Ok(y.atan2(x)),

@@ -25,7 +25,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // before 8 their charts didn't grow with them. Before 9 values had five ways to be summed up,
 // before 10 there was no choice about completing while typing, and before 11 pivot fields could only
 // group unique values.
-pub(super) const VERSION: u32 = 11;
+// Before 12 there were no scatter charts.
+pub(super) const VERSION: u32 = 12;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);

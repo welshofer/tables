@@ -57,7 +57,7 @@ impl Plot<'_> {
 
     // Long series names share the available width. A second row is worth
     // the space only on taller cards. Reserve room for the overflow count.
-    fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32) {
+    pub(super) fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32) {
         let [w, h] = self.p.charts[i].size;
         let gap = (w * 0.03).clamp(10.0, 18.0);
         let room = w - 32.0 + gap;

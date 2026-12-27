@@ -479,6 +479,7 @@ fn chart_inspector_choices_survive_autosave_and_reopen() {
     for (button, kind, preferred) in [
         ("chart-type-bar", ChartKind::Bar, None),
         ("chart-type-line", ChartKind::Line, None),
+        ("chart-type-scatter", ChartKind::Scatter, None),
         ("chart-type-pie", ChartKind::Pie, None),
         ("chart-series-2", ChartKind::Pie, Some(2)),
         ("chart-type-donut", ChartKind::Donut, Some(2)),
@@ -494,6 +495,10 @@ fn chart_inspector_choices_survive_autosave_and_reopen() {
         assert_eq!(chart.kind, kind);
         assert_eq!(chart.range.to_string(), "A1:D5");
         assert_eq!(chart.series, preferred);
+        if kind == ChartKind::Scatter {
+            assert!(w.rt.find("chart-0-point-C2").is_some());
+            assert!(w.rt.find("chart-0-point-B2").is_none());
+        }
     }
     let json: serde_json::Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
     assert!(json["version"].as_u64().unwrap() > 2);

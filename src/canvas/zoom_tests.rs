@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
-use rune::{MagnifyEvent, Mods};
+use rune::{GesturePhase, MagnifyEvent, Mods};
 
 fn half_size() -> Window {
     let mut w = Window::open();
@@ -66,6 +66,289 @@ fn scrolling_with_option_zooms_about_the_pointer_and_without_it_pans() {
 }
 
 #[test]
+fn zooming_out_and_in_again_always_leads_back() {
+    // In the corner of the canvas, at its upper edge, and in the middle of it. Sooner or later,
+    // the corner holds the canvas back each time.
+    for start in [[layout::EDGE; 2], [-5000.0, layout::EDGE], [-900.0, -600.0]] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| s.project().pan_to(start));
+        w.rt.frame(FRAME);
+        let back = |w: &Window, how: &str| {
+            let p = w.rt.state.project();
+            assert_eq!(p.zoom, 1.0, "{how}");
+            let [x, y] = p.pan.get();
+            let off = (x - start[0]).hypot(y - start[1]);
+            assert!(off < 0.01, "{how}: {start:?} became {x} {y}");
+        };
+        for _ in 0..3 {
+            for button in ["zoom-out", "zoom-in"] {
+                for _ in 0..8 {
+                    w.rt.click(button);
+                }
+            }
+        }
+        back(&w, "buttons");
+        // Nobody holds a mouse quite still, or presses Option in time for every stroke. It also
+        // slides a little with each of them. Far out, where the way back is long, even a jolt
+        // doesn't matter.
+        let mut tremble = [[0.0, 0.0], [1.5, -1.0], [-1.0, 1.5]].into_iter().cycle();
+        let (mut slid, mut jolt) = (0.0, 0.0);
+        let mut ev = WheelEvent::new(1.0, -12.0).mods(Mods::ALT);
+        for far in [0.6, 0.3, 0.2, 0.1, 0.05].into_iter().cycle().take(25) {
+            slid += 2.0;
+            for way in [-1.0, 1.0] {
+                if way > 0.0 && far < 0.5 {
+                    jolt = 7.0 - jolt;
+                }
+                if far < 0.25 {
+                    // The fingers are already on their way before Option is down.
+                    use GesturePhase::{Began, Moved};
+                    for phase in [Began, Moved, Moved, Moved] {
+                        let ev = WheelEvent::new(-9.0, -8.0).precise(true).phase(phase);
+                        w.rt.wheel_event(ev.at(600.0 + slid + jolt, 450.0));
+                        w.rt.frame(FRAME);
+                    }
+                }
+                while match w.rt.state.project().zoom {
+                    zoom if way < 0.0 => zoom > far,
+                    zoom => zoom < 1.0,
+                } {
+                    let [x, y] = tremble.next().unwrap();
+                    let at = [600.0 + slid + jolt + x, 450.0 + y];
+                    w.rt.wheel_event(ev.precise(true).at(at[0], at[1]));
+                    w.rt.frame(FRAME);
+                    ev = WheelEvent::new(1.0, 12.0 * way).mods(Mods::ALT);
+                }
+                ev = WheelEvent::new(2.0, -3.0 * way);
+            }
+            back(&w, "scrolling");
+        }
+        let pinch = |w: &mut Window, by: f32, x: f32| {
+            w.rt.magnify_event(MagnifyEvent::new(by).at(600.0 + slid + x, 450.0));
+            w.rt.frame(FRAME);
+            w.rt.state.project().pan.get()
+        };
+        for by in [-0.5, -0.5, 1.0, 1.0, -0.75, 3.0] {
+            pinch(&mut w, by, 0.0);
+        }
+        back(&w, "pinching");
+        // Close up, nothing shakes with the pointer either.
+        let close = [0.0, 3.0].map(|x| {
+            pinch(&mut w, -0.5, 0.0);
+            pinch(&mut w, 9.0, x)
+        });
+        assert_eq!(close[0], close[1]);
+        w.rt.click("zoom-actual");
+        back(&w, "pinching and 100%");
+    }
+}
+
+#[test]
+fn a_mouse_that_slides_away_doesn_t_take_the_place_along() {
+    for start in [[layout::EDGE; 2], [-5000.0, -4000.0]] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| s.project().pan_to(start));
+        w.rt.frame(FRAME);
+        let mut x = 600.0;
+        let mut zoom = |w: &mut Window, by: f32, slide: f32| {
+            for _ in 0..20 {
+                x += slide;
+                let ev = WheelEvent::new(0.0, by).precise(true).mods(Mods::ALT);
+                w.rt.wheel_event(ev.at(x, 450.0));
+                w.rt.frame(FRAME);
+            }
+            w.rt.state.project().pan.get()
+        };
+        // Out, and then again and again a bit in and out, without ever getting back to 100%.
+        zoom(&mut w, -15.0, 0.0);
+        for _ in 0..12 {
+            zoom(&mut w, 5.0, 0.2);
+            zoom(&mut w, -5.0, 0.2);
+        }
+        assert_eq!(zoom(&mut w, 15.0, 0.0), start);
+        // Someone who aims while it zooms gets there.
+        zoom(&mut w, -15.0, 0.0);
+        zoom(&mut w, 7.5, 5.0);
+        assert_ne!(zoom(&mut w, 7.5, 0.0), start);
+    }
+}
+
+#[test]
+fn a_stroke_that_option_joins_a_moment_late_only_zooms() {
+    use GesturePhase::{Began, Moved};
+    // How often it pans before that, and what else there is.
+    for (pans, other, stays) in [
+        (6, "", true),
+        (40, "", false),
+        (6, "stroke", false),
+        (6, "drag", false),
+    ] {
+        let mut w = Window::open();
+        w.inland();
+        let (x, y) = w.at("table-0-B2");
+        let scroll = |w: &mut Window, by: f32, mods: Mods, phase: GesturePhase| {
+            let ev = WheelEvent::new(by, by).precise(true).mods(mods);
+            w.rt.wheel_event(ev.phase(phase).at(x, y));
+            w.rt.frame(FRAME);
+        };
+        if other == "drag" {
+            w.rt.pointer_move(900.0, 640.0);
+            w.rt.pointer_down(900.0, 640.0);
+        }
+        scroll(&mut w, 0.0, Mods::NONE, Began);
+        for _ in 0..pans {
+            scroll(&mut w, -5.0, Mods::NONE, Moved);
+        }
+        assert_eq!(w.at("table-0-B2").0, x - 5.0 * pans as f32);
+        if other == "stroke" {
+            scroll(&mut w, 0.0, Mods::ALT, Began);
+        }
+        for _ in 0..3 {
+            scroll(&mut w, -5.0, Mods::ALT, Moved);
+        }
+        let (now, _) = w.at("table-0-B2");
+        assert_eq!((now - x).abs() < 0.01, stays, "{pans} {other} {now}");
+    }
+}
+
+#[test]
+fn after_anything_else_it_zooms_in_on_what_is_under_the_pointer() {
+    type Act = fn(&mut Window, &mut (f32, f32));
+    // At half size and in the overview.
+    let acts: [(&str, f32, Act); 9] = [
+        ("pointing elsewhere", 0.5, |_, at| at.0 += 20.0),
+        ("a click", 0.5, |w, _| w.rt.click("table-1-C3")),
+        ("scrolling", 0.5, |w, &mut (x, y)| {
+            let ev = WheelEvent::new(-20.0, -30.0).precise(true);
+            w.rt.wheel_event(ev.at(x, y));
+        }),
+        ("dragging the canvas", 0.5, |w, _| {
+            w.drag((900.0, 640.0), (870.0, 610.0));
+        }),
+        ("zooming another canvas", 0.5, |w, &mut (x, y)| {
+            w.menu("project-0", "duplicate");
+            w.rt.update(|s, _| {
+                s.project_mut().zoom = 1.0;
+                s.project().pan_to([-60.0, -40.0]);
+            });
+            w.rt.magnify_event(MagnifyEvent::new(-0.5).at(x, y));
+            w.rt.click("project-0");
+        }),
+        // These can leave the canvas just where it is, or show another part of it.
+        ("resetting the layout", 0.5, |w, &mut (x, y)| {
+            w.rt.click("reset");
+            let ev = WheelEvent::new(-1.0, -2.0).precise(true);
+            w.rt.wheel_event(ev.at(x, y));
+        }),
+        ("fitting", 0.5, |w, _| w.rt.click("zoom-fit")),
+        ("a table in the sidebar", 0.5, |w, _| {
+            w.rt.click("jump-table-0");
+        }),
+        ("a note", 0.2, |w, _| {
+            w.rt.update(|s, tx| s.act("note", tx));
+            w.rt.frame(FRAME);
+            w.press(Key::Escape);
+        }),
+    ];
+    for (name, far, act) in acts {
+        let mut w = Window::open();
+        let zoom = |w: &mut Window, zoom: f32, (x, y): (f32, f32)| {
+            let by = zoom / w.rt.state.project().zoom - 1.0;
+            w.rt.magnify_event(MagnifyEvent::new(by).at(x, y));
+            w.rt.frame(FRAME);
+        };
+        let all = w.rt.elements();
+        let stage = all.iter().find(|e| e.key.as_deref() == Some("canvas"));
+        let [left, top, ..] = stage.unwrap().rect;
+        // Over that cell once it is zoomed out. By then the corner holds the canvas back, so it
+        // came from elsewhere.
+        zoom(&mut w, 0.5, (left + layout::EDGE, top + layout::EDGE));
+        let mut at = w.at("table-1-C3");
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.zoom = 1.0;
+            p.pan_to([-60.0, -40.0]);
+            // Going to the first table then changes nothing about what is selected.
+            (p.active, p.order) = ((0, Pos::new(0, 0)), vec![1, 0]);
+        });
+        zoom(&mut w, far, at);
+        let p = w.rt.state.project();
+        let held = |v: f32| (v * p.zoom - layout::EDGE).abs() < 0.01;
+        assert!(p.pan.get().into_iter().all(held), "{name}");
+        act(&mut w, &mut at);
+        w.rt.frame(FRAME);
+        let spot = |w: &Window| {
+            let p = w.rt.state.project();
+            let [x, y] = p.logical([at.0 - left, at.1 - top]);
+            [x - p.pan.get()[0], y - p.pan.get()[1]]
+        };
+        let before = spot(&w);
+        zoom(&mut w, 2.0, at);
+        let after = spot(&w);
+        let off = (after[0] - before[0]).hypot(after[1] - before[1]);
+        assert!(off < 0.01, "{name}: {before:?} became {after:?}");
+    }
+}
+
+#[test]
+fn buttons_never_zoom_about_what_the_inspector_covers() {
+    let mut w = Window::open();
+    w.inland();
+    if !w.rt.state.inspector {
+        w.rt.click("inspector-toggle");
+    }
+    w.rt.click("inspector-toggle");
+    w.rt.frame(FRAME);
+    let [width, height] = w.rt.state.viewport;
+    w.rt.update(|s, tx| s.zoom_at(1.25, [width - 5.0, height / 2.0], tx));
+    w.rt.click("inspector-toggle");
+    w.rt.frame(FRAME);
+    let [width, height] = w.rt.state.viewport.map(|v| v / 2.0);
+    let middle = |w: &Window| {
+        let p = w.rt.state.project();
+        let ([x, y], [px, py]) = (p.logical([width, height]), p.pan.get());
+        [x - px, y - py]
+    };
+    let before = middle(&w);
+    w.rt.click("zoom-in");
+    let after = middle(&w);
+    let off = (after[0] - before[0]).hypot(after[1] - before[1]);
+    assert!(off < 0.01, "{before:?} {after:?}");
+}
+
+#[test]
+fn it_goes_on_about_a_pointer_that_moves_on() {
+    // A little before it begins, farther later on, or a little again and again.
+    for (first, steps, step, most) in [
+        (0.0, 1, 3.0, 0.01),
+        (0.01, 1, 9.0, 0.01),
+        (0.01, 20, 3.0, 13.0),
+    ] {
+        let mut w = Window::open();
+        w.inland();
+        let (mut x, y) = w.at("table-0-B2");
+        let zoom = |w: &mut Window, x: f32, by: f32| {
+            w.rt.magnify_event(MagnifyEvent::new(by).at(x, y));
+            w.rt.frame(FRAME);
+        };
+        for by in [0.5, -1.0 / 3.0, first] {
+            zoom(&mut w, x, by);
+        }
+        for _ in 0..steps {
+            x += step;
+            zoom(&mut w, x, 0.1 * first);
+        }
+        // What is under the pointer now stays there.
+        let [before, zoomed] = [1.0, 2.0].map(|by| {
+            zoom(&mut w, x, by - 1.0);
+            let p = w.rt.state.project();
+            (w.at("table-0-B2").0 - x) / p.zoom
+        });
+        assert!((zoomed - before).abs() < most, "{before} {zoomed}");
+    }
+}
+
+#[test]
 fn what_is_dragged_stays_with_the_pointer_when_someone_scrolls_with_option() {
     let mut w = Window::open();
     w.inland();
@@ -113,6 +396,14 @@ fn what_is_dragged_stays_with_the_pointer_when_someone_scrolls_with_option() {
 fn buttons_and_shortcuts_zoom_about_the_center_without_rearranging() {
     let mut w = Window::open();
     w.inland();
+    // Elsewhere before that, but then someone went on.
+    for by in [-0.5, 1.0] {
+        w.rt.magnify_event(MagnifyEvent::new(by).at(300.0, 200.0));
+        w.rt.frame(FRAME);
+    }
+    let ev = WheelEvent::new(-40.0, 25.0).precise(true);
+    w.rt.wheel_event(ev.at(300.0, 200.0));
+    w.rt.frame(FRAME);
     let (cx, cy) = w.at("canvas");
     let (x, y) = w.at("table-0-B2");
     for _ in 0..3 {

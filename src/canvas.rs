@@ -45,6 +45,7 @@ use crate::grid;
 use layout::Zoom;
 use rune::{AppSpec, Key, KeyEvent, Live, Mods, TextEdit, Titlebar, Tx};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -288,6 +289,8 @@ struct Project {
     zoom: f32,
     pan: Live<[f32; 2]>,
     dot_offset: Live<[f32; 2]>,
+    /// Whether zooming took the camera to where it is, and nothing else has set it since.
+    zoomed_here: Cell<bool>,
     active: (usize, Pos),
     far: Option<Pos>,
     // Empty when working with cells. Otherwise these are whole tables.
@@ -313,6 +316,7 @@ impl Project {
             zoom: 1.0,
             pan: Live::new([0.0; 2]),
             dot_offset: Live::new([0.0; 2]),
+            zoomed_here: Cell::new(false),
             active: (0, Pos::new(0, 0)),
             far: None,
             selected: vec![],
@@ -423,6 +427,11 @@ struct Canvas {
     drag_origins: Vec<(usize, [f32; 2])>,
     /// Whether the canvas itself is being dragged.
     panning: bool,
+    /// Where zooming began, for as long as nothing else happens.
+    anchor: Option<layout::Anchor>,
+    /// Where the canvas was when fingers began to scroll, whether zooming had taken it there, and
+    /// when that was.
+    touched: Option<([f32; 2], bool, f64)>,
     guides: Vec<guides::Guide>,
     /// How far what is dragged was moved to meet them.
     snapped: [f32; 2],
@@ -516,6 +525,8 @@ impl Canvas {
             menus: Default::default(),
             drag_origins: vec![],
             panning: false,
+            anchor: None,
+            touched: None,
             guides: vec![],
             snapped: [0.0; 2],
             viewport: [0.0; 2],

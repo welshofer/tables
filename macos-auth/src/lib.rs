@@ -50,11 +50,11 @@ pub mod scrolling {
     unsafe extern "C" {
         fn tables_scrolling_watch();
         fn tables_scrolling_inverted() -> bool;
-        fn tables_scrolling_passes(option: bool, phase: u32, momentum: u32) -> bool;
+        fn tables_scrolling_passes(option: bool, phase: u32, momentum: u32, time: f64) -> bool;
     }
 
     /// Looks at the scroll events of this app from now on, before anything handles them. It never
-    /// gets those that coast on after scrolling with Option.
+    /// gets those that coast on after scrolling with Option, or that come a moment after it.
     pub fn watch() {
         // SAFETY: it can be called from any thread, and more than once.
         unsafe { tables_scrolling_watch() }
@@ -67,10 +67,11 @@ pub mod scrolling {
         unsafe { tables_scrolling_inverted() }
     }
 
-    /// For tests: whether the app would get an event with these phases, as in CGEventTypes.h.
+    /// For tests: whether the app would get an event with these phases, as in CGEventTypes.h, at
+    /// this time in seconds.
     #[doc(hidden)]
-    pub fn passes(option: bool, phase: u32, momentum: u32) -> bool {
+    pub fn passes(option: bool, phase: u32, momentum: u32, time: f64) -> bool {
         // SAFETY: it makes an event of its own. Without a window, nothing else looks at one.
-        unsafe { tables_scrolling_passes(option, phase, momentum) }
+        unsafe { tables_scrolling_passes(option, phase, momentum, time) }
     }
 }

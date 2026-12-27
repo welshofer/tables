@@ -2,12 +2,15 @@
 //! about the pointer.
 
 use super::Canvas;
-use rune::{Mods, Tx, WheelEvent};
+use rune::{GesturePhase, Mods, Tx, WheelEvent};
 
 /// How far one notch of a wheel zooms, as a power of e: by about a fifth.
 const NOTCH: f32 = 0.18;
 /// How far fingers move, in points, to zoom by a whole power of e.
 const STRETCH: f32 = 250.0;
+
+/// How long after the fingers, in seconds, Option can come and still have been meant.
+const LATE: f64 = 0.25;
 
 /// Whether scrolling is turned around, so that the canvas follows the fingers.
 fn natural() -> bool {
@@ -42,10 +45,23 @@ fn zoomed(zoom: f32, ev: &WheelEvent, natural: bool) -> f32 {
 
 impl Canvas {
     pub(in crate::canvas) fn wheel(&mut self, ev: WheelEvent, tx: &mut Tx) -> bool {
+        let zoomed_here = self.project().zoomed_here.get();
+        if ev.phase == GesturePhase::Began {
+            self.touched = Some((self.project().pan.get(), zoomed_here, tx.clock()));
+        }
         if ev.mods == Mods::ALT {
+            if let Some((pan, zoomed_there, clock)) = self.touched.take()
+                && tx.clock() - clock < LATE
+                && !self.dragging()
+            {
+                let p = self.project_mut();
+                p.pan_to(pan);
+                p.zoomed_here.set(zoomed_there);
+            }
             let zoom = self.project().zoom;
             self.zoom_at(zoomed(zoom, &ev, natural()), [ev.x, ev.y], tx);
-            if self.project().zoom == zoom {
+            let p = self.project();
+            if p.zoom == zoom && !p.redraw_on_pan() {
                 tx.live_only();
             }
             return true;
@@ -56,6 +72,10 @@ impl Canvas {
         let [dx, dy] = p.logical([ev.dx, ev.dy]);
         p.pan_to([x + dx, y + dy]);
         let (zoom, redraw) = (p.zoom, p.redraw_on_pan());
+        let (p, anchor) = (self.project(), self.anchor.as_ref());
+        if zoomed_here && anchor.is_some_and(|anchor| anchor.hardly_moved(p)) {
+            p.zoomed_here.set(true);
+        }
         tx.request_poll();
         if let Some(([x, y], [left, top])) = dot.zip(self.dot())
             && let Some(pull) = &mut self.pull
@@ -132,10 +152,14 @@ mod tests {
         const MOVED: u32 = 2;
         const ENDED: u32 = 4;
         const RESTS: u32 = 128;
-        // With Option or without, the phase of the fingers, and that of coasting.
+        // With Option or without, the phase of the fingers, and that of coasting. They come every
+        // 10 ms, after a second without any.
+        let clock = std::cell::Cell::new(100.0);
         let got = |events: &[(bool, u32, u32)]| {
+            clock.set(clock.get() + 1.0);
             let got = events.iter().map(|&(option, phase, coasting)| {
-                tables_macos_auth::scrolling::passes(option, phase, coasting)
+                clock.set(clock.get() + 0.01);
+                tables_macos_auth::scrolling::passes(option, phase, coasting, clock.get())
             });
             got.collect::<Vec<_>>()
         };
@@ -153,7 +177,21 @@ mod tests {
         let coasting = [(false, 0, BEGAN), (true, 0, MOVED), (false, 0, MOVED)];
         assert_eq!(got(&coasting), [true, false, false]);
         // A wheel has no phases, and a Magic Mouse doesn't tell that a finger rests on it.
-        assert_eq!(got(&[(true, 0, 0), (false, 0, 0)]), [true; 2]);
+        assert_eq!(got(&[(true, 0, 0)]), [true]);
+        assert_eq!(got(&[(false, 0, 0)]), [true]);
         assert_eq!(got(&[(false, BEGAN, 0), (false, 0, BEGAN)]), [true; 2]);
+        // The fingers go on for a moment after Option is let go. Only then they pan.
+        for moved in [MOVED, 0] {
+            let mut stroke = vec![(false, moved, 0); 40];
+            stroke[0] = (true, BEGAN, 0);
+            let got = got(&stroke);
+            let late = got.iter().filter(|&&got| !got).count();
+            assert!(got[0] && (15..30).contains(&late), "{late}");
+            assert!(got[late + 1..].iter().all(|&got| got));
+        }
+        // Other fingers pan at once, and how a stroke ends always matters.
+        let next = [(true, MOVED, 0), (false, ENDED, 0), (false, BEGAN, 0)];
+        assert_eq!(got(&next), [true; 3]);
+        assert_eq!(got(&[(false, MOVED, 0)]), [true]);
     }
 }

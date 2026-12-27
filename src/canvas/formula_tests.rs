@@ -1,5 +1,72 @@
 use super::*;
+use crate::engine::Value;
 use crate::theme::theme;
+
+#[test]
+fn address_text_functions_follow_edits_renames_rows_undo_and_reopening() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let a5 = Pos::new(0, 4);
+    let value = |w: &Window| w.rt.state.project().results.value(1, a5);
+    w.rt.click("table-1-A5");
+    w.keys("=FORMULATEXT(Summary::B2)\n");
+    assert_eq!(value(&w), Value::text(TOTAL));
+    w.rt.click("table-1-B2");
+    w.keys("=SUM(Revenue::B2:B3)\n");
+    assert_eq!(value(&w), Value::text("=SUM(Revenue::B2:B3)"));
+    w.shortcut('z');
+    assert_eq!(value(&w), Value::text(TOTAL));
+    w.rt.click("table-0-rename");
+    w.keys("Net sales\n");
+    assert_eq!(value(&w), Value::text("=SUM('Net sales'::B2:B5)"));
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("row-above", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(value(&w), Value::text("=SUM('Net sales'::B3:B6)"));
+    w.shortcut('z');
+    assert_eq!(value(&w), Value::text("=SUM('Net sales'::B2:B5)"));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(value(&w), Value::text("=SUM('Net sales'::B2:B5)"));
+}
+
+#[test]
+fn address_text_functions_are_offered_with_examples_and_inserted_by_keyboard() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.rt.click("functions");
+    w.keys("address");
+    let tree = w.rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.label().is_some_and(|s| s.contains("ADDRESS(2, 2)")))
+    );
+    w.keys("\n2,2\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::text("$B$2")
+    );
+    w.rt.click("table-1-D5");
+    w.keys("=FORMULATEXT(D5)\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::text("=FORMULATEXT(D5)")
+    );
+    w.rt.click("table-1-A5");
+    w.rt.click("functions");
+    w.keys("formulatext\n");
+    w.keys("Revenue::D2\n");
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(Pos::new(0, 4)),
+        "=FORMULATEXT(Revenue::D2)"
+    );
+    assert!(matches!(
+        w.rt.state.project().results.value(1, Pos::new(0, 4)),
+        Value::Text(_)
+    ));
+}
 
 #[test]
 fn formula_colors_follow_resolved_ranges_in_both_drafts_and_saved_cells() {

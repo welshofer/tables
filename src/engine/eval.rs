@@ -22,6 +22,8 @@ pub type Values = BTreeMap<Pos, Computed>;
 #[derive(Clone)]
 pub struct Env<'a> {
     pub values: &'a Values,
+    pub(crate) sheet: &'a super::Sheet,
+    pub(crate) references: &'a super::indirection::References,
     /// One past the last row and column holding anything, bounding `A:A`.
     pub used: (u32, u32),
     /// The formula's own cell.

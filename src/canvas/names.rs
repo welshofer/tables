@@ -1,6 +1,6 @@
 //! Table names are a canvas convention. The engine still parses each A1 reference.
 
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use super::Table;
 use crate::engine::parse::{self, Tok};
@@ -142,11 +142,32 @@ fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) ->
             Some(next) if next != r.reference => {
                 out.replace_range(r.cell_start..r.span.end, &next.to_string());
             }
+
             None => out.replace_range(r.span, ErrorKind::Ref.text()),
             _ => {}
         }
     }
     out
+}
+
+/// Keep each reference identifiable while the parser decides whether its value is read.
+pub(super) fn value_references(input: &str) -> Vec<ReferenceSpan> {
+    let refs = references(input);
+    let mut marked = input.to_owned();
+    for (i, r) in refs.iter().enumerate().rev() {
+        marked.replace_range(r.span.clone(), &format!("A{}", i + 1));
+    }
+    let Ok(expr) = parse::parse(marked.strip_prefix('=').unwrap_or(&marked)) else {
+        return refs;
+    };
+    let mut read = HashSet::new();
+    expr.each_ref(&mut |r| {
+        read.insert(r.rect().min.row as usize);
+    });
+    refs.into_iter()
+        .enumerate()
+        .filter_map(|(i, r)| read.contains(&i).then_some(r))
+        .collect()
 }
 
 /// Capitalizes functions and cells, and closes parentheses left open. Table names stay as typed.

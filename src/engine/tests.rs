@@ -65,6 +65,81 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn address_text_functions_cover_modes_limits_and_wrong_arguments() {
+    check(&[
+        ("=ADDRESS(2,3)", "$C$2"),
+        ("=ADDRESS(2,3,2)", "C$2"),
+        ("=ADDRESS(2,3,3)", "$C2"),
+        ("=ADDRESS(2,3,4)", "C2"),
+        ("=ADDRESS(2,3,1,FALSE)", "R2C3"),
+        ("=ADDRESS(2,3,2,FALSE)", "R2C[3]"),
+        ("=ADDRESS(2,3,3,FALSE)", "R[2]C3"),
+        ("=ADDRESS(2,3,4,FALSE)", "R[2]C[3]"),
+        ("=ADDRESS(-1,0,4,FALSE)", "R[-1]C"),
+        ("=ADDRESS(0,-1,4,FALSE)", "RC[-1]"),
+        ("=ADDRESS(0,0,4,FALSE)", "RC"),
+        ("=ADDRESS(1,-1,2,FALSE)", "R1C[-1]"),
+        ("=ADDRESS(-1,1,3,FALSE)", "R[-1]C1"),
+        ("=ADDRESS(-1,1,2,FALSE)", "#VALUE!"),
+        ("=ADDRESS(-1,1,4,TRUE)", "#VALUE!"),
+        (
+            "=ADDRESS(2.9,3.9,,TRUE,\"Bob's sales\")",
+            "'Bob''s sales'::$C$2",
+        ),
+        ("=ADDRESS(1048576,16384)", "$XFD$1048576"),
+        ("=ADDRESS(0,1)", "#VALUE!"),
+        ("=ADDRESS(1,1,5)", "#VALUE!"),
+        ("=ADDRESS(\"no\",1)", "#VALUE!"),
+        ("=ADDRESS(1/0,1)", "#DIV/0!"),
+        ("=ADDRESS(1)", "#VALUE!"),
+        ("=ADDRESS(A5,1)", "#VALUE!"),
+        ("=ADDRESS(1e300,1)", "#VALUE!"),
+        ("=ADDRESS(1,1,1,TRUE,\"\",2)", "#VALUE!"),
+    ]);
+}
+
+#[test]
+fn address_text_functions_read_original_formulas_without_value_dependencies() {
+    let mut s = sheet(&[
+        ("A1", "=FORMULATEXT(A1)"),
+        ("B1", "=1/0"),
+        ("C1", "=FORMULATEXT(B1:B2)"),
+        ("D1", "=FORMULATEXT(A2)"),
+        ("E1", "=FORMULATEXT(B2)"),
+        ("F1", "=FORMULATEXT(1/0)"),
+        ("G1", "=FORMULATEXT(B1,B2)"),
+        ("H1", "=FORMULATEXT(\"B1\")"),
+    ]);
+    s.enter(pos("A2"), "=7");
+    s.restyle(Rect::cell(pos("A2")), |style| style.format = Format::Text);
+    let c = calc(&s);
+    for (p, value) in [
+        ("A1", "=FORMULATEXT(A1)"),
+        ("C1", "=1/0"),
+        ("D1", "#N/A"),
+        ("E1", "#N/A"),
+        ("F1", "#DIV/0!"),
+        ("G1", "#VALUE!"),
+        ("H1", "#VALUE!"),
+    ] {
+        assert_eq!(c.display(&s, pos(p)), value, "{p}");
+    }
+    s.enter(pos("B1"), "=2+3");
+    assert_eq!(calc(&s).display(&s, pos("C1")), "=2+3");
+    let s = sheet(&[
+        ("A1", "=FORMULATEXT(1/B1)"),
+        ("B1", "=2"),
+        ("C1", "=FORMULATEXT(1/B1)"),
+        ("D1", "=FORMULATEXT(LET(r,D1,r))"),
+    ]);
+    let c = calc(&s);
+    for p in ["A1", "C1"] {
+        assert_eq!(c.display(&s, pos(p)), "#VALUE!");
+    }
+    assert_eq!(c.display(&s, pos("D1")), "=FORMULATEXT(LET(r,D1,r))");
+}
+
+#[test]
 fn spark_keeps_the_numbers_and_reads_as_blocks_in_text() {
     // Text and blanks in the range are left out, and errors come through.
     check(&[

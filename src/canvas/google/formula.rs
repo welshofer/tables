@@ -87,6 +87,8 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("SPARK", _) => return None,
                 // Sheets takes no cumulative argument for NORM.S.DIST.
                 ("NORM.S.DIST", _) => return None,
+                // Address and formula text use canvas table names, not tab names.
+                ("ADDRESS" | "FORMULATEXT", _) => return None,
                 ("CONCAT", _) if args.len() != 2 => return None,
                 ("IFERROR" | "IFNA", _) if args.len() < 2 => return None,
                 // A trimmed table has fewer trailing blanks than the Google grid.
@@ -235,6 +237,8 @@ mod tests {
             "=SPARK(A1:A3)",
             "=NORM.S.DIST(-8,TRUE)",
             "=NORM.S.DIST(0)",
+            "=ADDRESS(2,2)",
+            "=FORMULATEXT(A1)",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),

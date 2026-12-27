@@ -102,6 +102,13 @@ pub(super) const FRACTIONS: &[Row] = &[
     Do("Up to 1 Digit", "fraction", ""),
     Do("Up to 2 Digits", "pattern:# ??/??", ""),
     Do("Up to 3 Digits", "pattern:# ???/???", ""),
+    Line,
+    Do("Halves", "pattern:# ?/2", ""),
+    Do("Quarters", "pattern:# ?/4", ""),
+    Do("Eighths", "pattern:# ?/8", ""),
+    Do("Sixteenths", "pattern:# ?/16", ""),
+    Do("Tenths", "pattern:# ?/10", ""),
+    Do("Hundredths", "pattern:# ?/100", ""),
 ];
 
 pub(super) fn fractional(format: Format) -> bool {

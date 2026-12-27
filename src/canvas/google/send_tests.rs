@@ -6,6 +6,29 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+#[test]
+fn fixed_fraction_styles_send_the_same_denominator_and_value() {
+    let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["16.15", "1.75"]])]);
+    for (col, pattern, shown) in [(0, "# ?/10", "16 2/10"), (1, "# ?/16", "1 12/16")] {
+        s.project_mut().active = (0, Pos::new(col, 0));
+        s.format(&format!("pattern:{pattern}"), &mut Tx::default());
+        assert_eq!(s.project().results.display(0, Pos::new(col, 0)), shown);
+    }
+    assert_eq!(s.sends(&mut google), done(2, 0));
+    for (col, pattern) in [(0, "# ?/10"), (1, "# ?/16")] {
+        assert_eq!(
+            google.cell(0, col, 0)["userEnteredFormat"]["numberFormat"]["pattern"],
+            pattern
+        );
+    }
+    assert_eq!(google.value(0, 0, 0)["numberValue"], 16.15);
+    assert_eq!(google.value(0, 1, 0)["numberValue"], 1.75);
+    let (back, _) = Canvas::linked(&google.sheets);
+    assert_eq!(back.project().results.display(0, Pos::new(0, 0)), "16 2/10");
+    assert_eq!(back.project().results.display(0, Pos::new(1, 0)), "1 12/16");
+    assert_eq!(s.sends(&mut google), done(0, 0));
+}
+
 /// A spreadsheet in memory that takes the same requests as Google.
 struct Google {
     sheets: Vec<Value>,

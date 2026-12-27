@@ -1,0 +1,46 @@
+#import <AppKit/AppKit.h>
+#import <stdatomic.h>
+
+static atomic_bool inverted;
+
+// Returns nil for an event that nobody should see.
+static NSEvent *look(NSEvent *event) {
+    static BOOL zooms;
+    const NSEventModifierFlags all = NSEventModifierFlagShift | NSEventModifierFlagControl
+        | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    inverted = event.directionInvertedFromDevice;
+    if ((event.modifierFlags & all) == NSEventModifierFlagOption) {
+        zooms = YES;
+    } else if (event.phase & (NSEventPhaseMayBegin | NSEventPhaseBegan)) {
+        zooms = NO;
+    }
+    // Scrolling coasts on when the fingers are gone. A zoom would go too far, and pan once Option
+    // is gone as well. Rune gets several events at a time and can't always tell them apart.
+    return zooms && event.momentumPhase != NSEventPhaseNone ? nil : event;
+}
+
+void tables_scrolling_watch(void) {
+    static id monitor;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!monitor) {
+            monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
+                                                            handler:^(NSEvent *event) {
+                return look(event);
+            }];
+        }
+    });
+}
+
+bool tables_scrolling_inverted(void) {
+    return inverted;
+}
+
+bool tables_scrolling_passes(bool option, CGScrollPhase phase, CGMomentumScrollPhase momentum) {
+    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -10);
+    CGEventSetFlags(event, option ? kCGEventFlagMaskAlternate : 0);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventScrollPhase, phase);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventMomentumPhase, momentum);
+    NSEvent *seen = look([NSEvent eventWithCGEvent:event]);
+    CFRelease(event);
+    return seen != nil;
+}

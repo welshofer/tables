@@ -4,6 +4,7 @@
 //! Nothing can be moved past that corner, and the camera stops there.
 
 mod gather;
+mod wheel;
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, names};
@@ -373,7 +374,12 @@ impl Canvas {
     pub(super) fn zoom_at(&mut self, next: f32, [x, y]: [f32; 2], tx: &mut Tx) {
         let old = self.project().zoom;
         let next = next.clamp(MIN_ZOOM, MAX_ZOOM);
-        if !next.is_finite() || next == old {
+        // What is being dragged would get away from the pointer.
+        let dragging = self.panning
+            || !self.drag_origins.is_empty()
+            || self.resizing.is_some()
+            || self.filling.is_some();
+        if dragging || !next.is_finite() || next == old {
             return;
         }
         // Keep the canvas point under the pointer still, as far as the corner allows.
@@ -444,6 +450,7 @@ impl Canvas {
             self.end_rename(true);
             self.notice = None;
             self.drag_origins.clear();
+            self.panning = table.is_none();
             d.data_xy = self.project().pan.get();
             if let Some(i) = table {
                 self.deselect_chart();
@@ -513,6 +520,7 @@ impl Canvas {
             return;
         }
         self.let_go();
+        self.panning = false;
         if !d.cancelled() && !moved {
             self.end_note();
             self.end_text();

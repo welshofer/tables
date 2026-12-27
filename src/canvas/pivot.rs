@@ -6,7 +6,7 @@ pub(super) mod options;
 use super::calc::Results;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
-use crate::engine::functions::{median, variance};
+use crate::engine::functions::{digits, median, variance};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{ErrorKind, literal_text};
 use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value, col_name, date};
@@ -18,6 +18,8 @@ use uuid::Uuid;
 
 const TOTAL: &str = "Grand Total";
 const NO_VALUE: &str = "(blank)";
+const UNSURE: &str =
+    "Show the amounts instead. This total is too close to zero to compare reliably.";
 /// The columns of a pivot table are as wide as their contents at first, up to this.
 const WIDE: f32 = 260.0;
 pub(super) const FIXED: &str =
@@ -136,6 +138,62 @@ impl Every {
 pub(super) struct Measure {
     pub(super) col: u32,
     pub(super) how: How,
+    #[serde(default)]
+    pub(super) show_as: ShowAs,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ShowAs {
+    #[default]
+    Values,
+    GrandTotal,
+    RowTotal,
+    ColumnTotal,
+    ParentGroup,
+    RunningTotal,
+    Difference,
+    PercentDifference,
+    Rank,
+}
+
+impl ShowAs {
+    pub(super) const ALL: [Self; 9] = [
+        Self::Values,
+        Self::GrandTotal,
+        Self::RowTotal,
+        Self::ColumnTotal,
+        Self::ParentGroup,
+        Self::RunningTotal,
+        Self::Difference,
+        Self::PercentDifference,
+        Self::Rank,
+    ];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Values => "Values",
+            Self::GrandTotal => "% of Grand Total",
+            Self::RowTotal => "% of Row Total",
+            Self::ColumnTotal => "% of Column Total",
+            Self::ParentGroup => "% of Parent Group",
+            Self::RunningTotal => "Running Total",
+            Self::Difference => "Difference from Previous",
+            Self::PercentDifference => "% Difference from Previous",
+            Self::Rank => "Rank",
+        }
+    }
+
+    fn percent(self) -> bool {
+        matches!(
+            self,
+            Self::GrandTotal
+                | Self::RowTotal
+                | Self::ColumnTotal
+                | Self::ParentGroup
+                | Self::PercentDifference
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,23 +312,55 @@ struct Tally {
     all: u32,
     numbers: u32,
     sum: f64,
+    lost: f64,
+    other: [f64; 2],
+    mixed: bool,
+    decimal: Option<(i128, i32)>,
     least: f64,
     most: f64,
     error: Option<ErrorKind>,
     /// All of them, for what can't be worked out as they come.
     list: Vec<f64>,
     unique: BTreeSet<Key>,
+    cached: std::cell::OnceCell<Value>,
+}
+
+fn add_sum(sum: f64, lost: f64, n: f64) -> [f64; 2] {
+    let next = sum + n;
+    let lost = lost
+        + if sum.abs() >= n.abs() {
+            (sum - next) + n
+        } else {
+            (n - next) + sum
+        };
+    [next, lost]
 }
 
 impl Tally {
     fn add(&mut self, value: &Value, how: How) {
+        self.cached.take();
         match value {
             Value::Empty => return,
             Value::Err(e) => _ = self.error.get_or_insert(*e),
             Value::Num(n) => {
                 let first = self.numbers == 0;
                 self.numbers += 1;
-                self.sum += n;
+                [self.sum, self.lost] = add_sum(self.sum, self.lost, *n);
+                // Decimal inputs need not inherit the rounding of their binary representation.
+                let decimal = digits(*n).and_then(|(b, y)| {
+                    let (a, x) = self.decimal.unwrap_or((0, y));
+                    let p = x.min(y);
+                    let scale = |n: i128, power: i32| {
+                        n.checked_mul(10i128.checked_pow((power - p) as u32)?)
+                    };
+                    Some((scale(a, x)?.checked_add(scale(b, y)?)?, p))
+                });
+                if let Some(decimal) = decimal {
+                    self.decimal = Some(decimal);
+                } else {
+                    self.mixed = true;
+                    self.other = add_sum(self.other[0], self.other[1], *n);
+                }
                 self.least = if first { *n } else { self.least.min(*n) };
                 self.most = if first { *n } else { self.most.max(*n) };
                 if matches!(
@@ -289,13 +379,36 @@ impl Tally {
     }
 
     fn result(&self, how: How) -> Value {
+        self.cached.get_or_init(|| self.calculate(how)).clone()
+    }
+
+    fn uncertain(&self, how: How) -> bool {
+        let decimal = self.decimal.map_or(0.0, |(n, p)| n as f64 * 10f64.powi(p));
+        self.mixed
+            && self.error.is_none()
+            && matches!(how, How::Sum | How::Average)
+            && self.result(how) != Value::Num(0.0)
+            && Key::new(Value::Num(decimal))
+                == Key::new(Value::Num(-(self.other[0] + self.other[1])))
+    }
+
+    fn calculate(&self, how: How) -> Value {
+        #[cfg(test)]
+        CALCULATIONS.set(CALCULATIONS.get() + 1);
+        let decimal = self
+            .decimal
+            .and_then(|(n, power)| format!("{n}e{power}").parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let sum = (!self.mixed)
+            .then_some(decimal)
+            .unwrap_or(self.sum + self.lost);
         match (how, self.error) {
             (How::Count, _) => Value::Num(self.all.into()),
             (How::Unique, _) => Value::num(self.unique.len() as f64),
             (_, Some(e)) => Value::Err(e),
             _ if self.numbers == 0 => Value::Empty,
-            (How::Sum, _) => Value::num(self.sum),
-            (How::Average, _) => Value::num(self.sum / f64::from(self.numbers)),
+            (How::Sum, _) => Value::num(sum),
+            (How::Average, _) => Value::num(sum / f64::from(self.numbers)),
             (How::Min, _) => Value::Num(self.least),
             (How::Max, _) => Value::Num(self.most),
             (How::Median, _) => median(self.list.clone()).map_or_else(Value::Err, Value::num),
@@ -307,6 +420,149 @@ impl Tally {
             (How::Variance, _) => variance(&self.list).map_or(Value::Empty, Value::num),
         }
     }
+}
+
+type Tallies = BTreeMap<[Option<Vec<Key>>; 2], Vec<Tally>>;
+
+#[cfg(test)]
+thread_local! { pub(super) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+thread_local! { pub(super) static CALCULATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+fn ratio(value: Value, base: Value) -> Value {
+    match (value, base) {
+        (Value::Empty, _) => Value::Empty,
+        (Value::Err(e), _) | (_, Value::Err(e)) => Value::Err(e),
+        (Value::Num(n), Value::Num(d)) if d != 0.0 => Value::num(n / d),
+        _ => Value::Empty,
+    }
+}
+
+fn sequence(how: ShowAs, keys: &[Vec<Key>], get: impl Fn(&Vec<Key>) -> Value) -> Vec<Value> {
+    let (mut out, mut all) = (vec![], Tally::default());
+    for group in
+        keys.chunk_by(|a, b| a[..a.len().saturating_sub(1)] == b[..b.len().saturating_sub(1)])
+    {
+        let (mut sum, mut ranks) = (Tally::default(), vec![]);
+        for key in group {
+            let value = get(key);
+            if how == ShowAs::RunningTotal {
+                sum.add(&value, How::Sum);
+                all.add(&value, How::Sum);
+                out.push(match value {
+                    Value::Empty => Value::Empty,
+                    _ => sum.result(How::Sum),
+                });
+            } else {
+                if let Value::Num(n) = value {
+                    ranks.push((Key::new(Value::Num(n)), out.len()));
+                }
+                out.push(value);
+            }
+        }
+        ranks.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        let (mut rank, mut previous) = (0, None);
+        for (n, (value, at)) in ranks.into_iter().enumerate() {
+            if previous.as_ref() != Some(&value) {
+                rank = n + 1;
+            }
+            previous = Some(value);
+            out[at] = Value::num(rank as f64);
+        }
+    }
+    out.push(all.result(How::Sum));
+    out
+}
+
+fn shown(
+    measure: &Measure,
+    m: usize,
+    place: [Option<Vec<Key>>; 2],
+    tallies: &Tallies,
+    siblings: &[Vec<Key>],
+    axis: usize,
+    total: bool,
+    (prepared, at, refused): (&mut Vec<Value>, usize, &mut bool),
+) -> Value {
+    if !prepared.is_empty() {
+        return prepared[at].clone();
+    }
+    let value = |place: &[Option<Vec<Key>>; 2]| {
+        #[cfg(test)]
+        LOOKUPS.set(LOOKUPS.get() + 1);
+        tallies
+            .get(place)
+            .and_then(|all| all.get(m))
+            .map_or(Value::Empty, |t| t.result(measure.how))
+    };
+    let raw = value(&place);
+    let mut base = [None, None];
+    match measure.show_as {
+        ShowAs::Values => return raw,
+        ShowAs::GrandTotal => base = [None, None],
+        ShowAs::RowTotal => base[0] = place[0].clone(),
+        ShowAs::ColumnTotal => base[1] = place[1].clone(),
+        ShowAs::ParentGroup => {
+            if siblings.first().is_some_and(|key| key.len() > 1) {
+                base = place.clone();
+                base[axis] = place[axis]
+                    .as_ref()
+                    .map(|key| key[..key.len() - 1].to_vec());
+            }
+        }
+        _ => {
+            if total && measure.show_as != ShowAs::RunningTotal {
+                return Value::Empty;
+            }
+            let key = place[axis].as_ref();
+            let amount = |key: &Vec<Key>| {
+                let mut own = place.clone();
+                own[axis] = Some(key.clone());
+                value(&own)
+            };
+            if measure.show_as == ShowAs::RunningTotal && siblings.iter().all(Vec::is_empty) {
+                return raw;
+            }
+            if matches!(measure.show_as, ShowAs::RunningTotal | ShowAs::Rank) {
+                if prepared.is_empty() {
+                    *prepared = sequence(measure.show_as, siblings, amount);
+                }
+                return prepared[at].clone();
+            }
+            let Value::Num(n) = raw else { return raw };
+            let previous = key
+                .map(|_| at)
+                .and_then(|at| at.checked_sub(1))
+                .filter(|at| {
+                    key.is_some_and(|key| {
+                        siblings[*at][..key.len().saturating_sub(1)]
+                            == key[..key.len().saturating_sub(1)]
+                    })
+                })
+                .map(|at| amount(&siblings[at]));
+            if measure.show_as == ShowAs::PercentDifference && previous.is_some() {
+                let mut base = place.clone();
+                base[axis] = Some(siblings[at - 1].clone());
+                *refused |= tallies
+                    .get(&base)
+                    .is_some_and(|all| all[m].uncertain(measure.how));
+            }
+            let difference = match previous {
+                Some(Value::Num(previous)) => Value::num(n - previous),
+                Some(Value::Err(e)) => Value::Err(e),
+                _ => Value::Empty,
+            };
+            return match measure.show_as {
+                ShowAs::PercentDifference => ratio(difference, previous.unwrap_or(Value::Empty)),
+                _ => difference,
+            };
+        }
+    }
+    *refused |= raw != Value::Empty
+        && tallies
+            .get(&base)
+            .is_some_and(|all| all[m].uncertain(measure.how));
+    ratio(raw, value(&base))
 }
 
 /// The same in any order: what is multiplied on the way can be larger than any number there is, or
@@ -587,7 +843,11 @@ impl Pivot {
             }
             let day = source.numbers(col).format.kind() == Format::Date;
             match numbers * 2 > filled && !day {
-                true => values.push(Measure { col, how: How::Sum }),
+                true => values.push(Measure {
+                    col,
+                    how: How::Sum,
+                    show_as: ShowAs::Values,
+                }),
                 false if filled > 0 => kinds.push((seen.len() < filled, day, col)),
                 false => {}
             }
@@ -607,6 +867,7 @@ impl Pivot {
             values.push(Measure {
                 col: group.col,
                 how: How::Count,
+                show_as: ShowAs::Values,
             });
         }
         Self {
@@ -614,6 +875,15 @@ impl Pivot {
             rows: vec![group],
             cols: vec![],
             values,
+        }
+    }
+
+    fn showing(&self, mode: ShowAs, cols: u32) -> ShowAs {
+        let count = |groups: &[Group]| groups.iter().filter(|g| g.col < cols).count();
+        let n = count(&self.rows);
+        match mode {
+            ShowAs::ParentGroup if n < 2 && (n > 0 || count(&self.cols) < 2) => ShowAs::GrandTotal,
+            _ => mode,
         }
     }
 
@@ -671,7 +941,7 @@ impl Pivot {
         // is written, and what is in each cell. None stands for all groups.
         let mut groups: [BTreeSet<Vec<Key>>; 2] = Default::default();
         let mut firsts: BTreeMap<(usize, Key), u32> = BTreeMap::new();
-        let mut tallies: BTreeMap<[Option<Vec<Key>>; 2], Vec<Tally>> = BTreeMap::new();
+        let mut tallies = Tallies::new();
         for row in source.rows() {
             let key =
                 |cols: &[Group]| -> Vec<Key> { cols.iter().map(|&g| source.key(g, row)).collect() };
@@ -683,20 +953,20 @@ impl Pivot {
                 let first = firsts.entry((n, source.key(g, row)));
                 first.or_insert(row);
             }
-            for (all_down, all_across) in
-                [(false, false), (false, true), (true, false), (true, true)]
-            {
-                let place = [
-                    (!all_down).then(|| own[0].clone()),
-                    (!all_across).then(|| own[1].clone()),
-                ];
-                let cell = tallies.entry(place);
-                let cell = cell.or_insert_with(|| vec![Tally::default(); values.len()]);
-                for (tally, m) in cell.iter_mut().zip(&values) {
-                    tally.add(&source.value(m.col, row), m.how);
+            let parents = (1..=own[0].len()).rev().map(|n| Some(own[0][..n].to_vec()));
+            for parent in parents.chain([None]) {
+                let stacks = (1..=own[1].len()).rev().map(|n| Some(own[1][..n].to_vec()));
+                for stack in stacks.chain([None]) {
+                    let cell = tallies.entry([parent.clone(), stack]);
+                    let cell = cell.or_insert_with(|| vec![Tally::default(); values.len()]);
+                    for (tally, m) in cell.iter_mut().zip(&values) {
+                        tally.add(&source.value(m.col, row), m.how);
+                    }
                 }
             }
         }
+        let axis = usize::from(down.is_empty());
+        let siblings: Vec<_> = groups[axis].iter().cloned().collect();
         let [lines, stacks] = groups;
         let lines = if down.is_empty() {
             BTreeSet::new()
@@ -743,7 +1013,10 @@ impl Pivot {
         }
         let titles: Vec<_> = values
             .iter()
-            .map(|m| format!("{} ({})", field(m.col), m.how.name()))
+            .map(|m| match self.showing(m.show_as, source.t.cols) {
+                ShowAs::Values => format!("{} ({})", field(m.col), m.how.name()),
+                show => format!("{} of {}, {}", m.how.name(), field(m.col), show.name()),
+            })
             .collect();
         for (n, stack) in stacks.iter().enumerate() {
             let group = stack.map(|keys| {
@@ -758,7 +1031,11 @@ impl Pivot {
             let group = group.or_else(|| (!across.is_empty()).then(|| TOTAL.into()));
             for m in 0..each {
                 let title = match (&group, titles.get(m)) {
-                    (Some(group), Some(title)) if each > 1 => format!("{group} · {title}"),
+                    (Some(group), Some(title))
+                        if each > 1 || values[m].show_as != ShowAs::Values =>
+                    {
+                        format!("{group} · {title}")
+                    }
                     (Some(group), _) => group.clone(),
                     (None, title) => title.cloned().unwrap_or_default(),
                 };
@@ -772,12 +1049,26 @@ impl Pivot {
 
         let looks: Vec<_> = values
             .iter()
-            .map(|m| match m.how.is_alike() {
-                true => source.numbers(m.col),
-                false => Style::default(),
+            .map(|m| match (m.show_as.percent(), m.how.is_alike()) {
+                _ if m.show_as == ShowAs::Rank => Style::default(),
+                (_, true)
+                    if m.show_as == ShowAs::Difference
+                        && source.numbers(m.col).format.kind() == Format::Date =>
+                {
+                    Style::default()
+                }
+                (true, _) => Style {
+                    format: Format::Percent,
+                    decimals: Some(2),
+                    ..Style::default()
+                },
+                (_, true) => source.numbers(m.col),
+                _ => Style::default(),
             })
             .collect();
         let mut before: Option<&Vec<Key>> = None;
+        let mut refused = false;
+        let mut prepared = vec![vec![]; values.len() * stacks.len()];
         let all = lines.iter().map(Some).chain(footer.then_some(None));
         for (n, key) in all.enumerate() {
             let line = n + 1;
@@ -806,17 +1097,23 @@ impl Pivot {
             before = key;
             for (n, stack) in stacks.iter().enumerate() {
                 let place = [key.cloned(), stack.cloned()];
-                let Some(tallies) = tallies.get(&place) else {
-                    continue;
-                };
-                for (m, (tally, measure)) in tallies.iter().zip(&values).enumerate() {
+                for (m, v) in values.iter().enumerate() {
                     let style = Style {
                         bold: key.is_none(),
                         ..looks[m]
                     };
-                    put(left + n * each + m, line, &tally.result(measure.how), style);
+                    let total = (!down.is_empty() && key.is_none())
+                        || (!across.is_empty() && stack.is_none());
+                    let slot = usize::from(axis == 0) * n * values.len() + m;
+                    let at = if axis == 0 { line - 1 } else { n };
+                    let state = (&mut prepared[slot], at, &mut refused);
+                    let value = shown(v, m, place.clone(), &tallies, &siblings, axis, total, state);
+                    put(left + n * each + m, line, &value, style);
                 }
             }
+        }
+        if refused {
+            return Err(UNSURE.into());
         }
         let (cols, rows) = (wide as u32, high as u32);
         let header_col = !down.is_empty();

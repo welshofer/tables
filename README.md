@@ -198,6 +198,10 @@ Tables picks what is most likely wanted: rows for the first column that repeats 
 - **Add Field** beside **Values** sums up a column. Click the field to count instead, also only different values, or for the average, median, minimum, maximum, product, standard deviation or variance. The same column can be there more than once.
 - Click a field to move it up or down, or from rows to columns. The × takes it out.
 
+In a value’s menu, **Show As** shows a share of the grand, row, column or parent total, a running total, a difference or percent difference from the previous group, or a rank (largest is first). Comparisons follow the innermost row groups, starting again inside each parent, or columns if there are no rows; a zero denominator leaves a blank. Add a value twice to see its amount and its share together. Agents use the same `show_as` choices in `summarize_table`.
+
+Pivot totals add decimals accurately and keep small remainders; ranks are plain whole numbers, and differences between dates are numbers of days. **% of Parent Group** uses the outer column group when there are no row fields, and becomes **% of Grand Total** if moving fields removes the parent. A calculated total that nearly cancels may ask you to choose **Values** instead of showing unreliable shares.
+
 Click a date field in **Rows** or **Columns** to group it by **Day**, **Week**, **Month**, **Quarter**, **Year** or **Weekday**, and by **Hour** if there are times. A new field starts with what fits its dates best. Add the same field again for months within years. **Group Numbers by Range** puts numbers into groups of the size you type: with 10, the number 9.99 is in **0–10** and 10 is in **10–20**.
 
 Times without dates offer **Hour**, with names such as “9 AM”; durations stay unique or use number ranges, and the same number field can appear twice with different range sizes. Press Return to keep a range size or Escape to cancel it; unfinished drafts end when you leave the field or undo, and never follow a field that moves or goes away.

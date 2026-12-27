@@ -12,7 +12,7 @@ mod table_format;
 mod text_tools;
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::pivot::{Every, Group, How, Measure, Pivot, Source};
+use super::pivot::{Every, Group, How, Measure, Pivot, ShowAs, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -139,6 +139,7 @@ fn tools() -> Vec<Json> {
                         "properties": {
                             "column": {"type": "string"},
                             "how": {"enum": How::ALL},
+                            "show_as": {"enum": ShowAs::ALL, "description": "Default: values. Running totals, differences and ranks use the innermost row field, or columns when there are no rows. Zero denominators give blank cells."},
                         },
                         "required": ["column", "how"],
                         "additionalProperties": false,
@@ -672,6 +673,8 @@ enum By {
 struct Wanted {
     column: String,
     how: How,
+    #[serde(default)]
+    show_as: ShowAs,
 }
 
 /// A column by its heading, or by its letter.
@@ -719,7 +722,11 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
     };
     let values = a.values.iter().map(|v| {
         let col = column(project, i, &v.column)?;
-        Ok::<_, String>(Measure { col, how: v.how })
+        Ok::<_, String>(Measure {
+            col,
+            how: v.how,
+            show_as: v.show_as,
+        })
     });
     let pivot = Pivot {
         source: t.id,

@@ -3,6 +3,7 @@
 //! A canvas begins in its top left corner, at zero, and goes on without end to the right and down.
 //! Nothing can be moved past that corner, and the camera stops there.
 
+mod anchor;
 mod gather;
 mod wheel;
 
@@ -10,6 +11,7 @@ use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, names};
 use crate::engine::refs::MAX_COLS;
 use crate::engine::{Cell, Pos};
+pub(super) use anchor::Anchor;
 use rune::{Drag, Live, Phase, Tx};
 
 pub(super) const GAP: f32 = 32.0;
@@ -371,21 +373,25 @@ impl Canvas {
         self.viewport.map(|v| (v - 2.0 * EDGE).max(1.0))
     }
 
-    pub(super) fn zoom_at(&mut self, next: f32, [x, y]: [f32; 2], tx: &mut Tx) {
-        let old = self.project().zoom;
+    pub(super) fn zoom_at(&mut self, next: f32, at: [f32; 2], tx: &mut Tx) {
         let next = next.clamp(MIN_ZOOM, MAX_ZOOM);
         // What is being dragged would get away from the pointer.
         let dragging = self.panning
             || !self.drag_origins.is_empty()
             || self.resizing.is_some()
             || self.pull.is_some();
-        if dragging || !next.is_finite() || next == old {
+        if dragging || !next.is_finite() || next == self.project().zoom {
             return;
         }
         // Keep the canvas point under the pointer still, as far as the corner allows.
-        let [px, py] = self.project().pan.get();
-        let delta = next.recip() - old.recip();
-        self.set_camera(next, [px + x * delta, py + y * delta], tx);
+        let last = self.anchor.take();
+        let p = self.project();
+        let last = last.filter(|anchor| anchor.holds(p, at));
+        let mut anchor = last.unwrap_or_else(|| Anchor::new(p, at));
+        let pan = anchor.follow(p.zoom, next, at);
+        self.set_camera(next, pan, tx);
+        (anchor.pointer, anchor.pan) = (at, self.project().pan.get());
+        self.anchor = Some(anchor);
     }
 
     fn set_camera(&mut self, zoom: f32, pan: [f32; 2], tx: &mut Tx) {
@@ -430,13 +436,15 @@ impl Canvas {
                 return self.set_camera(scale, start.map(|v| EDGE / scale - v), tx);
             }
         };
-        // About the middle of the window, but what is at an edge of the canvas stays there.
+        // About the middle of the window, but what is at an edge of the canvas stays there. Right
+        // after another zoom, it goes on from that.
+        let last = self.anchor.as_ref().filter(|a| a.holds(p, a.pointer));
         let pan = p.pan.get();
         let middle = [0, 1].map(|axis| match pan[axis] * p.zoom > EDGE - 0.5 {
             true => EDGE,
             false => self.viewport[axis] / 2.0,
         });
-        self.zoom_at(next, middle, tx);
+        self.zoom_at(next, last.map_or(middle, |anchor| anchor.pointer), tx);
     }
 
     pub(super) fn reset_layout(&mut self) {

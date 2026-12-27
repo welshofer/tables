@@ -423,6 +423,8 @@ struct Canvas {
     drag_origins: Vec<(usize, [f32; 2])>,
     /// Whether the canvas itself is being dragged.
     panning: bool,
+    /// Where zooming began, for as long as nothing else happens.
+    anchor: Option<layout::Anchor>,
     guides: Vec<guides::Guide>,
     /// How far what is dragged was moved to meet them.
     snapped: [f32; 2],
@@ -516,6 +518,7 @@ impl Canvas {
             menus: Default::default(),
             drag_origins: vec![],
             panning: false,
+            anchor: None,
             guides: vec![],
             snapped: [0.0; 2],
             viewport: [0.0; 2],

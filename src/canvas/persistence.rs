@@ -23,7 +23,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // before 4, and notes, hidden rows, row heights, footers, rules and more before 5. Before 6 a
 // canvas had no edges, and its objects could be anywhere. Before 7 there were no pivot tables, and
 // before 8 their charts didn't grow with them. Before 9 values had five ways to be summed up.
-pub(super) const VERSION: u32 = 9;
+pub(super) const VERSION: u32 = 10;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -34,6 +34,8 @@ struct Workspace {
     window: (f32, f32),
     sidebar: bool,
     inspector: bool,
+    #[serde(default = "shown")]
+    autocompleting: bool,
     current: usize,
     chart_preview: Option<SavedSource>,
     projects: Vec<SavedProject>,
@@ -466,6 +468,7 @@ impl Workspace {
             window: s.window,
             sidebar: s.sidebar,
             inspector: s.inspector,
+            autocompleting: s.autocompleting,
             current: s.current,
             chart_preview: s
                 .chart_data
@@ -516,6 +519,7 @@ impl Workspace {
         }
         s.sidebar = self.sidebar;
         s.inspector = self.inspector;
+        s.autocompleting = self.autocompleting;
         s.window = self.window;
         s.initial_layout = false;
         Ok(s)

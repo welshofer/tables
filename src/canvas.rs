@@ -10,6 +10,7 @@ pub(super) mod cli;
 mod clipboard;
 mod columns;
 mod commands;
+mod completion;
 mod continued;
 mod controls;
 mod files;
@@ -517,6 +518,8 @@ struct Canvas {
     dots: rune::Pixels,
     editing: Option<Place>,
     input: TextEdit,
+    autocompleting: bool,
+    completion: completion::Completion,
     /// Started by typing over the cell, so the arrow keys finish it instead of moving the caret.
     /// A click into the text ends that.
     fresh: bool,
@@ -614,6 +617,8 @@ impl Canvas {
             dots: view::dot_tile(),
             editing: None,
             input: TextEdit::new(""),
+            autocompleting: true,
+            completion: Default::default(),
             fresh: false,
             assist: Default::default(),
             functions: None,
@@ -892,16 +897,21 @@ impl Canvas {
             place
         };
         self.end_rename(true);
-        if self.editing.is_none() {
+        let starting = self.editing.is_none();
+        if starting {
             self.project_mut().far = None;
             let text = typed.map_or_else(|| self.raw(), Cow::Borrowed).into_owned();
             self.input = TextEdit::new(text);
             self.input.set_caret(self.input.text.len());
             self.assist = Default::default();
+            self.completion = Default::default();
         }
         self.fresh = typed.is_some();
         self.editing = Some(place);
         tx.focus(place.key(), false);
+        if starting && typed.is_some() {
+            self.complete_text(tx);
+        }
         tx.instant();
     }
 
@@ -927,6 +937,7 @@ impl Canvas {
     }
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
+        self.completion = Default::default();
         self.end_note();
         self.end_text();
         if self.editing.take().is_none() {
@@ -1132,6 +1143,9 @@ impl Canvas {
     }
 
     fn edit_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.completion_key(ev) {
+            return true;
+        }
         if self.suggest_key(ev, tx) {
             return true;
         }

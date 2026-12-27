@@ -59,6 +59,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Duplicate", "duplicate", "cmd+d"),
             Do("Delete", "delete", ""),
             Line,
+            Do("Complete While Typing", "autocomplete", ""),
+            Line,
             More(
                 "Find",
                 &[
@@ -435,6 +437,7 @@ impl Canvas {
         };
         let styled = cells || words.is_some();
         match id {
+            "autocomplete" => Some(self.autocompleting),
             "bold" => Some(styled && style.bold),
             "italic" => Some(styled && style.italic),
             "underline" => Some(styled && style.underline),
@@ -550,6 +553,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
+            "autocomplete" => true,
             "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
             "show-rows" | "show-cols" => p.has_hidden(id == "show-cols"),
             "copy-style" => self.can_copy_style(),
@@ -605,6 +609,7 @@ impl Canvas {
             self.finish(true, tx);
         }
         match id {
+            "autocomplete" => self.toggle_completion(tx),
             "undo" | "redo" => self.undo(id == "redo", tx),
             "new" => self.new_project(tx),
             "duplicate-canvas" => self.canvas_action("duplicate", tx),

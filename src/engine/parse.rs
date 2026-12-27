@@ -45,6 +45,8 @@ pub struct Token {
 
 #[derive(Clone, Debug)]
 pub enum Expr {
+    /// An argument already evaluated by a function, never written in a formula.
+    Cached(super::eval::Arg, Option<super::refs::Rect>),
     Num(f64),
     Str(String),
     Bool(bool),

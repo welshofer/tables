@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::calendar;
 use super::date;
 use super::engineering;
-use super::eval::{Arg, Env, Res};
+use super::eval::{Arg, Computed, Env, Grid, Res};
 use super::maths;
 use super::money;
 use super::parse::Expr;
@@ -110,6 +110,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "EXACT" "text1, text2" "True when texts match exactly";
     "EXP" "power" "e raised to a power";
     "FACT" "number" "Factorial of a number";
+    "FILTER" "range, include, [if_empty]" "Keeps rows or columns that meet a condition";
     "FIND" "search, text, [start]" "Position of text, matching case";
     "FIXED" "number, [places], [no_commas]" "Writes a number with this many decimals";
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
@@ -228,6 +229,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "RSQ" "y_range, x_range" "Share of variation explained by a straight line";
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
     "SECOND" "time" "Second of a time";
+    "SEQUENCE" "rows, [columns], [start], [step]" "Makes rows and columns of consecutive numbers";
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
     "SINH" "number" "Hyperbolic sine";
@@ -235,6 +237,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SLN" "cost, salvage, life" "Even loss of value";
     "SLOPE" "y_range, x_range" "Steepness of the closest straight line";
     "SMALL" "range, n" "The nth smallest number";
+    "SORT" "range, [column], [ascending], [by_column]" "Sorts rows or columns by their values";
     "SPARK" "range, …" "Draws the numbers as a small line";
     "SQRT" "number" "Square root";
     "SQRTPI" "number" "Square root of a number times pi";
@@ -263,9 +266,11 @@ pub const FUNCTIONS: &[Function] = functions! {
     "TIME" "hour, minute, second" "Makes a time of day";
     "TIMEVALUE" "text" "Turns text into a time of day";
     "TODAY" "" "Today’s date";
+    "TRANSPOSE" "range" "Turns rows into columns";
     "TRIM" "text" "Removes extra spaces";
     "TRIMMEAN" "range, proportion" "Mean after removing equal shares from both ends";
     "TRUNC" "number, [places]" "Cuts off decimals";
+    "UNIQUE" "range, [by_column], [exactly_once]" "Keeps different rows or columns";
     "UPPER" "text" "Makes text uppercase";
     "VALUE" "text" "Turns text into a number";
     "VAR" "range, …" "Variance of a sample";
@@ -325,6 +330,17 @@ pub(super) struct Args<'e, 'v> {
 }
 
 impl Args<'_, '_> {
+    pub(super) fn grid(&self, i: usize) -> Res<Grid> {
+        let arg = self.env.arg(self.args.get(i).ok_or(BAD)?);
+        match arg {
+            Arg::Val(Value::Err(e))
+            | Arg::One(Computed {
+                value: Value::Err(e),
+                ..
+            }) => Err(e),
+            a => self.env.grid(&a),
+        }
+    }
     pub(super) fn len(&self) -> usize {
         self.args.len()
     }
@@ -374,9 +390,16 @@ impl Args<'_, '_> {
     }
 
     pub(super) fn range(&self, i: usize) -> Res<Rect> {
+        if let Some(Expr::Cached(_, Some(r))) = self.args.get(i) {
+            return Ok(*r);
+        }
         match self.args.get(i).map(|e| self.env.arg(e)) {
             Some(Arg::Range(r)) => Ok(r),
             Some(Arg::Val(Value::Err(e))) => Err(e),
+            Some(Arg::One(Computed {
+                value: Value::Err(e),
+                ..
+            })) => Err(e),
             _ => Err(BAD),
         }
     }
@@ -389,6 +412,16 @@ impl Args<'_, '_> {
             match self.env.arg(e) {
                 Arg::Missing => out.push(0.0),
                 Arg::Val(v) => out.push(v.as_num()?),
+                Arg::One(c) => out.push(c.value.as_num()?),
+                Arg::Grid(g) => {
+                    for c in g.cells.iter() {
+                        match c.value {
+                            Value::Num(n) => out.push(n),
+                            Value::Err(e) => return Err(e),
+                            _ => {}
+                        }
+                    }
+                }
                 Arg::Range(r) => {
                     for (_, v) in self.env.filled(r) {
                         match v {
@@ -453,6 +486,13 @@ impl Args<'_, '_> {
             match self.env.arg(e) {
                 Arg::Missing => out.push(Value::Empty),
                 Arg::Val(v) => out.push(v),
+                Arg::One(c) => out.push(c.value),
+                Arg::Grid(g) => out.extend(
+                    g.cells
+                        .iter()
+                        .map(|c| c.value.clone())
+                        .filter(|v| *v != Value::Empty),
+                ),
                 Arg::Range(r) => {
                     let mut cells: Vec<_> = self.env.filled(r).collect();
                     cells.sort_by_key(|(p, _)| (p.row, p.col));
@@ -547,6 +587,8 @@ impl Args<'_, '_> {
             match self.env.arg(e) {
                 Arg::Missing => add(&Value::Empty)?,
                 Arg::Val(v) => add(&v)?,
+                Arg::One(c) => add(&c.value)?,
+                Arg::Grid(g) => g.cells.iter().try_for_each(|c| add(&c.value))?,
                 // `A:A` ends with the last cell in use.
                 // Blanks leave nothing without a separator. There can be millions of them.
                 Arg::Range(r) if skip_empty || between.is_empty() => {
@@ -938,6 +980,72 @@ pub(super) fn check_len(n: usize) -> Res<()> {
     if n > MAX_TEXT { Err(BAD) } else { Ok(()) }
 }
 
+pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed> {
+    if find(name).is_none() {
+        return Err(ErrorKind::Name);
+    }
+    let ranges = matches!(name, "COUNTBLANK" | "SUMPRODUCT" | "ROW" | "COLUMN")
+        || matches!(name, "INDEX" | "MATCH" | "XMATCH" | "LOOKUP")
+        || matches!(name, "VLOOKUP" | "HLOOKUP" | "XLOOKUP")
+        || matches!(name, "CORREL" | "SLOPE" | "INTERCEPT")
+        || matches!(name, "FORECAST" | "RSQ" | "STEYX" | "XIRR" | "XNPV")
+        || matches!(name, "COVARIANCE.P" | "COVARIANCE.S")
+        || name.ends_with("IF")
+        || name.ends_with("IFS");
+    let (mut cached, mut values, mut used) = (args.to_vec(), None, env.used);
+    let mut left = MAX_COLS;
+    for (i, e) in args.iter().enumerate() {
+        if name == "XLOOKUP" && i == 3
+            || matches!(
+                e,
+                Expr::Ref(_)
+                    | Expr::Num(_)
+                    | Expr::Str(_)
+                    | Expr::Bool(_)
+                    | Expr::Err(_)
+                    | Expr::Missing
+                    | Expr::Cached(_, _)
+            )
+        {
+            continue;
+        }
+        let arg = env.arg(e);
+        let arg = match arg {
+            Arg::Val(value) => Arg::One(Computed {
+                value,
+                format: env.format_of(e),
+            }),
+            a => a,
+        };
+        let rect = if ranges && matches!(arg, Arg::Grid(_)) {
+            let g = env.grid(&arg)?;
+            let r = Rect::new(Pos::new(left, 0), Pos::new(left + g.cols - 1, g.rows() - 1));
+            let values = values.get_or_insert_with(|| env.values.clone());
+            values.extend(
+                g.cells
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, c)| (Pos::new(left + i as u32 % g.cols, i as u32 / g.cols), c)),
+            );
+            used = (r.max.col + 1, used.1.max(g.rows()));
+            left = used.0;
+            Some(r)
+        } else {
+            None
+        };
+        cached[i] = Expr::Cached(arg, rect);
+    }
+    let env = Env {
+        values: values.as_ref().unwrap_or(env.values),
+        used,
+        ..env.clone()
+    };
+    let value = call(&env, name, &cached)?;
+    let format = env.format_of(&Expr::Call(name.into(), cached));
+    Ok(Computed { value, format })
+}
+
 pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
     let a = Args { env, args };
     let num = |n: f64| Ok(Value::num(n));
@@ -1276,8 +1384,16 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         } else {
             env.at.col
         }) + 1.0),
-        "ROWS" => num(f64::from(a.range(0)?.rows())),
-        "COLUMNS" => num(f64::from(a.range(0)?.cols())),
+        "ROWS" | "COLUMNS" => {
+            let arg = env.arg(args.first().ok_or(BAD)?);
+            let (cols, rows) = if let Arg::Range(r) = arg {
+                (r.cols(), r.rows())
+            } else {
+                let g = a.grid(0)?;
+                (g.cols, g.rows())
+            };
+            num(f64::from(if name == "ROWS" { rows } else { cols }))
+        }
 
         // Text
         "HYPERLINK" => {

@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+pub use super::arrays::Grid;
 use super::functions;
 use super::parse::{Expr, Op};
 use super::pattern::Pattern;
@@ -49,13 +50,67 @@ pub struct Named {
 #[derive(Clone, Debug)]
 pub enum Arg {
     Val(Value),
+    One(Computed),
     Range(Rect),
+    Grid(Grid),
     Missing,
 }
 
 pub type Res<T> = Result<T, ErrorKind>;
 
 impl Env<'_> {
+    pub fn grid(&self, a: &Arg) -> Res<Grid> {
+        match a {
+            Arg::Grid(g) => Ok(g.clone()),
+            Arg::Range(r) => {
+                let r = if r.rows() >= super::refs::MAX_ROWS || r.cols() >= super::refs::MAX_COLS {
+                    self.clip(*r).unwrap_or(Rect::cell(r.min))
+                } else {
+                    *r
+                };
+                Grid::size(r.cols(), r.rows())?;
+                Ok(Grid::new(
+                    r.cols(),
+                    r.iter()
+                        .map(|p| {
+                            self.values.get(&p).cloned().unwrap_or(Computed {
+                                value: Value::Empty,
+                                format: Format::Auto,
+                            })
+                        })
+                        .collect(),
+                ))
+            }
+            Arg::One(c) => Ok(Grid::new(1, vec![c.clone()])),
+            _ => Ok(Grid::new(
+                1,
+                vec![Computed {
+                    value: self.scalar(a),
+                    format: Format::Auto,
+                }],
+            )),
+        }
+    }
+
+    pub fn computed(&self, e: &Expr) -> Computed {
+        let a = self.arg(e);
+        Computed {
+            value: self.scalar(&a),
+            format: self.arg_format(&a, e),
+        }
+    }
+
+    pub(super) fn arg_format(&self, a: &Arg, e: &Expr) -> Format {
+        match a {
+            Arg::One(c) => c.format,
+            Arg::Grid(g) => g.at(0, 0).format,
+            Arg::Range(r) if r.is_single() => {
+                self.values.get(&r.min).map_or(Format::Auto, |c| c.format)
+            }
+            _ => self.format_of(e),
+        }
+    }
+
     pub fn get(&self, p: Pos) -> Value {
         self.values
             .get(&p)
@@ -97,30 +152,110 @@ impl Env<'_> {
     }
 
     pub fn eval(&self, e: &Expr) -> Value {
-        self.try_eval(e).unwrap_or_else(Value::Err)
+        self.scalar(&self.arg(e))
     }
 
     pub fn arg(&self, e: &Expr) -> Arg {
         match e {
-            Expr::Missing => Arg::Missing,
+            Expr::Cached(a, _) => a.clone(),
+            Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Err(_) | Expr::Missing => {
+                Arg::Val(self.try_eval(e).unwrap_or_else(Value::Err))
+            }
             Expr::Ref(r) => Arg::Range(r.rect()),
             Expr::Name(name) => match self.named(name) {
                 Some(named) => named.arg.clone(),
                 None => Arg::Val(Value::Err(ErrorKind::Name)),
             },
             Expr::Call(name, args) if name == "LET" => {
-                match self.naming(args, |env, e| (env.arg(e), Format::Auto)) {
+                match self.naming(args, |env, e| {
+                    let a = env.arg(e);
+                    let format = env.arg_format(&a, e);
+                    (a, format)
+                }) {
                     Ok((env, result)) => env.arg(result),
                     Err(e) => Arg::Val(Value::Err(e)),
                 }
             }
-            e => Arg::Val(self.eval(e)),
+            Expr::Call(name, args)
+                if name == "INDEX" || super::arrays::known(name) || super::arrays::lazy(name) =>
+            {
+                super::arrays::call(self, name, args).unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+            }
+            Expr::Call(name, args) => functions::computed(self, name, args)
+                .map(Arg::One)
+                .unwrap_or_else(|e| Arg::Val(Value::Err(e))),
+            Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => self
+                .unary_arg(e, self.arg(a))
+                .unwrap_or_else(|e| Arg::Val(Value::Err(e))),
+            Expr::Binary(op, a, b) => self
+                .binary_arg(*op, self.arg(a), self.arg(b))
+                .unwrap_or_else(|e| Arg::Val(Value::Err(e))),
         }
+    }
+
+    fn unary_arg(&self, e: &Expr, arg: Arg) -> Res<Arg> {
+        let array = matches!(arg, Arg::Grid(_));
+        let g = self.grid(&arg)?;
+        let cells = g
+            .cells
+            .iter()
+            .map(|c| {
+                let value = if matches!(e, Expr::Plus(_)) {
+                    c.value.clone()
+                } else {
+                    c.value
+                        .as_num()
+                        .map(|n| {
+                            Value::num(if matches!(e, Expr::Neg(_)) {
+                                -n
+                            } else {
+                                n / 100.0
+                            })
+                        })
+                        .unwrap_or_else(Value::Err)
+                };
+                let format = if matches!(e, Expr::Percent(_)) {
+                    Format::Percent
+                } else {
+                    c.format
+                };
+                Computed { value, format }
+            })
+            .collect();
+        let g = Grid::new(g.cols, cells);
+        Ok(if array { Arg::Grid(g) } else { g.arg() })
+    }
+
+    fn binary_arg(&self, op: Op, a: Arg, b: Arg) -> Res<Arg> {
+        let array = matches!(a, Arg::Grid(_)) || matches!(b, Arg::Grid(_));
+        let (a, b) = (self.grid(&a)?, self.grid(&b)?);
+        let (na, nb) = (a.cells.len(), b.cells.len());
+        if na != 1 && nb != 1 && (a.cols, a.rows()) != (b.cols, b.rows()) {
+            return Err(ErrorKind::Value);
+        }
+        let cols = if na == 1 { b.cols } else { a.cols };
+        let cells = (0..na.max(nb))
+            .map(|i| {
+                let (a, b) = (&a.cells[i % na], &b.cells[i % nb]);
+                let value = self
+                    .binary(op, &a.value, &b.value)
+                    .unwrap_or_else(Value::Err);
+                let [a, b] = [a, b].map(|c| Box::new(Expr::Cached(Arg::One(c.clone()), None)));
+                Computed {
+                    value,
+                    format: self.format_of(&Expr::Binary(op, a, b)),
+                }
+            })
+            .collect();
+        let g = Grid::new(cols, cells);
+        Ok(if array { Arg::Grid(g) } else { g.arg() })
     }
 
     /// What can be said about an argument without working it out.
     fn plain(&self, e: &Expr) -> Arg {
         match e {
+            Expr::Cached(_, Some(r)) => Arg::Range(*r),
+            Expr::Cached(a, _) => a.clone(),
             Expr::Ref(_) | Expr::Num(_) | Expr::Name(_) => self.arg(e),
             Expr::Call(name, args) if name == "LET" => {
                 match self.naming(args, |env, e| (env.plain(e), Format::Auto)) {
@@ -168,14 +303,17 @@ impl Env<'_> {
     pub fn scalar(&self, a: &Arg) -> Value {
         match a {
             Arg::Val(v) => v.clone(),
+            Arg::One(c) => c.value.clone(),
             Arg::Missing => Value::Empty,
             Arg::Range(r) if r.is_single() => self.get(r.min),
-            Arg::Range(_) => Value::Err(ErrorKind::Value),
+            Arg::Grid(g) if g.cells.len() == 1 => g.cells[0].value.clone(),
+            Arg::Range(_) | Arg::Grid(_) => Value::Err(ErrorKind::Array),
         }
     }
 
     fn try_eval(&self, e: &Expr) -> Res<Value> {
         Ok(match e {
+            Expr::Cached(a, _) => self.scalar(a),
             Expr::Num(n) => Value::num(*n),
             Expr::Str(s) => Value::text(s.as_str()),
             Expr::Bool(b) => Value::Bool(*b),
@@ -225,6 +363,12 @@ impl Env<'_> {
         use Format::{Auto, Currency, Date, Percent, Text};
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {
+            Expr::Cached(a, _) => match a {
+                Arg::One(c) => c.format,
+                Arg::Grid(g) => g.at(0, 0).format,
+                Arg::Range(r) => self.range_format(*r),
+                _ => Auto,
+            },
             Expr::Ref(r) => self.range_format(r.rect()),
             Expr::Name(name) => self.named(name).map_or(Auto, |named| named.format),
             Expr::Call(name, args) if name == "LET" => {
@@ -267,6 +411,7 @@ impl Env<'_> {
                     "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "CEILING" | "FLOOR" | "CEILING.MATH"
                     | "FLOOR.MATH" | "INT" | "TRUNC" | "ABS" | "LARGE" | "SMALL" | "STDEV"
                     | "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" | "INDEX" => first(0, 1),
+                    "FILTER" | "UNIQUE" | "SORT" | "TRANSPOSE" => first(0, 1),
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
                     "SUMPRODUCT" if first(0, args.len()) != Auto => {
                         let mut all = args.iter().map(|a| self.format_of(a));
@@ -275,7 +420,15 @@ impl Env<'_> {
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
                     "XLOOKUP" => first(2, 3),
-                    "VLOOKUP" => match [1, 2].map(|i| args.get(i).map(|a| self.plain(a))) {
+                    "VLOOKUP" => match [1, 2].map(|i| {
+                        args.get(i).map(|a| {
+                            if i == 2 {
+                                Arg::Val(self.eval(a))
+                            } else {
+                                self.plain(a)
+                            }
+                        })
+                    }) {
                         [Some(Arg::Range(r)), Some(Arg::Val(Value::Num(n)))] if n >= 1.0 => {
                             let col = r.min.col + n as u32 - 1;
                             self.range_format(Rect::new(
@@ -313,6 +466,9 @@ impl Env<'_> {
     }
 }
 
+pub(super) fn several(a: &Arg) -> bool {
+    matches!(a, Arg::Grid(g) if g.cells.len() > 1) || matches!(a, Arg::Range(r) if !r.is_single())
+}
 trait Pipe: Sized {
     fn pipe<T>(self, f: impl FnOnce(Self) -> T) -> T {
         f(self)

@@ -5,7 +5,7 @@ use super::{MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, names};
 use crate::engine::{
     Format,
     functions::FUNCTIONS,
-    parse::{self, Expr},
+    parse::{self, Expr, Op},
     refs::Reference,
 };
 
@@ -23,6 +23,7 @@ pub(super) fn extent(r: &Reference) -> (u32, u32) {
 enum Gives<'e> {
     One,
     Cells(&'e Reference),
+    Array,
 }
 
 /// The names that LET gives, as far as they count here.
@@ -35,6 +36,7 @@ fn supported(expr: &Expr) -> bool {
 /// Nothing if the canvas can't work it out, or if it gives several cells where one value goes.
 fn one<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<()> {
     match gives(expr, names)? {
+        Gives::Array => None,
         Gives::Cells(r) if !r.rect().is_single() => None,
         _ => Some(()),
     }
@@ -43,6 +45,7 @@ fn one<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<()> {
 /// Nothing if the canvas can't work it out.
 fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
     match expr {
+        Expr::Cached(_, _) => return None,
         Expr::Err(_) => return None,
         Expr::Num(n) if !n.is_finite() => return None,
         Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Missing => (),
@@ -53,10 +56,20 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
         }
         // Others are ranges that only Google knows.
         Expr::Name(name) => return Some(names.iter().rev().find(|(own, _)| own == name)?.1),
-        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => one(a, names)?,
+        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => return gives(a, names),
         Expr::Binary(_, a, b) => {
-            one(a, names)?;
-            one(b, names)?;
+            let (a, b) = (gives(a, names)?, gives(b, names)?);
+            if let Some(g) = [a, b].into_iter().find(
+                |g| matches!(g, Gives::Cells(r) if r.start.row.is_none() || r.start.col.is_none()),
+            ) {
+                return Some(g);
+            }
+            let many = |g| {
+                matches!(g, Gives::Array) || matches!(g, Gives::Cells(r) if !r.rect().is_single())
+            };
+            if many(a) || many(b) {
+                return Some(Gives::Array);
+            }
         }
         Expr::Call(name, args) if name == "LET" => {
             let (result, pairs) = args.split_last()?;
@@ -81,7 +94,8 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 return None;
             }
             let given: Option<Vec<_>> = args.iter().map(|arg| gives(arg, names)).collect();
-            match (name.as_str(), given?.first()) {
+            let given = given?;
+            match (name.as_str(), given.first()) {
                 ("COLUMN", _) => return None, // Disabled by the canvas evaluator.
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
                 ("SPARK", _) => return None,
@@ -90,6 +104,31 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
                 ("CONCAT", _) if args.len() != 2 => return None,
+                ("FILTER", _) if args.len() != 2 => return None,
+                ("IF" | "CHOOSE" | "SWITCH", _)
+                    if args.first().is_none_or(|e| one(e, names).is_none()) =>
+                {
+                    return None;
+                }
+                ("IFS", _) if args.iter().step_by(2).any(|e| one(e, names).is_none()) => {
+                    return None;
+                }
+                ("SORT", _)
+                    if args.len() != 3
+                        || one(&args[1], names).is_none()
+                        || !matches!(
+                            &args[2],
+                            Expr::Bool(_)
+                                | Expr::Num(0.0 | 1.0)
+                                | Expr::Binary(
+                                    Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge,
+                                    _,
+                                    _
+                                )
+                        ) =>
+                {
+                    return None;
+                }
                 ("IFERROR" | "IFNA", _) if args.len() < 2 => return None,
                 // A trimmed table has fewer trailing blanks than the Google grid.
                 ("ROWS" | "COLUMNS" | "COUNTBLANK", Some(Gives::Cells(r)))
@@ -98,6 +137,35 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                     return None;
                 }
                 _ => (),
+            }
+            if name == "SEQUENCE" {
+                let single = matches!(args.first(), Some(Expr::Num(1.0)))
+                    && matches!(args.get(1), None | Some(Expr::Num(1.0) | Expr::Missing));
+                return Some(if single { Gives::One } else { Gives::Array });
+            }
+            if matches!(name.as_str(), "FILTER" | "SORT" | "UNIQUE" | "TRANSPOSE") {
+                return Some(match given.first() {
+                    Some(Gives::One) => Gives::One,
+                    Some(Gives::Cells(r)) if r.start.row.is_none() || r.start.col.is_none() => {
+                        return None;
+                    }
+                    Some(Gives::Cells(r)) if r.rect().is_single() => Gives::One,
+                    _ => Gives::Array,
+                });
+            }
+            if matches!(
+                name.as_str(),
+                "IF" | "IFERROR" | "IFNA" | "IFS" | "SWITCH" | "CHOOSE"
+            ) {
+                if let Some(g) = given.iter().find(|g| {
+                    matches!(g, Gives::Cells(r) if r.start.row.is_none() || r.start.col.is_none())
+                }) { return Some(*g); }
+                if given.iter().any(|g| {
+                    matches!(g, Gives::Array)
+                        || matches!(g, Gives::Cells(r) if !r.rect().is_single())
+                }) {
+                    return Some(Gives::Array);
+                }
             }
         }
     }
@@ -232,6 +300,11 @@ mod tests {
             "=A1:B3+1",
             "=ROWS(A:A)",
             "=ROUND(1.25,1,1)",
+            "=SUM(SORT(A1:C3,1,1-2))",
+            "=IFERROR(INDEX(SORT(A1:A2,B1:B2,TRUE),1,1),A1)",
+            "=COLUMNS(TRANSPOSE(A:A))",
+            "=COLUMNS(TRANSPOSE(A:A+0))",
+            "=ROWS(IF(B1,A:A+0,A1))",
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
             "=SPARK(A1:A3)",
@@ -261,6 +334,10 @@ mod tests {
             "=LET(cell,A1:A1,cell*2)+A2:A2",
             "=SUM(LET(all,A1:A2,all))",
             "=SUM(1,2,3,4,5)",
+            "=SUM(FILTER(A1:A3,B1:B3>100))",
+            "=ROWS(UNIQUE(A1:A3))",
+            "=TRANSPOSE(SEQUENCE(1))",
+            r#"=TEXTJOIN(", ",TRUE,SORT(A1:C3,2,FALSE))"#,
             r#"=TEXTJOIN("-",FALSE,A1:A3)"#,
             r#"=SWITCH(A1,1,"a",2,"b","c")"#,
         ] {

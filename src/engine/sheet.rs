@@ -1105,18 +1105,18 @@ impl Calc {
                 {
                     self.evaluated += 1;
                 }
-                let value = match env.eval(expr) {
+                let computed = env.computed(expr);
+                let value = match computed.value {
                     Value::Empty => Value::Num(0.0),
                     v => v,
                 };
-                let format = env.format_of(expr);
                 if matches!(expr, Expr::Call(name, _) if name == "HYPERLINK")
                     && matches!(value, Value::Text(_))
                     && let Some(url) = link.into_inner()
                 {
                     self.links.insert(p, url);
                 }
-                self.finish(p, value, format, sheet);
+                self.finish(p, value, computed.format, sheet);
                 marks.insert(p, Mark::Done);
                 stack.pop();
             }

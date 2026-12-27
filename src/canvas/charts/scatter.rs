@@ -4,6 +4,16 @@ use crate::engine::{Format, Pos, value};
 use crate::theme::{Theme, font};
 use rune::{Align, El, el, text};
 
+pub(super) fn round_step(raw: f64) -> f64 {
+    let power = 10.0_f64.powi(raw.log10().floor() as i32);
+    let part = raw / power;
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .find(|&n| n >= part)
+        .unwrap()
+        * power
+}
+
 pub(super) struct Scale {
     pub(super) low: f64,
     pub(super) high: f64,
@@ -14,7 +24,13 @@ pub(super) struct Scale {
 }
 
 impl Scale {
-    pub(super) fn new(low: f64, high: f64, steps: usize) -> Self {
+    pub(super) fn new(mut low: f64, mut high: f64, steps: usize, step: Option<f64>) -> Self {
+        if low == high
+            && let Some(step) = step
+        {
+            low -= step;
+            high += step;
+        }
         let largest = low.abs().max(high.abs());
         let unit = if largest == 0.0 {
             1.0
@@ -29,13 +45,9 @@ impl Scale {
             high += room;
         }
         let raw = (high - low) / steps as f64;
-        let power = 10.0_f64.powi(raw.log10().floor() as i32);
-        let part = raw / power;
-        let nice = [1.0, 2.0, 5.0, 10.0]
-            .into_iter()
-            .find(|&n| n >= part)
-            .unwrap();
-        let step = (nice * power).max(f64::from_bits(1) / unit);
+        let step = step
+            .map_or_else(|| round_step(raw), |step| step / unit)
+            .max(f64::from_bits(1) / unit);
         let limit = f64::MAX / unit;
         let (first, last) = ((low / step).floor(), (high / step).ceil());
         low = (first * step).min(low).max(-limit);
@@ -62,7 +74,11 @@ impl Scale {
             .filter(|n| n.is_finite())
     }
 
-    fn label(&self, n: f64, unit: Format) -> String {
+    fn label(&self, n: f64, labels: &super::temporal::Labels) -> String {
+        if let Some(label) = labels.date(n) {
+            return label;
+        }
+        let unit = labels.format;
         let power = self.step.log10().floor();
         let digits = ((n / self.unit).abs().max(self.step).log10().floor() - power + 2.0)
             .clamp(3.0, 16.0) as usize;
@@ -120,13 +136,21 @@ impl Plot<'_> {
         let xunit = self
             .rows
             .iter()
-            .map(|&r| self.p.results.format(self.table, Pos::new(x, r)))
-            .reduce(|a, b| if a == b { a } else { Format::Auto })
+            .map(|&r| {
+                let at = Pos::new(x, r);
+                super::temporal::unit(
+                    self.p.results.format(self.table, at),
+                    self.number(at).unwrap(),
+                )
+            })
+            .reduce(super::temporal::common)
             .unwrap();
         let xsteps = (width / 112.0).floor().clamp(1.0, 16.0) as usize;
         let ysteps = (height / 36.0).round().clamp(2.0, 16.0) as usize;
-        let xaxis = Scale::new(xlow, xhigh, xsteps);
-        let yaxis = Scale::new(ylow, yhigh, ysteps);
+        let xlabels = super::temporal::Labels::new(xunit, xlow, xhigh);
+        let ylabels = super::temporal::Labels::new(self.unit, ylow, yhigh);
+        let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
+        let yaxis = Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps));
         let label = |name: String| {
             text(name.clone())
                 .help(name)
@@ -144,7 +168,7 @@ impl Plot<'_> {
                         .fill(t.line),
                 )
                 .child(
-                    label(xaxis.label(n, xunit))
+                    label(xaxis.label(n, &xlabels))
                         .key(format!("chart-{i}-x-tick-{k}"))
                         .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
                         .size(70.0, 18.0)
@@ -156,7 +180,7 @@ impl Plot<'_> {
             card = card
                 .child(el().absolute(left, at).size(width, 1.0).fill(t.line))
                 .child(
-                    label(yaxis.label(n, self.unit))
+                    label(yaxis.label(n, &ylabels))
                         .key(format!("chart-{i}-tick-{k}"))
                         .absolute(4.0, at - 8.0)
                         .size(left - 12.0, 16.0)

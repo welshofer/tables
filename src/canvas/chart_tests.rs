@@ -110,29 +110,203 @@ fn scatter_missing_pairs_and_visible_body_rows() {
 }
 
 #[test]
-fn scatter_leaves_date_and_time_measurements_for_a_later_item() {
+fn scatter_dates_use_numeric_spacing_and_axis_specific_formats() {
     let mut w = Window::open();
     scatter_data(
         &mut w,
         &[
-            ["Day", "X", "Time", "Y"],
-            ["1/5/2026", "1", "9:59", "5"],
-            ["1/6/2026 09:01", "2", "10:00", "6"],
+            ["Day", "Y", "", ""],
+            ["1/1/2026", "4", "", ""],
+            ["1/2/2026", "4", "", ""],
+            ["1/5/2026", "4", "", ""],
         ],
     );
     w.rt.click("table-0-title");
     w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
     w.rt.frame(FRAME);
-    assert!(w.rt.find("chart-0-point-D2").is_some());
-    assert!(w.rt.find("chart-0-point-D3").is_some());
-    assert!(w.rt.find("chart-0-point-C2").is_none());
-    assert!(w.rt.find("chart-0-point-C3").is_none());
-    assert!(chart_says(&w, "Dates and times are not plotted."));
+    let [a, b, c] = ["B2", "B3", "B4"].map(|at| w.at(&format!("chart-0-point-{at}")).0);
+    assert!(((c - a) / (b - a) - 4.0).abs() < 0.01);
+    let labels = scatter_ticks(&w, "chart-0-x-tick-");
+    assert!(labels.contains(&"Jan 2, 2026".into()) && labels.contains(&"Jan 4, 2026".into()));
+    assert!(labels.iter().all(|s| !s.contains(':')));
+    w.drag(w.at("table-0-A2"), w.at("table-0-A4"));
+    w.rt.update(|s, tx| s.format("pattern:mmmm yyyy", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), labels);
+    w.rt.click("table-0-A2");
+    w.rt.update(|s, tx| s.format("date", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), labels);
     assert!(
         scatter_ticks(&w, "chart-0-x-tick-")
             .iter()
             .all(|s| !s.contains(':'))
     );
+}
+
+#[test]
+fn scatter_timestamps_keep_same_day_measurements_distinct() {
+    for [start, end] in [
+        ["1/5/2026 23:59:20", "1/6/2026 00:00:40"],
+        ["1/5/2026 09:00", "1/5/2026 09:01"],
+        ["1/5/2026 23:59:59", "1/6/2026 00:00"],
+        ["1/5/2026 09:00", "1/6/2026 09:01"],
+    ] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["Time", "Y", "", ""],
+                [start, "5", "", ""],
+                [end, "5", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+        w.rt.frame(FRAME);
+        if start == "1/5/2026 23:59:20" {
+            w.rt.update(|s, _| s.project_mut().charts[0].size[0] = 480.0);
+            w.rt.frame(FRAME);
+        }
+        let a = w.at("chart-0-point-B2");
+        let b = w.at("chart-0-point-B3");
+        assert!(b.0 - a.0 >= 7.0 && a.1 == b.1);
+        let labels = scatter_ticks(&w, "chart-0-x-tick-");
+        assert!(labels.len() > 1, "{start}: {labels:?}");
+        assert_eq!(
+            labels.len(),
+            labels.iter().collect::<HashSet<_>>().len(),
+            "{labels:?}"
+        );
+        assert!(end != "1/6/2026 09:01" || labels.iter().all(|s| !s.contains(':')));
+        if start == "1/5/2026 09:00" {
+            w.drag(w.at("table-0-A2"), w.at("table-0-A3"));
+            w.rt.update(|s, tx| s.format("pattern:hh:mm", tx));
+            w.rt.frame(FRAME);
+            assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), labels);
+        }
+    }
+}
+
+#[test]
+fn scatter_clocks_durations_midnight_and_imported_patterns() {
+    for [start, end] in [
+        ["9:59", "10:00"],
+        ["06:00", "21:00"],
+        ["26:05", "26:05:30"],
+        ["HH:mm", "10:00"],
+    ] {
+        let mut w = Window::open();
+        let imported = start == "HH:mm";
+        let first = if imported { "9:59" } else { start };
+        scatter_data(
+            &mut w,
+            &[
+                ["Time", "Y", "", ""],
+                [first, "5", "", ""],
+                [end, "5", "", ""],
+            ],
+        );
+        if imported {
+            w.rt.update(|s, _| {
+                s.project_mut().tables[0].sheet.restyle(
+                    Rect::new(Pos::new(0, 1), Pos::new(0, 2)),
+                    |style| {
+                        style.format =
+                            Format::Custom(crate::engine::pattern::Pattern::new("HH:mm"));
+                    },
+                );
+                s.project_mut().recalculate();
+            });
+        }
+        w.rt.click("table-0-title");
+        w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+        w.rt.frame(FRAME);
+        for size in [charts::SIZE, charts::MIN_SIZE] {
+            w.rt.update(|s, _| s.project_mut().charts[0].size = size);
+            w.rt.frame(FRAME);
+            let labels = scatter_ticks(&w, "chart-0-x-tick-");
+            assert!(
+                labels.len() > 1 && labels.iter().all(|s| s.contains(':')),
+                "{start}: {labels:?}"
+            );
+            assert_eq!(
+                labels.len(),
+                labels.iter().collect::<HashSet<_>>().len(),
+                "{labels:?}"
+            );
+            assert!(start != "06:00" || labels.iter().any(|s| s.starts_with("24:")));
+            assert!(start != "26:05" || labels.iter().all(|s| s.starts_with("26:")));
+        }
+    }
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Time", "Y", "", ""],
+            ["22:30", "5", "", ""],
+            ["", "5", "", ""],
+            ["", "5", "", ""],
+        ],
+    );
+    w.rt.click("table-0-A2");
+    w.drag(w.at("table-0-fill"), w.at("table-0-A4"));
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    let labels = scatter_ticks(&w, "chart-0-x-tick-");
+    assert!(labels.iter().any(|s| s.starts_with("24:")), "{labels:?}");
+}
+
+#[test]
+fn scatter_mixed_clock_formats_keep_units_on_the_value_axis() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Time", "", ""],
+            ["0", "9:59", "", ""],
+            ["1", "10:00", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    let labels = scatter_ticks(&w, "chart-0-tick-");
+    assert!(labels.len() > 1 && labels.iter().all(|s| s.contains(':')));
+    assert_eq!(labels.len(), labels.iter().collect::<HashSet<_>>().len());
+    assert!(w.at("chart-0-point-B2").1 > w.at("chart-0-point-B3").1);
+    w.drag(w.at("table-0-A2"), w.at("table-0-A3"));
+    w.rt.update(|s, tx| s.format("pattern:0 hours", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), ["0", "0.5", "1"]);
+}
+
+#[test]
+fn scatter_date_time_sources_survive_reopen_and_follow_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Time", "Y", "", ""],
+            ["1/5/2026 09:00", "5", "", ""],
+            ["1/5/2026 09:01", "5", "", ""],
+            ["1/5/2026 09:03", "5", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(1.0);
+    let before = w.at("chart-0-point-B3");
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.at("chart-0-point-B3"), before);
+    w.rt.click("table-0-A3");
+    w.keys("1/5/2026 09:02\n");
+    assert!(w.at("chart-0-point-B3").0 > before.0);
+    w.shortcut('z');
+    assert_eq!(w.at("chart-0-point-B3"), before);
 }
 
 #[test]

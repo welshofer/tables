@@ -26,8 +26,14 @@ impl Canvas {
 
     pub(super) fn object_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if ev.key == Key::Escape {
-            self.clip = None;
-            self.notice = None;
+            if self.clip.take().is_some() {
+                tx.instant();
+                return true;
+            }
+            if self.notice.take().is_some() || self.said.take().is_some() {
+                tx.instant();
+                return true;
+            }
         }
         let p = self.project();
         let selected = p

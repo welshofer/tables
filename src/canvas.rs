@@ -1028,6 +1028,15 @@ impl Canvas {
         if self.command_blocked() {
             return false;
         }
+        if ev.key == Key::Escape
+            && tx.focus_within("inspector-content")
+            && !tx.text_focused()
+            && !self.is_typing()
+        {
+            tx.blur();
+            tx.instant();
+            return true;
+        }
         if ev.key == Key::Function(6) && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt) {
             self.focus_inspector(tx);
             return true;

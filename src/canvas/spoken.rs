@@ -187,6 +187,7 @@ impl Canvas {
             self.deselect_chart();
             self.end_rename(true);
             self.finish(true, tx);
+            tx.blur();
             self.raise(i);
             let p = self.project_mut();
             (p.far, p.selected) = (None, vec![i]);

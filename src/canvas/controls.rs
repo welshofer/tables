@@ -130,6 +130,7 @@ pub(super) fn arrow(i: usize, at: Pos, format: Format, [w, h]: [f32; 2], t: &The
 impl Canvas {
     fn set_control(&mut self, i: usize, at: Pos, input: &str, tx: &mut Tx) {
         self.finish(true, tx);
+        tx.blur();
         self.raise(i);
         self.deselect_chart();
         let p = self.project_mut();

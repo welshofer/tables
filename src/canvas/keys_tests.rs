@@ -400,3 +400,161 @@ fn polish_objects_review_voiceover_follows_overview_tables() {
     assert_eq!(w.rt.state.project().zoom, 1.0);
     assert_eq!(w.rt.state.project().active.0, 0);
 }
+
+#[test]
+fn polish_focus_note_title_keeps_object_navigation_and_saves_the_note() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-A3");
+    w.run("note");
+    w.keys("Pay each month.");
+    w.rt.click("table-0-title");
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(focused(&w), None);
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().selected, [1]);
+    let tree = w.rt.accessibility_tree();
+    let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+    assert_eq!(node.1.label(), Some("Table Summary, 4 × 6"));
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(Pos::new(0, 2)),
+        Some("Pay each month.")
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(Pos::new(0, 2)),
+        None
+    );
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[0]
+            .sheet
+            .note(Pos::new(0, 2)),
+        Some("Pay each month.")
+    );
+}
+
+fn click_after_text(command: &str, control: &str) -> Window {
+    let mut w = Window::open();
+    w.run("add-table");
+    w.run("fit");
+    w.rt.click("table-2-B2");
+    w.run(command);
+    let pan = w.rt.state.project().pan.get();
+    w.run("add-text");
+    w.keys("Budget");
+    w.rt.update(|s, _| s.project().pan_to(pan));
+    w.rt.frame(FRAME);
+    w.rt.click(control);
+    assert_eq!(focused(&w), None);
+    assert!(w.rt.state.project().cells_selected());
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Budget")
+    );
+    w
+}
+
+#[test]
+fn polish_focus_checkbox_after_text_keeps_tab_and_space_in_cells() {
+    let mut w = click_after_text("checkbox", "table-2-B2-control");
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "TRUE");
+    w.keys(" ");
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "FALSE");
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(2, 1)));
+    w.keys("7\n");
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(2, 1)),
+        "7"
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(2, 1)),
+        ""
+    );
+}
+
+#[test]
+fn polish_focus_rating_after_text_keeps_tab_and_the_rating() {
+    let mut w = click_after_text("rating", "table-2-B2-control-3");
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "3");
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(2, 1)));
+    w.keys("7\n");
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(2, 1)),
+        "7"
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "3");
+}
+
+#[test]
+fn polish_focus_voiceover_title_keeps_tab_after_a_note() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-A3");
+    w.run("note");
+    w.keys("Pay each month.");
+    assert!(w.rt.accessibility_action("table-0-title", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(focused(&w), None);
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().selected, [1]);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(Pos::new(0, 2)),
+        Some("Pay each month.")
+    );
+}
+
+#[test]
+fn polish_focus_escape_ends_copy_or_cut_before_leaving_cells() {
+    for key in ['c', 'x'] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.shortcut(key);
+        assert!(w.rt.state.clip.is_some());
+        w.press(Key::Escape);
+        assert!(w.rt.state.clip.is_none());
+        assert!(w.rt.state.project().cells_selected());
+        assert_eq!(w.rt.state.project().active, (0, B2));
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+        w.press(Key::Escape);
+        assert_eq!(w.rt.state.project().selected, [0]);
+    }
+}
+
+#[test]
+fn polish_focus_escape_dismisses_a_message_before_selecting_the_table() {
+    for command in ["copy-style", "align-left"] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.run(command);
+        assert!(w.rt.state.said.is_some() || w.rt.state.notice.is_some());
+        w.press(Key::Escape);
+        assert!(w.rt.state.said.is_none() && w.rt.state.notice.is_none());
+        assert!(w.rt.state.project().cells_selected());
+        w.press(Key::Escape);
+        assert_eq!(w.rt.state.project().selected, [0]);
+    }
+}
+
+#[test]
+fn polish_focus_escape_returns_from_the_inspector_without_changing_cells() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.press(Key::Function(6));
+    w.press(Key::Tab);
+    assert!(focused(&w).is_some());
+    w.press(Key::Escape);
+    assert_eq!(focused(&w), None);
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    assert!(w.rt.state.project().cells_selected());
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(2, 1)));
+}

@@ -549,6 +549,7 @@ impl Canvas {
             self.deselect_chart();
             if table.is_some() {
                 self.finish(true, tx);
+                tx.blur();
             }
             let p = self.project_mut();
             p.far = None;

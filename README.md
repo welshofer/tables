@@ -252,6 +252,8 @@ You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the si
 
 Functions for statistics cover correlation and regression, covariance, percentiles and ranks, skewness and kurtosis, and the normal and Student’s t distributions with their inverses and confidence intervals. **NORM.S.DIST** takes other arguments in Google Sheets, so a cell with it isn’t sent there. Use **NORMSDIST** instead.
 
+**FLOOR**, **CEILING**, **ROUNDDOWN**, **ROUNDUP**, **INT**, **MOD** and **QUOTIENT** count in decimals, as on paper: `=MOD(0.3, 0.1)` is 0 and `=FLOOR(5226323.1, 75.4)` is exactly 5226275.6.
+
 **CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.
 
 Unit names include `day`, `bushel`, `Pica2` and `Pica3` (also with `^`), and `u` uses the CODATA 2022 atomic mass. Bit shifts require a whole-number shift from −53 to 53.

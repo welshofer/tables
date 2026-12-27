@@ -848,21 +848,80 @@ pub(super) fn sorted(mut ns: Vec<f64>) -> Vec<f64> {
     ns
 }
 
-/// Clears binary noise before a floor or ceiling, so `FLOOR(0.3, 0.1)` is 0.3.
-fn steps(n: f64, step: f64) -> f64 {
-    let q = n / step;
-    if (q - q.round()).abs() < 1e-9 {
-        q.round()
-    } else {
-        q
+/// The digits of a number that someone wrote down, and their power of ten: whole numbers, and
+/// decimals of up to 11 digits. None for others, since a third, a quarter of an hour or a bill split
+/// in 31 parts has many more, and the last ones of a sum are noise.
+fn digits(n: f64) -> Option<(i128, i32)> {
+    if n.fract() == 0.0 && n.abs() < 9e15 {
+        return Some((n as i128, 0));
+    }
+    let text = format!("{n:e}");
+    let (digits, power) = text.split_once('e')?;
+    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    let digits: i128 = digits.replace('.', "").parse().ok()?;
+    let power = power.parse::<i32>().ok()? - places as i32;
+    (digits.abs() < 100_000_000_000).then_some((digits, power))
+}
+
+/// A division on paper: how often `by` goes into `n`, rounded down, and what is left. So 0.1 goes
+/// three times into 0.3, and nothing is left.
+fn divided(n: f64, by: f64) -> Option<(i128, f64)> {
+    let ((n, a), (step, b)) = digits(n).zip(digits(by).filter(|(step, _)| *step != 0))?;
+    let power = a.min(b);
+    let scaled = |digits: i128, own: i32| {
+        digits.checked_mul(10i128.checked_pow(u32::try_from(own - power).ok()?)?)
+    };
+    let (n, step) = (
+        scaled(n, a)?.checked_mul(step.signum())?,
+        scaled(step, b)?.abs(),
+    );
+    let left = format!("{}e{power}", n.rem_euclid(step))
+        .parse::<f64>()
+        .ok()?;
+    Some((n.div_euclid(step), left * by.signum() + 0.0))
+}
+
+/// The whole numbers below and above `q`, which is `n / step`, the same if it is one. Less than a
+/// billionth doesn't count: sixty times 0.1 is 5.999999999999995 in a sum.
+pub(crate) fn around(q: f64, n: f64, step: f64) -> [f64; 2] {
+    match divided(n, step) {
+        Some((times, left)) => [times as f64, (times + i128::from(left != 0.0)) as f64],
+        None if (q - q.round()).abs() < 1e-9 || !q.is_finite() => [q.round(); 2],
+        None => [q.floor(), q.ceil()],
+    }
+}
+
+/// `times * step` on paper: three times 0.1 is 0.3 and not 0.30000000000000004.
+fn multiple(times: f64, step: f64) -> f64 {
+    let exact = digits(step)
+        .filter(|_| times.abs() < 9e15)
+        .and_then(|(digits, power)| {
+            let digits = digits.checked_mul(times as i128)?;
+            format!("{digits}e{power}").parse().ok()
+        });
+    exact.unwrap_or(times * step)
+}
+
+/// A division without decimals, and what is left, with the sign of `by`.
+pub(super) fn division(n: f64, by: f64) -> (f64, f64) {
+    match divided(n, by) {
+        Some((times, left)) => {
+            let up = i128::from(times < 0 && left != 0.0);
+            ((times + up) as f64, left)
+        }
+        None => ((n / by).trunc(), n - by * (n / by).floor()),
     }
 }
 
 /// Rounds in one direction at `places` decimals.
 fn round_toward(n: f64, places: f64, away: bool) -> f64 {
-    let scale = 10f64.powi(places.clamp(-300.0, 300.0) as i32);
-    let q = steps(n.abs() * scale, 1.0);
-    n.signum() * if away { q.ceil() } else { q.floor() } / scale
+    let places = places.clamp(-300.0, 300.0) as i32;
+    let scale = 10f64.powi(places);
+    let q = n.abs() * scale;
+    if !q.is_finite() {
+        return n;
+    }
+    n.signum() * around(q, n.abs(), 10f64.powi(-places))[usize::from(away)] / scale
 }
 
 fn civil(serial: f64) -> Res<(i64, i64, i64)> {
@@ -1042,7 +1101,10 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             let n = a.num(0)?;
             num(if n == 0.0 { 0.0 } else { n.signum() })
         }
-        "INT" => num(steps(a.num(0)?, 1.0).floor()),
+        "INT" => {
+            let n = a.num(0)?;
+            num(around(n, n, 1.0)[0])
+        }
         "ROUND" => num(round_half_up(
             a.num(0)?,
             a.num_or(1, 0.0)?.clamp(-300.0, 300.0) as i32,
@@ -1054,20 +1116,16 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             if step == 0.0 {
                 return num(0.0);
             }
-            let q = steps(n, step);
             let other = name.ends_with("MATH") && n < 0.0 && a.num_or(2, 0.0)? != 0.0;
-            num(if name.starts_with("CEILING") != other {
-                q.ceil()
-            } else {
-                q.floor()
-            } * step)
+            let up = name.starts_with("CEILING") != other;
+            num(multiple(around(n / step, n, step)[usize::from(up)], step))
         }
         "MOD" => {
             let (n, d) = (a.num(0)?, a.num(1)?);
             if d == 0.0 {
                 Err(ErrorKind::Div0)
             } else {
-                num(n - d * (n / d).floor())
+                num(division(n, d).1)
             }
         }
         "SQRT" => num(a.num(0)?.sqrt()),

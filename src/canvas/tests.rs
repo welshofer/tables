@@ -1065,6 +1065,321 @@ fn paste_values_freezes_a_cross_table_formula_and_keeps_the_destination_style() 
     assert!(p.tables[1].sheet.style(D5).bold);
 }
 
+impl Window {
+    fn paste_menu(&mut self, id: &str) {
+        self.run(id);
+        self.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn paste_special_transposed_uses_visible_cells_and_is_one_saved_undo_step() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(3, 1), "11");
+        p.tables[0].sheet.enter(Pos::new(3, 3), "22");
+        for t in &mut p.tables {
+            t.hidden_rows.insert(2);
+            t.hidden_cols.insert(2);
+        }
+        p.tables[1].footer = true;
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B2"), w.at("table-0-D4"));
+    w.shortcut('c');
+    w.rt.click("table-1-B2");
+    w.paste_menu("paste-transposed");
+    let t = &w.rt.state.project().tables[1];
+    for (at, input) in [
+        (B2, "$4800"),
+        (Pos::new(3, 1), "$2400"),
+        (Pos::new(1, 3), "11"),
+        (Pos::new(3, 3), "22"),
+    ] {
+        assert_eq!(t.sheet.input(at), input);
+    }
+    assert_eq!(t.sheet.input(Pos::new(2, 1)), "$11000");
+    assert!(t.footer && t.sheet.header);
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("4 cells")
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(3, 1)),
+        "11"
+    );
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[1]
+            .sheet
+            .input(Pos::new(3, 3)),
+        "22"
+    );
+}
+
+#[test]
+fn paste_special_transposed_handles_quoted_tsv_and_missing_fields_from_the_keyboard() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.update(|s, tx| {
+        s.clip = None;
+        s.project_mut().tables[2]
+            .sheet
+            .enter(Pos::new(1, 2), "Keep");
+        tx.copy("\"A\tB\"\tC\nD");
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-2-A2");
+    w.shortcut('k');
+    w.keys("paste transposed\n");
+    w.rt.frame(FRAME);
+    let t = &w.rt.state.project().tables[2];
+    for (at, input) in [
+        (Pos::new(0, 1), "A\tB"),
+        (B2, "D"),
+        (Pos::new(0, 2), "C"),
+        (Pos::new(1, 2), ""),
+    ] {
+        assert_eq!(t.sheet.input(at), input);
+    }
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(1, 2)),
+        "Keep"
+    );
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables[2]
+            .sheet
+            .restyle(Rect::cell(Pos::new(0, 1)), |style| {
+                style.format = Format::Percent
+            });
+        p.tables[2].sheet.enter(Pos::new(0, 1), "10%");
+        p.active = (2, Pos::new(0, 1));
+        p.far = None;
+        p.recalculate();
+        tx.copy("7\t0");
+    });
+    w.paste_menu("paste-transposed");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 1)),
+        crate::engine::Value::Num(7.0)
+    );
+    w.rt.update(|_, tx| tx.copy("1 3/4\t2"));
+    w.paste_menu("paste-transposed");
+    assert_eq!(w.rt.state.project().summary().sum, 3.75);
+    assert_eq!(
+        w.rt.state.project().results.display(2, Pos::new(0, 1)),
+        "1 3/4"
+    );
+}
+
+#[test]
+fn paste_special_formats_keeps_values_formulas_notes_and_other_cells() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.restyle(Rect::cell(B2), |style| {
+            style.format = Format::Percent;
+            style.decimals = Some(2);
+            style.bold = true;
+            style.fill = Some(Tint::Teal);
+        });
+        p.tables[0].sheet.set_note(B2, Some("Don’t copy this."));
+        p.tables[1].sheet.enter(B2, "=1+1");
+        p.tables[1].sheet.set_note(B2, Some("Keep this note."));
+        p.tables[1]
+            .sheet
+            .restyle(Rect::cell(Pos::new(2, 1)), |style| {
+                style.format = Format::Text
+            });
+        p.tables[1].sheet.enter(Pos::new(2, 1), "00501");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B2");
+    w.shortcut('c');
+    w.rt.click("table-1-B2");
+    w.paste_menu("paste-formats");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[1].sheet.input(B2), "=1+1");
+    assert_eq!(p.results.display(1, B2), "200.00%");
+    assert_eq!(p.tables[1].sheet.note(B2), Some("Keep this note."));
+    assert!(p.tables[1].sheet.style(B2).bold);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.style(B2).format,
+        Format::Auto
+    );
+    w.rt.click("table-1-C2");
+    w.paste_menu("paste-formats");
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(2, 1)),
+        crate::engine::Value::text("00501")
+    );
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.sheet.restyle(Rect::new(B2, Pos::new(1, 2)), |style| {
+            style.format = Format::Currency
+        });
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-2-A4");
+    w.paste_menu("paste-formats");
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(t.sheet.input(Pos::new(0, 3)), "");
+    assert_eq!(t.sheet.style(Pos::new(1, 3)).format, Format::Auto);
+    w.paste_menu("paste-formats");
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "The pasted cells already match."
+    );
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0]
+            .sheet
+            .restyle(Rect::cell(Pos::new(0, 1)), |style| {
+                style.format = Format::Text
+            });
+        p.tables[1].sheet.enter(Pos::new(2, 1), "'00501");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A2");
+    w.shortcut('c');
+    w.rt.click("table-1-C2");
+    w.paste_menu("paste-formats");
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(2, 1)),
+        crate::engine::Value::text("00501")
+    );
+}
+
+#[test]
+fn paste_special_formats_copies_a_blank_template_cell() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(B2, "");
+        p.tables[0]
+            .sheet
+            .restyle(Rect::cell(B2), |style| style.format = Format::Percent);
+        p.tables[1].sheet.enter(Pos::new(2, 1), "0.2");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B2");
+    w.shortcut('c');
+    w.rt.click("table-1-C2");
+    w.paste_menu("paste-formats");
+    assert!(w.rt.state.notice.is_none());
+    assert_eq!(
+        w.rt.state.project().results.display(1, Pos::new(2, 1)),
+        "20%"
+    );
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(Pos::new(2, 1)),
+        "0.2"
+    );
+}
+
+#[test]
+fn paste_special_formats_stays_inside_an_explicit_selection() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0]
+            .sheet
+            .restyle(Rect::new(B2, Pos::new(1, 3)), |style| {
+                style.format = Format::Percent
+            });
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().tables[1].sheet.style(Pos::new(2, 3));
+    w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+    w.shortcut('c');
+    w.drag(w.at("table-1-C2"), w.at("table-1-C3"));
+    w.paste_menu("paste-formats");
+    let t = &w.rt.state.project().tables[1];
+    assert_eq!(t.sheet.style(Pos::new(2, 1)).format, Format::Percent);
+    assert_eq!(t.sheet.style(Pos::new(2, 2)).format, Format::Percent);
+    assert_eq!(t.sheet.style(Pos::new(2, 3)), before);
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("2 cells")
+    );
+}
+
+#[test]
+fn paste_special_refusals_keep_cuts_formulas_pivots_and_table_bounds() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A2");
+    w.run("text");
+    w.shortcut('c');
+    w.rt.click("table-1-B2");
+    w.paste_menu("paste-formats");
+    assert!(w.rt.state.notice.is_some());
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    w.rt.click("table-0-B2");
+    w.shortcut('x');
+    w.rt.click("table-1-A4");
+    w.paste_menu("paste-transposed");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.clip.is_some());
+    w.paste_menu("paste-formats");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.rt.click("table-1-B2");
+    w.shortcut('v');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.rt.click("table-0-D2");
+    w.shortcut('c');
+    w.rt.click("table-1-A4");
+    w.paste_menu("paste-transposed");
+    assert!(w.rt.state.notice.is_some());
+    w.rt.update(|s, tx| {
+        s.clip = None;
+        let p = s.project_mut();
+        p.tables[1].cols = 100;
+        p.active = (1, Pos::new(99, 0));
+        p.far = None;
+        p.recalculate();
+        tx.copy("1\n2");
+    });
+    w.paste_menu("paste-transposed");
+    assert!(w.rt.state.notice.is_some());
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.input(Pos::new(99, 0)),
+        ""
+    );
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    w.rt.click("table-2-A2");
+    assert!(!w.rt.state.available("paste-transposed"));
+    w.paste_menu("paste-transposed");
+    assert!(w.rt.state.notice.is_some());
+}
+
 #[test]
 fn fit_selected_columns_only_changes_the_selected_table_and_columns() {
     let mut w = Window::open();

@@ -4,8 +4,16 @@
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, names};
 use crate::actions;
-use crate::engine::{Cell, Pos, Rect, Sheet, Splice, Value, delimited};
+use crate::engine::{Cell, Format, Pos, Rect, Sheet, Splice, Value, delimited, value};
 use rune::Tx;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Paste {
+    Cells,
+    Values,
+    Transposed,
+    Formats,
+}
 
 pub(super) struct Clipboard {
     text: String,
@@ -24,6 +32,22 @@ pub(super) struct Clipboard {
 fn positions(cols: &[u32], rows: &[u32]) -> impl Iterator<Item = Pos> {
     rows.iter()
         .flat_map(move |&r| cols.iter().map(move |&c| Pos::new(c, r)))
+}
+
+fn external_input(sheet: &mut Sheet, at: Pos, input: &str, kind: Paste) {
+    if kind == Paste::Transposed && sheet.style(at).format != Format::Text {
+        let (value, format) = value::mixed_fraction(input).map_or_else(
+            || value::parse_literal(input),
+            |(n, format)| (Value::num(n), format),
+        );
+        let mut cell = actions::constant(value, sheet, at);
+        if format != Format::Auto {
+            cell.style.format = format;
+        }
+        sheet.put(at, cell);
+    } else {
+        actions::paste_input(sheet, at, input, kind == Paste::Values);
+    }
 }
 
 /// Whether the system clipboard still holds what was copied here.
@@ -58,16 +82,35 @@ impl Clipboard {
         [cols, rows]: [&[u32]; 2],
         moving: bool,
         qualifier: Option<&str>,
-        values_only: bool,
+        kind: Paste,
     ) {
         let w = self.cols.len();
         for (index, &row) in rows.iter().enumerate() {
-            let source = index % self.rows.len();
             for (across, &c) in cols.iter().enumerate() {
                 let p = Pos::new(c, row);
-                let col = across % w;
+                let (source, col) = match kind {
+                    Paste::Transposed => (across % self.rows.len(), index % w),
+                    _ => (index % self.rows.len(), across % w),
+                };
                 let (cell, value) = &self.cells[source * w + col];
-                if values_only {
+                if kind == Paste::Formats {
+                    let mut kept = sheet.cell(p).cloned().unwrap_or_default();
+                    if kept.style.format == Format::Text
+                        && cell.style.format != Format::Text
+                        && !kept.input.is_empty()
+                    {
+                        kept.input = value::literal_text(&kept.input).into();
+                    } else if kept.style.format != Format::Text
+                        && cell.style.format == Format::Text
+                        && let Some(text) = kept.input.strip_prefix('\'')
+                    {
+                        kept.input = text.into();
+                    }
+                    kept.style = cell.style;
+                    sheet.put(p, kept);
+                    continue;
+                }
+                if kind == Paste::Values {
                     sheet.put(p, actions::constant(value.clone(), sheet, p));
                     continue;
                 }
@@ -135,7 +178,9 @@ impl Canvas {
         if self.google.open {
             return false;
         }
-        !self.command_blocked() && !tx.text_focused() && self.editing.is_none()
+        !self.command_blocked()
+            && (!tx.text_focused() || tx.focused() == Some("quick-query"))
+            && self.editing.is_none()
     }
 
     fn cell_clipboard_active(&self, tx: &Tx) -> bool {
@@ -209,7 +254,14 @@ impl Canvas {
     }
 
     pub(super) fn paste_values(&mut self, tx: &mut Tx) {
+        self.paste_special(Paste::Values, tx);
+    }
+
+    pub(super) fn paste_special(&mut self, kind: Paste, tx: &mut Tx) {
         if !self.cell_clipboard_active(tx) {
+            return;
+        }
+        if kind != Paste::Values && (self.pressing || self.panning) {
             return;
         }
         let destination = |s: &Canvas| {
@@ -218,12 +270,20 @@ impl Canvas {
         };
         let target = destination(self);
         tx.read_clipboard(move |s: &mut Canvas, content, tx| {
-            let message = if !s.cell_clipboard_active(tx) || target != destination(s) {
+            let message = if !s.cell_clipboard_active(tx)
+                || target != destination(s)
+                || (kind != Paste::Values && (s.pressing || s.panning))
+            {
                 "Paste cancelled: selection changed."
-            } else if content.text().is_empty() {
+            } else if content.text().is_empty()
+                && !(kind == Paste::Formats
+                    && s.clip
+                        .as_ref()
+                        .is_some_and(|c| same_text(&c.text, content.text())))
+            {
                 "No text to paste."
             } else {
-                return s.paste_block(content.text(), true, tx);
+                return s.paste_block(content.text(), kind, tx);
             };
             s.notice = Some(message);
             tx.announce(message, rune::LiveRegion::Assertive);
@@ -234,10 +294,12 @@ impl Canvas {
         if self.paste_tables(text, tx) || !self.cell_clipboard_active(tx) {
             return;
         }
-        self.paste_block(text, false, tx);
+        self.paste_block(text, Paste::Cells, tx);
     }
 
-    fn paste_block(&mut self, text: &str, values_only: bool, tx: &mut Tx) {
+    fn paste_block(&mut self, text: &str, kind: Paste, tx: &mut Tx) {
+        let values_only = kind == Paste::Values;
+        let formats_only = kind == Paste::Formats;
         self.check_cut();
         if self.is_fixed(tx) {
             return;
@@ -250,11 +312,53 @@ impl Canvas {
             self.clip = None;
         }
         let clip = self.clip.as_ref();
+        if formats_only && clip.is_none() {
+            self.refuse("Copy cells in Tables to paste only their formats.", tx);
+            return;
+        }
+        if kind == Paste::Transposed
+            && clip.is_some_and(|c| c.cut || c.cells.iter().any(|(cell, _)| cell.is_formula()))
+        {
+            self.refuse(
+                "Copy values, not cut cells or formulas, to paste transposed.",
+                tx,
+            );
+            return;
+        }
         let mut rows = Vec::new();
         let (w, h, repeat) = if let Some(c) = clip {
-            (c.cols.len(), c.rows.len(), !c.cut)
+            let (w, h) = match kind {
+                Paste::Transposed => (c.rows.len(), c.cols.len()),
+                _ => (c.cols.len(), c.rows.len()),
+            };
+            (w, h, !c.cut || formats_only)
         } else {
             rows = delimited::read(text, '\t');
+            if kind == Paste::Transposed
+                && rows
+                    .iter()
+                    .flatten()
+                    .any(|text| text.len() > 1 && text.starts_with('='))
+            {
+                self.refuse("Copy values rather than formulas to paste transposed.", tx);
+                return;
+            }
+            let width = rows.iter().map(Vec::len).max().unwrap_or(1);
+            if kind == Paste::Transposed
+                && (rows.len() > MAX_TABLE_COLS as usize || width > MAX_TABLE_ROWS as usize)
+            {
+                self.refuse("The pasted cells would exceed the table size limit.", tx);
+                return;
+            }
+            if kind == Paste::Transposed {
+                rows = (0..width)
+                    .map(|c| {
+                        rows.iter()
+                            .map(|row| row.get(c).cloned().unwrap_or_default())
+                            .collect()
+                    })
+                    .collect();
+            }
             let width = rows.iter().map(Vec::len).max().unwrap_or(1);
             (width, rows.len(), width == 1 && rows.len() == 1)
         };
@@ -270,17 +374,19 @@ impl Canvas {
             return;
         }
         let target = &project.tables[i];
+        let before = target.clone();
         let mut dest_rows: Vec<_> = (at.row..=selection.max.row)
             .filter(|&r| target.row_visible(r))
             .collect();
         let mut dest_cols: Vec<_> = (at.col..=selection.max.col)
             .filter(|&c| target.col_visible(c))
             .collect();
-        let tile = repeat
-            && !dest_cols.is_empty()
-            && dest_cols.len().is_multiple_of(w)
-            && !dest_rows.is_empty()
-            && dest_rows.len().is_multiple_of(h);
+        let tile = formats_only && !selection.is_single()
+            || repeat
+                && !dest_cols.is_empty()
+                && dest_cols.len().is_multiple_of(w)
+                && !dest_rows.is_empty()
+                && dest_rows.len().is_multiple_of(h);
         if !tile {
             dest_rows = target.landing(at.row, MAX_TABLE_ROWS, h, false);
             dest_cols = target.landing(at.col, limit, w, true);
@@ -289,10 +395,39 @@ impl Canvas {
                 return;
             }
         }
+        if formats_only {
+            if dest_rows.iter().any(|&r| r >= target.rows)
+                || dest_cols.iter().any(|&c| c >= target.cols)
+            {
+                self.refuse("Paste Formats Only needs room in the existing table. Add rows or columns first.", tx);
+                return;
+            }
+            let c = clip.unwrap();
+            for (r, &row) in dest_rows.iter().enumerate() {
+                for (col, &column) in dest_cols.iter().enumerate() {
+                    let source = &c.cells[(r % c.rows.len()) * c.cols.len() + col % c.cols.len()].0;
+                    let at = Pos::new(column, row);
+                    let formula = target.sheet.cell(at).is_some_and(|cell| cell.is_formula());
+                    let empty_text = target.sheet.input(at) == "'"
+                        && target.sheet.style(at).format != Format::Text;
+                    if source.style.format == Format::Text
+                        && (formula
+                            || empty_text
+                            || !matches!(
+                                project.results.value(i, at),
+                                Value::Empty | Value::Text(_)
+                            ))
+                    {
+                        self.refuse("Plain Text formatting would change these values or formulas. Use Copy Style, then Paste Style, to copy only their look.", tx);
+                        return;
+                    }
+                }
+            }
+        }
         // What doesn't fit above a footer moves it down.
         let footer = target.rows - 1;
         let over = dest_rows.iter().filter(|&&r| r >= footer).count() as u32;
-        if target.is_footer(footer) && at.row < footer && over > 0 && !tile {
+        if !formats_only && target.is_footer(footer) && at.row < footer && over > 0 && !tile {
             // Adding rows would change the formulas about to be moved.
             let moving = clip.is_some_and(|c| c.cut && c.project == self.current);
             if moving || target.rows + over > MAX_TABLE_ROWS {
@@ -310,7 +445,8 @@ impl Canvas {
         let dst = Rect::new(at, last);
         // Separate canvases have independent formulas. As with separate documents, pasting into
         // another one leaves the original intact.
-        let moving = clip.filter(|c| !values_only && c.cut && c.project == self.current);
+        let moving =
+            clip.filter(|c| !values_only && !formats_only && c.cut && c.project == self.current);
         let changed = |c: &Clipboard| {
             let source = &project.tables[c.table];
             let mut cells = positions(&c.cols, &c.rows);
@@ -321,7 +457,11 @@ impl Canvas {
             return;
         }
         project.grow(i, dst.max.col + 1, dst.max.row + 1);
-        let blank = project.tables[i].before_entry(dest_rows.iter().copied());
+        let blank = if formats_only {
+            vec![]
+        } else {
+            project.tables[i].before_entry(dest_rows.iter().copied())
+        };
         if let Some(c) = clip {
             let mut qualifier = None;
             if moving.is_some() {
@@ -338,24 +478,24 @@ impl Canvas {
                 [&dest_cols, &dest_rows],
                 moving.is_some(),
                 qualifier.as_deref(),
-                values_only,
+                kind,
             );
         } else {
             let sheet = &mut project.tables[i].sheet;
             if repeat {
                 for pos in positions(&dest_cols, &dest_rows) {
-                    actions::paste_input(sheet, pos, &rows[0][0], values_only);
+                    external_input(sheet, pos, &rows[0][0], kind);
                 }
             } else {
                 for (r, row) in rows.iter().enumerate() {
                     for (c, input) in row.iter().enumerate() {
                         let pos = Pos::new(dest_cols[c], dest_rows[r]);
-                        actions::paste_input(sheet, pos, input, values_only);
+                        external_input(sheet, pos, input, kind);
                     }
                 }
             }
         }
-        if !values_only && clip.is_some_and(|c| c.cut) {
+        if !values_only && !formats_only && clip.is_some_and(|c| c.cut) {
             self.clip = None;
         }
         // A line of text can be shorter than others, and hidden columns are left out.
@@ -364,12 +504,33 @@ impl Canvas {
             let field = field.zip(dest_cols.binary_search(&at.col).ok());
             field.is_some_and(|(r, c)| whole || c < rows[r].len())
         };
-        project.tables[i].after_entry(blank, written);
+        if !formats_only {
+            project.tables[i].after_entry(blank, written);
+        }
         project.active = (i, at);
         project.far = (!dst.is_single()).then_some(dst.max);
-        project.recalculate();
+        let same = before.same(&project.tables[i]);
+        if !same || matches!(kind, Paste::Cells | Paste::Values) {
+            project.recalculate();
+        }
         self.changed();
         self.notice = None;
+        if matches!(kind, Paste::Formats | Paste::Transposed) {
+            let message = if same {
+                "The pasted cells already match.".into()
+            } else if formats_only {
+                format!(
+                    "Formats pasted into {}.",
+                    super::count(dest_rows.len() * dest_cols.len(), "cell")
+                )
+            } else {
+                format!(
+                    "{} pasted transposed.",
+                    super::count(dest_rows.len() * dest_cols.len(), "cell")
+                )
+            };
+            self.say(message, tx);
+        }
         tx.instant();
     }
 }

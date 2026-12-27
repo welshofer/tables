@@ -56,6 +56,8 @@ const BAR: &[(&str, &[Row])] = &[
         "Edit",
         &[
             Do("Paste Values", "paste-values", "cmd+shift+v"),
+            Do("Paste Transposed", "paste-transposed", ""),
+            Do("Paste Formats Only", "paste-formats", ""),
             Do("Open Link", "open-link", "cmd+alt+o"),
             Do("Copy Link", "copy-link", ""),
             Do("Duplicate", "duplicate", "cmd+d"),
@@ -338,7 +340,10 @@ fn items(looks: Vec<Look>) -> Vec<MenuItem<Canvas>> {
             let item = item.menu(menu);
             // Edit already has the standard commands. Paste Values belongs beside Paste.
             out.push(match (menu, item.item_id()) {
-                ("Edit", "paste-values" | "duplicate" | "delete") => item.after("paste:"),
+                (
+                    "Edit",
+                    "paste-values" | "paste-transposed" | "paste-formats" | "duplicate" | "delete",
+                ) => item.after("paste:"),
                 ("Edit", _) => item.after("selectAll:"),
                 _ => item,
             });
@@ -738,6 +743,14 @@ impl Canvas {
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" => false,
+            "paste-transposed" | "paste-formats" => {
+                cells
+                    && !self.is_typing()
+                    && self.renaming.is_none()
+                    && !self.pressing
+                    && !self.panning
+                    && (id != "paste-formats" || self.clip.is_some())
+            }
             "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
@@ -819,6 +832,8 @@ impl Canvas {
             }
             "script-copy" => self.copy_script(tx),
             "autocomplete" => self.toggle_completion(tx),
+            "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),
+            "paste-formats" => self.paste_special(super::clipboard::Paste::Formats, tx),
             "open-link" | "copy-link" => self.link_action(id, tx),
             "undo" | "redo" => self.undo(id == "redo", tx),
             "new" => self.new_project(tx),

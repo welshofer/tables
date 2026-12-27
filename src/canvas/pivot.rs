@@ -1146,6 +1146,9 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     date text checkbox rating choices fraction more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
+    if matches!(id, "paste-transposed" | "paste-formats") {
+        return true;
+    }
     CHANGES.split(' ').any(|change| change == id)
         || ["size:", "pattern:", "filter:", "filter-more:", "sort-"]
             .iter()

@@ -156,6 +156,7 @@ fn sort(s: &Canvas, t: &Theme) -> El {
         let turn = row()
             .key(format!("sort-way-{n}"))
             .role("button")
+            .focusable(true)
             .label(format!("{title}: {way}"))
             .help(if down {
                 "From Z to A, largest first"
@@ -199,6 +200,7 @@ fn sort(s: &Canvas, t: &Theme) -> El {
     let add = el()
         .key("sort-add")
         .role("button")
+        .focusable(true)
         .label("Add a column to sort by")
         .h(24.0)
         .center()
@@ -306,6 +308,7 @@ fn filter(s: &Canvas, t: &Theme) -> El {
     let all = el()
         .key("filter-all")
         .role("button")
+        .focusable(true)
         .label(if every { "Deselect All" } else { "Select All" })
         .h(24.0)
         .center()

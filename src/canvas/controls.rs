@@ -288,6 +288,7 @@ pub(super) fn list(s: &Canvas, own: Pattern, t: &Theme) -> El {
             .key(format!("choice-remove-{n}"))
             .role("button")
             .label(format!("Remove {choice}"))
+            .focusable(true)
             .size(20.0, 20.0)
             .radius(4.0)
             .center()

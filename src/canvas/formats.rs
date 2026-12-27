@@ -177,6 +177,7 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
             .key("format-style")
             .role("button")
             .label(format!("Style: {label}"))
+            .focusable(true)
             .w_full()
             .h(30.0)
             .px(10.0)

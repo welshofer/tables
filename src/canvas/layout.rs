@@ -471,6 +471,9 @@ impl Canvas {
             d.data_xy = self.project().pan.get();
             if let Some(i) = table {
                 self.deselect_chart();
+                if !self.is_typing() {
+                    tx.blur();
+                }
                 self.raise(i);
                 // A press inside a selection may become a drag of the group.
                 // Wait for release before changing which tables are selected.

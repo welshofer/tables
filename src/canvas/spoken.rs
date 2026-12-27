@@ -82,7 +82,7 @@ impl Project {
 
 impl Canvas {
     /// Whether VoiceOver is at `target`: the chart, the table or the active cell that is selected.
-    fn is_at(&self, target: At) -> bool {
+    pub(super) fn is_at(&self, target: At) -> bool {
         let p = self.project();
         let now = match (p.chart, p.selected.last()) {
             (Some(chart), _) => At::Chart(chart),

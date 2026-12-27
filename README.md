@@ -284,6 +284,8 @@ codex mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Table
 
 Then ask for something like "Which channel in my Sales overview has the best margin?" or "Add these receipts to Expenses." What an agent changes shows at once, with a line at the bottom that names it, and each change is one Command-Z. While you type in a cell or drag something, an agent has to wait. The app opens behind your window if it is closed. Only programs that run as you can reach it, through a file beside your workspace and not over the network. Canvases with **Sync Automatically** keep syncing with Google Sheets for as long as the app is open, also when an agent opened it.
 
+Ask “Show these as euros” or “Make these cells bold.” `format_cells` changes number formats, currency, decimals, colors, alignment, wrapping and text styles using the sparse `Style` fields from `read_table`; several ranges are one Command-Z. It cannot set checkbox, rating or pop-up menu formats: existing controls keep their format and choices, even when `clear: true` resets their look. Literal text and omitted decimals stay unchanged; invalid, unchanged, busy or selection-hiding requests are refused.
+
 ### Command line
 
 Scripts in Terminal can work with your canvases as well. The app’s program has commands for that; give its long path a short name first:

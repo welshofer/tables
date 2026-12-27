@@ -2,6 +2,340 @@ use super::*;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
+#[test]
+fn mcp_f1_controls_are_not_offered_and_existing_controls_keep_their_format() {
+    let mut w = Window::open();
+    let before = w.rt.state.project().tables[0].clone();
+    for format in [
+        json!("Checkbox"),
+        json!("Rating"),
+        json!("Star Rating"),
+        json!("Pop-Up Menu"),
+        json!({"Menu": "Open\nDone"}),
+        json!({"Menu": ""}),
+    ] {
+        let args = json!({"table": "Revenue", "range": "B2", "format": format, "bold": true});
+        assert!(
+            w.agent("format_cells", args)
+                .unwrap_err()
+                .contains("Checkbox")
+        );
+        assert!(before.same(&w.rt.state.project().tables[0]));
+    }
+    for format in [
+        Format::Checkbox,
+        Format::Rating,
+        Format::Menu(Pattern::new("Open\nDone")),
+    ] {
+        w.rt.update(|s, tx| {
+            s.project_mut().active = (0, B2);
+            s.restyle(
+                |style| {
+                    style.format = format;
+                    style.italic = true;
+                },
+                tx,
+            );
+        });
+        w.agent(
+            "format_cells",
+            json!({"table": "Revenue", "range": "B2", "bold": true}),
+        )
+        .unwrap();
+        w.agent(
+            "format_cells",
+            json!({"table": "Revenue", "range": "B2", "clear": true, "color": "Green"}),
+        )
+        .unwrap();
+        let style = w.rt.state.project().tables[0].sheet.style(B2);
+        assert_eq!(style.format, format);
+        assert!(!style.bold && !style.italic);
+        assert_eq!(style.color, Some(Tint::Green));
+        assert!(
+            w.agent(
+                "format_cells",
+                json!({"table": "Revenue", "range": "B2", "format": "Number"})
+            )
+            .is_err()
+        );
+    }
+}
+
+fn literal_table(w: &mut Window, values: &[&str]) {
+    let rows: Vec<_> = values.iter().map(|s| format!("'{s}")).collect();
+    let args = json!({"name": "Words", "header_row": false, "rows": [rows, ["Other", ""]]});
+    w.agent("create_table", args).unwrap();
+    let args = json!({"table": "Words", "range": "1:1", "format": "Text"});
+    w.agent("format_cells", args).unwrap();
+}
+
+#[test]
+fn mcp_f1_text_cannot_disable_formulas_or_blank_explicit_empty_text() {
+    let mut w = Window::open();
+    let before = w.rt.state.project().tables[0].clone();
+    for range in ["D2", "B2"] {
+        let text = json!({"table": "Revenue", "range": range, "format": "Text"});
+        assert!(w.agent("format_cells", text).is_err());
+        assert!(before.same(&w.rt.state.project().tables[0]));
+    }
+    w.agent(
+        "create_table",
+        json!({"name": "Empty", "header_row": false, "rows": [["'"], ["TRUE"]]}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    for range in ["A1", "A2"] {
+        let text = json!({"table": "Empty", "range": range, "format": "Text"});
+        assert!(w.agent("format_cells", text).is_err());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+    }
+}
+
+#[test]
+fn mcp_f1_copying_explicit_formats_keeps_literal_values() {
+    for format in [None, Some(json!("Currency"))] {
+        let mut w = Window::open();
+        literal_table(&mut w, &["007", "=1+1"]);
+        let mut args = json!({"table": "Words", "range": "A1:B1", "clear": true, "bold": true});
+        if let Some(format) = format {
+            args["format"] = format;
+        }
+        w.agent("format_cells", args).unwrap();
+        let read = w
+            .agent(
+                "read_table",
+                json!({"table": "Words", "range": "A1:B1", "plain": true}),
+            )
+            .unwrap();
+        assert_eq!(read["rows"][0], json!(["007", "=1+1"]));
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().tables[2].sheet.input(Pos::new(1, 0)),
+            "=1+1"
+        );
+    }
+}
+
+#[test]
+fn mcp_f1_number_text_round_trips_do_not_accumulate_apostrophes() {
+    let mut w = Window::open();
+    literal_table(&mut w, &["007", "=1+1", "'007"]);
+    let text = json!({"table": "Words", "range": "A1:C1", "format": "Text"});
+    for _ in 0..3 {
+        let number = json!({"table": "Words", "range": "A1:C1", "format": "Number"});
+        w.agent("format_cells", number).unwrap();
+        w.agent("format_cells", text.clone()).unwrap();
+        let read = w
+            .agent(
+                "read_table",
+                json!({"table": "Words", "range": "A1:C1", "plain": true}),
+            )
+            .unwrap();
+        assert_eq!(read["rows"][0], json!(["007", "=1+1", "'007"]));
+    }
+}
+
+#[test]
+fn mcp_f1_selection_visibility_and_manual_hides_cannot_be_lost() {
+    for (rows, header, active, far, range, manual) in [
+        (json!([["$5"], ["$7"]]), false, 0, None, "A1", false),
+        (
+            json!([["$5"], ["$5"], ["$5"]]),
+            false,
+            0,
+            Some(2),
+            "A2",
+            false,
+        ),
+        (json!([["Amount"], ["$5"]]), true, 1, None, "A2", true),
+    ] {
+        let mut w = Window::open();
+        w.agent(
+            "create_table",
+            json!({"name": "Rows", "header_row": header, "rows": rows}),
+        )
+        .unwrap();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            if !manual {
+                p.active = (2, Pos::new(0, active));
+                p.far = far.map(|row| Pos::new(0, row));
+            }
+            if manual {
+                p.tables[2].hidden_rows.insert(0);
+            }
+            p.keep_rows(2, 0, Some(filters::Keep::only("$5.00".into())));
+        });
+        let before = w.rt.state.project().tables[2].clone();
+        let place = history::Place::of(w.rt.state.project());
+        let args =
+            json!({"table": "Rows", "range": range, "format": "Currency", "currency": "EUR"});
+        assert!(w.agent("format_cells", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+        assert!(place == history::Place::of(w.rt.state.project()));
+        w.agent(
+            "format_cells",
+            json!({"table": "Rows", "range": range, "bold": true}),
+        )
+        .unwrap();
+        assert!(place == history::Place::of(w.rt.state.project()));
+    }
+}
+
+#[test]
+fn mcp_f1_null_format_cannot_clear_literal_text() {
+    let mut w = Window::open();
+    literal_table(&mut w, &["=1+1"]);
+    let before = w.rt.state.project().tables[2].clone();
+    let args = json!({"table": "Words", "range": "A1", "format": null, "clear": true});
+    assert!(w.agent("format_cells", args).is_err());
+    assert!(before.same(&w.rt.state.project().tables[2]));
+}
+
+#[test]
+fn mcp_f1_omitted_precision_survives_repeated_formats() {
+    let mut w = Window::open();
+    let args = json!({"table": "Revenue", "range": "B2", "format": "Currency", "currency": "EUR", "decimals": 1});
+    w.agent("format_cells", args).unwrap();
+    let moment = w.rt.state.project().results.moment();
+    let args = json!({"table": "Revenue", "range": "B2", "format": "Currency", "currency": "EUR"});
+    assert!(w.agent("format_cells", args.clone()).is_err());
+    assert_eq!(w.rt.state.project().results.moment(), moment);
+    let mut args = args;
+    args["bold"] = json!(true);
+    w.agent("format_cells", args).unwrap();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "€4,800.0");
+    w.agent(
+        "format_cells",
+        json!({"table": "Revenue", "range": "B2", "decimals": null}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "€4,800.00");
+}
+
+#[test]
+fn mcp_f1_copies_raw_styles_and_undoes_multiple_ranges() {
+    let mut w = Window::open();
+    let place = history::Place::of(w.rt.state.project());
+    let pan = w.rt.state.project().pan.get();
+    let args = json!({"table": "Revenue", "range": ["B2", "C2"], "format": "Currency",
+        "currency": "EUR", "decimals": 1, "bold": true, "italic": true, "underline": true,
+        "strike": true, "size": 20, "color": "Green", "fill": "Yellow",
+        "align": "Center", "valign": "Top", "wrap": true});
+    w.agent("format_cells", args).unwrap();
+    let p = w.rt.state.project();
+    let original = p.tables[0].sheet.style(B2);
+    assert!(
+        original.bold && original.italic && original.underline && original.strike && original.wrap
+    );
+    assert_eq!(p.results.display(0, B2), "€4,800.0");
+    assert!(place == history::Place::of(p));
+    assert_eq!(p.pan.get(), pan);
+    let read = w
+        .agent(
+            "read_table",
+            json!({"table": "Revenue", "range": "B2:D2", "styles": true}),
+        )
+        .unwrap();
+    assert_eq!(read["styles"]["B2"], json!(original));
+    assert!(read["styles"].get("D2").is_none());
+    let mut copy = read["styles"]["B2"].clone();
+    copy["table"] = json!("Summary");
+    copy["range"] = json!("B4");
+    copy["clear"] = json!(true);
+    w.agent("format_cells", copy).unwrap();
+    assert_eq!(
+        w.rt.state.project().tables[1].sheet.style(Pos::new(1, 3)),
+        original
+    );
+    w.shortcut('z');
+    w.shortcut('z');
+    for at in [B2, Pos::new(2, 1)] {
+        assert!(!w.rt.state.project().tables[0].sheet.style(at).bold);
+    }
+}
+
+#[test]
+fn mcp_f1_number_formats_and_control_looks_survive_reopening() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    literal_table(&mut w, &["007", "=1+1"]);
+    w.agent(
+        "format_cells",
+        json!({"table": "Words", "range": "A1:B1", "format": "Number", "bold": true}),
+    )
+    .unwrap();
+    let args = json!({"table": "Words", "styles": true});
+    let read = w.agent("read_table", args.clone()).unwrap();
+    assert_eq!(read["rows"][0], json!(["007", "=1+1"]));
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(1, 0)),
+        "=1+1"
+    );
+    w.rt.update(|s, tx| s.act("redo", tx));
+    w.rt.update(|s, tx| {
+        s.project_mut().active = (2, Pos::new(0, 1));
+        s.restyle(
+            |style| style.format = Format::Menu(Pattern::new("Other\nUnused")),
+            tx,
+        );
+    });
+    w.agent(
+        "format_cells",
+        json!({"table": "Words", "range": "A2", "clear": true, "italic": true}),
+    )
+    .unwrap();
+    let saved = w.agent("read_table", args.clone()).unwrap();
+    assert_eq!(
+        saved["styles"]["A2"]["format"],
+        json!({"Menu": "Other\nUnused"})
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().agent("read_table", args).unwrap(), saved);
+}
+
+#[test]
+fn mcp_f1_invalid_styles_no_ops_and_drafts_change_nothing() {
+    let mut w = Window::open();
+    let before = w.rt.state.project().tables[0].clone();
+    let moment = w.rt.state.project().results.moment();
+    let cases = json!([
+        {"format": "Frog"}, {"color": "Chartreuse"}, {"size": 97}, {"bold": null},
+        {"decimals": 11}, {"number_format": "Number"}, {"bold": false},
+        {"range": ["B2", "bad"], "bold": true}, {"range": "A1:D99", "bold": true}
+    ]);
+    for fields in cases.as_array().unwrap() {
+        let mut args = json!({"table": "Revenue", "range": "B2"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(w.agent("format_cells", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[0]));
+        assert_eq!(w.rt.state.project().results.moment(), moment);
+    }
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    let edit = json!({"table": "Revenue", "range": "B2", "bold": true});
+    assert!(w.agent("format_cells", edit.clone()).is_err());
+    assert_eq!(w.rt.state.title.text, "Draft");
+    w.press(Key::Escape);
+    let (x, y) = w.at("table-0-B2");
+    let (a, b) = w.at("table-0-D5");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(a, b);
+    assert!(w.agent("format_cells", edit).is_err());
+    assert!(
+        w.agent(
+            "write_cells",
+            json!({"table": "Revenue", "start": "B2", "rows": [[1]]})
+        )
+        .is_err()
+    );
+    w.rt.pointer_up(a, b);
+}
+
 impl Window {
     pub(super) fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
         self.caller(tool, args, "Claude")

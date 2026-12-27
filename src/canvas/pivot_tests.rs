@@ -517,7 +517,7 @@ fn a_pivot_table_follows_what_is_a_heading_or_a_footer_and_what_is_missing() {
     w.rt.update(|s, _| s.project_mut().selected = vec![i]);
     w.act("footer");
     assert_eq!(total(&w), "3");
-    w.rt.click("inspector-toggle");
+    w.rt.frame(FRAME);
     w.rt.click("table-footer");
     assert_eq!(total(&w), "7");
     w.act("header");
@@ -912,4 +912,127 @@ fn charts_stay_inside_when_chance_decides_how_many_groups_there_are() {
     let p = w.rt.state.project();
     assert_eq!((p.tables[source].rows, w.pivoted().len()), (5, 5));
     assert_eq!(p.tables[source + 1].heights.get(&3), Some(&50.0));
+}
+
+#[test]
+fn the_fields_of_a_pivot_table_are_chosen_in_the_inspector() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.rt.frame(FRAME);
+    let choose = |w: &mut Window, key: &str, action: &str| {
+        w.rt.click(key);
+        w.rt.frame(FRAME);
+        w.pick(action);
+    };
+    // Groups across.
+    choose(&mut w, "pivot-add-cols", "0");
+    let across = [
+        "Category|Mar 1, 2026|Mar 2, 2026|Mar 4, 2026|Grand Total",
+        "Food|$12.50|$4.00||$16.50",
+        "Travel|$80.00||$20.00|$100.00",
+        "(blank)||$1.00||$1.00",
+        "Grand Total|$92.50|$5.00|$20.00|$117.50",
+    ];
+    let lines = |w: &Window| {
+        w.pivoted()
+            .iter()
+            .map(|row| row.join("|"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&w), across);
+    // The other way around, and back.
+    choose(&mut w, "pivot-cols-0", "across");
+    assert_eq!(lines(&w)[1], "Food|Mar 1, 2026|$12.50");
+    choose(&mut w, "pivot-rows-0", "down");
+    assert_eq!(lines(&w)[1], "Mar 1, 2026|Food|$12.50");
+    w.rt.click("pivot-remove-rows-0");
+    choose(&mut w, "pivot-add-rows", "2");
+    // Every way to sum up, each in a column of its own. Words are counted.
+    for (n, how) in ["Count", "Average", "Minimum", "Maximum"]
+        .into_iter()
+        .enumerate()
+    {
+        choose(&mut w, "pivot-add-values", "3");
+        choose(&mut w, &format!("pivot-values-{}", n + 1), how);
+    }
+    choose(&mut w, "pivot-add-values", "2");
+    let shown = lines(&w);
+    let head = "Category|Shop|Amount (Sum)|Amount (Count)|Amount (Average)|Amount (Minimum)|";
+    assert!(shown[0].starts_with(head), "{}", shown[0]);
+    // A group is only named once.
+    assert!(shown[1].starts_with("Food|Bakery|$4.00"));
+    assert!(shown[2].starts_with("|Market|$12.50"));
+    assert_eq!(shown[6], "Grand Total||$117.50|5|$23.50|$1.00|$80.00|5");
+    choose(&mut w, "pivot-values-1", "up");
+    assert!(lines(&w)[6].starts_with("Grand Total||5|$117.50|"));
+
+    // Only groups, only totals, and nothing at all. Undo brings it back step by step.
+    for _ in 0..6 {
+        w.rt.click("pivot-remove-values-0");
+        w.rt.frame(FRAME);
+    }
+    assert_eq!(lines(&w)[..2], ["Category|Shop", "Food|Bakery"]);
+    for _ in 0..2 {
+        w.rt.click("pivot-remove-rows-0");
+        w.rt.frame(FRAME);
+    }
+    assert!(lines(&w)[0].starts_with("Choose what this pivot table shows."));
+    choose(&mut w, "pivot-add-values", "3");
+    assert_eq!(lines(&w), ["|Amount (Sum)", "Grand Total|$117.50"]);
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(lines(&w)[1], "Bakery");
+
+    // A menu that is still open when its fields change does nothing any more.
+    w.rt.click("pivot-add-values");
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| s.project_mut().tables[orders].sheet.header = false);
+    w.go(orders, 2, 1);
+    w.act("delete-cols");
+    let before = lines(&w);
+    w.pick("3");
+    assert_eq!(lines(&w), before);
+    assert!(w.rt.state.notice.unwrap().contains("Choose again"));
+    w.shortcut('z');
+
+    // Its cells offer what can be done with them, and its headings follow the fields.
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders + 1]);
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-header").is_none() && w.rt.find("table-banded").is_some());
+    w.menu(&format!("table-{}-A2", orders + 1), "copy");
+    assert!(w.rt.find("pivot-inspector").is_some());
+
+    // A chart of all groups shows all of them across as well, without the totals.
+    let orders = w.with_table("Again", &ORDERS);
+    w.act("add-pivot");
+    w.act("add-chart");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        (p.chart, p.selected) = (None, vec![orders + 1]);
+    });
+    w.rt.frame(FRAME);
+    choose(&mut w, "pivot-add-cols", "0");
+    let range = w.rt.state.project().charts[0].range;
+    assert_eq!(range, Rect::new(Pos::new(0, 0), Pos::new(3, 3)));
+
+    // Two columns with the same heading are told apart by their letters.
+    w.with_table("Twice", &[["Kind", "Cost", "cost"], ["a", "1", "2"]]);
+    w.act("add-pivot");
+    // The keyboard gets to every one of them.
+    let mut at = vec![];
+    for _ in 0..60 {
+        w.press(Key::Tab);
+        let tree = w.rt.accessibility_tree();
+        let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+        at.extend(node.and_then(|(_, node)| node.label().map(str::to_owned)));
+    }
+    for name in [
+        "Add a field to Columns",
+        "Cost (B), Sum. Values",
+        "cost (C), Sum. Values",
+        "Remove cost (C), Sum from values",
+    ] {
+        assert!(at.iter().any(|label| label == name), "{name}: {at:?}");
+    }
 }

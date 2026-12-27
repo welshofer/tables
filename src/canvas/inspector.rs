@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, controls, formats, organize, table_controls, view};
+use super::{Canvas, charts, controls, formats, organize, pivot, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::{actions, ui};
@@ -13,7 +13,9 @@ static RIGHT_PANE: Icon = Icon::svg(
 );
 
 pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
-    let name = if s.project().words().is_some() {
+    let name = if s.project().chosen_pivot().is_some() {
+        "Pivot"
+    } else if s.project().words().is_some() {
         "Text"
     } else if s.project().chart.is_some() {
         "Chart"
@@ -66,9 +68,15 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
     let (i, pos) = p.active;
     let style = p.style();
     let align = view::alignment(style.align, &p.results.value(i, pos));
+    // The cells of a pivot table look like the ones they come from.
+    let fixed = p.in_pivot();
+    let dim = |button: El| match fixed {
+        true => button.disabled(true).opacity(0.45),
+        false => button,
+    };
     let cmd = |id: &'static str, label, glyph, on| {
-        ui::icon_button(t, id, label, glyph, on)
-            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(id, tx))
+        let button = ui::icon_button(t, id, label, glyph, on);
+        dim(button.on_press(move |s: &mut Canvas, tx: &mut Tx| s.format(id, tx)))
     };
     let format = ui::format_button(t, p.results.format(i, pos), compact).on_press(
         |s: &mut Canvas, tx: &mut Tx| {
@@ -111,14 +119,22 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool) -> El {
     row()
         .items_center()
         .gap(8.0)
-        .child(ui::tool_group(t).child(format))
+        .child(ui::tool_group(t).child(dim(format)))
         .child(type_tools)
         .child(alignment)
 }
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (key, title, description, controls) = if p.words().is_some() {
+    let (key, title, description, controls) = if let Some(i) = p.chosen_pivot() {
+        let source = p.pivot_source(i).map(|i| &p.tables[i].name);
+        let what = source.map_or_else(String::new, |name| format!("Summary of {name}"));
+        let rule = || el().w_full().h(1.0).fill(t.edge).mt(4.0).mb(16.0);
+        let table = p.selected.first().map(|_| table_controls::controls(s, t));
+        let page = pivot::options::page(s, i, t);
+        let page = page.children(table.map(|table| col().w_full().child(rule()).child(table)));
+        ("pivot-inspector", "Pivot Table", what, page)
+    } else if p.words().is_some() {
         let hint = "Words beside your tables".to_owned();
         ("text-inspector", "Text", hint, charts::controls(s, t))
     } else if let Some(j) = p.chart {

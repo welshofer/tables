@@ -247,6 +247,18 @@ impl Canvas {
             p.results.display(i, pos)
         });
         let menu = p.filter_menu(menu, target);
+        if p.in_pivot() {
+            self.changed();
+            return tx.popup_menu(
+                pivot::options::allowed(&menu),
+                at,
+                |s: &mut Canvas, id, tx| {
+                    if let Some(id) = id {
+                        s.command(id, tx);
+                    }
+                },
+            );
+        }
         let sheet = &p.tables[i].sheet;
         let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.active.1).is_some());
         let write = PopupItem::new("note", if here { "Edit Note…" } else { "Add Note…" });

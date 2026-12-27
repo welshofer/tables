@@ -72,7 +72,7 @@ fn each_gesture_is_one_step_and_looking_around_is_none() {
         )
     };
     w.inland();
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     let mut seen = vec![place(&w)];
     for (key, dx, dy) in [

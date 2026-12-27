@@ -1527,7 +1527,7 @@ print(c.charts);
         "[\"Channel\",\"Sales\",\"Costs\",\"Profit\"] [\"Channel\",\"Sales\",\"Costs\",\"Profit\"]\nSales Sales\n1 Tea\n[]\n"
     );
     w.rt.click("table-0-B2");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     assert_eq!(
         w.cli(&["run", "--eval", "print(canvas.charts)"], None)
             .unwrap(),

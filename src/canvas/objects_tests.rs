@@ -19,7 +19,7 @@ fn deleting_a_table_breaks_only_what_read_it_and_undo_restores_everything() {
     let mut w = Window::open();
     for title in ["table-0-title", "table-1-title"] {
         w.rt.click(title);
-        w.rt.click("add-chart");
+        w.tool("add-chart");
         w.rt.frame(FRAME);
     }
     let shown = |w: &Window, i| w.rt.state.project().results.display(i, B2);
@@ -44,7 +44,7 @@ fn a_deletion_says_what_it_left_without_an_answer_until_someone_moves_on() {
     let said = |w: &Window| w.rt.state.said.as_ref().map(|said| said.message.clone());
     let mut w = Window::open();
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("table-0-title");
     w.press(Key::Backspace);
@@ -223,7 +223,7 @@ fn duplicate_and_arrow_keys_work_on_whole_tables_and_charts() {
     assert_eq!(w.nth(2).position.get(), [x + 1.0, y - 10.0]);
 
     w.rt.click("table-0-title");
-    w.rt.click("add-chart");
+    w.tool("add-chart");
     w.rt.frame(FRAME);
     w.rt.click("chart-type-scatter");
     w.rt.frame(FRAME);

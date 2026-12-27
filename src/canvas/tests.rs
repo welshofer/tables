@@ -498,7 +498,7 @@ fn large_tables_render_the_viewport_and_keep_offscreen_edits() {
     let dx = t.x(last.col) - t.x(1);
     let dy = (last.row - 1) as f32 * view::CELL_H;
     p.recalculate();
-    w.rt.click("reset");
+    w.tool("reset");
     w.rt.frame(FRAME);
     let key = format!("table-0-{last}");
     let center = w.at("table-0-B2");
@@ -539,7 +539,7 @@ fn windowed_grid_keeps_frozen_headers_and_filtered_row_addresses() {
     t.freeze_col = true;
     p.recalculate();
     p.filter_command("filter:0:blank");
-    w.rt.click("reset");
+    w.tool("reset");
     w.rt.frame(FRAME);
     let center = w.at("table-0-D10");
     let t = &w.rt.state.project().tables[0];
@@ -565,7 +565,7 @@ fn dragging_a_large_table_draws_newly_visible_cells_before_release() {
     let p = w.rt.state.project_mut();
     p.tables[0].rows = 500;
     p.recalculate();
-    w.rt.click("reset");
+    w.tool("reset");
     w.inland();
     let before = w.at("table-0-B2");
     let (x, y) = w.at("table-0-title");
@@ -619,7 +619,7 @@ fn panning_during_a_formula_keeps_the_editor_and_reset_preserves_edits() {
         w.rt.state.project().tables[1].sheet.input(D5),
         "=Revenue::B2*2"
     );
-    w.rt.click("reset");
+    w.tool("reset");
     w.rt.frame(FRAME);
     assert_eq!(w.at("table-0-B2"), original);
     assert_eq!(w.rt.state.project().results.display(1, D5), "$9,600.00");
@@ -849,6 +849,16 @@ impl Window {
         }
         self.rt.frame(FRAME);
     }
+
+    fn tool(&mut self, action: &str) {
+        self.rt.click(if matches!(action, "gather" | "reset") {
+            "arrange"
+        } else {
+            "insert"
+        });
+        self.rt.frame(FRAME);
+        self.pick(action);
+    }
 }
 
 #[test]
@@ -998,6 +1008,7 @@ fn quick_actions_find_a_cross_table_formula_and_add_a_linked_chart() {
     w.keys("\x1b");
     w.rt.click("quick");
     w.rt.frame(FRAME);
+    w.pick("quick");
     w.keys("add chart\n");
     let p = w.rt.state.project();
     assert_eq!(p.chart, Some(0));
@@ -1023,7 +1034,7 @@ fn find_reveals_an_offscreen_result_and_goes_on_from_another_table() {
     let (_, y) = w.at("table-0-A220");
     assert!((90.0..705.0).contains(&y));
     w.keys("\x1b");
-    w.rt.click("reset");
+    w.tool("reset");
     w.rt.frame(FRAME);
     w.rt.click("table-1-D5");
     w.rt.key(Key::Command('g').into());
@@ -1124,10 +1135,10 @@ fn narrow_window_keeps_the_toolbar_and_both_sidebars_usable() {
         "new-canvas",
         "format",
         "bold",
-        "right",
         "add-table",
-        "gather",
-        "reset",
+        "insert",
+        "arrange",
+        "quick",
         "inspector-toggle",
         "currency",
     ] {

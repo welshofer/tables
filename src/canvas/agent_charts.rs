@@ -1,0 +1,226 @@
+use super::*;
+use crate::canvas::charts::{self, Chart, ChartKind};
+use crate::engine::refs::col_index;
+
+pub(super) fn tools() -> Vec<Json> {
+    let fields = json!({
+        "table": {"type": "string", "description": "Table id or name from list_canvases."},
+        "chart": {"type": "string", "description": "Chart id from list_canvases objects."},
+        "range": {"type": "string", "description": "Cells such as A1:D5 or B:B. Default for a new chart: the whole table without a closing total."},
+        "kind": {"enum": ["Column", "Bar", "Line", "Area", "Pie", "Donut"], "description": "Default: Column."},
+        "stacked": {"type": "boolean", "description": "Column, Bar and Area only. Default: false."},
+        "values": {"type": "boolean", "description": "Values beside marks on Column, Bar, Line and Area only. Default: false."},
+        "legend": {"type": "boolean", "description": "Column, Bar, Line and Area only. Default: true."},
+        "series": {"type": "string", "description": "Numeric column by heading or letter, for pie and donut. Use column:B if a heading conflicts with a letter; reported identifiers can be passed back unchanged. Default: the first visible numeric column."},
+        "title": {"type": "string", "description": "Own title; empty uses the table’s name again."}
+    });
+    [("create_chart", "Add a linked chart in the nearest free place without moving your view or selection.", "table", "table range kind stacked values legend series title"),
+     ("change_chart", "Change a chart by id. Omitted fields stay as they are. A chart without a source needs table to get data again.", "chart", "chart table range kind stacked values legend series title")]
+        .into_iter().map(|(name, description, required, keys)| {
+            let properties = keys.split_whitespace().map(|key| (key.into(), fields[key].clone())).collect::<Map<_, _>>();
+            mcp::tool(name, description, false, &[required], Json::Object(properties))
+        }).collect()
+}
+
+#[derive(Deserialize)]
+pub(super) struct Args {
+    #[serde(default, deserialize_with = "text")]
+    table: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    chart: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    range: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    kind: Option<String>,
+    stacked: Option<bool>,
+    values: Option<bool>,
+    legend: Option<bool>,
+    #[serde(default, deserialize_with = "text")]
+    series: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    title: Option<String>,
+}
+
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+pub(super) fn describe(p: &Project, i: usize) -> Json {
+    let c = &p.charts[i];
+    let title = p.chart_title(i);
+    let mut out = json!({"id": c.id, "kind": c.kind.title().trim_end_matches(" chart"),
+        "title": title, "summary": title.chars().take(80).collect::<String>()});
+    if c.kind == ChartKind::Text {
+        out["text"] = json!(c.title.as_deref().unwrap_or_default());
+        out["size"] = json!(c.style.points());
+        out["bold"] = json!(c.style.bold);
+    } else if !c.unlinked {
+        out["table"] = json!(p.tables[c.table].id);
+        out["range"] = json!(c.range.to_string());
+        let radial = matches!(c.kind, ChartKind::Pie | ChartKind::Donut);
+        if !radial {
+            if c.kind != ChartKind::Line {
+                out["stacked"] = json!(c.stacked);
+            }
+            out["values"] = json!(c.values);
+            out["legend"] = json!(c.legend);
+        }
+        let series = if radial {
+            charts::shown_series(p, c)
+        } else {
+            c.series
+        };
+        out["series"] = series.map_or(Json::Null, |col| {
+            let letter = col_name(col);
+            json!(if series_column(p, c.table, &letter).ok() == Some(col) {
+                letter
+            } else {
+                format!("column:{letter}")
+            })
+        });
+    } else {
+        out["unlinked"] = json!(true);
+    }
+    out
+}
+
+pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) -> Reply {
+    let mut target = None;
+    let p = if tool == "create_chart" {
+        find(s, a.table.as_deref().ok_or("Give the table’s name or id.")?)?.0
+    } else {
+        let id = a
+            .chart
+            .as_deref()
+            .ok_or("Give a chart id from list_canvases objects.")?;
+        let (p, i) = s
+            .projects
+            .iter()
+            .enumerate()
+            .find_map(|(p, project)| {
+                project
+                    .charts
+                    .iter()
+                    .position(|c| c.id.to_string() == id)
+                    .map(|i| (p, i))
+            })
+            .ok_or("There is no chart with that id. Call list_canvases for ids.")?;
+        if s.projects[p].charts[i].kind == ChartKind::Text {
+            return Err("That id belongs to a text box; change_chart only changes charts.".into());
+        }
+        target = Some(i);
+        p
+    };
+    free(s, p, tx)?;
+    let mut c = match target {
+        Some(i) => s.projects[p].charts[i].clone(),
+        None => {
+            let i = find(s, a.table.as_deref().unwrap())?.1;
+            Chart::new(i, charts::default_range(&s.projects[p].tables[i]), [0.0; 2])
+        }
+    };
+    if c.unlinked && a.table.is_none() && (a.range.is_some() || a.series.is_some()) {
+        return Err("Give a table to choose data for a chart without a source.".into());
+    }
+    if a.table.is_some() || a.range.is_some() {
+        let (owner, table) = match &a.table {
+            Some(name) => find(s, name)?,
+            None => (p, c.table),
+        };
+        if owner != p {
+            return Err("A chart’s table must be on the same canvas.".into());
+        }
+        let t = &s.projects[p].tables[table];
+        let range = match &a.range {
+            Some(range) => exact(t, range)?,
+            None if table != c.table || c.unlinked => charts::default_range(t),
+            None => c.range,
+        };
+        c.set_source(table, range, t.covered(range));
+    }
+    if let Some(series) = &a.series {
+        let available = charts::numeric_series(&s.projects[p], c.table, c.range);
+        c.series = Some(
+            Some(series_column(&s.projects[p], c.table, series)?)
+                .filter(|col| available.contains(col))
+                .ok_or_else(|| {
+                    format!(
+                        "For series, choose {}.",
+                        available
+                            .iter()
+                            .map(|col| col_name(*col))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })?,
+        );
+    }
+    if let Some(kind) = a.kind {
+        c.kind = from(json!(kind.to_ascii_lowercase()))?;
+    }
+    if matches!(c.kind, ChartKind::Pie | ChartKind::Donut)
+        && (a.stacked.is_some() || a.values.is_some() || a.legend.is_some())
+    {
+        return Err(
+            "Pie and Donut charts do not support stacked, values or legend settings.".into(),
+        );
+    }
+    if c.kind == ChartKind::Line && a.stacked.is_some() {
+        return Err("Only Column, Bar and Area charts can be stacked.".into());
+    }
+    if let Some(on) = a.stacked {
+        c.stacked = on;
+    }
+    if let Some(on) = a.values {
+        c.values = on;
+    }
+    if let Some(on) = a.legend {
+        c.legend = on;
+    }
+    if let Some(title) = a.title {
+        c.title = Some(title).filter(|s| !s.trim().is_empty());
+    }
+    if target.is_some_and(|i| c.same(&s.projects[p].charts[i])) {
+        return Err("Nothing changed. Choose a title, kind, table, range or chart option.".into());
+    }
+    let what = if c.unlinked {
+        "a chart".into()
+    } else {
+        format!("a chart of “{}”", s.projects[p].tables[c.table].name)
+    };
+    let before = s.project().active;
+    s.record();
+    let viewport = s.projects[p].logical(s.viewport);
+    let project = &mut s.projects[p];
+    let pan = project.pan.get();
+    let i = match target {
+        Some(i) => {
+            project.charts[i] = c;
+            i
+        }
+        None => project.place_chart(c, viewport),
+    };
+    project.pan_to(pan);
+    let verb = if target.is_some() { "changed" } else { "added" };
+    done(s, format!("{who} {verb} {what}."), before, tx);
+    Ok(describe(&s.projects[p], i))
+}
+
+fn series_column(p: &Project, i: usize, name: &str) -> Result<u32, String> {
+    let t = &p.tables[i];
+    if let Some(letter) = name.trim().strip_prefix("column:") {
+        return col_index(letter)
+            .filter(|col| *col < t.cols)
+            .ok_or_else(|| "Use a column letter after column:, such as column:B.".into());
+    }
+    if let Some(letter) = col_index(name.trim()).filter(|col| *col < t.cols)
+        && (0..t.cols)
+            .any(|col| col != letter && names::same(&t.field(&p.results, i, col), name.trim()))
+    {
+        return Err(format!(
+            "“{name}” also names a different heading. Use column:{} for the column.",
+            col_name(letter)
+        ));
+    }
+    column(p, i, name)
+}

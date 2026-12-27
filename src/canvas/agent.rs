@@ -2,6 +2,8 @@
 //! people see, and every answer says enough to go on without guessing. Each call that changes
 //! something is one step to undo.
 
+#[path = "agent_charts.rs"]
+mod chart_tools;
 #[path = "agent_formats.rs"]
 mod formatting;
 #[path = "agent_table_format.rs"]
@@ -203,6 +205,7 @@ fn tools() -> Vec<Json> {
     ];
     tools.push(formatting::tool());
     tools.push(table_format::tool());
+    tools.extend(chart_tools::tools());
     tools
 }
 
@@ -273,6 +276,7 @@ pub(super) fn call(
         "create_table" => create(s, from(args)?, &who, tx),
         "format_cells" => formatting::cells(s, from(args)?, &who, tx),
         "format_table" => table_format::apply(s, from(args)?, &who, tx),
+        "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -455,6 +459,7 @@ fn list(s: &Canvas) -> Json {
             "charts": (0..project.charts.len())
                 .filter(|&i| project.charts[i].kind != super::charts::ChartKind::Text)
                 .map(|i| project.chart_title(i)).collect::<Vec<_>>(),
+            "objects": (0..project.charts.len()).map(|i| chart_tools::describe(project, i)).collect::<Vec<_>>(),
             "tables": tables.collect::<Vec<_>>(),
         })
     });

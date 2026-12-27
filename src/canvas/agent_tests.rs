@@ -193,6 +193,211 @@ fn mcp_f1_null_format_cannot_clear_literal_text() {
 }
 
 #[test]
+fn mcp_c1_reported_series_round_trips_and_ambiguous_letters_are_rejected() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name": "Letters", "rows": [["Category", "A", "B"], ["One", 1, 20], ["Two", 2, 30]]})).unwrap();
+    let pie = w
+        .agent("create_chart", json!({"table": "Letters", "kind": "Pie"}))
+        .unwrap();
+    assert_eq!(pie["series"], "column:B");
+    let donut = w
+        .agent(
+            "change_chart",
+            json!({"chart": pie["id"], "kind": "Donut", "series": pie["series"]}),
+        )
+        .unwrap();
+    assert_eq!(donut["series"], pie["series"]);
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    assert!(
+        w.agent("change_chart", json!({"chart": pie["id"], "series": "B"}))
+            .is_err()
+    );
+    assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+}
+
+#[test]
+fn mcp_c1_charts_are_linked_and_edit_without_moving_the_person() {
+    let mut w = Window::open();
+    let place = history::Place::of(w.rt.state.project());
+    let view = (w.rt.state.project().pan.get(), w.rt.state.inspector);
+    for kind in ["Column", "Bar", "Line", "Area", "Pie", "Donut"] {
+        w.agent("create_chart", json!({"table": "Revenue", "kind": kind}))
+            .unwrap();
+        w.shortcut('z');
+    }
+    let made = w
+        .agent("create_chart", json!({"table": "Revenue"}))
+        .unwrap();
+    assert_eq!(made["range"], "A1:D5");
+    assert_eq!(made["table"], json!(w.rt.state.project().tables[0].id));
+    let edit = json!({"chart": made["id"], "kind": "Bar", "title": "Margin",
+        "range": "A1:D4", "series": "C", "stacked": true, "values": true, "legend": false});
+    w.agent("change_chart", edit).unwrap();
+    let p = w.rt.state.project();
+    let c = &p.charts[0];
+    assert!(c.kind == charts::ChartKind::Bar && c.stacked && c.values && !c.legend);
+    assert_eq!(c.series, Some(2));
+    assert!(place == history::Place::of(p));
+    assert_eq!((p.pan.get(), w.rt.state.inspector), view);
+    assert!(w.cli(&["list"], None).unwrap().contains("Chart: Margin"));
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts[0].kind == charts::ChartKind::Column);
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
+fn mcp_c1_title_edits_leave_deleted_and_partial_pivot_sources_alone() {
+    let mut w = Window::open();
+    let made = w
+        .agent("create_chart", json!({"table": "Revenue"}))
+        .unwrap();
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("delete", tx));
+    w.agent(
+        "change_chart",
+        json!({"chart": made["id"], "title": "Kept"}),
+    )
+    .unwrap();
+    assert!(w.rt.state.project().charts[0].unlinked);
+    assert!(
+        w.agent("change_chart", json!({"chart": made["id"], "range": "A1"}))
+            .is_err()
+    );
+    w.agent(
+        "change_chart",
+        json!({"chart": made["id"], "table": "Summary"}),
+    )
+    .unwrap();
+    assert!(!w.rt.state.project().charts[0].unlinked);
+    let mut w = Window::open();
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let p = w.rt.state.project_mut();
+    let i = p.tables.len() - 1;
+    let range = Rect::new(Pos::new(0, 0), Pos::new(p.tables[i].cols - 1, 1));
+    assert!(p.tables[i].pivot.is_some() && range.rows() < p.tables[i].rows);
+    p.charts.push(charts::Chart::new(i, range, [0.0; 2]));
+    let list = w.agent("list_canvases", json!({})).unwrap();
+    let id = &list["canvases"][0]["objects"][0]["id"];
+    w.agent("change_chart", json!({"chart": id, "title": "Partial"}))
+        .unwrap();
+    assert_eq!(w.rt.state.project().charts[0].whole, [false; 2]);
+}
+
+#[test]
+fn mcp_c1_lists_titles_and_visible_series_and_saves_object_ids() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.agent(
+        "create_chart",
+        json!({"table": "Revenue", "kind": "Pie", "series": "B"}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| s.add_text(tx));
+    w.keys("Note");
+    w.press(Key::Escape);
+    w.rt.state.project_mut().tables[0].hidden_cols.insert(1);
+    let list = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(list["canvases"][0]["charts"], json!(["Revenue"]));
+    let objects = list["canvases"][0]["objects"].clone();
+    assert_eq!(objects[0]["series"], "C");
+    assert_eq!(objects[1]["text"], "Note");
+    assert!(!w.cli(&["list"], None).unwrap().contains("Chart: Note"));
+    assert!(
+        w.agent(
+            "change_chart",
+            json!({"chart": objects[1]["id"], "title": "Wrong"})
+        )
+        .is_err()
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(
+        w.agent("list_canvases", json!({})).unwrap()["canvases"][0]["objects"],
+        objects
+    );
+    w.menu("project-0", "duplicate");
+    let list = w.agent("list_canvases", json!({})).unwrap();
+    for i in 0..2 {
+        assert_ne!(list["canvases"][1]["objects"][i]["id"], objects[i]["id"]);
+    }
+    w.rt.frame(1.0);
+    assert!(!w.rt.state.save_status().2);
+}
+
+#[test]
+fn mcp_c1_bad_requests_do_nothing_and_ids_are_repaired_at_open() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let made = w
+        .agent("create_chart", json!({"table": "Revenue"}))
+        .unwrap();
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    let cases = json!([
+        ["create_chart", {"table": "Revenue", "kind": "Scatter"}],
+        ["create_chart", {"table": "Revenue", "range": "A1:D99"}],
+        ["create_chart", {"table": "Revenue", "series": "Z"}],
+        ["create_chart", {"table": "Revenue", "title": null, "values": true}],
+        ["create_chart", {"table": "Revenue", "kind": "Pie", "legend": false}],
+        ["create_chart", {"table": "Revenue", "kind": "Donut", "values": true}],
+        ["create_chart", {"table": "Revenue", "kind": "Line", "stacked": true}],
+        ["change_chart", {"chart": "missing", "title": "Wrong"}],
+        ["change_chart", {"chart": made["id"], "range": "bad", "title": "Wrong"}]
+    ]);
+    for case in cases.as_array().unwrap() {
+        assert!(w.agent(case[0].as_str().unwrap(), case[1].clone()).is_err());
+        assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    }
+    let pie = w
+        .agent("create_chart", json!({"table": "Revenue", "kind": "Pie"}))
+        .unwrap();
+    assert!(
+        pie.get("legend").is_none() && pie.get("values").is_none() && pie.get("stacked").is_none()
+    );
+    w.shortcut('z');
+    w.agent("create_chart", json!({"table": "Summary"}))
+        .unwrap();
+    w.rt.frame(1.0);
+    drop(w);
+    let original: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    for bad in [
+        json!(null),
+        json!("broken"),
+        json!(42),
+        original["projects"][0]["charts"][1]["id"].clone(),
+    ] {
+        let mut data = original.clone();
+        data["projects"][0]["charts"][0]["id"] = bad;
+        std::fs::write(file.path(), data.to_string()).unwrap();
+        let s = Canvas::open(file.path()).unwrap();
+        let saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+        let id = saved["projects"][0]["charts"][0]["id"].clone();
+        assert!(
+            !uuid::Uuid::parse_str(id.as_str().unwrap())
+                .unwrap()
+                .is_nil()
+        );
+        assert_ne!(id, saved["projects"][0]["charts"][1]["id"]);
+        drop(s);
+        assert_eq!(
+            file.open().agent("list_canvases", json!({})).unwrap()["canvases"][0]["objects"][0]["id"],
+            id
+        );
+    }
+    let mut old = original;
+    old["version"] = json!(persistence::VERSION - 1);
+    for c in old["projects"][0]["charts"].as_array_mut().unwrap() {
+        c.as_object_mut().unwrap().remove("id");
+    }
+    std::fs::write(file.path(), old.to_string()).unwrap();
+    drop(Canvas::open(file.path()).unwrap());
+    let saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(saved["version"], persistence::VERSION);
+    assert!(saved["projects"][0]["charts"][0]["id"].is_string());
+}
+
+#[test]
 fn mcp_f2_names_settings_widths_are_saved_and_one_undo() {
     let file = super::persistence_tests::Workspace::new();
     let mut w = file.open();

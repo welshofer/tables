@@ -14,7 +14,7 @@
         const text = values.map(v => v !== null && typeof v === "object" ? JSON.stringify(v) : String(v)).join(" ");
         tool("print", {text: text + "\n"});
     }
-    const same = (a, b) => a.toLowerCase() === String(b).trim().toLowerCase();
+    const same = (a, b) => a.trim().toLowerCase() === String(b).trim().toLowerCase();
     const letter = col => {
         let text = "";
         do { text = String.fromCharCode(65 + col % 26) + text; col = Math.floor(col / 26) - 1; } while (col >= 0);
@@ -86,16 +86,65 @@
         set text(text) { fixed(); }
         get input() { return this.inputs[0]?.[0] ?? ""; }
         set input(text) { this.inputs = [[text]]; }
+        clear() {
+            const rows = this.inputs.map(row => row.map(() => ""));
+            this.inputs = rows;
+            return this;
+        }
+        clearContent() { return this.clear(); }
+        getValues() { return this.values; }
+        setValues(rows) { this.values = rows; return this; }
+        getValue() { return this.value; }
+        setValue(value) { this.value = value; return this; }
+        getDisplayValues() { return read(this.table, this.address, "").rows; }
+        getDisplayValue() { return this.text; }
+        getInputs() { return this.inputs; }
+        setInputs(rows) { this.inputs = rows; return this; }
     }
     class Table {
-        constructor(data) { this.id = data.id; this.name = data.name; }
-        get size() {
-            const table = listing().flatMap(c => c.tables).find(t => t.id === this.id);
-            if (!table) throw new Error(`There is no table named “${this.name}”.`);
-            return table.size;
+        constructor(data) {
+            this.id = data.id;
+            this.name = data.name;
+            for (const key of ["size", "used", "pivot_of"])
+                Object.defineProperty(this, key, {enumerable: true, get: () => this.current()[key]});
+        }
+        current() {
+            const table = tool("list_canvases").canvases.flatMap(c => c.tables).find(t => t.id === this.id);
+            if (!table) throw new Error(`There is no table named “${this.name}”. Choose one from canvas.tables.`);
+            return table;
         }
         cell(address) { return new Cells(this.id, address, true); }
         range(address) { return new Cells(this.id, address, false); }
+        get header() {
+            const data = read(this.id, "A1");
+            return data.header_row ? data.headings : [];
+        }
+        get columns() {
+            const data = read(this.id, "A1");
+            const size = bounds(data.size);
+            return headings(data).map((name, i) => {
+                const column = this.range(`${letter(i)}1:${letter(i)}${size.rows}`);
+                column.name = name;
+                return column;
+            });
+        }
+        find(heading) {
+            const data = read(this.id, "A1");
+            const size = bounds(data.size);
+            const matches = (data.headings || []).flatMap((name, i) =>
+                name.trim() && same(name, heading) ? [i] : []);
+            if (matches.length > 1)
+                throw new Error(`Several columns are named “${heading}”. Use a column letter in range(), such as B1:B20.`);
+            const col = matches[0] ?? Array.from({length: size.cols}, (_, i) => i)
+                .find(i => same(letter(i), heading));
+            if (col === undefined)
+                throw new Error(`“${this.name}” has no column named “${heading}”. Choose ${headings(data).map(name => `“${name}”`).join(", ")}, or use a column letter.`);
+            const found = this.range(`${letter(col)}1:${letter(col)}${size.rows}`);
+            found.name = headings(data)[col];
+            return found;
+        }
+        getRange(address) { return this.range(address); }
+        getCell(address) { return this.cell(address); }
         get rows() {
             const data = read(this.id);
             const keys = headings(data);
@@ -109,22 +158,40 @@
                 if (!rows || typeof rows !== "object") throw new Error("Give a row by its headings, or a list of rows.");
                 const keys = headings(read(this.id, "A1"));
                 for (const key of Object.keys(rows))
-                    if (!keys.includes(key)) throw new Error(`“${this.name}” has no heading named “${key}”.`);
+                    if (!keys.includes(key)) throw new Error(`“${this.name}” has no heading named “${key}”. Choose ${keys.map(k => `“${k}”`).join(", ")}.`);
                 rows = [keys.map(key => Object.hasOwn(rows, key) ? rows[key] : "")];
             }
             return tool("add_rows", {table: this.id, rows: cells(rows).map(row => row.map(v => v ?? ""))});
         }
+        addRows(rows) { return this.add(rows); }
     }
     class Canvas {
-        constructor(data) { Object.assign(this, data); }
+        constructor(data) {
+            const {tables, charts, ...about} = data;
+            Object.assign(this, about);
+            Object.defineProperties(this, {
+                tables: {enumerable: true, get: () => this.current().tables.map(t => new Table(t))},
+                charts: {enumerable: true, get: () => this.current().charts}
+            });
+        }
+        current() {
+            const data = tool("list_canvases").canvases.find(c => c.id === this.id);
+            if (!data) throw new Error(`There is no canvas named “${this.name}”. Choose one from canvases.`);
+            return data;
+        }
         table(name) {
-            const canvas = listing().find(c => c.id === this.id);
-            const table = canvas?.tables.find(t => t.id === name)
-                || canvas?.tables.find(t => same(t.name, name));
-            if (!table) throw new Error(`There is no table named “${name}”.`);
+            const tables = this.current().tables;
+            const table = tables.find(t => t.id === name) || tables.find(t => same(t.name, name));
+            if (!table) throw new Error(`There is no table named “${name}”. Choose ${tables.map(t => `“${t.name}”`).join(", ")}, or use an id from canvas.tables.`);
             return new Table(table);
         }
+        getTable(name) { return this.table(name); }
+        getTables() { return this.tables; }
         addTable(name, rows = [], options = {}) {
+            if (!options || typeof options !== "object" || Array.isArray(options)
+                || Object.keys(options).some(key => !["header", "footer"].includes(key))
+                || Object.values(options).some(value => typeof value !== "boolean"))
+                throw new Error("Table options are header and footer. Set each to true or false.");
             return new Table(tool("create_table", {canvas: this.id, name, rows: cells(rows),
                 header_row: options.header ?? true, footer_row: options.footer ?? false}));
         }
@@ -135,8 +202,8 @@
         const exact = all.find(c => c.id === name);
         if (exact) return exact;
         const matches = all.filter(c => same(c.name, name));
-        if (matches.length > 1) throw new Error(`Several canvases are named “${name}”. Use an id.`);
-        if (!matches.length) throw new Error(`There is no canvas named “${name}”.`);
+        if (matches.length > 1) throw new Error(`Several canvases are named “${name}”. Use an id from canvases.`);
+        if (!matches.length) throw new Error(`There is no canvas named “${name}”. Choose ${all.map(c => `“${c.name}”`).join(", ")}, or use an id from canvases.`);
         return matches[0];
     }
     Object.assign(globalThis, {print, tool, canvasNamed, args: Object.freeze(scriptArgs)});

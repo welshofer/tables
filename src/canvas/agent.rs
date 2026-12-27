@@ -982,7 +982,12 @@ fn put(
     let beside = wrote.min.col >= t.cols;
     project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
     let t = &mut project.tables[i];
-    let blank = match beside {
+    let clearing = exact
+        && rows
+            .iter()
+            .flatten()
+            .all(|v| v.is_null() || v.as_str() == Some(""));
+    let blank = match beside || clearing {
         true => vec![],
         false => t.before_entry(wrote.min.row..=wrote.max.row),
     };

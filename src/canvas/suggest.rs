@@ -1,8 +1,8 @@
 //! While a formula is typed: functions and tables that can finish the word, and inside a function
 //! its arguments with the current one marked.
 
-use super::{Canvas, names};
-use crate::engine::functions::{self, COMMON, FUNCTIONS, Function};
+use super::{Canvas, calc, names};
+use crate::engine::functions::{self, COMMON, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::{Format, refs::Reference};
 use crate::theme::{Theme, font};
@@ -56,9 +56,8 @@ impl Canvas {
         let tables = self.project().tables.iter().enumerate();
         let tables = tables.filter(|(_, t)| t.name.to_uppercase().starts_with(&word));
         let tables: Vec<_> = tables.map(|(i, _)| Choice::Table(i)).take(3).collect();
-        // The canvas can't calculate COLUMN.
-        let functions = FUNCTIONS.iter().filter(|f| f.name.starts_with(&word));
-        let mut functions: Vec<_> = functions.filter(|f| f.name != "COLUMN").collect();
+        let functions = calc::functions().filter(|f| f.name.starts_with(&word));
+        let mut functions: Vec<_> = functions.collect();
         functions.sort_by_key(|f| COMMON.iter().position(|name| *name == f.name).unwrap_or(99));
         functions.truncate(MOST - tables.len());
         let functions = functions.into_iter().map(Choice::Function);

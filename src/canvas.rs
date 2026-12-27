@@ -1,6 +1,8 @@
 //! A workspace of named canvases in Rune. Local references use table indices.
 //! Persistent identities are independent of names, indices and drawing order.
 
+#[cfg(unix)]
+mod agent;
 mod calc;
 mod charts;
 mod clipboard;
@@ -38,6 +40,9 @@ mod table_controls;
 #[cfg(test)]
 mod tests;
 mod view;
+
+#[cfg(unix)]
+pub(super) use agent::SERVICE;
 
 use crate::edit::Place;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint, value::editable};
@@ -218,8 +223,18 @@ pub(super) fn run() {
             let s = s.with_google(app.handle());
             #[cfg(target_os = "macos")]
             tables_macos_auth::scrolling::watch();
+            #[cfg(unix)]
+            let app = {
+                let handle = app.handle();
+                let app = app.on_ready(move |_| {
+                    crate::mcp::listen(&SERVICE, agent::call, handle.clone());
+                });
+                if behind() { app.open_inactive() } else { app }
+            };
             app.with_state(s).run();
         }
+        // An agent asked, perhaps while the app was starting. Nobody is there to read a dialog.
+        Err(err) if behind() => eprintln!("Could not open canvases: {err}"),
         Err(err) => {
             eprintln!("Could not open canvases: {err}");
             rune::MessageDialog::new("Couldn’t open your canvases")
@@ -228,6 +243,14 @@ pub(super) fn run() {
                 .try_show();
         }
     }
+}
+
+/// Whether an agent opened the app, behind the window in use.
+fn behind() -> bool {
+    #[cfg(unix)]
+    return std::env::args().any(|arg| arg == crate::mcp::BEHIND);
+    #[cfg(not(unix))]
+    false
 }
 
 fn build() -> rune::App<Canvas> {

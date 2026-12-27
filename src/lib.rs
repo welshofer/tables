@@ -220,7 +220,7 @@ pub fn start() {
             sync::start(handle.clone());
             #[cfg(unix)]
             {
-                mcp::listen(handle.clone());
+                mcp::listen(&agent::SERVICE, agent::answer, handle.clone());
                 connect::start(handle.clone());
                 if cfg!(target_os = "macos") && !app::PERSONAL {
                     update::start(handle.clone());
@@ -239,8 +239,16 @@ pub fn start() {
     app.run();
 }
 
-/// Serves Tables to a local agent over standard input and output.
+/// Serves tables to a local agent over standard input and output, if that is what the program
+/// was started for: `tables --canvas mcp`, or `tables mcp` for the single-table editor. That one
+/// keeps its words, so agents connected to it never find themselves in other tables.
 #[cfg(unix)]
-pub fn serve_mcp() {
-    mcp::serve();
+pub fn serve_mcp() -> bool {
+    let args: Vec<_> = std::env::args().skip(1).take(2).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--canvas", "mcp"] => mcp::serve(&canvas::SERVICE),
+        ["mcp", ..] | ["--classic", "mcp"] => mcp::serve(&agent::SERVICE),
+        _ => return false,
+    }
+    true
 }

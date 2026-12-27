@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use super::{Canvas, names};
+use super::{Canvas, calc, names};
 use crate::edit::Place;
-use crate::engine::functions::{COMMON, FUNCTIONS, Function};
+use crate::engine::functions::{COMMON, Function};
 use crate::engine::{Format, Pos, Rect};
 use crate::theme::{Theme, cell_font, font, icons};
 use crate::ui;
@@ -103,10 +103,7 @@ pub(super) struct Browser {
 impl Browser {
     fn results(&self) -> Vec<&'static Function> {
         let query = self.search.text.trim().to_ascii_uppercase();
-        let mut hits = FUNCTIONS
-            .iter()
-            // COLUMN would expose the calculator's temporary column offsets.
-            .filter(|f| f.name != "COLUMN")
+        let mut hits = calc::functions()
             .filter(|f| {
                 f.name.contains(&query)
                     || f.help.to_ascii_uppercase().contains(&query)
@@ -147,7 +144,7 @@ fn prefix(edit: &TextEdit) -> &str {
         return "";
     }
     let query = word.to_ascii_uppercase();
-    if FUNCTIONS.iter().any(|f| f.name.starts_with(&query)) {
+    if calc::functions().any(|f| f.name.starts_with(&query)) {
         word
     } else {
         ""

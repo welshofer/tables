@@ -3,17 +3,19 @@
 use std::collections::BTreeMap;
 
 use rune::Tx;
+use rune::prefs::Prefs;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value as Json, json};
 
-use crate::app::{App, now_serial};
+use crate::app::{APP_ID, APP_NAME, App, PERSONAL, now_serial};
 use crate::edit::tidy;
 use crate::engine::functions::FUNCTIONS;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index};
 use crate::engine::{
     Calc, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, parse,
 };
+use crate::mcp::{self, tool};
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -23,6 +25,23 @@ const FORMAT_LIMIT: u64 = 20_000;
 const REPORT_LIMIT: usize = 100;
 
 type Reply = Result<Json, String>;
+
+pub static SERVICE: mcp::Service = mcp::Service {
+    name: crate::connect::NAME,
+    title: APP_NAME,
+    instructions,
+    tools,
+    socket: || Some(Prefs::open(APP_ID).path()?.with_file_name("agent.sock")),
+    open: &[mcp::BEHIND],
+    // Canvas is what usually runs there.
+    beside: PERSONAL,
+    credits: false,
+};
+
+/// Undo names what changed, whoever asked for it.
+pub fn answer(app: &mut App, tool: &str, args: Json, _: Option<&str>, tx: &mut Tx) -> Reply {
+    call(app, tool, args, tx)
+}
 
 pub fn instructions() -> String {
     let names: Vec<&str> = FUNCTIONS.iter().map(|f| f.name).collect();
@@ -55,19 +74,6 @@ pub fn tools() -> Vec<Json> {
                 "{what} color: {named}, which suit light and dark mode, or a fixed one: Black, \
                  White, or a Tailwind color such as \"Sky 400\"."
             ),
-        })
-    };
-    let tool = |name: &str, about: &str, reads: bool, required: &[&str], properties: Json| {
-        json!({
-            "name": name,
-            "description": about,
-            "inputSchema": {
-                "type": "object",
-                "properties": properties,
-                "required": required,
-                "additionalProperties": false,
-            },
-            "annotations": {"readOnlyHint": reads, "openWorldHint": false},
         })
     };
     vec![

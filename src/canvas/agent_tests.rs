@@ -193,6 +193,67 @@ fn mcp_f1_null_format_cannot_clear_literal_text() {
 }
 
 #[test]
+fn mcp_f2_names_settings_widths_are_saved_and_one_undo() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let before = w.rt.state.project().tables[0].clone();
+    let args = json!({"table": "Revenue", "name": "Net sales", "header_row": false,
+        "header_column": true, "footer_row": true, "alternating_rows": true, "grid_lines": false,
+        "color": "Teal", "widths": {"A": 180, "C": "fit"}, "freeze_row": true, "freeze_column": true});
+    w.agent("format_table", args).unwrap();
+    let p = w.rt.state.project();
+    let t = &p.tables[0];
+    assert!(t.header_col && t.footer && t.banded && t.freeze_row && t.freeze_col);
+    assert!(!t.sheet.header && !t.gridlines && t.tint == Tint::Teal);
+    assert_eq!(t.sheet.width(0), 180.0);
+    assert_eq!(
+        t.sheet.width(2),
+        crate::engine::sheet::column_width(p.fitted_width(0, 2))
+    );
+    assert_eq!(p.tables[1].sheet.input(B2), "=SUM('Net sales'::B2:B5)");
+    let saved = t.clone();
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[0]));
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    w.rt.frame(1.0);
+    drop(w);
+    assert!(saved.same(&file.open().rt.state.project().tables[0]));
+}
+
+#[test]
+fn mcp_f2_bad_names_aliases_short_footers_and_no_ops_are_atomic() {
+    let mut w = Window::open();
+    let before = w.rt.state.project().tables[0].clone();
+    let moment = w.rt.state.project().results.moment();
+    let cases = json!([
+        {}, {"name": " Revenue ", "widths": {"A": 104}}, {"name": "summary"},
+        {"name": null, "widths": {"A": 180}},
+        {"name": "New", "widths": {"A": 180, "a": 200}}, {"widths": {"Z": 180}},
+        {"widths": {"A": 801}}, {"color": "Chartreuse"}, {"header_rows": 2}
+    ]);
+    for fields in cases.as_array().unwrap() {
+        let mut args = json!({"table": "Revenue"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(w.agent("format_table", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[0]));
+        assert_eq!(w.rt.state.project().results.moment(), moment);
+    }
+    w.agent("create_table", json!({"name": "One", "rows": [[1]]}))
+        .unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    let args = json!({"table": "One", "name": "Changed", "footer_row": true, "color": "Green"});
+    assert!(
+        w.agent("format_table", args)
+            .unwrap_err()
+            .contains("two rows")
+    );
+    assert!(before.same(&w.rt.state.project().tables[2]));
+}
+
+#[test]
 fn mcp_f1_omitted_precision_survives_repeated_formats() {
     let mut w = Window::open();
     let args = json!({"table": "Revenue", "range": "B2", "format": "Currency", "currency": "EUR", "decimals": 1});
@@ -211,6 +272,37 @@ fn mcp_f1_omitted_precision_survives_repeated_formats() {
     )
     .unwrap();
     assert_eq!(w.rt.state.project().results.display(0, B2), "€4,800.00");
+}
+
+#[test]
+fn mcp_f2_keeps_pivot_cells_and_waits_for_drafts() {
+    let mut w = Window::open();
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let p = w.rt.state.project();
+    let i = p.tables.len() - 1;
+    let before = p.tables[i].clone();
+    assert!(before.pivot.is_some());
+    let id = before.id;
+    let args = json!({"table": id, "name": "Changed", "header_row": false});
+    assert!(w.agent("format_table", args).unwrap_err().contains("pivot"));
+    assert!(before.same(&w.rt.state.project().tables[i]));
+    w.agent(
+        "format_table",
+        json!({"table": id, "color": "Green", "alternating_rows": true}),
+    )
+    .unwrap();
+    assert!(before.sheet.same(&w.rt.state.project().tables[i].sheet));
+    let mut w = Window::open();
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    assert!(
+        w.agent(
+            "format_table",
+            json!({"table": "Revenue", "color": "Green"})
+        )
+        .is_err()
+    );
+    assert_eq!(w.rt.state.title.text, "Draft");
 }
 
 #[test]

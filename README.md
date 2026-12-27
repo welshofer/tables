@@ -289,6 +289,8 @@ Then ask for something like "Which channel in my Sales overview has the best mar
 
 Ask “Show these as euros” or “Make these cells bold.” `format_cells` changes number formats, currency, decimals, colors, alignment, wrapping and text styles using the sparse `Style` fields from `read_table`; several ranges are one Command-Z. It cannot set checkbox, rating or pop-up menu formats: existing controls keep their format and choices, even when `clear: true` resets their look. Literal text and omitted decimals stay unchanged; invalid, unchanged, busy or selection-hiding requests are refused.
 
+Ask “Make the header green” or “Rename this table and fit column C.” `format_table` sets names, headers, a footer, alternating rows, gridlines, colors, widths and frozen headings as one undo step; names must be unique, a footer needs two rows, and each column gets one width. Pivot cells and headings keep following their source.
+
 ### Command line
 
 Scripts in Terminal can work with your canvases as well. The app’s program has commands for that; give its long path a short name first:

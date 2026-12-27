@@ -118,6 +118,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "LCM" "number, …" "Smallest number they all divide";
     "LEFT" "text, [count]" "The first characters";
     "LEN" "text" "How many characters";
+    "LET" "name, value, result_or_name, …" "Names values to use in the rest of the formula";
     "LN" "number" "Natural logarithm";
     "LOG" "number, [base]" "Logarithm, base 10 by default";
     "LOG10" "number" "Base 10 logarithm";

@@ -251,6 +251,58 @@ fn loan_functions_match_published_figures() {
 }
 
 #[test]
+fn let_names_values_for_the_rest_of_the_formula() {
+    check(&[
+        ("=LET(x,5,x*2)", "10"),
+        ("=LET(net,B2*C2,tax,net*20%,net+tax)", "5.4"),
+        // A range stays one, also through another LET.
+        ("=LET(qty,B2:B4,SUM(qty)/COUNT(qty))", "6.666666667"),
+        ("=SUM(LET(a,B2:B3,a),1)", "14"),
+        ("=VLOOKUP(\"Pear\",LET(all,A2:C5,all),2,FALSE)", "10"),
+        // The nearest one counts, and only where it was given.
+        ("=LET(x,1,LET(x,x+1,x*10)+x)", "21"),
+        ("=LET(x,1,2)+x", "#NAME?"),
+        ("=LET(a,b,b,1,a)", "#NAME?"),
+        // Names can be those of functions, and any letters.
+        ("=LET(sum,3,SUM(sum,sum))", "6"),
+        ("=LET(größe,3,Größe^2)", "9"),
+        ("=LET(empty,,empty+1)", "1"),
+        ("=LET(x,1/0,IFERROR(x,\"none\"))", "none"),
+        ("=LET(x,1/0,2)", "2"),
+        // What isn't a name with a value.
+        ("=LET(x,1)", "#VALUE!"),
+        ("=LET(A1,1,A1)", "#VALUE!"),
+        ("=LET()", "#VALUE!"),
+        ("=nothing+1", "#NAME?"),
+    ]);
+    // Money stays money.
+    let s = sheet(&[
+        ("A1", "$1,200"),
+        ("A2", "=LET(rent,A1,months,12,rent*months)"),
+        ("A3", "=LET(all,A1:A2,MAX(all))"),
+        ("A4", "=LET(share,12%,share)"),
+        ("C1", "Apple"),
+        ("D1", "$12"),
+        (
+            "A5",
+            "=LET(all,LET(own,C1:D1,own),col,2,VLOOKUP(\"Apple\",all,col,FALSE))",
+        ),
+    ]);
+    let all = ["A2", "A3", "A4", "A5"].map(|p| shown(&s, p));
+    assert_eq!(all, ["$14,400.00", "$14,400.00", "12%", "$12.00"]);
+}
+
+#[test]
+fn names_that_let_gives_are_found_while_typing() {
+    let given = |src: &str| parse::given(src).join(" ");
+    assert_eq!(given("LET(rate, B1, months, 12, rate*mo"), "rate months");
+    assert_eq!(given("SUM(LET(a,1,LET(b,2,a+b)),IF(c,d,LET(e,"), "a b e");
+    // Values, results and names still being typed.
+    assert_eq!(given("LET(a,b,c"), "a");
+    assert_eq!(given("IF(a,b,c)"), "");
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

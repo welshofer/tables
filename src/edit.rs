@@ -279,7 +279,7 @@ fn word_before(text: &str) -> &str {
     &text[start..]
 }
 
-/// Capitalizes a formula's names and references, and closes parentheses left open at its end.
+/// Capitalizes a formula's functions and references, and closes parentheses left open at its end.
 pub fn tidy(input: &str) -> String {
     let Some(body) = input.strip_prefix('=').filter(|b| !b.trim().is_empty()) else {
         return input.into();
@@ -291,14 +291,10 @@ pub fn tidy(input: &str) -> String {
     let mut out = String::from("=");
     let mut last = 0;
     let mut open = 0usize;
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
         out.push_str(&body[last..t.span.start]);
         last = t.span.end;
-        match &t.tok {
-            Tok::Ref(r) => out.push_str(&r.to_string()),
-            Tok::Name(n) => out.push_str(n),
-            _ => out.push_str(parse::plain(&body[t.span])),
-        }
+        out.push_str(&parse::finished(body, &tokens, i));
         match t.tok {
             Tok::Open => open += 1,
             Tok::Close => open = open.saturating_sub(1),
@@ -320,6 +316,11 @@ mod tests {
         assert_eq!(
             tidy("=if(a1>1, \"yes (ok\", round(b$2"),
             "=IF(A1>1, \"yes (ok\", ROUND(B$2))"
+        );
+        // Names of one's own keep their looks.
+        assert_eq!(
+            tidy("=let(netPrice, a1, größe, true, netPrice*let"),
+            "=LET(netPrice, A1, größe, TRUE, netPrice*let)"
         );
         assert_eq!(tidy("=\"open"), "=\"open");
         assert_eq!(tidy("sum(a1"), "sum(a1");

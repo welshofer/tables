@@ -159,14 +159,12 @@ pub(super) fn tidy(input: &str) -> String {
     };
     let mut out = String::new();
     let (mut last, mut open) = (0, 0usize);
-    for token in tokens {
-        let text = &input[token.span.clone()];
+    for (i, token) in tokens.iter().enumerate() {
         out += &input[last..token.span.start];
         last = token.span.end;
-        let table = input[last..].trim_start().starts_with("::");
-        match token.tok {
-            Tok::Name(_) | Tok::Ref(_) if !table => out += &text.to_uppercase(),
-            _ => out += parse::plain(text),
+        match input[last..].trim_start().starts_with("::") {
+            true => out += &input[token.span.clone()],
+            false => out += &parse::finished(input, &tokens, i),
         }
         match token.tok {
             Tok::Open => open += 1,

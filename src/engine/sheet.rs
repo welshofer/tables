@@ -951,6 +951,7 @@ impl Calc {
                     at: p,
                     now,
                     seed: &self.seed,
+                    names: None,
                 };
                 let expr = &formulas[&p].expr;
                 let value = match env.eval(expr) {

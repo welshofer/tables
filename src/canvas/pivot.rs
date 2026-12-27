@@ -618,7 +618,7 @@ impl Pivot {
     }
 
     /// Follows its columns when they move. Without a place for one it goes without.
-    fn follow(&mut self, to: impl Fn(u32) -> Option<u32>) {
+    pub(super) fn follow(&mut self, to: impl Fn(u32) -> Option<u32>) {
         let follow = |col: &mut u32| to(*col).map(|at| *col = at).is_some();
         self.rows.retain_mut(|g| follow(&mut g.col));
         self.cols.retain_mut(|g| follow(&mut g.col));

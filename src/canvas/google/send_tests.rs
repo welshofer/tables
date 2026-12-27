@@ -179,6 +179,24 @@ impl Canvas {
 }
 
 const STALE: Result<Sent> = Ok(Sent::Stale);
+
+#[test]
+fn move_commands_and_sort_refuse_to_send_half_a_google_calculated_row() {
+    let mut sheet = sales("12", "30");
+    let cell = &mut sheet["data"][0]["rowData"][1]["values"][0];
+    cell["userEnteredValue"] = json!({"formulaValue": "=GOOGLEFINANCE()"});
+    cell["effectiveValue"] = json!({"numberValue": 150});
+    let (mut s, google) = Canvas::linked(&[sheet]);
+    let before = s.project().tables[0].clone();
+    for cmd in ["move-rows-up", "sort-down:1"] {
+        let p = s.project_mut();
+        (p.active, p.far) = ((0, Pos::new(0, 2)), Some(Pos::new(1, 2)));
+        s.command(cmd, &mut Tx::default());
+        assert!(s.notice.unwrap().contains("Google Sheets"));
+        assert!(s.project().tables[0].same(&before));
+    }
+    assert_eq!(google.writes, 0);
+}
 const fn done(sent: usize, calculated: usize) -> Result<Sent> {
     let differ = 0;
     Ok(Sent::Done {

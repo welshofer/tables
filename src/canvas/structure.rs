@@ -38,6 +38,10 @@ impl Project {
             "col-right" => (true, r.max.col + 1, w),
             "delete-rows" => (false, r.min.row, -h),
             "delete-cols" => (true, r.min.col, -w),
+            "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
+                self.move_destination(id)?;
+                return Ok(None);
+            }
             _ => {
                 if let Some((col, _)) = self.sorting(id)? {
                     self.sorted_rows(col)?;
@@ -271,7 +275,7 @@ impl Project {
 
     fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
         let region = self.sorted_rows(col)?;
-        self.reorder(region, &[(col, descending)]);
+        self.reorder(region, &[(col, descending)])?;
         Ok(())
     }
 
@@ -291,13 +295,16 @@ impl Project {
             .collect();
         let region = self.all_rows();
         let region = region.ok_or("There are no two rows of data to sort.")?;
-        self.reorder(region, &by);
+        self.reorder(region, &by)?;
         Ok(())
     }
 
     /// Puts the visible rows of a region in order by its columns, the first one first.
-    fn reorder(&mut self, region: Rect, by: &[(u32, bool)]) {
+    fn reorder(&mut self, region: Rect, by: &[(u32, bool)]) -> Result<(), &'static str> {
         let i = self.active.0;
+        if self.google.is_some() {
+            return Err(super::moving::LINKED);
+        }
         let table = &self.tables[i];
         let sheet = &table.sheet;
         // Sort on the calculated values before moving any cells. Keep ties
@@ -356,6 +363,7 @@ impl Project {
             }
         }
         self.recalculate();
+        Ok(())
     }
 }
 

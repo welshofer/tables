@@ -529,6 +529,22 @@ impl Sheet {
         self.grow();
     }
 
+    pub fn reorder(&mut self, cols: bool, to: impl Fn(u32) -> u32) {
+        let cells = self.cells.iter().map(|(&p, cell)| {
+            let mut p = p;
+            let axis = if cols { &mut p.col } else { &mut p.row };
+            *axis = to(*axis);
+            (p, cell.clone())
+        });
+        self.cells = Rc::new(cells.collect());
+        if cols {
+            let widths = self.widths.iter().map(|(&col, &width)| (to(col), width));
+            self.widths = Rc::new(widths.collect());
+        }
+        self.refresh_used_rows();
+        self.grow();
+    }
+
     /// Whether a cell's formula reads down several rows.
     fn is_total(&self, p: Pos) -> bool {
         parse::references(self.input(p))

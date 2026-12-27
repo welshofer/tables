@@ -29,6 +29,7 @@ mod keys;
 mod layout;
 mod links;
 mod menus;
+mod moving;
 mod names;
 mod notes;
 mod object_keys;
@@ -1163,6 +1164,18 @@ impl Canvas {
                 '\\' => self.toggle_sidebar(tx),
                 _ => return false,
             }
+            return true;
+        }
+        if ev.mods == (Mods::CMD | Mods::CTRL)
+            && let Some(delta) = grid::arrow(&ev.key)
+        {
+            let id = match delta {
+                (-1, _) => "move-cols-left",
+                (1, _) => "move-cols-right",
+                (_, -1) => "move-rows-up",
+                _ => "move-rows-down",
+            };
+            self.act(id, tx);
             return true;
         }
         if ev.mods.cmd

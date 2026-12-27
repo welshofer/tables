@@ -199,6 +199,8 @@ impl Window {
         let mut w = Self::open();
         match what {
             "cells" => w.drag(w.at("table-0-B2"), w.at("table-0-C3")),
+            "rows" => w.rt.click("table-0-row-2"),
+            "columns" => w.rt.click("table-0-col-1"),
             "tables" => {
                 w.rt.click("add-table");
                 w.rt.frame(FRAME);
@@ -603,7 +605,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     for item in flatten(&Canvas::new().menu_items()) {
         assert!(missed.insert(item.item_id().to_owned()), "listed twice");
     }
-    for what in ["cells", "tables", "chart", "caption"] {
+    for what in ["cells", "tables", "chart", "caption", "rows", "columns"] {
         for id in missed.clone() {
             let mut w = Window::selecting(what);
             if matches!(id.as_str(), "script-edit" | "script-copy") {

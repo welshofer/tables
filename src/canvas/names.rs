@@ -160,7 +160,7 @@ pub(super) fn references(input: &str) -> Vec<ReferenceSpan> {
 
 // Preserve the spelling, quotes and spacing of a qualifier when its address
 // moves. A deleted address takes its qualifier with it, leaving just #REF!.
-fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) -> String {
+pub(super) fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) -> String {
     let mut out = input.to_owned();
     for r in references(input).into_iter().rev() {
         match change(&r) {
@@ -277,10 +277,14 @@ pub(super) fn renamed(input: &str, names: &[(String, String)]) -> String {
 
 /// Makes every formula in a sheet follow the new names.
 pub(super) fn rename_in(sheet: &mut Sheet, names: &[(String, String)]) {
+    rewrite_in(sheet, |input| renamed(input, names));
+}
+
+pub(super) fn rewrite_in(sheet: &mut Sheet, change: impl Fn(&str) -> String) {
     let formulas = sheet.cells().iter().filter(|(_, cell)| cell.is_formula());
     let edits: Vec<_> = formulas
         .filter_map(|(&p, cell)| {
-            let input = renamed(&cell.input, names);
+            let input = change(&cell.input);
             (input != *cell.input).then(|| (p, input.into(), cell.clone()))
         })
         .collect();

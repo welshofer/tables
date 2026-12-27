@@ -175,6 +175,9 @@ impl Canvas {
         if !self.cell_clipboard_active(tx) {
             return;
         }
+        if cut && self.is_fixed(tx) {
+            return;
+        }
         // What was added before now has nothing to do with these cells.
         self.check_cut();
         let project = self.project();
@@ -236,6 +239,9 @@ impl Canvas {
 
     fn paste_block(&mut self, text: &str, values_only: bool, tx: &mut Tx) {
         self.check_cut();
+        if self.is_fixed(tx) {
+            return;
+        }
         if self
             .clip
             .as_ref()

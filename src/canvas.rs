@@ -30,7 +30,6 @@ mod organize;
 mod overflow;
 mod painter;
 mod persistence;
-#[cfg(unix)]
 mod pivot;
 mod rows;
 mod rules;
@@ -91,6 +90,9 @@ struct Table {
     hidden_cols: BTreeSet<u32>,
     /// Rows that wrapped text makes higher, worked out again with every change.
     fitted: BTreeMap<u32, f32>,
+    /// What it summarizes, if it is a pivot table, and whether that can't be shown right now.
+    pivot: Option<pivot::Pivot>,
+    failed: bool,
 }
 
 impl Table {
@@ -129,6 +131,8 @@ impl Table {
             hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
             fitted: BTreeMap::new(),
+            pivot: None,
+            failed: false,
         }
     }
 
@@ -164,6 +168,8 @@ impl Table {
             hidden_rows,
             hidden_cols,
             fitted: _,
+            pivot,
+            failed: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -179,6 +185,7 @@ impl Table {
             && *sort == other.sort
             && *heights == other.heights
             && (hidden_rows, hidden_cols) == (&other.hidden_rows, &other.hidden_cols)
+            && *pivot == other.pivot
     }
 }
 
@@ -207,6 +214,8 @@ impl Clone for Table {
             hidden_rows: self.hidden_rows.clone(),
             hidden_cols: self.hidden_cols.clone(),
             fitted: self.fitted.clone(),
+            pivot: self.pivot.clone(),
+            failed: self.failed,
         }
     }
 }
@@ -332,7 +341,14 @@ impl Project {
     }
 
     fn with_id(id: Uuid, name: String, tables: Vec<Table>) -> Self {
-        let mut project = Self {
+        let mut project = Self::bare(id, name, tables);
+        project.recalculate();
+        project
+    }
+
+    /// One that is still being put together. It has to be recalculated once all of it is there.
+    fn bare(id: Uuid, name: String, tables: Vec<Table>) -> Self {
+        let project = Self {
             id,
             google: None,
             name,
@@ -352,7 +368,6 @@ impl Project {
             chart: None,
         };
         project.pan_to([layout::EDGE; 2]);
-        project.recalculate();
         project
     }
 
@@ -375,8 +390,9 @@ impl Project {
         self.refresh();
     }
 
-    /// Brings everything up to date that depends on results.
+    /// After a change that no formula sees, such as which rows are headings.
     fn refresh(&mut self) {
+        self.refresh_pivots();
         self.refresh_filters();
         self.fit_rows();
     }
@@ -844,7 +860,7 @@ impl Canvas {
     }
 
     fn begin(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
-        if !self.project().active_visible() {
+        if !self.project().active_visible() || self.is_fixed(tx) {
             return;
         }
         let place = if self.project().zoom < layout::GRID_ZOOM {
@@ -1060,7 +1076,11 @@ impl Canvas {
                 self.begin(Place::Cell, Some(t), tx)
             }
             Key::Enter | Key::Function(2) => self.begin(Place::Cell, None, tx),
-            Key::Backspace | Key::Delete => self.write(""),
+            Key::Backspace | Key::Delete => {
+                if !self.is_fixed(tx) {
+                    self.write("");
+                }
+            }
             Key::Tab => self.tab(ev.mods.shift, tx),
             _ => match grid::arrow(&ev.key) {
                 Some(delta) => self.step(delta, ev.mods.shift),

@@ -1009,6 +1009,8 @@ fn table(
                 } else {
                     let mut shown = match typing {
                         true => s.input.text.clone(),
+                        // The first cell of a pivot table says why the others are missing.
+                        false if table.failed && p != Pos::new(0, 0) => String::new(),
                         false => project.results.display(i, p),
                     };
                     let wraps = style.wrap || table.sheet.input(p).contains('\n');
@@ -1326,7 +1328,7 @@ fn table(
         .radius(10.0)
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
-        .child(grip)
+        .children(table.pivot.is_none().then_some(grip))
 }
 
 pub(super) fn alignment(align: Option<HAlign>, value: &Value) -> HAlign {

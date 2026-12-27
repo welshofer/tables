@@ -177,7 +177,8 @@ impl Canvas {
     /// The cell with the words replaced. Formulas are left alone, and so is a cell that only
     /// shows the words, as in $4,800 typed as 4800.
     fn replacement(&self, (table, at): Hit) -> Option<Cell> {
-        let cell = self.project().tables[table].sheet.cell(at)?;
+        let table = &self.project().tables[table];
+        let cell = table.sheet.cell(at).filter(|_| table.pivot.is_none())?;
         let (old, new) = (&self.find.query.text, &self.find.replacement.text);
         let input = replaced(&cell.input, old, new).filter(|_| !cell.is_formula())?;
         Some(Cell {
@@ -188,18 +189,23 @@ impl Canvas {
 
     /// Replaces the words in the current cell and goes on to the next.
     fn replace_one(&mut self, tx: &mut Tx) {
+        self.notice = None;
         self.look();
         let here = self.project().active;
         let hits = self.find.hits.as_ref().map_or(&[][..], |(_, hits)| hits);
         let on = hits.contains(&here) && self.find.last.as_ref() == Some(&self.find.query.text);
-        if on && let Some(cell) = self.replacement(here) {
-            self.replace(vec![(here, cell)]);
+        if on {
+            match self.replacement(here) {
+                Some(cell) => self.replace(vec![(here, cell)]),
+                None => _ = self.is_fixed(tx),
+            }
         }
         // A filter may have hidden the cell and moved the selection.
         self.find_from(here, false, tx);
     }
 
     fn replace_all(&mut self, tx: &mut Tx) {
+        self.notice = None;
         self.look();
         let hits = self.find.hits.as_ref();
         let Some((_, hits)) = hits.filter(|(_, hits)| !hits.is_empty()).cloned() else {
@@ -215,7 +221,8 @@ impl Canvas {
         let mut said = format!("Replaced text in {}.", count(done, "cell"));
         if left > 0 {
             let left = count(left, "cell");
-            said += &format!(" Left {left}, where a formula or format makes the text.");
+            said +=
+                &format!(" Left {left}, where a formula, format or pivot table makes the text.");
         }
         self.hide_find(tx);
         self.say(said, tx);

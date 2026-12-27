@@ -178,6 +178,7 @@ impl Project {
             let sort = std::mem::take(&mut table.sort).into_iter();
             let moved = sort.filter_map(|(col, down)| Some((edit.moved(col)?, down)));
             table.sort = moved.collect();
+            self.splice_pivots(target, edit);
         }
         let Table {
             hidden_rows,

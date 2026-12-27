@@ -328,6 +328,9 @@ impl Canvas {
     }
 
     fn add_rule(&mut self, tx: &mut Tx) {
+        if self.is_fixed(tx) {
+            return;
+        }
         let (test, values) = match self.draft.read() {
             Ok(rule) => rule,
             Err(missing) => return self.notice = Some(missing),

@@ -645,7 +645,8 @@ impl Canvas {
         if d.phase == Phase::Up && !d.cancelled() && size != (x as u32, y as u32) {
             p.recalculate();
         } else if changed {
-            // With the same luck, so that Escape changes nothing.
+            // The same luck as before, for Escape. Other tables get no larger meanwhile, or this one
+            // might not get its room back.
             p.results.again(&p.tables);
             p.refresh_filters();
             p.fit_rows();

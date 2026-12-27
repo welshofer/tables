@@ -182,6 +182,12 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 - A canvas begins in its top left corner, as in Numbers, and goes on without end to the right and down. At any zoom, the first table there is a quarter inch from the edges. Nothing can be dragged or scrolled past them.
 - Drag empty canvas space or scroll to pan. Pinch to zoom, or hold Option and scroll: up zooms in, down zooms out. Zooming back always returns to where you began, until you point, scroll or click somewhere else. **Fit** shows everything without moving it. **Gather** arranges the tables, charts and text boxes from the corner on and fits them. **Reset Layout** arranges them at the current zoom.
 
+### Pivot tables
+
+Select a table, or any cell in it, and choose **Insert → Pivot Table**. A new table next to it groups the rows and sums up the numbers: a list of expenses becomes one line for each category with its total. It is always up to date, and formulas and charts can use its cells. Its own cells can’t be typed over, since they come from the source.
+
+Tables picks what is most likely wanted: rows for the first column that repeats itself, and sums for up to three columns of numbers. Rows with totals at the end of the source aren’t counted again.
+
 ### Selection and formatting
 
 - Drag the dot at the corner of a selection to fill more cells. Scroll meanwhile to go on past the edge of the window. Numbers, dates and names such as *Week 1* or *Mon* go on, formulas follow their cells, and anything else repeats. Double-click the dot to fill down beside the next column. **Table → Fill Down** (Control-D) and **Fill Right** (Control-R) copy instead.

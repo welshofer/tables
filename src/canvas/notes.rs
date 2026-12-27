@@ -31,9 +31,10 @@ impl Canvas {
         self.finish(true, tx);
         let p = self.project_mut();
         p.leave_overview();
-        if !p.cells_selected() || !p.active_visible() {
+        if !p.cells_selected() || !p.active_visible() || self.is_fixed(tx) {
             return;
         }
+        let p = self.project_mut();
         let (i, at) = p.active;
         p.far = None;
         let table = &p.tables[i];

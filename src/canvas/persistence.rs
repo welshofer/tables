@@ -19,8 +19,8 @@ use uuid::Uuid;
 const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Older builds would silently drop what they don't know: identities and the last sync baseline
 // before 4, and notes, hidden rows, row heights, footers, rules and more before 5. Before 6 a
-// canvas had no edges, and its objects could be anywhere.
-const VERSION: u32 = 6;
+// canvas had no edges, and its objects could be anywhere. Before 7 there were no pivot tables.
+const VERSION: u32 = 7;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -162,6 +162,8 @@ struct SavedTable {
     hidden_rows: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_cols: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pivot: Option<super::pivot::Pivot>,
 }
 
 impl From<&Project> for SavedProject {
@@ -190,6 +192,7 @@ impl From<&Project> for SavedProject {
                 heights: t.heights.clone(),
                 hidden_rows: t.hidden_rows.clone(),
                 hidden_cols: t.hidden_cols.clone(),
+                pivot: t.pivot.clone(),
             })
             .collect();
         let (i, cell) = p.active;
@@ -321,10 +324,13 @@ impl SavedProject {
                 rules: t.rules,
                 sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),
                 fitted: BTreeMap::new(),
+                pivot: t.pivot,
+                failed: false,
             });
         }
-        // Rebuild calculation bands from raw inputs only after every table is present.
-        let mut p = Project::with_id(self.id, self.name, tables);
+        // Everything was saved for pivot tables as they were then. They may have fewer rows today,
+        // so nothing is worked out before all of it is there.
+        let mut p = Project::bare(self.id, self.name, tables);
         p.google = self.google;
         p.tables_expanded = !self.tables_collapsed;
         p.order = self.order;
@@ -333,7 +339,6 @@ impl SavedProject {
         p.active = (i, p.tables[i].clamp(Pos::new(col, row)));
         p.far = self.far.map(|(c, r)| p.tables[i].clamp(Pos::new(c, r)));
         p.selected = self.selected;
-        p.refresh_filters();
         for c in self.charts {
             let (table, range) = c.source.restore(&p)?;
             if !c.position.into_iter().all(f32::is_finite) {
@@ -356,6 +361,7 @@ impl SavedProject {
             p.charts.push(chart);
         }
         p.chart = self.chart;
+        p.recalculate();
         Ok(p)
     }
 }
@@ -374,7 +380,9 @@ impl Workspace {
             }
         }
         for p in self.projects.iter_mut().chain(&mut self.deleted) {
-            p.move_to_corner();
+            if self.version < 6 {
+                p.move_to_corner();
+            }
             if self.version > 3 {
                 continue;
             }
@@ -447,7 +455,10 @@ impl Workspace {
             sidebar: s.sidebar,
             inspector: s.inspector,
             current: s.current,
-            chart_preview: s.chart_data.map(|(i, range)| SavedSource::new(i, range)),
+            chart_preview: s
+                .chart_data
+                .filter(|data| s.project().has_cells(*data))
+                .map(|(i, range)| SavedSource::new(i, range)),
             projects: s.projects.iter().map(SavedProject::from).collect(),
             deleted: s.deleted.iter().map(SavedProject::from).collect(),
         };
@@ -484,7 +495,12 @@ impl Workspace {
             if s.project().chart.is_none() {
                 return Err(invalid("Chart preview without a selected chart."));
             }
-            s.chart_data = Some(source.restore(s.project())?);
+            // It may show cells that a pivot table doesn't have any more.
+            let known = source.table < s.project().tables.len();
+            s.chart_data = match source.restore(s.project()) {
+                Err(_) if known => None,
+                source => Some(source?),
+            };
         }
         s.sidebar = self.sidebar;
         s.inspector = self.inspector;

@@ -85,6 +85,8 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("COLUMN", _) => return None, // Disabled by the canvas evaluator.
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
                 ("SPARK", _) => return None,
+                // Sheets takes no cumulative argument for NORM.S.DIST.
+                ("NORM.S.DIST", _) => return None,
                 ("CONCAT", _) if args.len() != 2 => return None,
                 ("IFERROR" | "IFNA", _) if args.len() < 2 => return None,
                 // A trimmed table has fewer trailing blanks than the Google grid.
@@ -231,6 +233,8 @@ mod tests {
             "=TODAY(1)",
             r#"=CONCAT("a","b","c")"#,
             "=SPARK(A1:A3)",
+            "=NORM.S.DIST(-8,TRUE)",
+            "=NORM.S.DIST(0)",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),
@@ -239,6 +243,8 @@ mod tests {
         }
         for input in [
             "=PMT(0.2,10,1000,0,1)",
+            "=T.INV.2T(0.05,3)",
+            "=COVARIANCE.S(A1:A3,B1:B3)",
             "=NETWORKDAYS(A1,A2,B1:B3)",
             r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY()+PI()",

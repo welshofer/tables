@@ -101,6 +101,7 @@ fn only_a_name_being_typed_in_a_formula_gets_suggestions() {
         }
     }
     w.keys("=k");
+    w.press(Key::Down);
     w.press(Key::Tab);
     assert_eq!(w.formula(), "='K1 sales'::");
 }

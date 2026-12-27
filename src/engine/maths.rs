@@ -38,27 +38,41 @@ fn choices(n: f64, k: f64, ordered: bool) -> Res<f64> {
 }
 
 /// The value `share` of the way through sorted data, between its neighbours if need be.
-fn percentile(ns: &[f64], share: f64) -> Res<f64> {
+fn percentile(ns: &[f64], share: f64, exclusive: bool) -> Res<f64> {
     if ns.is_empty() || !(0.0..=1.0).contains(&share) {
         return Err(ErrorKind::Num);
     }
-    let at = share * (ns.len() - 1) as f64;
+    let at = if exclusive {
+        share * (ns.len() + 1) as f64 - 1.0
+    } else {
+        share * (ns.len() - 1) as f64
+    };
+    let end = (ns.len() - 1) as f64;
+    let noise = f64::from(exclusive) * 4.0 * f64::EPSILON * (ns.len() + 1) as f64;
+    if at < -noise || at > end + noise {
+        return Err(ErrorKind::Num);
+    }
+    let at = at.clamp(0.0, end);
     let (low, high) = (at.floor() as usize, at.ceil() as usize);
     Ok(ns[low] + (ns[high] - ns[low]) * (at - low as f64))
 }
 
 /// The slope and height of the straight line closest to the points, and how well it fits.
-fn line(points: &[(f64, f64)]) -> Res<(f64, f64, f64)> {
-    let (xs, ys): (Vec<_>, Vec<_>) = points.iter().copied().unzip();
+pub(super) fn line(points: &[(f64, f64)]) -> Res<(f64, f64, f64)> {
+    // Counted from the first one, so that rounding makes no difference out of equal numbers.
+    let &(left, low) = points.first().ok_or(ErrorKind::Div0)?;
+    let points = points.iter().map(|(x, y)| (x - left, y - low));
+    let (xs, ys): (Vec<_>, Vec<_>) = points.clone().unzip();
     let (mx, my) = (mean(&xs)?, mean(&ys)?);
-    let sum = |f: &dyn Fn(f64, f64) -> f64| points.iter().map(|(x, y)| f(x - mx, y - my)).sum();
+    let sum = |f: &dyn Fn(f64, f64) -> f64| points.clone().map(|(x, y)| f(x - mx, y - my)).sum();
     let (xx, yy, xy): (f64, f64, f64) =
         (sum(&|x, _| x * x), sum(&|_, y| y * y), sum(&|x, y| x * y));
     if xx == 0.0 {
         return Err(ErrorKind::Div0);
     }
     let slope = xy / xx;
-    Ok((slope, my - slope * mx, xy / (xx * yy).sqrt()))
+    let height = low + my - slope * (left + mx);
+    Ok((slope, height, xy / (xx * yy).sqrt()))
 }
 
 pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
@@ -66,6 +80,9 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
 }
 
 fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
+    if name == "CORREL" && a.len() != 2 {
+        return Some(Err(ErrorKind::Value));
+    }
     // The number arguments, cut to whole numbers.
     let whole = |i| a.num(i).map(f64::trunc);
     Some(match name {
@@ -121,12 +138,15 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
         "SINH" => a.num(0).map(f64::sinh),
         "COSH" => a.num(0).map(f64::cosh),
         "TANH" => a.num(0).map(f64::tanh),
-        "PERCENTILE" | "QUARTILE" => (|| {
+        "PERCENTILE" | "QUARTILE" | "PERCENTILE.EXC" | "QUARTILE.EXC" => (|| {
+            if name.ends_with(".EXC") && a.len() != 2 {
+                return Err(ErrorKind::Value);
+            }
             let share = match name {
-                "PERCENTILE" => a.num(1)?,
+                "PERCENTILE" | "PERCENTILE.EXC" => a.num(1)?,
                 _ => whole(1)? / 4.0,
             };
-            percentile(&sorted(a.first(1).nums(0)?), share)
+            percentile(&sorted(a.first(1).nums(0)?), share, name.ends_with(".EXC"))
         })(),
         "VARP" | "STDEVP" | "AVEDEV" => a.nums(0).and_then(|ns| {
             let middle = mean(&ns)?;

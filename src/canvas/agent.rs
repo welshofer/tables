@@ -998,6 +998,7 @@ fn put(
     // A single row closes nothing, and neither does what now goes below it.
     let t = &mut project.tables[i];
     t.footer = t.is_footer(t.rows - 1);
+    let old_cols = t.cols;
     // What goes beside a table doesn't go on with its rows.
     let beside = wrote.min.col >= t.cols;
     project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
@@ -1011,6 +1012,26 @@ fn put(
         true => vec![],
         false => t.before_entry(wrote.min.row..=wrote.max.row),
     };
+    // Typed values from scripts keep their types when a new column has a text or date format.
+    for (row, values) in rows.iter().enumerate() {
+        let typed = values.iter().enumerate().filter(|(_, v)| {
+            v.is_number()
+                || v.is_boolean()
+                || v.as_str()
+                    .is_some_and(|text| text.len() > 1 && text.starts_with('='))
+        });
+        for (col, value) in typed {
+            let at = Pos::new(wrote.min.col + col as u32, wrote.min.row + row as u32);
+            let format = t.sheet.style(at).format;
+            if at.col >= old_cols
+                && (format == Format::Text
+                    || (value.is_number() || value.is_string()) && format.kind() == Format::Date)
+            {
+                t.sheet
+                    .restyle(Rect::cell(at), |style| style.format = Format::Auto);
+            }
+        }
+    }
     let mut formulas = enter(&mut t.sheet, wrote.min, rows, exact);
     let written = |at: Pos| {
         let col = at.col.checked_sub(wrote.min.col);

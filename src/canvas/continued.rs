@@ -3,6 +3,7 @@
 //! would add zeros to an average.
 
 use super::{Project, Table, names};
+use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Cell, Pos, Style};
 use std::ops::Range;
 use std::rc::Rc;
@@ -35,19 +36,46 @@ impl Table {
 
     /// Gives new columns the shared look of their neighbors.
     pub(super) fn dress_columns(&mut self, first: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let beside = self.column_neighbors(first, count);
+        if let Some(&nearest) = beside.first() {
+            let width = self.sheet.width(nearest);
+            if width != DEFAULT_COL_WIDTH && beside.iter().all(|&c| self.sheet.width(c) == width) {
+                for col in first..first + count {
+                    if !self.sheet.widths().contains_key(&col) {
+                        self.sheet.set_width(col, width);
+                    }
+                }
+            }
+        }
         self.dress(first, count, true);
+        for rule in &mut self.rules {
+            let [left, right, _, _] = &mut rule.area;
+            if left < right && *right + 1 == first {
+                *right += count;
+            }
+            if left < right && *left == first + count && !(self.header_col && first == 0) {
+                *left = first;
+            }
+        }
+    }
+
+    fn column_neighbors(&self, first: u32, count: u32) -> Vec<u32> {
+        let ordinary = |c: &u32| !(self.header_col && *c == 0);
+        let visible = || self.visible_cols().filter(ordinary);
+        let left = visible().filter(|&c| c < first).rev().take(2);
+        let right = visible().filter(|&c| c >= first + count).take(2);
+        let mut all: Vec<_> = left.chain(right).collect();
+        all.sort_by_key(|c| c.abs_diff(first).min(c.abs_diff(first + count - 1)));
+        all.truncate(2);
+        all
     }
 
     fn dress(&mut self, first: u32, count: u32, cols: bool) {
         let beside = if cols {
-            // One on each side, or two on the same one at an edge.
-            let ordinary = |c: &u32| !(self.header_col && *c == 0);
-            let left: Vec<_> = (0..first).rev().take_while(ordinary).take(2).collect();
-            let right = (first + count..self.cols).take(2);
-            let mut all: Vec<_> = left.into_iter().chain(right).collect();
-            all.sort_by_key(|c| c.abs_diff(first).min(c.abs_diff(first + count - 1)));
-            all.truncate(2);
-            all
+            self.column_neighbors(first, count)
         } else {
             self.neighbors(first, count, |_| true)
         };

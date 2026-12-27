@@ -3,7 +3,7 @@
 //! something is one step to undo.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::pivot::{Group, How, Measure, Pivot, Source};
+use super::pivot::{Every, Group, How, Measure, Pivot, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -57,6 +57,20 @@ fn tools() -> Vec<Json> {
         "description": "The table's id from list_canvases, or its name if it is on the open canvas \
             or no other table has it.",
     });
+    let groups = json!({
+        "type": "array",
+        "description": "Columns to group by, by heading or letter. Use names for unique values, or objects to group dates or number ranges.",
+        "items": {"oneOf": [
+            {"type": "string"},
+            {"type": "object", "properties": {
+                "column": {"type": "string"},
+                "every": {"oneOf": [
+                    {"enum": ["unique", "day", "week", "month", "quarter", "year", "weekday", "hour"]},
+                    {"type": "number", "exclusiveMinimum": 0}
+                ]}
+            }, "required": ["column", "every"], "additionalProperties": false}
+        ]}
+    });
     let rows = json!({
         "type": "array",
         "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
@@ -97,15 +111,17 @@ fn tools() -> Vec<Json> {
             "summarize_table",
             "Group the rows of a table by what is in some of its columns, and sum up others for each \
              group, as a pivot table does. Nothing changes. A row with totals at the end of the table \
-             isn't counted again, and the answer says which one that is.",
+             isn’t counted again, and the answer says which one that is. In rows (or by) and columns, \
+             use names for unique values or {\"column\":\"Date\",\"every\":\"month\"} for date groups. \
+             Every can be day, week, month, quarter, year, weekday, hour, or a positive number for \
+             ranges. Weeks start on Sunday; range borders belong to the higher group.",
             true,
             &["table"],
             json!({
                 "table": table,
-                "rows": {"type": "array", "items": {"type": "string"}, "description": "Columns whose \
-                    values become the rows of the result, by heading or by letter."},
-                "columns": {"type": "array", "items": {"type": "string"}, "description": "Columns \
-                    whose values become columns of the result."},
+                "rows": groups,
+                "by": groups,
+                "columns": groups,
                 "values": {
                     "type": "array",
                     "description": "What to work out for each group.",
@@ -197,6 +213,9 @@ pub(super) fn call(
             Ok(list(s))
         }
         "read_table" => read(s, from(args)?),
+        "summarize_table" if args.get("rows").is_some() && args.get("by").is_some() => {
+            Err("Use either “rows” or “by”, not both.".into())
+        }
         "summarize_table" => summarize(s, from(args)?),
         "evaluate_function" => evaluate(from(args)?),
         "write_cells" => write(s, from(args)?, &who, tx),
@@ -557,14 +576,21 @@ fn read(s: &Canvas, a: Read) -> Reply {
 #[serde(deny_unknown_fields)]
 struct Summarize {
     table: String,
+    #[serde(default, alias = "by")]
+    rows: Vec<By>,
     #[serde(default)]
-    rows: Vec<String>,
-    #[serde(default)]
-    columns: Vec<String>,
+    columns: Vec<By>,
     #[serde(default)]
     values: Vec<Wanted>,
     #[serde(default)]
     plain: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum By {
+    Name(String),
+    Group { column: String, every: Every },
 }
 
 #[derive(Deserialize)]
@@ -602,9 +628,20 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
     if t.failed {
         return Err(format!("“{}” can’t be shown right now.", t.name));
     }
-    let groups = |names: &[String]| -> Result<Vec<_>, String> {
-        let cols = names.iter().map(|name| column(project, i, name));
-        cols.map(|col| Ok(Group { col: col? })).collect()
+    let groups = |names: &[By]| -> Result<Vec<_>, String> {
+        names
+            .iter()
+            .map(|by| {
+                let (name, every) = match by {
+                    By::Name(name) => (name, Every::Unique),
+                    By::Group { column, every } => (column, *every),
+                };
+                Ok(Group {
+                    col: column(project, i, name)?,
+                    every,
+                })
+            })
+            .collect()
     };
     let values = a.values.iter().map(|v| {
         let col = column(project, i, &v.column)?;

@@ -1,6 +1,7 @@
 use super::persistence_tests::Workspace;
-use super::pivot::{How, Measure, Pivot};
+use super::pivot::{Every, How, Measure, Pivot};
 use super::*;
+use crate::engine::Value;
 use serde_json::{Value as Json, json};
 
 const ORDERS: [[&str; 4]; 8] = [
@@ -78,6 +79,286 @@ impl Window {
         let row = |row: &Json| row.as_array().unwrap().iter().map(text).collect::<Vec<_>>();
         rows.map(|cells| row(cells).join(" | ")).collect()
     }
+
+    fn choose_group(&mut self, key: &str, choice: &str) {
+        self.rt.click(key);
+        self.rt.frame(FRAME);
+        self.pick(choice);
+    }
+}
+
+#[test]
+fn monthly_groups_follow_edits_undo_and_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let mut data = vec![["Date".to_owned(), "Amount".to_owned()]];
+    for month in (0..14).rev() {
+        for (day, amount) in [(1, "5"), (2, "7")] {
+            let date = format!("{}/{day}/{}", month % 12 + 1, 2025 + month / 12);
+            data.push([date, amount.into()]);
+        }
+    }
+    let rows: Vec<_> = data.iter().map(|[d, a]| [d.as_str(), a.as_str()]).collect();
+    let source = w.with_table("Orders", &rows);
+    w.act("add-pivot");
+    let fields = w.rt.state.project().group_source(source + 1).unwrap();
+    assert!(!fields.choices(0).contains(&Every::Hour));
+    let monthly = w.pivoted();
+    assert_eq!(monthly.len(), 16);
+    assert_eq!(monthly[1], ["January 2025", "12"]);
+    assert_eq!(monthly[14], ["February 2026", "12"]);
+    assert!(monthly[1..15].iter().all(|r| r[1] == "12"));
+    w.act("add-chart");
+    w.go(1, 1, 1);
+    w.keys("='Orders Pivot'::B2\n");
+    w.go(source, 0, 1);
+    w.keys("1/3/2025\n");
+    assert_eq!(w.pivoted()[1], ["January 2025", "17"]);
+    assert_eq!(w.pivoted()[14], ["February 2026", "7"]);
+    assert_eq!(w.rt.state.project().results.value(1, B2), Value::Num(17.0));
+    w.go(source + 1, 0, 1);
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|_, tx| tx.focus("pivot-add-rows", false));
+    w.rt.frame(FRAME);
+    w.press(Key::Tab);
+    let tree = w.rt.accessibility_tree();
+    let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+    assert_eq!(focused.1.label(), Some("Date, Month. Rows"));
+    w.keys(" ");
+    w.pick("Year");
+    assert_eq!(w.pivoted()[1], ["2025", "149"]);
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 2);
+    assert!(w.rt.accessibility_action("pivot-add-rows", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("0");
+    assert_eq!(w.pivoted()[1], ["2025", "January 2025", "17"]);
+    w.shortcut('z');
+    assert_eq!(w.pivoted()[1], ["2025", "149"]);
+    w.shortcut('z');
+    let monthly = w.pivoted();
+    assert_eq!(monthly.len(), 16);
+    let args = json!({"table": "Orders", "by": [{"column": "Date", "every": "month"}],
+        "values": [{"column": "Amount", "how": "sum"}]});
+    let reply = w.agent("summarize_table", args).unwrap();
+    assert_eq!(reply["rows"], json!(monthly));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().pivoted(), monthly);
+    let mut saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = json!(9);
+    let group = &mut saved["projects"][0]["tables"][source + 1]["pivot"]["rows"][0];
+    group.as_object_mut().unwrap().remove("every");
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let w = file.open();
+    assert_eq!(w.pivoted().len(), 30);
+    assert_eq!(w.pivoted()[1], ["Jan 1, 2025", "5"]);
+}
+
+#[test]
+fn number_ranges_have_exclusive_upper_borders_and_keep_other_values() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let sizes = ["Size", "9.99", "10", "-0.5", "0.3", "word", "", "=1/0"];
+    let amounts = ["Amount", "1", "2", "3", "4", "5", "6", "7"];
+    let mut rows: Vec<_> = sizes.iter().zip(amounts).map(|(s, a)| [*s, a]).collect();
+    rows.extend([["-0", "0"], ["-1e-20", "1"]]);
+    let i = w.with_table("Sizes", &rows);
+    w.act("add-pivot");
+    let source = w.rt.state.project().group_source(i + 1).unwrap();
+    assert_eq!(source.choices(0), [Every::Unique, Every::Range(10.0)]);
+    let original = w.pivoted();
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.keys("0\n");
+    assert_eq!(w.pivoted(), original);
+    w.shortcut('a');
+    w.keys("10\n");
+    let ranged = w.pivoted();
+    let lines: Vec<_> = ranged[1..].iter().map(|r| r.join("|")).collect();
+    let expected = "-10–0|4;0–10|5;10–20|2;word|5;#DIV/0!|7;(blank)|6;Grand Total|29";
+    assert_eq!(lines.join(";"), expected);
+    let args = |size| {
+        json!({"table": "Sizes", "rows": [{"column": "Size", "every": size}],
+        "values": [{"column": "Amount", "how": "sum"}]})
+    };
+    let reply = w.agent("summarize_table", args(10.0)).unwrap();
+    assert_eq!(reply["rows"], json!(ranged));
+    assert!(w.summary(args(0.1)).contains(&"0.3–0.4 | 4".into()));
+    assert!(w.summary(args(0.5)).contains(&"9.5–10 | 1".into()));
+    let error = w.agent("summarize_table", args(-1.0)).unwrap_err();
+    assert!(error.contains("greater than zero"));
+    w.shortcut('z');
+    assert_eq!(w.pivoted(), original);
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.keys("10\n");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().pivoted(), ranged);
+}
+
+#[test]
+fn date_periods_use_calendar_order_and_new_fields_choose_a_useful_span() {
+    let mut w = Window::open();
+    let dates = [
+        "Date",
+        "12/31/2025 23:30",
+        "1/1/2026 0:15",
+        "1/1/2026 0:45",
+        "1/4/2026 1:00",
+    ];
+    let amounts = ["Amount", "2", "3", "5", "7"];
+    let rows: Vec<_> = dates.iter().zip(amounts).map(|(d, a)| [*d, a]).collect();
+    w.with_table("Moments", &rows);
+    for (every, first, amount, groups) in [
+        ("unique", "Dec 31, 2025 11:30 PM", 2, 4),
+        ("day", "Dec 31, 2025", 2, 3),
+        ("week", "Week of December 28, 2025", 10, 2),
+        ("month", "December 2025", 2, 2),
+        ("quarter", "Q4 2025", 2, 2),
+        ("year", "2025", 2, 2),
+        ("weekday", "Sunday", 7, 3),
+        ("hour", "Dec 31, 2025 11 PM", 2, 3),
+    ] {
+        let rows = w.summary(
+            json!({"table": "Moments", "by": [{"column": "Date", "every": every}],
+            "values": [{"column": "Amount", "how": "sum"}]}),
+        );
+        assert_eq!(rows[1], format!("{first} | {amount}"), "{every}");
+        assert_eq!(rows.len(), groups + 2, "{every}");
+        assert_eq!(rows.last().unwrap(), "Grand Total | 17");
+    }
+    w.act("add-pivot");
+    let p = w.rt.state.project();
+    let fields = p.group_source(p.tables.len() - 1).unwrap();
+    assert!(fields.choices(0).contains(&Every::Hour));
+    assert_eq!(w.pivoted()[2], ["Jan 1, 2026", "8"]);
+    w.choose_group("pivot-add-cols", "0");
+    assert_eq!(w.pivoted()[0][2], "Jan 1, 2026");
+    let years = [["Date", "Amount"], ["1/1/23", "2"], ["1/1/25 1:00", "8"]];
+    w.with_table("Years", &years);
+    w.act("add-pivot");
+    assert_eq!(w.pivoted()[1], ["2023", "2"]);
+}
+
+#[test]
+fn grouping_borders_follow_floor_without_merging_large_buckets() {
+    let mut w = Window::open();
+    let sum = format!("=SUM({})", ["0.1"; 60].join(","));
+    w.with_table("Borders", &[["N"], ["6"], [&sum], ["-1e-20"]]);
+    let args = |table, size| json!({"table": table, "by": [{"column": "N", "every": size}]});
+    assert_eq!(w.summary(args("Borders", 0.1)), ["N", "-0.1–0", "6–6.1"]);
+    let large = [["N"], ["2000000000000001"], ["2000000000000002"]];
+    w.with_table("Large", &large);
+    let rows = w.summary(args("Large", 2.0));
+    assert!(rows[1].starts_with("2000000000000000–"));
+    assert!(rows[2].starts_with("2000000000000002–"));
+    let data = json!({"name": "Decimals", "rows": [["N"], [1000000.19], [1000000.2], [150000.01], [150000.02]]});
+    w.agent("create_table", data).unwrap();
+    let rows = w.summary(args("Decimals", 0.1));
+    let names = rows[2..].join("|");
+    assert_eq!(names, "1000000.1–1000000.2|1000000.2–1000000.3");
+    let rows = w.summary(args("Decimals", 0.01));
+    let names = rows[1..3].join("|");
+    assert_eq!(names, "150000.01–150000.02|150000.02–150000.03");
+}
+
+#[test]
+fn grouping_row_fields_are_chart_names_and_keep_clipboard_identity() {
+    let mut w = Window::open();
+    let source = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.pivot(|p| p.rows[0].col = 0);
+    w.choose_group("pivot-rows-0", "Month");
+    w.choose_group("pivot-add-rows", "0");
+    w.choose_group("pivot-rows-1", "Unique Dates");
+    w.act("add-chart");
+    w.rt.click("chart-type-pie");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-series-1").is_none());
+    assert!(w.rt.find("chart-series-2").is_some());
+    w.go(source + 1, 0, 1);
+    w.choose_group("pivot-rows-0", "Year");
+    w.choose_group("pivot-rows-1", "Month");
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    let shown = w.pivoted();
+    w.shortcut('c');
+    w.go(source, 0, 1);
+    w.act("col-left");
+    w.rt.update(|s, _| s.project_mut().selected = vec![source + 2]);
+    w.shortcut('v');
+    assert!(w.rt.state.project().tables.last().unwrap().pivot.is_some());
+    assert_eq!(w.pivoted(), shown);
+    w.pivot(|p| p.rows[1].col = 99);
+    w.act("add-chart");
+    w.rt.click("chart-type-pie");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-series-1").is_some());
+}
+
+#[test]
+fn grouping_range_drafts_end_on_focus_finish_undo_and_field_changes() {
+    let mut w = Window::open();
+    w.with_table("Numbers", &[["A", "B"], ["9", "2"], ["10", "3"]]);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.keys("100");
+    w.rt.update(|_, tx| tx.focus("canvas-search", false));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.ranging.is_none());
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.rt.update(|s, tx| s.finish(true, tx));
+    assert!(w.rt.state.ranging.is_none());
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.act("undo");
+    assert!(w.rt.state.ranging.is_none());
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.pivot(|p| p.rows.swap(0, 1));
+    assert!(w.rt.state.ranging.is_none() && w.rt.find("pivot-range").is_none());
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.pivot(|p| p.rows.clear());
+    assert!(w.rt.state.ranging.is_none());
+}
+
+#[test]
+fn grouping_times_and_durations_are_not_calendar_dates() {
+    let mut w = Window::open();
+    let source = w.with_table("Clock", &[["Time"], ["09:00"], ["17:00"]]);
+    w.act("add-pivot");
+    assert_eq!(w.pivoted().len(), 4);
+    let args = json!({"table": "Clock", "by": [{"column": "Time", "every": "hour"}]});
+    assert_eq!(w.summary(args), ["Time", "9 AM", "5 PM"]);
+    w.choose_group("pivot-rows-0", "Hour");
+    w.go(source, 0, 1);
+    w.keys("=1e309\n");
+    assert_eq!(w.pivoted()[2][0], "#NUM!");
+    w.with_table("Elapsed", &[["Time"], ["26:00"]]);
+    w.act("add-pivot");
+    assert_eq!(w.pivoted()[1][0], "26:00");
+}
+
+#[test]
+fn grouping_numbers_can_have_two_range_sizes_in_rows() {
+    let mut w = Window::open();
+    w.with_table("Numbers", &[["N", "Amount"], ["99", "2"], ["100", "3"]]);
+    w.act("add-pivot");
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    w.keys("100\n");
+    w.rt.click("pivot-add-rows");
+    w.rt.frame(FRAME);
+    assert!(w.rt.popup_menu().unwrap().find("0").is_some());
+    w.pick("0");
+    w.choose_group("pivot-rows-1", "Group Numbers by Range");
+    w.keys("10\n");
+    assert_eq!(w.pivoted()[1], ["0–100", "90–100", "2"]);
+}
+
+#[test]
+fn grouping_agent_rejects_rows_and_by_together_clearly() {
+    let mut w = Window::open();
+    let args = json!({"table": "Revenue", "rows": [], "by": []});
+    let error = w.agent("summarize_table", args).unwrap_err();
+    assert_eq!(error, "Use either “rows” or “by”, not both.");
 }
 
 #[test]

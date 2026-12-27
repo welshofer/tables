@@ -26,7 +26,6 @@ pub(super) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut V
         Expr::Call(name, args) => {
             let pair = match &**name {
                 "SUMIF" | "AVERAGEIF" => Some((0, 2)),
-                "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" => Some((1, 0)),
                 "LOOKUP" => Some((1, 2)),
                 _ => None,
             };

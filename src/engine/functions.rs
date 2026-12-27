@@ -555,6 +555,10 @@ impl Args<'_, '_> {
 
     /// The numbers in `target` at the offsets that match.
     fn matched_nums(&self, target: Rect, from: usize) -> Res<Vec<f64>> {
+        let shape = self.range(from)?;
+        if (target.cols(), target.rows()) != (shape.cols(), shape.rows()) {
+            return Err(BAD);
+        }
         self.nums_at(target, self.matching(from)?)
     }
 
@@ -772,7 +776,9 @@ impl Criterion {
         let same = match (&self.pattern, v) {
             (Some(p), Value::Text(s)) => wildcard(p, &s.to_lowercase().chars().collect::<Vec<_>>()),
             (Some(_), _) => false,
-            (None, Value::Empty) => {
+            (None, v)
+                if matches!(v, Value::Empty) || matches!(v, Value::Text(s) if s.is_empty()) =>
+            {
                 matches!(&self.want, Value::Empty)
                     || matches!(&self.want, Value::Text(s) if s.is_empty())
             }
@@ -1154,6 +1160,14 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 .any(|r| (r.cols(), r.rows()) != (first.cols(), first.rows()))
             {
                 return Err(BAD);
+            }
+            for r in &rects {
+                if let Some(error) = env.filled(*r).find_map(|(_, value)| match value {
+                    Value::Err(error) => Some(*error),
+                    _ => None,
+                }) {
+                    return Err(error);
+                }
             }
             let mut sum = 0.0;
             for (p, _) in env.filled(first) {

@@ -361,6 +361,34 @@ mod tests {
     }
 
     #[test]
+    fn fx2_conditional_totals_do_not_read_beyond_the_target() {
+        let mut tables = pair();
+        for row in 0..3 {
+            tables[0].sheet.enter(Pos::new(0, row), "1");
+            tables[0]
+                .sheet
+                .enter(Pos::new(1, row), &(10 + row).to_string());
+        }
+        tables[1]
+            .sheet
+            .enter(A1, "=SUMIFS(Revenue::B1,Revenue::A1:A3,\">0\")");
+        let mut results = Results::default();
+        results.run(&tables);
+        assert_eq!(results.display(1, A1), "#VALUE!");
+        tables[0].sheet.enter(B2, "999");
+        results.again(&tables);
+        assert_eq!(results.display(1, A1), "#VALUE!");
+        tables[1]
+            .sheet
+            .enter(A1, "=SUMIFS(Revenue::B1:B3,Revenue::A1:A3,\">0\")");
+        results.again(&tables);
+        assert_eq!(results.value(1, A1), Value::Num(1021.0));
+        let mut full = Results::default();
+        full.at(results.moment(), &tables);
+        assert_eq!(results.calc.values(), full.calc.values());
+    }
+
+    #[test]
     fn addresses_stay_inside_their_table() {
         let mut tables = pair();
         tables[1].cols = 5;
@@ -491,10 +519,10 @@ mod tests {
         for (formula, expected) in [
             ("=SUMIF(A2:A3,\">0\",B2)", 60.0),
             ("=AVERAGEIF(A2:A3,\">0\",B2)", 30.0),
-            ("=SUMIFS(B2,A2:A3,\">0\")", 60.0),
-            ("=AVERAGEIFS(B2,A2:A3,\">0\")", 30.0),
-            ("=MINIFS(B2,A2:A3,\">0\")", 10.0),
-            ("=MAXIFS(B2,A2:A3,\">0\")", 50.0),
+            ("=SUMIFS(B2:B3,A2:A3,\">0\")", 60.0),
+            ("=AVERAGEIFS(B2:B3,A2:A3,\">0\")", 30.0),
+            ("=MINIFS(B2:B3,A2:A3,\">0\")", 10.0),
+            ("=MAXIFS(B2:B3,A2:A3,\">0\")", 50.0),
             ("=LOOKUP(2,A2:A3,B2)", 50.0),
         ] {
             let mut t = Table::new("Tasks", Sheet::default());

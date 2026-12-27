@@ -10,6 +10,7 @@ pub(super) enum Look {
     Text(Style),
     Table {
         tint: Tint,
+        design: super::table_styles::Design,
         banded: bool,
         gridlines: bool,
     },
@@ -29,6 +30,7 @@ impl Canvas {
         let table = &p.tables[i];
         Some(Look::Table {
             tint: table.tint,
+            design: table.design,
             banded: table.banded,
             gridlines: table.gridlines,
         })
@@ -77,6 +79,7 @@ impl Canvas {
             ),
             Some(Look::Table {
                 tint,
+                design,
                 banded,
                 gridlines,
             }) => {
@@ -84,6 +87,7 @@ impl Canvas {
                 for &i in &p.selected {
                     let table = &mut p.tables[i];
                     (table.tint, table.banded, table.gridlines) = (tint, banded, gridlines);
+                    table.design = design;
                 }
                 self.changed();
                 tx.instant();

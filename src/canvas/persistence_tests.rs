@@ -60,6 +60,7 @@ fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     w.drag((x, y), (x - 28.0, y + 35.0));
     w.drag((240.0, 520.0), (258.0, 502.0));
     w.rt.click("inspector-toggle");
+    w.reveal_control("table-tint-Teal");
     w.rt.click("table-banded");
     w.rt.click("table-tint-Teal");
     w.rt.click("sidebar-toggle");
@@ -335,6 +336,7 @@ fn a_blank_resized_table_keeps_its_dimensions_and_styling() {
     w.rt.click("text-Red");
     w.rt.click("fill-Blue");
     w.rt.click("table-2-title");
+    w.reveal_control("table-header");
     w.rt.click("table-header");
     w.rt.click("table-gridlines");
     w.rt.frame(FRAME);

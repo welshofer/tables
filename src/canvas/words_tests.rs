@@ -5,6 +5,138 @@ fn words(w: &Window) -> &Chart {
     w.rt.state.project().charts.last().unwrap()
 }
 
+impl Window {
+    pub(super) fn reveal_control(&mut self, key: &str) {
+        self.rt.update(|_, tx| tx.scroll_key_to(key, 0.0));
+        self.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn tb2_designs_change_the_table_and_keep_cell_formats_in_one_undo() {
+    use table_styles::Design;
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.header_col = true;
+        t.footer = true;
+        t.sheet.restyle(Rect::cell(B2), |style| {
+            style.fill = Some(Tint::Purple);
+            style.bold = true;
+            style.format = Format::Percent;
+        });
+    });
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().tables[0].clone();
+    let theme = crate::theme::theme(false, false);
+    for design in Design::ALL {
+        w.rt.click(&format!("table-design-{design:?}"));
+        w.rt.frame(FRAME);
+        let outline = w.rt.presented("table-0-outline").unwrap().0;
+        let bounds = w.rt.presented("table-0").unwrap().0;
+        assert_eq!(outline, bounds);
+        let table = &w.rt.state.project().tables[0];
+        assert_eq!(table.design, design);
+        assert!(table.sheet.same(&before.sheet));
+        let paint = table.design.palette(&theme, table.tint);
+        assert_eq!(
+            paint.paint(&theme, table, B2, 1, &table.sheet.style(B2)),
+            theme.fill(Tint::Purple)
+        );
+        assert_ne!(
+            paint.paint(&theme, table, Pos::new(1, 0), 0, &Style::default()),
+            paint.paint(&theme, table, Pos::new(1, 3), 3, &Style::default())
+        );
+        if design != Design::Basic {
+            w.shortcut('z');
+            assert_eq!(
+                (
+                    w.rt.state.project().tables[0].design,
+                    w.rt.state.project().tables[0].tint
+                ),
+                (before.design, before.tint)
+            );
+            assert!(w.rt.state.project().tables[0].sheet.same(&before.sheet));
+        }
+    }
+}
+
+#[test]
+fn tb2_designs_copy_paste_duplicate_and_reopen() {
+    use table_styles::Design;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.click("table-design-Teal");
+    w.act("copy-style");
+    w.rt.click("table-1-title");
+    w.act("paste-style");
+    w.shortcut('d');
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    for table in &w.rt.state.project().tables {
+        assert_eq!(table.design, Design::Teal);
+        assert!(table.banded && !table.gridlines);
+    }
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
+#[test]
+fn tb2_designs_use_the_keyboard_and_voiceover_but_do_not_change_during_a_drag() {
+    use rune::a11y::Action;
+    use table_styles::Design;
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.update(|_, tx| tx.focus("table-design-Purple", true));
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables[0].design, Design::Purple);
+    assert!(w.rt.accessibility_action("table-design-Green", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].design, Design::Green);
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("table-design-Red", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].design, Design::Green);
+    w.rt.pointer_up(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+}
+
+#[test]
+fn tb2_older_files_keep_their_existing_table_look() {
+    use table_styles::Design;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.reveal_control("table-tint-Purple");
+    w.rt.click("table-tint-Purple");
+    w.rt.click("table-banded");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = (persistence::VERSION - 1).into();
+    for table in json["projects"][0]["tables"].as_array_mut().unwrap() {
+        table.as_object_mut().unwrap().remove("design");
+    }
+    std::fs::write(file.path(), json.to_string()).unwrap();
+    let w = file.open();
+    let table = &w.rt.state.project().tables[0];
+    assert_eq!(
+        (table.design, table.tint, table.banded),
+        (Design::Basic, Tint::Purple, true)
+    );
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
 fn edit_caption_with_voiceover(w: &mut Window) {
     use rune::a11y::{Action, ActionData};
     let tree = w.rt.accessibility_tree();

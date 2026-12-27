@@ -118,6 +118,7 @@ fn no_matches_without_a_header_keeps_the_menu_but_blocks_hidden_edits() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
     w.rt.click("inspector-toggle");
+    w.reveal_control("table-header");
     w.rt.click("table-header");
     w.rt.click("inspector-toggle");
     let before = w.rt.state.project().tables[0].sheet.clone();

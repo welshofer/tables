@@ -225,8 +225,20 @@ fn duplicate_and_arrow_keys_work_on_whole_tables_and_charts() {
     w.rt.click("table-0-title");
     w.rt.click("add-chart");
     w.rt.frame(FRAME);
+    w.rt.click("chart-type-scatter");
+    w.rt.frame(FRAME);
     w.shortcut('d');
     let p = w.rt.state.project();
     assert_eq!((p.charts.len(), p.chart), (2, Some(1)));
     assert_ne!(p.charts[0].position.get(), p.charts[1].position.get());
+    assert_eq!(p.charts[1].kind, charts::ChartKind::Scatter);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts.len(), 1);
+    w.rt.click("chart-type-column");
+    w.rt.frame(FRAME);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].kind,
+        charts::ChartKind::Scatter
+    );
 }

@@ -241,6 +241,8 @@ Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge**
 
 Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Values on the chart** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
 
+**Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; missing pairs, hidden rows and footers stay out, and date and time cells are not plotted. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
+
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.
 
 Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.

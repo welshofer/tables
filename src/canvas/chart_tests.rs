@@ -1,4 +1,250 @@
 use super::*;
+use charts::ChartKind;
+use std::collections::HashSet;
+
+fn scatter_data(w: &mut Window, rows: &[[&str; 4]]) {
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        let range = Rect::new(Pos::new(0, 0), Pos::new(3, 5));
+        t.sheet.clear(range);
+        t.sheet.restyle(range, |style| *style = Style::default());
+        for (r, row) in rows.iter().enumerate() {
+            for (c, input) in row.iter().enumerate() {
+                t.sheet.enter(Pos::new(c as u32, r as u32), input);
+            }
+        }
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+}
+
+fn scatter_ticks(w: &Window, key: &str) -> Vec<String> {
+    w.rt.elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with(key)))
+        .map(|e| e.text.unwrap_or_default())
+        .collect()
+}
+
+fn chart_says(w: &Window, label: &str) -> bool {
+    let tree = w.rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .any(|(_, n)| n.label().is_some_and(|s| s.contains(label)))
+}
+
+#[test]
+fn scatter_pairs_use_numeric_spacing_and_follow_edits() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Label", "Distance", "Height", "Width"],
+            ["One", "0", "5", "10"],
+            ["Two", "1", "7", "11"],
+            ["Three", "4", "9", "12"],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.click("add-chart");
+    w.rt.click("chart-type-scatter");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-point-B2").is_none());
+    let a = w.at("chart-0-point-C2");
+    let b = w.at("chart-0-point-C3");
+    let c = w.at("chart-0-point-C4");
+    assert!(((c.0 - a.0) / (b.0 - a.0) - 4.0).abs() < 0.01);
+    assert_eq!(a.0, w.at("chart-0-point-D2").0);
+    assert!(a.1 > b.1 && b.1 > c.1);
+    w.rt.click("table-0-B3");
+    w.keys("2\n");
+    assert!(w.at("chart-0-point-C3").0 > b.0);
+}
+
+#[test]
+fn scatter_missing_pairs_and_visible_body_rows() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Low", "High", ""],
+            ["0", "4", "8", ""],
+            ["1", "=1/0", "9", ""],
+            ["4", "8", "", ""],
+            ["unknown", "10", "11", ""],
+            ["9", "17", "18", ""],
+        ],
+    );
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    for key in ["B3", "C4", "B5", "B6", "C6"] {
+        assert!(
+            w.rt.find(&format!("chart-0-point-{key}")).is_none(),
+            "{key}"
+        );
+    }
+    let a = w.at("chart-0-point-B2").0;
+    let b = w.at("chart-0-point-C3").0;
+    let c = w.at("chart-0-point-B4").0;
+    assert!(((c - a) / (b - a) - 4.0).abs() < 0.01);
+    w.menu("table-0-col-0", "filter:0:2");
+    assert!(w.rt.find("chart-0-point-B2").is_none());
+    assert!(w.rt.find("chart-0-point-C3").is_some());
+    w.rt.click("table-0-clear-filter");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].hidden_rows.insert(2);
+        s.project_mut().tables[0].hidden_cols.insert(2);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-point-C2").is_none());
+    assert!(w.rt.find("chart-0-point-B2").is_some());
+    w.rt.update(|s, _| s.project_mut().tables[0].hidden_cols.clear());
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B6"), w.at("table-0-C6"));
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-1-point-C6").is_none());
+}
+
+#[test]
+fn scatter_leaves_date_and_time_measurements_for_a_later_item() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Day", "X", "Time", "Y"],
+            ["1/5/2026", "1", "9:59", "5"],
+            ["1/6/2026 09:01", "2", "10:00", "6"],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-point-D2").is_some());
+    assert!(w.rt.find("chart-0-point-D3").is_some());
+    assert!(w.rt.find("chart-0-point-C2").is_none());
+    assert!(w.rt.find("chart-0-point-C3").is_none());
+    assert!(chart_says(&w, "Dates and times are not plotted."));
+    assert!(
+        scatter_ticks(&w, "chart-0-x-tick-")
+            .iter()
+            .all(|s| !s.contains(':'))
+    );
+}
+
+#[test]
+fn scatter_keyboard_voiceover_and_drag_guard() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.shortcut('k');
+    w.keys("scatter\n");
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Scatter);
+    w.rt.update(|_, tx| tx.focus("chart-type-line", true));
+    w.press(Key::Text(" ".into()));
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Line);
+    assert!(w.rt.accessibility_action("chart-type-scatter", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Scatter);
+    assert!(chart_says(&w, "Scatter chart, Revenue"));
+    assert!(chart_says(&w, "Sales: $4,800.00; Costs: $1,900.00"));
+    w.rt.click("chart-type-line");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    w.rt.accessibility_action("chart-type-scatter", Action::Click, None);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Line);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("chart-edit");
+    let (x, y) = w.at("table-0-B2");
+    let (u, v) = w.at("table-0-C3");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(u, v);
+    w.rt.frame(FRAME);
+    w.rt.accessibility_action("chart-type-scatter", Action::Click, None);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Line);
+    w.rt.pointer_up(u, v);
+}
+
+#[test]
+fn scatter_equal_extreme_numbers_and_a_source_without_pairs() {
+    for [n, next] in [
+        ["0", "0"],
+        ["-0.0000000000000001"; 2],
+        ["1.7976931348623157e308"; 2],
+        ["5e-324"; 2],
+        ["3.8", "=3.7+0.1"],
+        ["-1.7e308", "0"],
+        ["=2.8+0.86", "3.66000000000006"],
+    ] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[["X", "Y", "", ""], [n, n, "", ""], [next, next, "", ""]],
+        );
+        w.rt.click("table-0-title");
+        w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+        w.rt.frame(FRAME);
+        let (x, y) = w.at("chart-0-point-B2");
+        let (left, top) = w.at("chart-0-resize-nw");
+        let (right, bottom) = w.at("chart-0-resize-se");
+        assert!(
+            (left + 63.5..right - 23.5).contains(&x) && (top + 73.5..bottom - 37.5).contains(&y),
+            "{n}"
+        );
+        for k in 0..32 {
+            if let Some((x, _)) = w.rt.find(&format!("chart-0-x-grid-{k}")) {
+                assert!(x >= left + 63.0 && x <= right - 23.0, "{n}: {x}");
+            }
+        }
+        let labels = scatter_ticks(&w, "chart-0-x-tick-");
+        assert_eq!(labels.len(), labels.iter().collect::<HashSet<_>>().len());
+    }
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[["X", "Y", "", ""], ["1", "", "", ""], ["", "2", "", ""]],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-point-B3").is_none());
+    assert!(chart_says(&w, "Choose two columns with paired numbers."));
+}
+
+#[test]
+fn scatter_ticks_distinguish_nearby_measurements() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Year", "Value", "", ""],
+            ["2020", "1e-6", "", ""],
+            ["2021", "1.000000001e-6", "", ""],
+            ["2023", "1.000000001e-6", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    for key in ["chart-0-x-tick-", "chart-0-tick-"] {
+        let labels = scatter_ticks(&w, key);
+        assert!(labels.len() > 1);
+        assert_eq!(
+            labels.len(),
+            labels.iter().collect::<HashSet<_>>().len(),
+            "{labels:?}"
+        );
+    }
+}
 
 #[test]
 fn every_chart_edge_and_corner_anchors_the_opposite_side() {

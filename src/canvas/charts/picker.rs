@@ -30,6 +30,10 @@ static DONUT: Icon = Icon::svg(
     "chart-donut",
     r#"<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="5" fill="none"><circle cx="12" cy="12" r="7.5"/></svg>"#,
 );
+static SCATTER: Icon = Icon::svg(
+    "chart-scatter",
+    r#"<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="4" cy="18" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="15" r="2"/><circle cx="19" cy="5" r="2"/></svg>"#,
+);
 
 pub(super) fn types(current: ChartKind, t: &Theme) -> El {
     use ChartKind::*;
@@ -62,6 +66,9 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
                     .color(if selected { ink } else { t.text }),
             )
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                if s.command_blocked() || s.pressing || s.panning {
+                    return;
+                }
                 if let Some(i) = s.project().chart {
                     s.project_mut().charts[i].kind = kind;
                     tx.instant();
@@ -88,6 +95,7 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
                 .child(choice(Pie, "Pie", &PIE))
                 .child(choice(Donut, "Donut", &DONUT)),
         )
+        .child(row().child(choice(Scatter, "Scatter", &SCATTER)))
 }
 
 /// The title, and what else a chart shows.
@@ -129,6 +137,8 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
     if !chart.kind.radial() {
         let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
         list = list.child(toggle("chart-legend", "Legend", chart.legend, set));
+    }
+    if !chart.kind.radial() && chart.kind != ChartKind::Scatter {
         let set: fn(&mut Chart, bool) = |chart, on| chart.values = on;
         list = list.child(toggle(
             "chart-values",
@@ -149,6 +159,15 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
             .color(t.muted),
     );
     let r = plot.range;
+    if let Some(x) = plot.x {
+        list = list.child(
+            text(format!("X Values: {}", plot.name(x)))
+                .w_full()
+                .wrap()
+                .font(font(12.0, 500.0))
+                .color(t.muted),
+        );
+    }
     for &c in &plot.series {
         let rect = Rect::new(Pos::new(c, r.min.row), Pos::new(c, r.max.row));
         let name = plot.name(c);
@@ -212,9 +231,13 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
     }
     if plot.series.is_empty() {
         list = list.child(
-            text("No visible numeric values")
-                .font(font(12.0, 450.0))
-                .color(t.muted),
+            text(if chart.kind == ChartKind::Scatter {
+                "No valid numeric pairs"
+            } else {
+                "No visible numeric values"
+            })
+            .font(font(12.0, 450.0))
+            .color(t.muted),
         );
     }
     list

@@ -5,6 +5,7 @@ mod cartesian;
 mod picker;
 mod radial;
 mod resize;
+mod scatter;
 pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At, view};
@@ -26,6 +27,7 @@ pub(super) enum ChartKind {
     Bar,
     Line,
     Area,
+    Scatter,
     Pie,
     Donut,
     /// No chart at all, but words that are placed like one.
@@ -43,6 +45,7 @@ impl ChartKind {
             Self::Bar => "Bar chart",
             Self::Line => "Line chart",
             Self::Area => "Area chart",
+            Self::Scatter => "Scatter chart",
             Self::Pie => "Pie chart",
             Self::Donut => "Donut chart",
             Self::Text => "Text",
@@ -411,6 +414,7 @@ struct Plot<'a> {
     min: f64,
     max: f64,
     unit: Format,
+    x: Option<u32>,
 }
 
 /// The rows a chart of these cells would show.
@@ -439,6 +443,10 @@ pub(super) fn spans(
 
 impl<'a> Plot<'a> {
     fn new(p: &'a Project, table: usize, range: Rect) -> Self {
+        Self::for_kind(p, table, range, ChartKind::Column)
+    }
+
+    fn for_kind(p: &'a Project, table: usize, range: Rect, kind: ChartKind) -> Self {
         let t = &p.tables[table];
         let mut plot = Self {
             p,
@@ -449,13 +457,39 @@ impl<'a> Plot<'a> {
             min: 0.0,
             max: 0.0,
             unit: Format::Auto,
+            x: None,
         };
         let mut unit = None;
         let first = range.min.row.max(u32::from(t.sheet.header));
-        let shown = |r: &u32| t.row_visible(*r) && (!t.is_footer(*r) || range.rows() == 1);
+        let shown = |r: &u32| {
+            t.row_visible(*r)
+                && (!t.is_footer(*r) || (range.rows() == 1 && kind != ChartKind::Scatter))
+        };
+        if kind == ChartKind::Scatter {
+            plot.x = (range.min.col..=range.max.col).find(|&col| {
+                t.col_visible(col)
+                    && (first..=range.max.row).filter(shown).any(|row| {
+                        let at = Pos::new(col, row);
+                        p.results.format(table, at).kind() != Format::Date
+                            && matches!(p.results.value(table, at), Value::Num(n) if n.is_finite())
+                    })
+            });
+            if plot.x.is_none() {
+                return plot;
+            }
+        }
         for row in (first..=range.max.row).filter(shown) {
+            if plot
+                .x
+                .is_some_and(|x| plot.number(Pos::new(x, row)).is_none())
+            {
+                continue;
+            }
             let mut any = false;
             for col in (range.min.col..=range.max.col).filter(|&col| t.col_visible(col)) {
+                if plot.x.is_some_and(|x| col <= x) {
+                    continue;
+                }
                 let at = Pos::new(col, row);
                 let Some(n) = plot.number(at) else { continue };
                 let format = p.results.format(table, at);
@@ -483,9 +517,10 @@ impl<'a> Plot<'a> {
         let t = &self.p.tables[self.table];
         let source = self.p.pivot_source(self.table);
         let cols = source.map_or(0, |i| self.p.tables[i].cols);
-        if t.pivot
-            .iter()
-            .any(|p| at.col < p.rows.iter().filter(|g| g.col < cols).count() as u32)
+        if self.x.is_none()
+            && t.pivot
+                .iter()
+                .any(|p| at.col < p.rows.iter().filter(|g| g.col < cols).count() as u32)
         {
             return None;
         }
@@ -493,12 +528,19 @@ impl<'a> Plot<'a> {
         // spreadsheet date serials alongside measurements.
         if at.col == self.range.min.col
             && self.range.cols() > 1
+            && self.x.is_none()
             && self.p.results.format(self.table, at).kind() == Format::Date
         {
             return None;
         }
         match self.p.results.value(self.table, at) {
-            Value::Num(n) if n.is_finite() => Some(n),
+            Value::Num(n)
+                if n.is_finite()
+                    && (self.x.is_none()
+                        || self.p.results.format(self.table, at).kind() != Format::Date) =>
+            {
+                Some(n)
+            }
             _ => None,
         }
     }
@@ -552,7 +594,18 @@ impl<'a> Plot<'a> {
     fn draw(&self, card: El, t: &Theme, i: usize) -> El {
         let chart = &self.p.charts[i];
         if self.series.is_empty() {
+            if chart.kind == ChartKind::Scatter {
+                return message(
+                    card,
+                    t,
+                    chart.size,
+                    "Choose two columns with paired numbers.",
+                );
+            }
             return message(card, t, chart.size, "Choose cells with visible numbers");
+        }
+        if chart.kind == ChartKind::Scatter {
+            return self.draw_scatter(card, t, i, chart);
         }
         if chart.kind.radial() {
             self.draw_radial(card, t, i, chart)
@@ -569,6 +622,7 @@ fn swatch(ink: Color) -> El {
 fn message(card: El, t: &Theme, [w, h]: [f32; 2], label: &str) -> El {
     card.child(
         text(label)
+            .label(label)
             .absolute(16.0, h / 2.0 - 11.0)
             .size(w - 32.0, 22.0)
             .truncate_fade()
@@ -626,7 +680,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     .truncate_fade(),
             });
             let card = match source {
-                Some((table, r)) => Plot::new(p, table, r).draw(card, t, i),
+                Some((table, r)) => Plot::for_kind(p, table, r, chart.kind).draw(card, t, i),
                 None => message(
                     card,
                     t,
@@ -732,12 +786,22 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         );
     }
     if let Some((table, r)) = source(s, p.chart.unwrap()) {
-        let plot = Plot::new(p, table, r);
+        let plot = Plot::for_kind(p, table, r, chart.kind);
         section = section
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::series(&plot, chart, s.chart_data.is_some(), t))
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::options(chart, plot.series.len(), t));
+        if chart.kind == ChartKind::Scatter {
+            section = section.child(
+                text("Scatter shows numeric measurements. Dates and times are not plotted.")
+                    .label("Scatter shows numeric measurements. Dates and times are not plotted.")
+                    .w_full()
+                    .wrap()
+                    .font(font(12.0, 450.0))
+                    .color(t.muted),
+            );
+        }
     }
     if s.chart_data.is_none() {
         section = section

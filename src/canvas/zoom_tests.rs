@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
-use rune::{MagnifyEvent, Mods};
+use rune::{GesturePhase, MagnifyEvent, Mods};
 
 fn half_size() -> Window {
     let mut w = Window::open();
@@ -131,6 +131,44 @@ fn zooming_out_and_in_again_always_leads_back() {
         assert_eq!(close[0], close[1]);
         w.rt.click("zoom-actual");
         back(&w, "pinching and 100%");
+    }
+}
+
+#[test]
+fn a_stroke_that_option_joins_a_moment_late_only_zooms() {
+    use GesturePhase::{Began, Moved};
+    // How often it pans before that, and what else there is.
+    for (pans, other, stays) in [
+        (6, "", true),
+        (40, "", false),
+        (6, "stroke", false),
+        (6, "drag", false),
+    ] {
+        let mut w = Window::open();
+        w.inland();
+        let (x, y) = w.at("table-0-B2");
+        let scroll = |w: &mut Window, by: f32, mods: Mods, phase: GesturePhase| {
+            let ev = WheelEvent::new(by, by).precise(true).mods(mods);
+            w.rt.wheel_event(ev.phase(phase).at(x, y));
+            w.rt.frame(FRAME);
+        };
+        if other == "drag" {
+            w.rt.pointer_move(900.0, 640.0);
+            w.rt.pointer_down(900.0, 640.0);
+        }
+        scroll(&mut w, 0.0, Mods::NONE, Began);
+        for _ in 0..pans {
+            scroll(&mut w, -5.0, Mods::NONE, Moved);
+        }
+        assert_eq!(w.at("table-0-B2").0, x - 5.0 * pans as f32);
+        if other == "stroke" {
+            scroll(&mut w, 0.0, Mods::ALT, Began);
+        }
+        for _ in 0..3 {
+            scroll(&mut w, -5.0, Mods::ALT, Moved);
+        }
+        let (now, _) = w.at("table-0-B2");
+        assert_eq!((now - x).abs() < 0.01, stays, "{pans} {other} {now}");
     }
 }
 

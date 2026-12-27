@@ -373,14 +373,17 @@ impl Canvas {
         self.viewport.map(|v| (v - 2.0 * EDGE).max(1.0))
     }
 
+    fn dragging(&self) -> bool {
+        self.panning
+            || !self.drag_origins.is_empty()
+            || self.resizing.is_some()
+            || self.pull.is_some()
+    }
+
     pub(super) fn zoom_at(&mut self, next: f32, at: [f32; 2], tx: &mut Tx) {
         let next = next.clamp(MIN_ZOOM, MAX_ZOOM);
         // What is being dragged would get away from the pointer.
-        let dragging = self.panning
-            || !self.drag_origins.is_empty()
-            || self.resizing.is_some()
-            || self.pull.is_some();
-        if dragging || !next.is_finite() || next == self.project().zoom {
+        if self.dragging() || !next.is_finite() || next == self.project().zoom {
             return;
         }
         // Keep the canvas point under the pointer still, as far as the corner allows.

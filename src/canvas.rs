@@ -425,6 +425,8 @@ struct Canvas {
     panning: bool,
     /// Where zooming began, for as long as nothing else happens.
     anchor: Option<layout::Anchor>,
+    /// Where the canvas was when fingers began to scroll, and when that was.
+    touched: Option<([f32; 2], f64)>,
     guides: Vec<guides::Guide>,
     /// How far what is dragged was moved to meet them.
     snapped: [f32; 2],
@@ -519,6 +521,7 @@ impl Canvas {
             drag_origins: vec![],
             panning: false,
             anchor: None,
+            touched: None,
             guides: vec![],
             snapped: [0.0; 2],
             viewport: [0.0; 2],

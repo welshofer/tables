@@ -822,12 +822,7 @@ impl Canvas {
                 .iter()
                 .enumerate()
                 .any(|(j, p)| j != self.current && names::same(&p.name, name)),
-            Rename::Table(i) => self
-                .project()
-                .tables
-                .iter()
-                .enumerate()
-                .any(|(j, t)| j != i && names::same(&t.name, name)),
+            Rename::Table(i) => return self.project().table_name_error(i, name),
             Rename::Chart(_) => false,
         };
         duplicate.then_some("That name is already in use. Choose another name.")
@@ -861,16 +856,7 @@ impl Canvas {
                 return;
             }
         };
-        if project.tables[i].name == new {
-            return;
-        }
-        // Only this canvas owns references to this name.
-        let old = std::mem::replace(&mut project.tables[i].name, new.to_owned());
-        let names = [(old, new.to_owned())];
-        for table in &mut project.tables {
-            names::rename_in(&mut table.sheet, &names);
-        }
-        project.recalculate();
+        project.rename_table(i, new);
     }
 
     fn rename_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

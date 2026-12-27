@@ -2,11 +2,36 @@
 
 use std::{collections::HashSet, ops::Range};
 
-use super::Table;
+use super::{Project, Table};
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::{Rect, Reference, Splice};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Cell, Sheet};
+
+impl Project {
+    pub(super) fn table_name_error(&self, i: usize, name: &str) -> Option<&'static str> {
+        if name.trim().is_empty() {
+            return Some("Enter a name.");
+        }
+        self.tables
+            .iter()
+            .enumerate()
+            .any(|(j, t)| j != i && same(&t.name, name.trim()))
+            .then_some("That name is already in use. Choose another name.")
+    }
+
+    pub(super) fn rename_table(&mut self, i: usize, new: &str) {
+        if self.tables[i].name == new {
+            return;
+        }
+        let old = std::mem::replace(&mut self.tables[i].name, new.to_owned());
+        let names = [(old, new.to_owned())];
+        for table in &mut self.tables {
+            rename_in(&mut table.sheet, &names);
+        }
+        self.recalculate();
+    }
+}
 
 pub(super) struct ReferenceSpan {
     pub(super) name: Option<String>,

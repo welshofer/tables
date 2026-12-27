@@ -546,6 +546,7 @@ struct Canvas {
     put_away: (Vec<[BTreeSet<u32>; 2]>, (usize, Pos), Option<Table>),
     /// The dot at the selection's corner while it is being pulled.
     pull: Option<fill::Pull>,
+    moving: Option<moving::Heading>,
     renaming: Option<Rename>,
     title: TextEdit,
     dots: rune::Pixels,
@@ -650,6 +651,7 @@ impl Canvas {
             resizing: None,
             put_away: (vec![], (0, Pos::new(0, 0)), None),
             pull: None,
+            moving: None,
             renaming: None,
             title: TextEdit::new(""),
             dots: view::dot_tile(),
@@ -693,6 +695,7 @@ impl Canvas {
             || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
+            || self.moving.is_some()
             || self.editing.is_some()
             || self.captioning.is_some()
             || self.chart_data.is_some()
@@ -1019,6 +1022,7 @@ impl Canvas {
             || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
+            || self.moving.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
             || self.quick.is_some()

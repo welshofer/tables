@@ -129,6 +129,9 @@ pub(super) fn arrow(i: usize, at: Pos, format: Format, [w, h]: [f32; 2], t: &The
 
 impl Canvas {
     fn set_control(&mut self, i: usize, at: Pos, input: &str, tx: &mut Tx) {
+        if self.moving.is_some() {
+            return;
+        }
         self.finish(true, tx);
         tx.blur();
         self.raise(i);
@@ -156,6 +159,9 @@ impl Canvas {
     }
 
     fn open_choices(&mut self, i: usize, at: Pos, own: Pattern, key: &str, tx: &mut Tx) {
+        if self.moving.is_some() {
+            return;
+        }
         self.finish(true, tx);
         let now = self.project().results.display(i, at);
         let menu = choices(own).fold(PopupMenu::new(), |menu, choice| {

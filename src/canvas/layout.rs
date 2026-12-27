@@ -383,6 +383,7 @@ impl Canvas {
             || !self.drag_origins.is_empty()
             || self.resizing.is_some()
             || self.pull.is_some()
+            || self.moving.is_some()
     }
 
     pub(super) fn zoom_at(&mut self, next: f32, at: [f32; 2], tx: &mut Tx) {
@@ -418,6 +419,9 @@ impl Canvas {
     }
 
     pub(super) fn zoom(&mut self, action: Zoom, tx: &mut Tx) {
+        if self.dragging() {
+            return;
+        }
         let p = self.project();
         let next = match action {
             Zoom::Out => ZOOM_STEPS

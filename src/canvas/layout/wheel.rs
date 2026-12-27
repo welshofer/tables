@@ -71,7 +71,10 @@ impl Canvas {
         let [x, y] = p.pan.get();
         let [dx, dy] = p.logical([ev.dx, ev.dy]);
         p.pan_to([x + dx, y + dy]);
-        let (zoom, redraw) = (p.zoom, p.redraw_on_pan());
+        let (pan, zoom, redraw) = (p.pan.get(), p.zoom, p.redraw_on_pan());
+        if let Some(m) = &mut self.moving {
+            m.scrolled(pan, zoom);
+        }
         let (p, anchor) = (self.project(), self.anchor.as_ref());
         if zoomed_here && anchor.is_some_and(|anchor| anchor.hardly_moved(p)) {
             p.zoomed_here.set(true);
@@ -82,7 +85,7 @@ impl Canvas {
         {
             // Other cells are under the pointer now.
             pull.go([x - left, y - top], zoom);
-        } else if !redraw {
+        } else if !redraw && self.moving.is_none() {
             tx.live_only();
         }
         true

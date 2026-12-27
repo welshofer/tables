@@ -171,6 +171,264 @@ fn move_commands_recheck_a_filtered_cell_after_committing_its_edit() {
     assert_eq!(sheet.input(Pos::new(3, 0)), "=SUM(A1:B1)");
 }
 
+#[test]
+fn moving_headings_checks_a_one_cell_body_before_starting() {
+    for cols in [false, true] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let t = &mut p.tables[0];
+            (t.cols, t.rows) = if cols { (1, 2) } else { (2, 1) };
+            t.sheet = Sheet::default();
+            (t.sheet.header, t.header_col, t.footer) = (true, true, true);
+            t.sheet.enter(Pos::new(0, 0), "Keep");
+            p.recalculate();
+        });
+        w.rt.frame(FRAME);
+        let key = format!("table-0-{}-0", if cols { "col" } else { "row" });
+        w.rt.click(&key);
+        let before = w.rt.state.project().tables[0].clone();
+        let (x, y) = w.at(&key);
+        w.rt.pointer_down(x, y);
+        w.rt.frame(FRAME);
+        assert!(w.rt.state.moving.is_none());
+        w.rt.pointer_move(x + 90.0, y + 80.0);
+        w.rt.pointer_up(x + 90.0, y + 80.0);
+        w.rt.frame(FRAME);
+        assert!(w.rt.state.project().tables[0].same(&before));
+    }
+}
+
+#[test]
+fn moving_headings_uses_the_frozen_heading_for_both_line_and_drop() {
+    for cols in [false, true] {
+        for zoom in [0.5, 2.0] {
+            let file = persistence_tests::Workspace::new();
+            let mut w = file.open();
+            let n = if cols { 4 } else { 6 };
+            let source = if cols { Pos::new(n, 1) } else { Pos::new(1, n) };
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                let t = &mut p.tables[0];
+                (t.cols, t.rows, t.sheet) = (20, 80, Sheet::default());
+                (t.header_col, t.footer, t.freeze_row, t.freeze_col) = (false, false, true, true);
+                t.sheet.enter(source, "99");
+                t.sheet.set_note(source, Some("Keep this.".into()));
+                t.sheet.restyle(Rect::cell(source), |s| s.italic = true);
+                t.sheet.set_width(n, 145.0);
+                t.heights.insert(n, 52.0);
+                p.tables[1].sheet.enter(B2, &format!("=Revenue::{source}"));
+                p.tables[1].position.set([5000.0, 0.0]);
+                p.charts
+                    .push(charts::Chart::new(0, Rect::cell(source), [5000.0, 500.0]));
+                p.zoom = zoom;
+                p.pan.set([-208.0, -136.0]);
+                p.recalculate();
+            });
+            w.rt.frame(FRAME);
+            let key = |n| format!("table-0-{}-{n}", if cols { "col" } else { "row" });
+            w.rt.click(&key(n));
+            let before = w.rt.state.project().tables[0].clone();
+            let (x, y) = w.at(&key(n));
+            let target = w.at(&key(0));
+            let frozen = w.rt.presented(&key(0)).unwrap().0;
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_move(target.0, target.1);
+            w.rt.frame(FRAME);
+            let axis = usize::from(!cols);
+            let line = w.rt.presented("table-0-move-line").unwrap().0;
+            assert!((line[axis] + 1.5 * zoom - frozen[axis]).abs() < 0.1);
+            assert!(w.rt.state.project().tables[0].same(&before));
+            w.rt.pointer_up(target.0, target.1);
+            w.rt.frame(FRAME);
+            let at = if cols { Pos::new(0, 1) } else { Pos::new(1, 0) };
+            let p = w.rt.state.project();
+            assert_eq!(p.tables[0].sheet.cell(at), before.sheet.cell(source));
+            assert_eq!(p.results.value(1, B2), Value::Num(99.0));
+            assert_eq!(p.charts[0].range, Rect::cell(at));
+            if cols {
+                assert_eq!(p.tables[0].sheet.width(0), 145.0);
+            } else {
+                assert_eq!(p.tables[0].height(0), 52.0);
+            }
+            w.shortcut('z');
+            assert!(w.rt.state.project().tables[0].same(&before));
+            w.run("redo");
+            w.rt.frame(1.0);
+            drop(w);
+            assert_eq!(
+                file.open().rt.state.project().results.value(1, B2),
+                Value::Num(99.0)
+            );
+        }
+    }
+}
+
+#[test]
+fn moving_headings_scrolls_the_line_keeps_its_source_and_cancels() {
+    for cols in [false, true] {
+        for travel in [false, true] {
+            let mut w = Window::open();
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                let t = &mut p.tables[0];
+                (t.cols, t.rows, t.sheet) = (20, 80, Sheet::default());
+                (t.header_col, t.footer) = (false, false);
+                t.sheet.enter(B2, "37");
+                p.tables[1].sheet = Sheet::default();
+                p.tables[1].sheet.enter(B2, "=Revenue::B2");
+                p.tables[1].position.set([5000.0, 0.0]);
+                p.pan.set([0.0; 2]);
+                p.recalculate();
+            });
+            w.rt.frame(FRAME);
+            let key = format!("table-0-{}-1", if cols { "col" } else { "row" });
+            w.rt.click(&key);
+            let before = w.rt.state.project().tables[0].clone();
+            let (x, y) = w.at(&key);
+            let target = match (cols, travel) {
+                (_, false) => (x, y),
+                (true, true) => (x + 150.0, y),
+                _ => (x, y + 68.0),
+            };
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_move(target.0, target.1);
+            w.rt.frame(FRAME);
+            w.shortcut('z');
+            w.press(Key::Backspace);
+            let range = w.rt.state.project().range();
+            w.rt.accessibility_action("table-0-A1", rune::a11y::Action::Click, None);
+            w.rt.frame(FRAME);
+            assert_eq!(w.rt.state.project().range(), range);
+            assert!(w.rt.state.project().tables[0].same(&before));
+            w.rt.update(|s, tx| s.zoom(Zoom::Fit, tx));
+            assert_eq!(w.rt.state.project().zoom, 1.0);
+            let scroll = if cols { (-1000.0, 0.0) } else { (0.0, -500.0) };
+            w.rt.wheel_event(
+                WheelEvent::new(scroll.0, scroll.1)
+                    .precise(true)
+                    .at(target.0, target.1),
+            );
+            w.rt.frame(FRAME);
+            assert!(w.rt.state.moving.is_some());
+            assert!(
+                w.rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some(&key))
+            );
+            let landing = format!(
+                "table-0-{}-{}",
+                if cols { "col" } else { "row" },
+                match (cols, travel) {
+                    (true, true) => 13,
+                    (true, false) => 11,
+                    (false, true) => 18,
+                    _ => 16,
+                }
+            );
+            let axis = usize::from(!cols);
+            let line = w.rt.presented("table-0-move-line").unwrap().0;
+            let edge = w.rt.presented(&landing).unwrap().0;
+            assert!((line[axis] + 1.5 - edge[axis]).abs() < 0.1);
+            w.rt.pointer_move(target.0 + 0.1, target.1 + 0.1);
+            w.rt.pointer_up(target.0, target.1);
+            w.rt.frame(FRAME);
+            let at = if cols {
+                Pos::new(if travel { 12 } else { 10 }, 1)
+            } else {
+                Pos::new(1, if travel { 17 } else { 15 })
+            };
+            assert_eq!(w.rt.state.project().results.value(0, at), Value::Num(37.0));
+            assert_eq!(w.rt.state.project().results.value(1, B2), Value::Num(37.0));
+            w.shortcut('z');
+            assert!(w.rt.state.project().tables[0].same(&before));
+            w.rt.update(|s, _| {
+                s.project().pan.set([0.0; 2]);
+            });
+            w.rt.frame(FRAME);
+            let (x, y) = w.at(&key);
+            w.rt.pointer_down(x, y);
+            w.rt.pointer_move(x + 150.0, y + 68.0);
+            w.rt.frame(FRAME);
+            w.press(Key::Escape);
+            w.rt.pointer_up(x + 150.0, y + 68.0);
+            w.rt.frame(FRAME);
+            assert!(w.rt.state.moving.is_none());
+            assert!(w.rt.state.project().tables[0].same(&before));
+        }
+    }
+}
+
+#[test]
+fn moving_headings_blocks_direct_voiceover_controls_and_rechecks_the_selection() {
+    use crate::engine::Format;
+    for (format, input, key) in [
+        (Format::Checkbox, "FALSE", "table-0-B3-control"),
+        (Format::Rating, "0", "table-0-B3-control-4"),
+    ] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[0].sheet.enter(Pos::new(1, 2), input);
+            p.tables[0]
+                .sheet
+                .restyle(Rect::cell(Pos::new(1, 2)), |s| s.format = format);
+            p.recalculate();
+        });
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-row-1");
+        let before = w.rt.state.project().tables[0].clone();
+        let range = w.rt.state.project().range();
+        let (x, y) = w.at("table-0-row-1");
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x, y + 68.0);
+        w.rt.frame(FRAME);
+        w.rt.accessibility_action(key, rune::a11y::Action::Click, None);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().range(), range);
+        assert!(w.rt.state.project().tables[0].same(&before));
+        w.rt.pointer_up(x, y + 68.0);
+        w.rt.frame(FRAME);
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+            "Online"
+        );
+        w.shortcut('z');
+        assert!(w.rt.state.project().tables[0].same(&before));
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x, y + 68.0);
+        w.rt.frame(FRAME);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            (p.active.1, p.far) = (Pos::new(0, 4), Some(Pos::new(3, 4)));
+        });
+        w.rt.pointer_up(x, y + 68.0);
+        w.rt.frame(FRAME);
+        assert!(w.rt.state.project().tables[0].same(&before));
+    }
+}
+
+#[test]
+fn moving_headings_without_a_drag_selects_only_the_clicked_heading() {
+    let mut w = Window::open();
+    for all in [true, false] {
+        w.rt.click("table-0-B2");
+        if all {
+            w.shortcut('a');
+        } else {
+            w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+        }
+        w.rt.click("table-0-row-2");
+        assert_eq!(w.rt.state.project().range().to_string(), "A3:D3");
+        w.press(Key::Backspace);
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[0].sheet.input(B2), "$4800");
+        assert_eq!(p.tables[0].sheet.input(Pos::new(1, 2)), "");
+        assert_eq!(p.results.value(1, B2), Value::Num(8800.0));
+        w.shortcut('z');
+    }
+}
+
 impl Window {
     fn rows(&self) -> Vec<f32> {
         let t = &self.rt.state.project().tables[0];

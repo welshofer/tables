@@ -138,7 +138,7 @@ impl Canvas {
     /// VoiceOver presses a cell, a heading, the title of a table or a chart, which does what a
     /// click does.
     pub(super) fn press_named(&mut self, key: &str, action: Action, tx: &mut Tx) -> bool {
-        if action != Action::Click {
+        if action != Action::Click || self.moving.is_some() {
             return false;
         }
         let p = self.project();

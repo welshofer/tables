@@ -291,6 +291,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Drag over the cells to fill    ·    Esc to cancel"
     } else if s.captioning.is_some() {
         "Return to keep the caption    ·    Esc to cancel"
+    } else if s.moving.is_some() {
+        "Drag to move rows or columns    ·    Esc to cancel"
     } else if s.editing.is_some() && !s.input.text.starts_with('=') {
         "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {
@@ -977,7 +979,17 @@ fn table(
             .fill(if on { marked } else { t.header })
             .color(if on { color } else { t.muted })
             .hover_group_pointer()
-            .cursor(Cursor::Default);
+            .cursor(if s.moving.is_some() {
+                Cursor::Grabbing
+            } else if s.heading_selected(i, target)
+                && s.project()
+                    .moving_range(matches!(target, Target::Column(_)))
+                    .is_ok()
+            {
+                Cursor::Grab
+            } else {
+                Cursor::Default
+            });
         let menu = match target {
             Target::Column(c) => Some((format!("Column {}", col_name(c)), format!("col-{c}"))),
             Target::Row(r) => Some((format!("Row {}", r + 1), format!("row-{r}"))),
@@ -1050,7 +1062,10 @@ fn table(
     for (slot, r) in table.visible_rows().enumerate() {
         let (y, h) = (bottom, table.height(r));
         let shown = y + if r == 0 { dy } else { 0.0 };
-        if visible(0.0, shown, width, h) || editing.is_some_and(|p| p.row == r) {
+        if visible(0.0, shown, width, h)
+            || editing.is_some_and(|p| p.row == r)
+            || s.moving.as_ref().is_some_and(|m| m.keeps(i, false, r))
+        {
             rows.push(Line { slot, r, y, h });
         }
         bottom += h;
@@ -1062,7 +1077,10 @@ fn table(
         let left = x + if c == 0 { dx } else { 0.0 };
         // Text from further away may run on into view.
         let shown = visible(left - RUN, 0.0, w + 2.0 * RUN, height);
-        if shown || editing.is_some_and(|p| p.col == c) {
+        if shown
+            || editing.is_some_and(|p| p.col == c)
+            || s.moving.as_ref().is_some_and(|m| m.keeps(i, true, c))
+        {
             columns.push((c, x, w));
         }
         x += w;
@@ -1432,6 +1450,36 @@ fn table(
             body = body.child(dot.opacity(if shows { 1.0 } else { 0.0 }));
         }
     }
+    if let Some(m) = s.moving.as_ref().filter(|m| m.table == i && m.moved)
+        && let Some((_, edge, by)) = m.position(table, project.pan.get())
+    {
+        let r = m.from;
+        let (x, y) = (GUTTER + table.x(r.min.col), top + table.y(r.min.row));
+        let preview = [
+            x + if m.cols { by[0] } else { 0.0 },
+            y + if m.cols { 0.0 } else { by[1] },
+            table.x(r.max.col + 1) - table.x(r.min.col),
+            table.y(r.max.row + 1) - table.y(r.min.row),
+        ];
+        let line = if m.cols {
+            [GUTTER + edge - 1.5, TITLE, 3.0, height - TITLE]
+        } else {
+            [0.0, top + edge - 1.5, width, 3.0]
+        };
+        for (name, [x, y, w, h], fill) in [
+            ("preview", preview, t.bg.mix(color, 0.2)),
+            ("line", line, color),
+        ] {
+            body = body.child(
+                el().key(format!("table-{i}-move-{name}"))
+                    .absolute(x, y)
+                    .size(w, h)
+                    .fill(fill)
+                    .border(2.0, color)
+                    .inert(),
+            );
+        }
+    }
     if rows.is_empty() && table.visible_rows().next().is_none() {
         body = body.child(
             text("No matches")
@@ -1556,6 +1604,6 @@ pub(super) fn alignment(align: Option<HAlign>, value: &Value) -> HAlign {
 }
 
 fn selectable(e: El, i: usize, target: Target) -> El {
-    e.on_drag(move |s: &mut Canvas, d, tx| s.pointer(i, target, d.into(), tx))
+    e.on_drag(move |s: &mut Canvas, d, tx| s.heading_drag(i, target, d, tx))
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.context_menu(i, target, at, tx))
 }

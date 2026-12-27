@@ -1,7 +1,7 @@
 //! Continues the selected cells over more cells: by the dot at the selection's corner, or with
 //! Fill Down and Fill Right.
 
-use super::view::{CELL_H, GUTTER, HEAD, TITLE};
+use super::view::{CELL_H, GUTTER, HEAD};
 use super::{Canvas, Table, commands::Target, layout::DRAG_THRESHOLD, names};
 use crate::engine::{Pos, Rect};
 use crate::theme::Theme;
@@ -193,7 +193,8 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> ([f32; 2], bool) {
         true => (at + shift, true),
         false => (at, !frozen || at > first + shift),
     };
-    let ([width, height], top) = (t.size(), TITLE + HEAD);
+    let ([width, height], top) = (t.size(), t.title_height() + HEAD);
+    let height = height - t.caption_height();
     let right = GUTTER + t.x(end.col + 1);
     let bottom = top + t.y(end.row + 1);
     let first = [GUTTER + t.width(0), top + t.height(0)];

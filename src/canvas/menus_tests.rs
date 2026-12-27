@@ -114,6 +114,7 @@ impl Window {
                 w.rt.click("add-chart");
                 w.rt.frame(FRAME);
             }
+            "caption" => w.choose("show-caption"),
             _ => unreachable!(),
         }
         w
@@ -507,7 +508,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     for item in flatten(&Canvas::new().menu_items()) {
         assert!(missed.insert(item.item_id().to_owned()), "listed twice");
     }
-    for what in ["cells", "tables", "chart"] {
+    for what in ["cells", "tables", "chart", "caption"] {
         for id in missed.clone() {
             let mut w = Window::selecting(what);
             if matches!(id.as_str(), "open-link" | "copy-link") {

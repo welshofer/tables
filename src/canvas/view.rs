@@ -1,6 +1,6 @@
 use super::overflow::{self, Fit};
 use super::{
-    Canvas, INITIAL_COLS, Rename, charts,
+    Canvas, INITIAL_COLS, Rename, captions, charts,
     commands::Target,
     controls, files, fill, find, formulas, guides, hidden, inspector,
     layout::{GRID_ZOOM, Zoom},
@@ -245,6 +245,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Drag to resize    ·    Esc to cancel"
     } else if s.pull.is_some() {
         "Drag over the cells to fill    ·    Esc to cancel"
+    } else if s.captioning.is_some() {
+        "Return to keep the caption    ·    Esc to cancel"
     } else if s.editing.is_some() && !s.input.text.starts_with('=') {
         "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {
@@ -434,7 +436,7 @@ fn cell_editor(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> Option<El>
     let [left, _] = table.position.get();
     let [dx, dy] = table.pinned(pan);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
-    let y = TITLE + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
+    let y = table.title_height() + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
     let (own, high) = (table.width(at.col) - 1.0, table.height(at.row) - 1.0);
     let text = &*s.input.text;
     let field = editor(s, t, Place::Cell, links);
@@ -717,6 +719,25 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
     if s.renaming == Some(Rename::Table(i)) {
         return base.child(name_field(s, t, Rename::Table(i)));
     }
+    if !table.show_title {
+        return s.reachable(
+            el().key(format!("table-{i}-title"))
+                .role("button")
+                .label(format!("Table {name}, {} × {}", table.cols, table.rows))
+                .help("Select or drag the table")
+                .absolute(-9.0, -10.0)
+                .size(24.0, 24.0)
+                .radius(12.0)
+                .fill(t.panel)
+                .border(1.0, t.edge)
+                .center()
+                .cursor(Cursor::Grab)
+                .child(icon(&GRIP, 14.0).color(t.muted))
+                .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx))
+                .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx)),
+            At::Table(i),
+        );
+    }
     let title = base
         .key(format!("table-{i}-title"))
         .role("button")
@@ -859,6 +880,8 @@ fn table(
 ) -> El {
     let table = &s.project().tables[i];
     let [width, height] = table.size();
+    let height = height - table.caption_height();
+    let title_height = table.title_height();
     let project = s.project();
     let tint = table.tint;
     let color = t.ink(tint);
@@ -874,7 +897,7 @@ fn table(
         .size(width, height)
         .fill(t.edge)
         .clip_rounded(10.0)
-        .child(title(s, i, t, width));
+        .children(table.show_title.then(|| title(s, i, t, width)));
     let marked = t.heading(tint);
     // An arrow stays where whole columns or rows are selected, since its menu is about them.
     let whole = |target: Target| {
@@ -967,7 +990,7 @@ fn table(
         }
         selectable(spoken::pressable(heading), i, target)
     };
-    let top = TITLE + HEAD;
+    let top = title_height + HEAD;
     // Cull in canvas coordinates, but keep original slots for filtered rows
     // and hit testing. An in-progress edit stays mounted even when panned away.
     let [px, py] = project.pan.get();
@@ -1218,7 +1241,12 @@ fn table(
             }
         }
         if lines.start == 0 {
-            body = body.child(together(format!("table-{i}-heads"), TITLE, HEAD, heads));
+            body = body.child(together(
+                format!("table-{i}-heads"),
+                title_height,
+                HEAD,
+                heads,
+            ));
         }
         for (&Line { r, y, h, .. }, cells) in lined().zip(cells) {
             body = body.child(together(format!("table-{i}-line-{r}"), y, h, cells));
@@ -1269,7 +1297,7 @@ fn table(
                     el().key(format!("table-{i}-resize-col-{c}"))
                         .label(format!("Resize column {}", col_name(c)))
                         .help("Drag to resize or double-click to fit")
-                        .absolute((right - 5.0).min(width - 9.0), TITLE)
+                        .absolute((right - 5.0).min(width - 9.0), title_height)
                         .size(9.0, HEAD)
                         .center()
                         .cursor(Cursor::ResizeColumn)
@@ -1360,8 +1388,8 @@ fn table(
         if table.freeze_col {
             body = body.child(
                 el().key(format!("table-{i}-col-rule"))
-                    .absolute(across + dx - 1.5, TITLE)
-                    .size(1.5, height - TITLE)
+                    .absolute(across + dx - 1.5, title_height)
+                    .size(1.5, height - title_height)
                     .fill(t.faint)
                     .inert(),
             );
@@ -1428,7 +1456,7 @@ fn table(
                 "Column",
                 &ADD_COLUMN,
                 width,
-                TITLE + dy + (HEAD - 24.0) / 2.0,
+                title_height + dy + (HEAD - 24.0) / 2.0,
                 Cursor::ResizeColumn,
             )
         } else {
@@ -1466,11 +1494,13 @@ fn table(
             .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, Some(cols), d, tx))
     };
     el().key(format!("table-{i}"))
-        .size(width, height)
+        .size(width, height + table.caption_height())
         .radius(10.0)
         .hover_group()
         .shadow(2.0, 12.0, t.shadow)
         .child(body)
+        .children(captions::view(s, i, t, width, height))
+        .children((!table.show_title).then(|| title(s, i, t, width)))
         .children(
             table
                 .pivot

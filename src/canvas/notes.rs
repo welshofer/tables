@@ -2,7 +2,7 @@
 //! it, and a card to write it.
 
 use super::Canvas;
-use super::view::{GUTTER, HEAD, TITLE};
+use super::view::{GUTTER, HEAD};
 use crate::engine::{Pos, Tint};
 use crate::theme::{Theme, font};
 use rune::{
@@ -111,7 +111,7 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
     let (pan, [left, top]) = (p.pan.get(), table.position.get());
     let [dx, dy] = table.pinned(pan);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
-    let y = TITLE + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
+    let y = table.title_height() + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
     let [width, height] = s.world_viewport();
     // Beside the cell, on the side that has room, and never past the left edge of the window.
     let beside = x + table.sheet.width(at.col) + 6.0;

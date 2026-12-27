@@ -100,6 +100,10 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Table",
         &[
+            Do("Show Title", "show-title", ""),
+            Do("Show Caption", "show-caption", ""),
+            Do("Edit Caption…", "edit-caption", ""),
+            Line,
             Do("Add Row Above", "row-above", "alt+up"),
             Do("Add Row Below", "row-below", "alt+down"),
             Do("Add Column Before", "col-left", "alt+left"),
@@ -559,7 +563,10 @@ impl Canvas {
         }
         let finding = matches!(id, "find-next" | "find-previous") && self.find.visible;
         // Choosing a command keeps a name that is being typed, as clicking elsewhere does.
-        if self.command_blocked() && self.renaming.is_none() && !finding {
+        if self.pressing
+            || self.panning
+            || self.command_blocked() && self.renaming.is_none() && !finding
+        {
             return false;
         }
         let p = self.project();
@@ -593,6 +600,10 @@ impl Canvas {
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
             "add-pivot" => self.pivotable().is_some(),
+            "edit-caption" => {
+                let tables = self.styled_tables();
+                p.chart.is_none() && tables.len() == 1 && p.tables[tables[0]].show_caption
+            }
             "delete" => cells || !p.cells_selected(),
             "delete-tables" => !p.selected.is_empty(),
             "duplicate" => !p.cells_selected(),
@@ -674,6 +685,10 @@ impl Canvas {
             "add-pivot" => self.add_pivot(tx),
             "add-chart" => self.add_chart(tx),
             "add-text" => self.add_text(tx),
+            "edit-caption" => {
+                let i = self.styled_tables()[0];
+                self.begin_caption(self.project().tables[i].id, tx);
+            }
             "copy-style" => self.copy_style(tx),
             "paste-style" => self.paste_style(tx),
             "add-chart-bar" => self.add_chart_of(ChartKind::Bar, tx),
@@ -723,20 +738,30 @@ impl Canvas {
             _ => {
                 if let Some(action) = Arrange::named(id) {
                     self.project_mut().arrange_selected(action);
-                } else if let Some((get, set)) = setting(id) {
-                    let tables = self.styled_tables().to_vec();
-                    let p = self.project_mut();
-                    let on = tables.iter().all(|&i| get(&p.tables[i]));
-                    for i in tables {
-                        set(&mut p.tables[i], !on);
-                    }
-                    p.refresh();
+                } else if setting(id).is_some() {
+                    self.toggle_setting(id);
                 } else {
                     debug_assert!(false, "no command named {id}");
                 }
                 tx.instant();
             }
         }
+    }
+
+    pub(super) fn toggle_setting(&mut self, id: &str) {
+        if !self.available(id) {
+            return;
+        }
+        let Some((get, set)) = setting(id) else {
+            return;
+        };
+        let tables = self.styled_tables().to_vec();
+        let p = self.project_mut();
+        let on = tables.iter().all(|&i| get(&p.tables[i]));
+        for i in tables {
+            set(&mut p.tables[i], !on);
+        }
+        p.refresh();
     }
 }
 
@@ -746,6 +771,8 @@ type Setting = (fn(&Table) -> bool, fn(&mut Table, bool));
 pub(super) fn setting(id: &str) -> Option<Setting> {
     Some(match id {
         "header" => (|t| t.sheet.header, |t, on| t.sheet.header = on),
+        "show-title" => (|t| t.show_title, |t, on| t.show_title = on),
+        "show-caption" => (|t| t.show_caption, |t, on| t.show_caption = on),
         "header-col" => (|t| t.header_col, |t, on| t.header_col = on),
         "footer" => (|t| t.footer, |t, on| t.footer = on),
         "banded" => (|t| t.banded, |t, on| t.banded = on),

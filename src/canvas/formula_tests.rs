@@ -2,6 +2,12 @@ use super::*;
 use crate::engine::Value;
 
 impl Window {
+    fn leave_link_editor(&mut self) {
+        if self.rt.state.editing.is_some() {
+            self.press(Key::Escape);
+        }
+    }
+
     fn link_url(&self, at: Pos) -> Option<String> {
         self.rt.state.project().cell_link(0, at)
     }
@@ -9,9 +15,7 @@ impl Window {
     /// Selects a cell. A second click on it soon after the first one would edit it.
     fn select_cell(&mut self, cell: &str) {
         self.rt.click(cell);
-        if self.rt.state.editing.is_some() {
-            self.press(Key::Escape);
-        }
+        self.leave_link_editor();
     }
 
     fn open_link_shortcut(&mut self) {
@@ -128,7 +132,7 @@ fn cell_links_command_click_opens_but_clicks_and_drags_only_select() {
     w.rt.click("table-0-A3");
     assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 2)));
     assert!(w.rt.take_url_requests().is_empty());
-    w.press(Key::Escape);
+    w.leave_link_editor();
     let mods = Mods {
         cmd: true,
         logo: true,
@@ -181,7 +185,7 @@ fn cell_links_recheck_the_target_after_a_menu_or_a_hidden_row() {
     w.keys("https://example.com/two\n");
     w.menu("table-0-col-0", "filter:0:filled");
     w.rt.click("table-0-A2");
-    w.press(Key::Escape);
+    w.leave_link_editor();
     w.press(Key::Enter);
     w.shortcut('a');
     w.press(Key::Backspace);
@@ -189,7 +193,7 @@ fn cell_links_recheck_the_target_after_a_menu_or_a_hidden_row() {
     w.rt.update(|s, tx| s.act("open-link", tx));
     assert!(w.rt.state.editing.is_some());
     assert!(w.rt.take_url_requests().is_empty());
-    w.press(Key::Escape);
+    w.leave_link_editor();
     w.rt.update(|s, tx| {
         s.act("filter-clear", tx);
         s.act("filter-more", tx);

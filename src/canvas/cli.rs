@@ -21,6 +21,8 @@ Usage: tables --canvas COMMAND
   add TABLE [VALUE…]                Add rows above the footer.
   create NAME [--canvas-name CANVAS] [--footer] [--no-header]
   call TOOL [JSON]                  Run a tool with a JSON object (default: {}).
+  run FILE [ARGUMENT…]              Run JavaScript; - reads standard input.
+  run --eval SCRIPT [ARGUMENT…]     Run JavaScript written here.
   tools / help / --help             Describe tools or show this help.
 
 Pipe CSV into write, add or create; --tsv selects TSV. With standard input,
@@ -55,6 +57,8 @@ enum Output {
 enum Command {
     Text(String),
     Call(String, Json, Output),
+    #[cfg(target_os = "macos")]
+    Script(String, String, Vec<String>),
 }
 
 type Failure = (i32, String);
@@ -104,6 +108,41 @@ fn entries(result: &Json, key: &str) -> Vec<String> {
 
 fn parse(args: &[String], input: impl FnOnce() -> Input) -> Result<Command, Failure> {
     let command = args.first().map(String::as_str).unwrap_or("help");
+    if command == "run" {
+        #[cfg(not(target_os = "macos"))]
+        return Err((1, "JavaScript scripts need a Mac.".into()));
+        #[cfg(target_os = "macos")]
+        {
+            let mut words = &args[1..];
+            if words.first().is_some_and(|s| s == "--help") {
+                return Ok(Command::Text(HELP.into()));
+            }
+            if words.first().is_some_and(|s| s == "--") {
+                words = &words[1..];
+            }
+            let file = words
+                .first()
+                .ok_or_else(|| wrong("Give a script file, - or --eval."))?;
+            let (source, file, rest) = if file == "--eval" {
+                let source = words
+                    .get(1)
+                    .ok_or_else(|| wrong("Give a script after --eval."))?;
+                (source.clone(), "<eval>".into(), &words[2..])
+            } else if file == "-" {
+                let source = input()
+                    .map_err(|e| (1, format!("<stdin>:1: Couldn’t read the script: {e}.")))?
+                    .ok_or_else(|| {
+                        wrong("Pipe a script or redirect a file; don’t use a terminal.")
+                    })?;
+                (source, "<stdin>".into(), &words[1..])
+            } else {
+                let source = std::fs::read_to_string(file)
+                    .map_err(|e| (1, format!("{file}:1: Couldn’t read the script: {e}.")))?;
+                (source, file.clone(), &words[1..])
+            };
+            return Ok(Command::Script(source, file, rest.to_vec()));
+        }
+    }
     let (min, max) = match command {
         "help" | "--help" | "list" | "tools" => (0, 0),
         "read" | "call" => (1, 2),
@@ -266,13 +305,57 @@ fn parse(args: &[String], input: impl FnOnce() -> Input) -> Result<Command, Fail
 fn reply(
     command: Command,
     mut call: impl FnMut(&str, &Json) -> Result<Json, String>,
+    out: &mut impl Write,
 ) -> Result<Printed, String> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = out;
     let (tool, args, output) = match command {
         Command::Text(text) => return Ok((Some(text), vec![])),
         Command::Call(tool, args, output) => (tool, args, output),
+        #[cfg(target_os = "macos")]
+        Command::Script(source, file, args) => return script(&source, &file, &args, call, out),
     };
     let result = call(&tool, &args)?;
     render(output, result)
+}
+
+#[cfg(target_os = "macos")]
+fn script(
+    source: &str,
+    file: &str,
+    args: &[String],
+    mut call: impl FnMut(&str, &Json) -> Result<Json, String>,
+    out: &mut impl Write,
+) -> Result<Printed, String> {
+    let setup = format!(
+        "{}(__tablesCall, {});",
+        include_str!("script.js"),
+        json!(args)
+    );
+    let mut closed = false;
+    let result = tables_macos_auth::javascript::run(&setup, source, |name, text| {
+        if closed {
+            return Err("The output pipe is closed.".into());
+        }
+        let args: Json = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if name != "print" {
+            return call(name, &args).map(|r| r.to_string());
+        }
+        out.write_all(args["text"].as_str().unwrap_or_default().as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|e| {
+                closed = e.kind() == io::ErrorKind::BrokenPipe;
+                format!("Couldn’t print the result: {e}.")
+            })?;
+        Ok("null".into())
+    });
+    if !closed {
+        result.map_err(|(line, message)| {
+            let line = (line != 0).then(|| format!(":{line}")).unwrap_or_default();
+            format!("{file}{line}: {}", message.replace(['\r', '\n'], " "))
+        })?;
+    }
+    Ok((None, vec![]))
 }
 
 fn render(output: Output, result: Json) -> Result<Printed, String> {
@@ -361,7 +444,8 @@ pub(super) fn execute(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
-    let result = parse(args, input).and_then(|command| reply(command, call).map_err(|e| (1, e)));
+    let result =
+        parse(args, input).and_then(|command| reply(command, call, out).map_err(|e| (1, e)));
     let result = result.map(|(text, messages)| {
         for message in messages {
             writeln!(err, "{message}").ok();

@@ -5,6 +5,83 @@
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
+#[cfg(target_os = "macos")]
+pub mod javascript {
+    use super::*;
+    use std::ffi::CStr;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    type Call =
+        extern "C" fn(*mut c_void, *const c_char, *const c_char, *mut bool) -> *const c_char;
+    unsafe extern "C" {
+        fn tables_script_run(
+            setup: *const c_char,
+            source: *const c_char,
+            call: Call,
+            state: *mut c_void,
+            line: *mut u32,
+        ) -> *mut c_char;
+        fn free(ptr: *mut c_void);
+    }
+
+    /// Runs in a new context, with only this synchronous string callback exposed to its setup.
+    pub fn run<F: FnMut(&str, &str) -> Result<String, String>>(
+        setup: &str,
+        source: &str,
+        call: F,
+    ) -> Result<(), (u32, String)> {
+        struct State<F> {
+            call: F,
+            reply: CString,
+        }
+        extern "C" fn invoke<F: FnMut(&str, &str) -> Result<String, String>>(
+            state: *mut c_void,
+            name: *const c_char,
+            json: *const c_char,
+            failed: *mut bool,
+        ) -> *const c_char {
+            // SAFETY: the native function borrows this state and these UTF-8 strings only
+            // during this call. The reply stays alive until the next call or the run ends.
+            let state = unsafe { &mut *state.cast::<State<F>>() };
+            let (name, json) = unsafe { (CStr::from_ptr(name), CStr::from_ptr(json)) };
+            let reply = catch_unwind(AssertUnwindSafe(|| {
+                (state.call)(&name.to_string_lossy(), &json.to_string_lossy())
+            }))
+            .unwrap_or_else(|_| Err("Couldn’t finish the script’s call.".into()));
+            unsafe { *failed = reply.is_err() };
+            state.reply = CString::new(reply.unwrap_or_else(|e| e).replace('\0', "�")).unwrap();
+            state.reply.as_ptr()
+        }
+        let string =
+            |s| CString::new(s).map_err(|_| (1, "The script contains a null character.".into()));
+        let (setup, source) = (string(setup)?, string(source)?);
+        let mut state = State {
+            call,
+            reply: CString::default(),
+        };
+        let mut line = 1;
+        // SAFETY: evaluation is synchronous. The callback and its borrowed state cannot escape.
+        // A returned error is a malloc-owned string, freed after copying it.
+        let error = unsafe {
+            tables_script_run(
+                setup.as_ptr(),
+                source.as_ptr(),
+                invoke::<F>,
+                (&mut state as *mut State<F>).cast(),
+                &mut line,
+            )
+        };
+        if error.is_null() {
+            return Ok(());
+        }
+        let message = unsafe { CStr::from_ptr(error) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(error.cast()) };
+        Err((line, message))
+    }
+}
+
 unsafe extern "C" {
     fn tables_auth_start(url: *const c_char) -> *mut c_void;
     fn tables_auth_status(owner: *mut c_void) -> c_int;

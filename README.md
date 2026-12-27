@@ -296,4 +296,31 @@ tc create Prices --footer < prices.csv
 - **Names.** A table on the open canvas comes first. `list --json` has ids for names that occur twice, and `create --canvas-name` chooses the canvas.
 - **Everything else.** `tools` lists what agents can do, and `call TOOL '{…}'` runs one of those and prints its JSON. `help` has more examples.
 
+On a Mac, `run` also runs JavaScript. Give it a file and any arguments, use `-` to read a script from standard input, or write a short script after `--eval`:
+
+```sh
+tc run report.js March 2026
+tc run - < report.js
+tc run --eval 'print(canvas.table("Revenue").cell("B2").value)'
+```
+
+For example, `report.js` can read two rows and add their total:
+
+```js
+const sales = canvas.table("Revenue");
+const rows = sales.rows;
+sales.add({Channel: args[0], Sales: rows[0].Sales + rows[1].Sales});
+print("Added", args[0]);
+```
+
+- `print(…)` prints a line. Objects print as JSON. `args` holds the arguments after the script.
+- `canvases` gives a fresh list of canvases, with names, ids, tables and which one is open. `canvas` is the open one. Use `canvasNamed("Budget")` or `canvases.find(…)` for another.
+- `canvas.table("Revenue")` finds a table. Its `name` and `size` describe it. `cell("B2")` has `value`, `text` and `input`: the value, what shows and what was typed. Dates are text such as `"2026-03-01"`.
+- Set a cell’s `value`, or read and set `range("A2:B4").values` as rows of cells. A number is the value itself. `null` empties a cell.
+- Text set as a value counts as typed: `"=A2*2"` is a formula, `"12%"` a percentage and `"'007"` stays text. A range’s `inputs` are what was typed in each cell.
+- `rows` gives one object per row, using the headings as names. Empty or repeated headings use column letters. The header and footer aren’t included. `add({Channel: "Phone", Sales: 900})` adds a row by heading; `add([["Phone", 900]])` adds rows of cells.
+- `canvas.addTable("Prices", [["Item", "Price"], ["Tea", 4]], {header: true, footer: false})` makes a table in one step. `tool("summarize_table", {table: "Revenue", …})` runs any tool that agents have.
+
+Scripts run outside the app. They have JavaScript and these objects, but no files, network or other programs. A table is read as a whole, however large it is. Each edit is one Command-Z. Use `try` and `catch` to handle a tool’s error; an unhandled error stops the script and names its file and line.
+
 What a command changes shows at once, and each command is one Command-Z. While you type in a cell, it is refused. Errors go to standard error. The exit code is 1 if something went wrong in the app and 2 if the command itself is wrong. A formula that ends in an error is reported, but was written.

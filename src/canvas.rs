@@ -402,6 +402,8 @@ struct Said {
     message: String,
     until: f64,
     place: history::Place,
+    /// It came while the footer had something else to say, and is seen after that.
+    waits: bool,
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -586,12 +588,34 @@ impl Canvas {
             message,
             until: tx.clock() + 8.0,
             place: history::Place::of(self.project()),
+            waits: self.footer_taken(),
         });
     }
 
+    /// Whether the footer shows something else than what just happened.
+    fn footer_taken(&self) -> bool {
+        self.name_error().is_some()
+            || self.notice.is_some()
+            || self.renaming.is_some()
+            || self.resizing.is_some()
+            || self.pull.is_some()
+            || self.editing.is_some()
+            || self.chart_data.is_some()
+    }
+
     fn hush(&mut self, clock: f64, tx: &mut Tx) -> bool {
-        let Some(said) = &self.said else { return false };
-        let moved = said.place != history::Place::of(self.project());
+        let taken = self.footer_taken();
+        let place = history::Place::of(self.project());
+        let Some(said) = &mut self.said else {
+            return false;
+        };
+        if said.waits {
+            if !taken {
+                (said.waits, said.until, said.place) = (false, clock + 8.0, place);
+            }
+            return !taken;
+        }
+        let moved = said.place != place;
         if moved || self.editing.is_some() || self.renaming.is_some() || clock >= said.until {
             self.said = None;
             return true;
@@ -627,7 +651,7 @@ impl Canvas {
         self.current = index;
         self.changed();
         self.notice = None;
-        self.said = None;
+        self.said.take_if(|said| !said.waits);
         tx.blur();
         tx.instant();
     }
@@ -879,13 +903,17 @@ impl Canvas {
     }
 
     fn command_blocked(&self) -> bool {
+        self.busy() || self.find.visible
+    }
+
+    /// Whether someone is naming, dragging or choosing something.
+    fn busy(&self) -> bool {
         self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
             || self.quick.is_some()
-            || self.find.visible
             || !self.drag_origins.is_empty()
     }
 

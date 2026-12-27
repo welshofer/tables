@@ -4,6 +4,7 @@ use serde_json::{Value as Json, json};
 impl Window {
     fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
         let mut reply = Err(String::new());
+        self.rt.frame(FRAME);
         self.rt
             .update(|s, tx| reply = agent::call(s, tool, args, Some("Claude"), tx));
         self.rt.frame(FRAME);
@@ -176,5 +177,230 @@ fn the_server_speaks_for_canvas_and_knows_every_tool() {
         let known = w.agent(name, json!({"nonsense": 1})).unwrap_err();
         assert!(!known.starts_with("There is no tool"), "{name}: {known}");
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+}
+
+#[test]
+fn what_an_agent_writes_is_entered_as_if_typed_and_is_one_step() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Online", "$5,000", null, true],
+        ["", 3300, "=b3*2", "'007"]
+    ]);
+    let args = json!({"table": "Revenue", "start": "A2", "rows": rows});
+    let wrote = w.agent("write_cells", args).unwrap();
+    assert_eq!(
+        (&wrote["range"], &wrote["size"]),
+        (&json!("A2:D3"), &json!("A1:D6"))
+    );
+    assert_eq!(wrote["results"], json!({"C3": "$6,600.00"}));
+    assert!(wrote.get("errors").is_none(), "{wrote}");
+    let shown = |w: &Window, at: Pos| w.rt.state.project().results.display(0, at);
+    let at = |col, row| Pos::new(col, row);
+    // Untouched, emptied, and kept in the cell's own format.
+    assert_eq!(w.input(0, 2, 1), "$1900");
+    assert_eq!(w.input(0, 0, 2), "");
+    assert_eq!(shown(&w, at(1, 2)), "$3,300.00");
+    assert_eq!(
+        (shown(&w, at(3, 1)), shown(&w, at(3, 2))),
+        ("TRUE".into(), "007".into())
+    );
+    let said = w.rt.state.said.as_ref().map(|said| said.message.as_str());
+    assert_eq!(said, Some("Claude wrote 7 cells in “Revenue”."));
+
+    // An error anywhere on the canvas is news.
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].hidden_rows.insert(3);
+    });
+    let args = json!({"table": "Revenue", "start": "B4", "rows": [["=1/0"]]});
+    let wrote = w.agent("write_cells", args).unwrap();
+    assert_eq!(wrote["hidden_rows"], json!([4]));
+    let errors = &wrote["errors"];
+    assert!(
+        errors["B4"].as_str().unwrap().starts_with("#DIV/0! "),
+        "{errors}"
+    );
+    assert!(errors.get("Summary::B2").is_some(), "{errors}");
+
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 3), "$2400");
+    assert_eq!(w.input(0, 1, 1), "$5,000");
+    // Showing the row again was a step of its own.
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!((w.input(0, 0, 2), w.input(0, 1, 1)), ("Retail", "$4800"));
+}
+
+#[test]
+fn a_number_from_an_agent_is_the_value_itself() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.restyle(Rect::cell(B2), |style| style.format = Format::Percent);
+        sheet.restyle(Rect::cell(Pos::new(1, 2)), |style| {
+            style.format = Format::Text
+        });
+    });
+    let write = |w: &mut Window, rows: Json| {
+        let args = json!({"table": "Revenue", "start": "B2", "rows": rows});
+        w.agent("write_cells", args).unwrap();
+        let args = json!({"table": "Revenue", "range": "B2:B3", "plain": true});
+        w.agent("read_table", args).unwrap()["rows"].clone()
+    };
+    // What was read can be written back.
+    assert_eq!(
+        write(&mut w, json!([[0.07], ["=1+1"]])),
+        json!([[0.07], ["=1+1"]])
+    );
+    assert_eq!(w.rt.state.project().results.display(0, B2), "7%");
+    assert_eq!(write(&mut w, json!([["7"], [5]])), json!([[0.07], ["5"]]));
+    // A fraction of a second isn't lost on the way through a date.
+    w.rt.update(|s, _| {
+        let sheet = &mut s.project_mut().tables[0].sheet;
+        sheet.restyle(Rect::cell(B2), |style| style.format = Format::Date);
+    });
+    write(&mut w, json!([[46000.000_001]]));
+    let value = w.rt.state.project().results.value(0, B2);
+    assert_eq!(value, crate::engine::Value::Num(46000.000_001));
+}
+
+#[test]
+fn an_agent_hears_only_of_formulas_it_wrote_and_how_many_there_are() {
+    let mut w = Window::open();
+    let rows: Vec<_> = (0..150).map(|_| ["=1+1", "=1/0"]).collect();
+    let args = json!({"table": "Revenue", "start": "E1", "rows": rows});
+    let made = w.agent("write_cells", args).unwrap();
+    let len = |json: &Json| json.as_object().unwrap().len();
+    assert_eq!(
+        (len(&made["results"]), &made["more_results"]),
+        (100, &json!(200))
+    );
+    assert_eq!(
+        (len(&made["errors"]), &made["more_errors"]),
+        (100, &json!(50))
+    );
+    let args = json!({"table": "Revenue", "start": "E1", "rows": [[null, null, "=2+2"]]});
+    let wrote = w.agent("write_cells", args).unwrap();
+    assert_eq!(wrote["results"], json!({"G1": "4"}));
+}
+
+#[test]
+fn a_whole_column_stays_selected_when_the_table_gets_longer() {
+    let mut w = Window::open();
+    w.menu("table-0-col-0", "filter:0:1");
+    w.rt.click("table-0-col-1");
+    let whole = |rows: u32| Rect::new(Pos::new(1, 0), Pos::new(1, rows - 1));
+    assert_eq!(w.rt.state.project().range(), whole(6));
+    let args = json!({"table": "Revenue", "start": "A8", "rows": [["Web"]]});
+    let wrote = w.agent("write_cells", args).unwrap();
+    assert_eq!(wrote["hidden_rows"], json!([8]));
+    assert_eq!(w.rt.state.project().range(), whole(8));
+}
+
+#[test]
+fn what_is_found_follows_what_an_agent_writes() {
+    let mut w = Window::open();
+    w.rt.click("table-0-D5");
+    w.shortcut('f');
+    w.keys("online");
+    w.keys("\n");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 1)));
+    let args = json!({"table": "Revenue", "start": "A2", "rows": [["Web"], ["Online"]]});
+    w.agent("write_cells", args).unwrap();
+    w.keys("\n");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 2)));
+}
+
+#[test]
+fn an_agent_hears_why_it_cannot_write() {
+    let mut w = Window::open();
+    let write = |w: &mut Window, start: &str, rows: Json| {
+        let args = json!({"table": "Revenue", "start": start, "rows": rows});
+        w.agent("write_cells", args).unwrap_err()
+    };
+    w.rt.update(|s, _| s.project_mut().tables[0].footer = true);
+    for (start, rows, says) in [
+        ("B2:C3", json!([[1]]), "isn’t a cell"),
+        ("nowhere", json!([[1]]), "isn’t a cell"),
+        ("B2", json!([]), "no cells"),
+        ("B2", json!([[], []]), "no cells"),
+        ("CV2000", json!([[null], [null]]), "no cells"),
+        ("B2", json!([[{"a": 1}]]), "A cell holds text"),
+        ("A6", json!([[1], [2]]), "is the footer"),
+        ("CV1", json!([[1, 2]]), "beyond CV2000"),
+        ("A2001", json!([[1]]), "beyond CV2000"),
+        ("ZZZ9999999", json!([[1]]), ""),
+    ] {
+        let error = write(&mut w, start, rows);
+        assert!(error.contains(says), "{start}: {error}");
+    }
+    // Nothing changes under someone's hands: a filter could even move what they type elsewhere.
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    let typing = write(&mut w, "C2", json!([[7]]));
+    assert!(typing.contains("typing in B2 of “Revenue”"), "{typing}");
+    w.keys("\n");
+    w.rt.update(|s, tx| s.show_quick(tx));
+    let choosing = write(&mut w, "C2", json!([[7]]));
+    assert!(
+        choosing.contains("in the middle of something"),
+        "{choosing}"
+    );
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
+    // A rule for the selected cells, which a filter could move.
+    w.rt.update(|s, tx| s.show_rules(tx));
+    w.rt.frame(FRAME);
+    let typing = write(&mut w, "C2", json!([[7]]));
+    assert!(typing.contains("in the middle of something"), "{typing}");
+    w.rt.update(|s, _| s.inspector = false);
+
+    let (x, y) = w.at("table-1-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    let moving = write(&mut w, "A2", json!([["x"]]));
+    assert!(moving.contains("in the middle of something"), "{moving}");
+    w.rt.pointer_up(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 1)),
+        "Online"
+    );
+}
+
+#[test]
+fn an_agent_is_called_what_it_calls_itself() {
+    let called = ["claude-code", "Claude Desktop", "élan", "--"].map(|c| agent::spoken(Some(c)));
+    let names = ["Claude Code", "Claude Desktop", "Élan", "An agent"];
+    assert_eq!(
+        (
+            called.each_ref().map(String::as_str),
+            agent::spoken(None).as_str()
+        ),
+        (names, "An agent")
+    );
+}
+
+#[test]
+fn an_agent_writes_on_another_canvas_while_someone_types_on_this_one() {
+    let mut w = Window::open();
+    w.rt.click("new-canvas");
+    w.keys("Empty\n");
+    w.rt.click("add-table");
+    w.keys("12");
+    let args = json!({"table": "Revenue", "start": "A2", "rows": [["Web"]]});
+    w.agent("write_cells", args).unwrap();
+    assert_eq!(w.rt.state.current, 1);
+    // Who did it can be read once the typing is done, also if that happens on the way there.
+    w.rt.click("project-0");
+    w.rt.frame(6.0);
+    let said = w.rt.state.said.as_ref().map(|said| said.message.as_str());
+    assert_eq!(said, Some("Claude wrote 1 cell in “Revenue”."));
+    // Undo takes back what was typed, and then goes where the agent was.
+    for at in [(1, "Web"), (0, "Online")] {
+        w.shortcut('z');
+        let sheet = &w.rt.state.projects[0].tables[0].sheet;
+        assert_eq!((w.rt.state.current, sheet.input(Pos::new(0, 1))), at);
     }
 }

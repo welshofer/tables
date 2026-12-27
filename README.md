@@ -236,11 +236,11 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
-Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases: names, sizes, values, formulas, formatting and notes. To add it to Claude Code or Codex:
+Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases (names, sizes, values, formulas, formatting and notes) and write cells. To add it to Claude Code or Codex:
 
 ```sh
 claude mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Tables" --canvas mcp
 codex mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Tables" --canvas mcp
 ```
 
-Then ask for something like "Which channel in my Sales overview has the best margin?" The app opens behind your window if it is closed. Only programs that run as you can reach it, through a file beside your workspace and not over the network. Canvases with **Sync Automatically** keep syncing with Google Sheets for as long as the app is open, also when an agent opened it.
+Then ask for something like "Which channel in my Sales overview has the best margin?" or "Fill in what is missing in Expenses." What an agent changes shows at once, with a line at the bottom that names it, and each change is one Command-Z. While you type in a cell or drag something, an agent has to wait. The app opens behind your window if it is closed. Only programs that run as you can reach it, through a file beside your workspace and not over the network. Canvases with **Sync Automatically** keep syncing with Google Sheets for as long as the app is open, also when an agent opened it.

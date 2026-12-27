@@ -1,8 +1,10 @@
 //! What a local agent can do with the canvases. The names, ids and addresses it uses are the ones
-//! people see, and every answer says enough to go on without guessing.
+//! people see, and every answer says enough to go on without guessing. Each call that changes
+//! something is one step to undo.
 
-use super::{Canvas, Table, calc, names, persistence};
-use crate::engine::{Format, Pos, Rect, Style, Value, col_name, date, parse};
+use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::{Canvas, Table, calc, count, names, persistence};
+use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
 use crate::mcp::{self, tool};
 use rune::Tx;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -10,6 +12,8 @@ use serde_json::{Map, Value as Json, json};
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
+/// The most results or errors one edit reports.
+const REPORT_LIMIT: usize = 100;
 
 type Reply = Result<Json, String>;
 
@@ -31,8 +35,10 @@ fn instructions() -> String {
         "Tables Canvas is a spreadsheet app on this computer. Each canvas shows several tables side \
          by side, with charts and text between them, as Apple Numbers does. Start with \
          list_canvases. Cells are named as in Excel: B2, A1:C9, A:A. A formula reads another table \
-         on the same canvas as Revenue::B2 or 'Net sales'::B2:B9. For now you can read, but not \
-         change anything. Functions: {}.",
+         on the same canvas as Revenue::B2 or 'Net sales'::B2:B9. Use formulas for anything \
+         computed, so the tables stay live. A table's name shows above its cells, so leave it out \
+         of them. Edits appear in the window at once, and the person can undo each call with \
+         Command-Z. Functions: {}.",
         names.join(", ")
     )
 }
@@ -42,6 +48,14 @@ fn tools() -> Vec<Json> {
         "type": "string",
         "description": "The table's id from list_canvases, or its name if it is on the open canvas \
             or no other table has it.",
+    });
+    let rows = json!({
+        "type": "array",
+        "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
+        "description": "Rows of cells, entered as if typed. \"=SUM(B2:B9)\" is a formula; \"$1,200\", \
+            \"12%\" and \"2026-03-01\" also set the cell's format. Start text with ' to keep it as \
+            text. A JSON number is the value itself: 0.12 is 12% where a cell shows percentages. \
+            null leaves a cell as it is and \"\" empties it.",
     });
     vec![
         tool(
@@ -66,17 +80,37 @@ fn tools() -> Vec<Json> {
                 "styles": {"type": "boolean", "description": "Also return formatting. Default: false."},
             }),
         ),
+        tool(
+            "write_cells",
+            "Write a block of cells. Cells beyond the last row or column make the table larger. Returns where it wrote, what the formulas there come \
+             to, and the errors now on the canvas, up to 100 of each and how many more there are.",
+            false,
+            &["table", "start", "rows"],
+            json!({
+                "table": table,
+                "start": {"type": "string", "description": "The block's top left cell, such as B2."},
+                "rows": rows,
+            }),
+        ),
     ]
 }
 
 /// Runs one tool.
-pub(super) fn call(s: &mut Canvas, tool: &str, args: Json, _: Option<&str>, _: &mut Tx) -> Reply {
+pub(super) fn call(
+    s: &mut Canvas,
+    tool: &str,
+    args: Json,
+    client: Option<&str>,
+    tx: &mut Tx,
+) -> Reply {
+    let who = spoken(client);
     match tool {
         "list_canvases" => {
             from::<Nothing>(args)?;
             Ok(list(s))
         }
         "read_table" => read(s, from(args)?),
+        "write_cells" => write(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -88,6 +122,61 @@ fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+/// How to speak of an agent: `claude-code` is Claude Code.
+pub(super) fn spoken(client: Option<&str>) -> String {
+    let name = client.unwrap_or_default().trim();
+    let known = name.contains([' ', '.']) || name.chars().any(char::is_uppercase);
+    let words = name.split(['-', '_']).filter(|word| !word.is_empty());
+    let words = words.map(|word| {
+        let mut rest = word.chars();
+        let first = rest.next().into_iter().flat_map(char::to_uppercase);
+        first.chain(rest.as_str().chars()).collect::<String>()
+    });
+    let name = match known {
+        true => name.into(),
+        false => words.collect::<Vec<_>>().join(" "),
+    };
+    match name.is_empty() {
+        true => "An agent".into(),
+        false => name.chars().take(40).collect(),
+    }
+}
+
+/// Whether an agent may change a canvas now. It waits while someone is in the middle of something
+/// there, so that what they type, drag or compare stays what they see.
+fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
+    let busy = "The person is in the middle of something in Tables. Try again in a moment.";
+    #[cfg(target_os = "macos")]
+    if s.projects[p].google.is_some() && s.google_in_use() {
+        return Err("Google Sheets is open or being updated there. Try again in a moment.".into());
+    }
+    if s.initial_layout {
+        return Err("Still opening. Try again in a moment.".into());
+    }
+    // Undo takes a whole gesture as one step, wherever else something happens meanwhile.
+    if !s.settled() {
+        return Err(busy.into());
+    }
+    if p != s.current {
+        return Ok(());
+    }
+    if s.editing.is_some() {
+        let (i, at) = s.project().active;
+        let name = &s.project().tables[i].name;
+        return Err(format!(
+            "The person is typing in {at} of “{name}”. Try again in a moment, or ask them to press \
+             Return or Escape there."
+        ));
+    }
+    // A rule for the selected cells, say. What is found is looked up again.
+    let find = tx.focused().is_some_and(|key| key.starts_with("find-"));
+    let typing = s.is_typing() || (tx.text_focused() && !find);
+    match typing || s.busy() || s.panning || s.chart_data.is_some() {
+        false => Ok(()),
+        true => Err(busy.into()),
+    }
+}
 
 /// A table by its id, or by its name: on the open canvas first, and then on all the others.
 fn find(s: &Canvas, table: &str) -> Result<(usize, usize), String> {
@@ -214,6 +303,20 @@ fn plain(value: &Value, format: Format) -> Json {
     }
 }
 
+/// Names the rows and columns of a range that someone hid, or a filter.
+fn hidden(t: &Table, r: Rect, out: &mut Json) {
+    let rows = (r.min.row..=r.max.row).filter(|row| !t.row_visible(*row));
+    let rows: Vec<_> = rows.map(|row| row + 1).collect();
+    if !rows.is_empty() {
+        out["hidden_rows"] = json!(rows);
+    }
+    let cols = (r.min.col..=r.max.col).filter(|col| !t.col_visible(*col));
+    let cols: Vec<_> = cols.map(col_name).collect();
+    if !cols.is_empty() {
+        out["hidden_columns"] = json!(cols);
+    }
+}
+
 fn read(s: &Canvas, a: Read) -> Reply {
     let (p, i) = find(s, &a.table)?;
     let (project, t) = (&s.projects[p], &s.projects[p].tables[i]);
@@ -266,19 +369,7 @@ fn read(s: &Canvas, a: Read) -> Reply {
     if !notes.is_empty() {
         out["notes"] = Json::Object(notes);
     }
-    // Hidden by someone, or by a filter.
-    let hidden: Vec<_> = (r.min.row..=r.max.row)
-        .filter(|row| !t.row_visible(*row))
-        .collect();
-    if !hidden.is_empty() {
-        out["hidden_rows"] = json!(hidden.iter().map(|row| row + 1).collect::<Vec<_>>());
-    }
-    let hidden: Vec<_> = (r.min.col..=r.max.col)
-        .filter(|col| !t.col_visible(*col))
-        .collect();
-    if !hidden.is_empty() {
-        out["hidden_columns"] = json!(hidden.into_iter().map(col_name).collect::<Vec<_>>());
-    }
+    hidden(t, r, &mut out);
     if r.max.row < last {
         let rest = Rect::new(
             Pos::new(r.min.col, r.max.row + 1),
@@ -287,4 +378,148 @@ fn read(s: &Canvas, a: Read) -> Reply {
         out["more"] = json!(format!("Read {rest} for the rest."));
     }
     Ok(out)
+}
+
+type Rows = Vec<Vec<Json>>;
+
+/// The cells from `start` to the last one that `rows` has something for.
+fn block(start: Pos, rows: &Rows) -> Result<Rect, String> {
+    if rows.iter().flatten().any(|v| v.is_array() || v.is_object()) {
+        return Err("A cell holds text, a number, true, false or null.".into());
+    }
+    let cells = rows.iter().enumerate().flat_map(|(r, row)| {
+        let some = row.iter().enumerate().filter(|(_, v)| !v.is_null());
+        some.map(move |(c, _)| Pos::new(c as u32, r as u32))
+    });
+    let last = cells.reduce(|a, b| Pos::new(a.col.max(b.col), a.row.max(b.row)));
+    let last = last.ok_or("There are no cells in rows.")?;
+    let (col, row) = (
+        start.col.saturating_add(last.col),
+        start.row.saturating_add(last.row),
+    );
+    Ok(Rect::new(start, Pos::new(col, row)))
+}
+
+/// Puts cells into a sheet and says which of them are formulas.
+fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) -> Vec<Pos> {
+    let mut formulas = vec![];
+    for (r, row) in rows.iter().enumerate() {
+        for (c, value) in row.iter().enumerate() {
+            let at = Pos::new(start.col + c as u32, start.row + r as u32);
+            let input = match value {
+                Json::Null => continue,
+                Json::String(text) if sheet.style(at).format == Format::Text => text.clone(),
+                Json::String(text) => names::tidy(text),
+                Json::Bool(on) => on.to_string().to_uppercase(),
+                // The value itself: 0.12 is 12% where percentages show, although someone would
+                // type 12.
+                number => {
+                    let mut cell = sheet.cell(at).cloned().unwrap_or_default();
+                    cell.input = number.to_string().into();
+                    sheet.put(at, cell);
+                    continue;
+                }
+            };
+            match input.is_empty() {
+                true => sheet.clear(Rect::cell(at)),
+                false => sheet.enter(at, &input),
+            }
+            if sheet.cell(at).is_some_and(|cell| cell.is_formula()) {
+                formulas.push(at);
+            }
+        }
+    }
+    formulas
+}
+
+/// What an agent needs to check an edit: what its formulas came to, and every error on the canvas.
+fn report(s: &Canvas, p: usize, i: usize, wrote: Rect, formulas: &[Pos]) -> Json {
+    let project = &s.projects[p];
+    let t = &project.tables[i];
+    let shown = |at: &Pos| (at.to_string(), json!(project.results.display(i, *at)));
+    let results: Map<_, _> = formulas.iter().take(REPORT_LIMIT).map(shown).collect();
+    let mut out = json!({
+        "id": t.id,
+        "name": t.name,
+        "size": all(t).to_string(),
+        "range": wrote.to_string(),
+        "results": results,
+    });
+    if formulas.len() > REPORT_LIMIT {
+        out["more_results"] = json!(formulas.len() - REPORT_LIMIT);
+    }
+    hidden(t, wrote, &mut out);
+    let errors: Vec<_> = project.results.errors().collect();
+    let told = errors.iter().take(REPORT_LIMIT).map(|&(table, at, e)| {
+        let place = match table == i {
+            true => at.to_string(),
+            false => names::qualifier(&project.tables[table].name) + &at.to_string(),
+        };
+        (place, json!(format!("{} {}", e.text(), e.explain())))
+    });
+    let told: Map<_, _> = told.collect();
+    if !told.is_empty() {
+        out["errors"] = Json::Object(told);
+    }
+    if errors.len() > REPORT_LIMIT {
+        out["more_errors"] = json!(errors.len() - REPORT_LIMIT);
+    }
+    out
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Write {
+    table: String,
+    start: String,
+    rows: Rows,
+}
+
+fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
+    let (p, i) = find(s, &a.table)?;
+    free(s, p, tx)?;
+    let project = &s.projects[p];
+    let t = &project.tables[i];
+    let start = parse::address(a.start.trim()).map(|r| r.rect());
+    let start = start.filter(Rect::is_single).map(|r| r.min);
+    let start = start.ok_or_else(|| format!("{:?} isn’t a cell. Write one like B2.", a.start))?;
+    let wrote = block(start, &a.rows)?;
+    let cols = MAX_TABLE_COLS.min(t.cols + project.free_columns());
+    if wrote.max.col >= cols || wrote.max.row >= MAX_TABLE_ROWS {
+        let last = Pos::new(cols - 1, MAX_TABLE_ROWS - 1);
+        return Err(format!("“{}” can’t have cells beyond {last}.", t.name));
+    }
+    let footer = t.is_footer(t.rows - 1);
+    if footer && wrote.max.row >= t.rows {
+        return Err(format!(
+            "Row {} is the footer of “{}”, so nothing goes below it.",
+            t.rows, t.name
+        ));
+    }
+    let before = s.project().active;
+    s.record();
+    let project = &mut s.projects[p];
+    // A single row closes nothing, and neither does what now goes below it.
+    project.tables[i].footer = footer;
+    project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
+    let t = &mut project.tables[i];
+    let formulas = enter(&mut t.sheet, start, &a.rows);
+    project.recalculate();
+    let name = &s.projects[p].tables[i].name;
+    let cells = a.rows.iter().flatten().filter(|value| !value.is_null());
+    let cells = count(cells.count(), "cell");
+    let said = format!("{who} wrote {cells} in “{name}”.");
+    done(s, said, before, tx);
+    Ok(report(s, p, i, wrote, &formulas))
+}
+
+/// Ends what is one step to undo. `before` is what was selected when it began.
+fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
+    s.changed();
+    s.record();
+    s.look_again(s.project().active != before);
+    // What didn't work a while ago would hide who did this.
+    s.notice = None;
+    s.say(said, tx);
+    tx.instant();
 }

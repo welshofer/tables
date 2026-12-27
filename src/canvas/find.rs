@@ -104,9 +104,19 @@ impl Canvas {
         tx.instant();
     }
 
+    /// After something else than the bar has changed the tables, and maybe the selection. Then
+    /// what is selected isn't what was found.
+    pub(super) fn look_again(&mut self, moved: bool) {
+        self.find.hits = None;
+        self.find.last.take_if(|_| moved);
+        if self.find.visible {
+            self.look();
+        }
+    }
+
     fn look(&mut self) {
         let words = &self.find.query.text;
-        // Only while the bar is open does nothing else change the tables.
+        // Only while the bar is open does nobody change the tables but it and agents.
         let known = self.find.hits.as_ref().filter(|_| self.find.visible);
         if known.is_some_and(|(known, _)| known == words) {
             return;

@@ -47,6 +47,22 @@ impl Results {
         self.calc.run(&self.sheet, now_serial());
     }
 
+    /// Every cell with an error: its table, its place there, and what is wrong.
+    pub(super) fn errors(&self) -> impl Iterator<Item = (usize, Pos, ErrorKind)> {
+        let wrong = self
+            .calc
+            .values()
+            .iter()
+            .filter_map(|(at, c)| match c.value {
+                Value::Err(e) => Some((at, e)),
+                _ => None,
+            });
+        wrong.filter_map(|(at, e)| {
+            let i = self.bands.iter().position(|band| band.contains(*at))?;
+            Some((i, Pos::new(at.col - self.bands[i].min.col, at.row), e))
+        })
+    }
+
     pub(super) fn summary(
         &self,
         i: usize,

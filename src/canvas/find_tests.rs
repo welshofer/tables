@@ -10,7 +10,7 @@ impl Window {
         (table, at.to_string())
     }
 
-    fn input(&self, table: usize, col: u32, row: u32) -> &str {
+    pub(super) fn input(&self, table: usize, col: u32, row: u32) -> &str {
         self.rt.state.project().tables[table]
             .sheet
             .input(Pos::new(col, row))

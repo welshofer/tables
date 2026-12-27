@@ -213,6 +213,16 @@ impl Project {
         self.far.is_some_and(|p| p.row + 1 == t.rows) && self.active.1.row == t.first_row()
     }
 
+    /// Makes a table larger, if it is smaller than this. Whole columns that are selected stay so.
+    pub(super) fn grow(&mut self, i: usize, cols: u32, rows: u32) {
+        let whole = self.active.0 == i && self.whole_columns();
+        let t = &mut self.tables[i];
+        (t.cols, t.rows) = (t.cols.max(cols), t.rows.max(rows));
+        if let Some(far) = self.far.as_mut().filter(|_| whole) {
+            far.row = t.rows - 1;
+        }
+    }
+
     pub(super) fn structure_range(&self) -> Rect {
         let mut r = self.range();
         if self.whole_columns() {

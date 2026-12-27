@@ -225,10 +225,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
 
 fn footer(s: &Canvas, t: &Theme) -> El {
     let error = s.name_error().or(s.notice);
-    let dragging = s.resizing.is_some() || s.pull.is_some();
-    let busy = s.renaming.is_some() || dragging || s.editing.is_some();
-    let quiet = error.is_some() || busy || s.chart_data.is_some();
-    let said = s.said.as_ref().filter(|_| !quiet);
+    let said = s.said.as_ref().filter(|_| !s.footer_taken());
     let said = said.map(|said| said.message.as_str());
     let help = if let Some(msg) = error {
         msg
@@ -261,7 +258,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     };
     let p = s.project();
     let show_totals =
-        error.is_none() && said.is_none() && p.cells_selected() && !p.range().is_single() && !busy;
+        said.is_none() && p.cells_selected() && !p.range().is_single() && !s.footer_taken();
     let leading = if show_totals {
         row()
             .key("selection-totals")

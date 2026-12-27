@@ -12,7 +12,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use rune::{AppHandle, Tx};
@@ -74,7 +75,11 @@ pub fn listen<S: 'static>(service: &'static Service, call: Call<S>, app: AppHand
     });
 }
 
-fn accept<S: 'static>(service: &Service, call: Call<S>, app: &AppHandle<S>) -> io::Result<()> {
+fn accept<S: 'static>(
+    service: &'static Service,
+    call: Call<S>,
+    app: &AppHandle<S>,
+) -> io::Result<()> {
     let path = (service.socket)().ok_or(io::ErrorKind::NotFound)?;
     if UnixStream::connect(&path).is_ok() {
         return Err(io::ErrorKind::AddrInUse.into());
@@ -84,8 +89,10 @@ fn accept<S: 'static>(service: &Service, call: Call<S>, app: &AppHandle<S>) -> i
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, Permissions::from_mode(0o600))?;
     for stream in listener.incoming().flatten() {
-        // An agent that hangs up early has nothing left to be told.
-        answer(service, call, app, stream).ok();
+        let app = app.clone();
+        // Each on its own, so that the time an agent waits isn't spent behind another one. One
+        // that hangs up early has nothing left to be told.
+        std::thread::spawn(move || answer(service, call, &app, stream).ok());
     }
     Ok(())
 }
@@ -102,13 +109,42 @@ fn answer<S: 'static>(
     BufReader::new(&stream).read_line(&mut line)?;
     let (name, args, client) = request(&line)?;
     let (send, reply) = mpsc::channel();
+    let turn = Arc::new(AtomicBool::new(false));
+    let begun = turn.clone();
     app.update(move |app, tx| {
-        send.send(call(app, &name, args, client.as_deref(), tx))
-            .ok();
+        if take(&begun) {
+            let reply = call(app, &name, args, client.as_deref(), tx);
+            send.send(reply).ok();
+        }
     });
-    let busy = format!("{} is busy, perhaps with a dialog open.", service.title);
-    let reply = reply.recv_timeout(ANSWER).unwrap_or(Err(busy));
+    let reply = wait(&reply, &turn, ANSWER).unwrap_or_else(|begun| {
+        Err(match begun {
+            false => format!(
+                "{} is busy, perhaps with a dialog open. Nothing was changed. Try again later.",
+                service.title
+            ),
+            true => format!(
+                "{} is still working on it. See what has changed before you try again.",
+                service.title
+            ),
+        })
+    });
     writeln!(stream, "{}", json!(reply))
+}
+
+/// Whether nobody has decided yet: the window begins with a call, or its agent gives up. An agent
+/// tries again after that, and what it asked for must not happen twice.
+fn take(turn: &AtomicBool) -> bool {
+    !turn.swap(true, Ordering::AcqRel)
+}
+
+/// The answer to a call, or whether the call had begun when the time was up.
+fn wait<T>(reply: &mpsc::Receiver<T>, turn: &AtomicBool, time: Duration) -> Result<T, bool> {
+    match reply.recv_timeout(time) {
+        Ok(reply) => Ok(reply),
+        Err(_) if take(turn) => Err(false),
+        Err(_) => reply.recv_timeout(time).map_err(|_| true),
+    }
 }
 
 /// The tool, its arguments and, from those who say, who is calling.
@@ -227,7 +263,7 @@ pub fn forward(
         Err(_) => launch(service, &path).map_err(lost)?,
     };
     stream
-        .set_read_timeout(Some(ANSWER + Duration::from_secs(5)))
+        .set_read_timeout(Some(ANSWER * 2 + Duration::from_secs(5)))
         .map_err(lost)?;
     // An editor that doesn't ask who is calling may be from before anyone said.
     let request = match service.credits {
@@ -280,6 +316,25 @@ fn launch(service: &Service, socket: &Path) -> io::Result<UnixStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_was_given_up_never_begins() {
+        let soon = Duration::from_millis(5);
+        let (send, reply) = mpsc::channel();
+        let turn = AtomicBool::new(false);
+        assert_eq!(wait(&reply, &turn, soon), Err(false));
+        assert!(!take(&turn), "The window finds it given up");
+        // One that has begun is waited for some more, and its answer counts.
+        let turn = AtomicBool::new(false);
+        assert!(take(&turn));
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            send.send(7).unwrap();
+        });
+        assert_eq!(wait(&reply, &turn, Duration::from_millis(20)), Ok(7));
+        late.join().unwrap();
+        assert_eq!(wait(&reply, &turn, soon), Err(true));
+    }
 
     #[test]
     fn what_reaches_the_app_is_a_request_from_this_version_or_the_last() {

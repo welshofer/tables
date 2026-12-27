@@ -18,50 +18,92 @@ pub(super) fn extent(r: &Reference) -> (u32, u32) {
     )
 }
 
-fn supported(expr: &Expr, range_argument: bool) -> bool {
+/// What an expression gives.
+#[derive(Clone, Copy)]
+enum Gives<'e> {
+    One,
+    Cells(&'e Reference),
+}
+
+/// The names that LET gives, as far as they count here.
+type Names<'e> = Vec<(&'e str, Gives<'e>)>;
+
+fn supported(expr: &Expr) -> bool {
+    one(expr, &mut vec![]).is_some()
+}
+
+/// Nothing if the canvas can't work it out, or if it gives several cells where one value goes.
+fn one<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<()> {
+    match gives(expr, names)? {
+        Gives::Cells(r) if !r.rect().is_single() => None,
+        _ => Some(()),
+    }
+}
+
+/// Nothing if the canvas can't work it out.
+fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
     match expr {
-        Expr::Err(_) => false, // Includes unresolved named ranges.
-        Expr::Num(n) => n.is_finite(),
+        Expr::Err(_) => return None,
+        Expr::Num(n) if !n.is_finite() => return None,
+        Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Missing => (),
         Expr::Ref(r) => {
             let (cols, rows) = extent(r);
-            (range_argument || r.end.is_none()) && cols <= MAX_TABLE_COLS && rows <= MAX_TABLE_ROWS
+            let fits = cols <= MAX_TABLE_COLS && rows <= MAX_TABLE_ROWS;
+            return fits.then_some(Gives::Cells(r));
         }
-        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => supported(a, false),
-        Expr::Binary(_, a, b) => supported(a, false) && supported(b, false),
+        // Others are ranges that only Google knows.
+        Expr::Name(name) => return Some(names.iter().rev().find(|(own, _)| own == name)?.1),
+        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => one(a, names)?,
+        Expr::Binary(_, a, b) => {
+            one(a, names)?;
+            one(b, names)?;
+        }
+        Expr::Call(name, args) if name == "LET" => {
+            let (result, pairs) = args.split_last()?;
+            let known = names.len();
+            for pair in pairs.chunks(2) {
+                let [Expr::Name(name), value] = pair else {
+                    return None;
+                };
+                // A name doesn't count yet in what it stands for.
+                let given = gives(value, names)?;
+                names.push((name, given));
+            }
+            let given = gives(result, names);
+            names.truncate(known);
+            return given;
+        }
         Expr::Call(name, args) => {
-            let Some(f) = FUNCTIONS.iter().find(|f| f.name == name) else {
-                return false;
-            };
+            let f = FUNCTIONS.iter().find(|f| f.name == name)?;
             // The local engine would silently ignore an argument that only Sheets takes.
             let most = f.args.split_terminator(',').count();
             if args.len() > most && !f.args.contains('…') {
-                return false;
+                return None;
             }
-            match name.as_str() {
-                "COLUMN" => return false, // Disabled by the canvas evaluator.
+            let given: Option<Vec<_>> = args.iter().map(|arg| gives(arg, names)).collect();
+            match (name.as_str(), given?.first()) {
+                ("COLUMN", _) => return None, // Disabled by the canvas evaluator.
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
-                "SPARK" => return false,
-                "CONCAT" if args.len() != 2 => return false,
-                "IFERROR" | "IFNA" if args.len() < 2 => return false,
+                ("SPARK", _) => return None,
+                ("CONCAT", _) if args.len() != 2 => return None,
+                ("IFERROR" | "IFNA", _) if args.len() < 2 => return None,
                 // A trimmed table has fewer trailing blanks than the Google grid.
-                "ROWS" | "COLUMNS" | "COUNTBLANK"
-                    if matches!(args.first(), Some(Expr::Ref(r))
-                    if r.start.row.is_none() || r.start.col.is_none()) =>
+                ("ROWS" | "COLUMNS" | "COUNTBLANK", Some(Gives::Cells(r)))
+                    if r.start.row.is_none() || r.start.col.is_none() =>
                 {
-                    return false;
+                    return None;
                 }
                 _ => (),
             }
-            args.iter().all(|arg| supported(arg, true))
         }
-        Expr::Str(_) | Expr::Bool(_) | Expr::Missing => true,
     }
+    Some(Gives::One)
 }
 
 pub(super) fn translate(input: &str, names: &[(String, String)]) -> Option<String> {
     let body = input.strip_prefix('=')?;
     if !body.contains('!') {
-        return supported(&parse::parse(body).ok()?, false).then(|| input.to_owned());
+        return supported(&parse::parse(body).ok()?).then(|| input.to_owned());
     }
     let mut local = String::from("=");
     let mut plain = String::new();
@@ -110,7 +152,7 @@ pub(super) fn translate(input: &str, names: &[(String, String)]) -> Option<Strin
     {
         return None;
     }
-    supported(&parse::parse(&plain).ok()?, false).then_some(local)
+    supported(&parse::parse(&plain).ok()?).then_some(local)
 }
 
 /// The grid API omits trailing blanks. Keep any that local or cross-table
@@ -171,6 +213,18 @@ mod tests {
             "=IF(TRUE,COLUMN(),2)",
             "=1+ARRAYFORMULA(A1:B2)",
             "=SUM(A1,tax_rate)",
+            "=LET(a,1,tax_rate*a)",
+            // The first one is a range that has the same name in Google.
+            "=LET(rate,rate/12,rate*2)",
+            "=LET(all,A1:A2,all+1)",
+            "=LET(all,A1:A2,b,all,b+1)",
+            "=LET(all,A1:A2,all)",
+            "=LET(all,LET(some,A1:A2,some),all+1)",
+            "=ROWS(LET(all,A:A,all))",
+            "=LET(all,A:A,ROWS(all))",
+            "=LET(a,1,2)+a",
+            "=LET(a,1)",
+            "=LET(A1,1,2)",
             "=A1:B3+1",
             "=ROWS(A:A)",
             "=ROUND(1.25,1,1)",
@@ -188,6 +242,11 @@ mod tests {
             "=NETWORKDAYS(A1,A2,B1:B3)",
             r#"=SUBSTITUTE("x-x","x","y",1)"#,
             "=TODAY()+PI()",
+            "=LET(all,A1:A3,rate,2,SUM(all)*rate)",
+            "=LET(a,1,LET(b,a,a+b))",
+            "=LET(cell,A1,b,cell,b+1)",
+            "=LET(cell,A1:A1,cell*2)+A2:A2",
+            "=SUM(LET(all,A1:A2,all))",
             "=SUM(1,2,3,4,5)",
             r#"=TEXTJOIN("-",FALSE,A1:A3)"#,
             r#"=SWITCH(A1,1,"a",2,"b","c")"#,

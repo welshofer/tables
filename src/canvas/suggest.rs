@@ -19,8 +19,10 @@ pub(super) struct Assist {
     hidden: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Choice {
+    /// What `LET` calls something in this formula.
+    Name(String),
     Function(&'static Function),
     Table(usize),
 }
@@ -52,16 +54,28 @@ impl Canvas {
         let Some(word) = self.typed_word().filter(|_| !hidden) else {
             return vec![];
         };
+        let head = &self.input.text[..self.input.range().1];
+        let masked = names::masked(head.strip_prefix('=').unwrap_or_default());
+        let mut given = parse::given(&masked);
+        // Return ends the formula rather than taking a name that is there already.
+        if given.iter().any(|name| names::same(name, word)) {
+            return vec![];
+        }
         let word = word.to_uppercase();
+        given.retain(|name| name.to_uppercase().starts_with(&word));
+        given.sort_unstable();
+        given.dedup_by(|a, b| names::same(a, b));
+        given.truncate(3);
         let tables = self.project().tables.iter().enumerate();
         let tables = tables.filter(|(_, t)| t.name.to_uppercase().starts_with(&word));
         let tables: Vec<_> = tables.map(|(i, _)| Choice::Table(i)).take(3).collect();
         let functions = calc::functions().filter(|f| f.name.starts_with(&word));
         let mut functions: Vec<_> = functions.collect();
         functions.sort_by_key(|f| COMMON.iter().position(|name| *name == f.name).unwrap_or(99));
-        functions.truncate(MOST - tables.len());
+        functions.truncate(MOST - tables.len() - given.len());
+        let given = given.into_iter().map(|name| Choice::Name(name.into()));
         let functions = functions.into_iter().map(Choice::Function);
-        functions.chain(tables).collect()
+        given.chain(functions).chain(tables).collect()
     }
 
     /// The function whose arguments the caret is among, and which of them it is in.
@@ -91,6 +105,7 @@ impl Canvas {
         let caret = self.input.range().1;
         let start = caret - word.len();
         let text = match choice {
+            Choice::Name(name) => name,
             Choice::Function(f) if f.args.is_empty() => format!("{}()", f.name),
             Choice::Function(f) => format!("{}(", f.name),
             Choice::Table(i) => names::qualifier(&self.project().tables[i].name),
@@ -123,7 +138,7 @@ impl Canvas {
         match ev.key {
             Key::Down => self.assist.pick = (pick + 1) % n,
             Key::Up => self.assist.pick = (pick + n - 1) % n,
-            Key::Enter | Key::Tab => self.choose(choices[pick], tx),
+            Key::Enter | Key::Tab => self.choose(choices[pick].clone(), tx),
             Key::Escape => self.assist.hidden = Some(self.input.text.clone()),
             _ => {
                 self.assist.pick = 0;
@@ -174,10 +189,11 @@ pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
             true => (t.on_accent, t.on_accent.alpha(0.85)),
             false => (t.text, t.muted),
         };
-        let (name, help, dot) = match choice {
+        let (name, help, dot) = match &choice {
+            Choice::Name(name) => (name.as_str(), "Named in this formula", None),
             Choice::Function(f) => (f.name, f.help, None),
             Choice::Table(i) => {
-                let table = &s.project().tables[i];
+                let table = &s.project().tables[*i];
                 (table.name.as_str(), "Table", Some(t.ink(table.tint)))
             }
         };
@@ -205,7 +221,7 @@ pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
                     .align(Align::End)
                     .grow(1.0),
             )
-            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.choose(choice, tx));
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.choose(choice.clone(), tx));
         match on {
             true => item.fill(t.accent),
             false => item.hover(t.hover),

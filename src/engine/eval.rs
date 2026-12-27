@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use super::functions;
 use super::parse::{Expr, Op};
@@ -18,6 +19,7 @@ pub struct Computed {
 
 pub type Values = BTreeMap<Pos, Computed>;
 
+#[derive(Clone)]
 pub struct Env<'a> {
     pub values: &'a Values,
     /// One past the last row and column holding anything, bounding `A:A`.
@@ -27,6 +29,16 @@ pub struct Env<'a> {
     /// The local date and time as a serial.
     pub now: f64,
     pub seed: &'a Cell<u64>,
+    /// What names mean here, the latest first.
+    pub names: Option<Rc<Named>>,
+}
+
+pub struct Named {
+    name: String,
+    /// A range stays one, so `LET(r, A1:A9, SUM(r))` works.
+    arg: Arg,
+    format: Format,
+    rest: Option<Rc<Named>>,
 }
 
 /// A function argument: ranges stay ranges so functions can treat blanks and text in them as
@@ -76,8 +88,65 @@ impl Env<'_> {
         match e {
             Expr::Missing => Arg::Missing,
             Expr::Ref(r) => Arg::Range(r.rect()),
+            Expr::Name(name) => match self.named(name) {
+                Some(named) => named.arg.clone(),
+                None => Arg::Val(Value::Err(ErrorKind::Name)),
+            },
+            Expr::Call(name, args) if name == "LET" => {
+                match self.naming(args, |env, e| (env.arg(e), Format::Auto)) {
+                    Ok((env, result)) => env.arg(result),
+                    Err(e) => Arg::Val(Value::Err(e)),
+                }
+            }
             e => Arg::Val(self.eval(e)),
         }
+    }
+
+    /// What can be said about an argument without working it out.
+    fn plain(&self, e: &Expr) -> Arg {
+        match e {
+            Expr::Ref(_) | Expr::Num(_) | Expr::Name(_) => self.arg(e),
+            Expr::Call(name, args) if name == "LET" => {
+                match self.naming(args, |env, e| (env.plain(e), Format::Auto)) {
+                    Ok((env, result)) => env.plain(result),
+                    Err(_) => Arg::Missing,
+                }
+            }
+            _ => Arg::Missing,
+        }
+    }
+
+    fn named(&self, name: &str) -> Option<&Named> {
+        let mut at = self.names.as_deref();
+        while let Some(named) = at.filter(|named| named.name != name) {
+            at = named.rest.as_deref();
+        }
+        at
+    }
+
+    /// What `LET` makes of its arguments: names in pairs with what they stand for, each of which
+    /// can use those before it, and last the expression that uses them all.
+    fn naming<'e>(
+        &self,
+        args: &'e [Expr],
+        means: impl Fn(&Self, &Expr) -> (Arg, Format),
+    ) -> Res<(Self, &'e Expr)> {
+        let (result, pairs) = args.split_last().ok_or(ErrorKind::Value)?;
+        let mut env = self.clone();
+        for pair in pairs.chunks(2) {
+            let [Expr::Name(name), value] = pair else {
+                return Err(ErrorKind::Value);
+            };
+            let ((arg, format), rest) = (means(&env, value), env.names.take());
+            let name = name.clone();
+            env.names = Some(Rc::new(Named {
+                name,
+                arg,
+                format,
+                rest,
+            }));
+        }
+        Ok((env, result))
     }
 
     pub fn scalar(&self, a: &Arg) -> Value {
@@ -96,11 +165,12 @@ impl Env<'_> {
             Expr::Bool(b) => Value::Bool(*b),
             Expr::Err(e) => Value::Err(*e),
             Expr::Missing => Value::Empty,
-            Expr::Ref(_) => self.scalar(&self.arg(e)),
+            Expr::Ref(_) | Expr::Name(_) => self.scalar(&self.arg(e)),
             Expr::Neg(a) => Value::num(-self.eval(a).as_num()?),
             Expr::Plus(a) => self.eval(a),
             Expr::Percent(a) => Value::num(self.eval(a).as_num()? / 100.0),
             Expr::Binary(op, a, b) => self.binary(*op, &self.eval(a), &self.eval(b))?,
+            Expr::Call(name, _) if name == "LET" => self.scalar(&self.arg(e)),
             Expr::Call(name, args) => functions::call(self, name, args)?,
         })
     }
@@ -140,6 +210,13 @@ impl Env<'_> {
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {
             Expr::Ref(r) => self.range_format(r.rect()),
+            Expr::Name(name) => self.named(name).map_or(Auto, |named| named.format),
+            Expr::Call(name, args) if name == "LET" => {
+                match self.naming(args, |env, e| (env.plain(e), env.format_of(e))) {
+                    Ok((env, result)) => env.format_of(result),
+                    Err(_) => Auto,
+                }
+            }
             Expr::Neg(a) | Expr::Plus(a) => self.format_of(a),
             Expr::Percent(_) => Percent,
             Expr::Binary(op, a, b) => {
@@ -182,10 +259,9 @@ impl Env<'_> {
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
                     "XLOOKUP" => first(2, 3),
-                    "VLOOKUP" => match (args.get(1), args.get(2)) {
-                        (Some(Expr::Ref(r)), Some(Expr::Num(n))) if *n >= 1.0 => {
-                            let r = r.rect();
-                            let col = r.min.col + *n as u32 - 1;
+                    "VLOOKUP" => match [1, 2].map(|i| args.get(i).map(|a| self.plain(a))) {
+                        [Some(Arg::Range(r)), Some(Arg::Val(Value::Num(n)))] if n >= 1.0 => {
+                            let col = r.min.col + n as u32 - 1;
                             self.range_format(Rect::new(
                                 Pos::new(col, r.min.row),
                                 Pos::new(col, r.max.row),

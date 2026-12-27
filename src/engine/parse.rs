@@ -50,6 +50,8 @@ pub enum Expr {
     Bool(bool),
     Err(ErrorKind),
     Ref(Reference),
+    /// A word that is no function and no cell. `LET` gives it a meaning.
+    Name(String),
     /// A left-out argument, as in `IF(A1,,2)`.
     Missing,
     Neg(Box<Expr>),
@@ -144,13 +146,13 @@ pub fn tokenize(src: &str) -> (Vec<Token>, bool) {
                 } else if c == b'$' {
                     return (out, false);
                 } else {
-                    while i < b.len()
-                        && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'.' | b'_'))
-                    {
-                        i += 1;
-                    }
-                    Tok::Name(src[start..i].to_ascii_uppercase())
+                    i += scan_name(&src[i..]);
+                    Tok::Name(src[start..i].to_uppercase())
                 }
+            }
+            _ if src[i..].starts_with(char::is_alphabetic) => {
+                i += scan_name(&src[i..]);
+                Tok::Name(src[start..i].to_uppercase())
             }
             c => {
                 i += 1;
@@ -199,6 +201,15 @@ pub fn tokenize(src: &str) -> (Vec<Token>, bool) {
     (out, true)
 }
 
+/// Whether a character can go on a name that has begun.
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '.' | '_')
+}
+
+fn scan_name(s: &str) -> usize {
+    s.find(|c| !in_name(c)).unwrap_or(s.len())
+}
+
 fn scan_number(b: &[u8]) -> usize {
     let digits = |mut i: usize| {
         while i < b.len() && b[i].is_ascii_digit() {
@@ -236,10 +247,8 @@ fn scan_ref(s: &str) -> Option<(Reference, usize)> {
     if end.is_none() && (start.col.is_none() || start.row.is_none()) {
         return None;
     }
-    match b.get(len) {
-        Some(c) if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'(' | b'.' | b'$') => None,
-        _ => Some((Reference { start, end }, len)),
-    }
+    let goes_on = |c: char| in_name(c) || matches!(c, '(' | '$');
+    (!s[len..].starts_with(goes_on)).then_some((Reference { start, end }, len))
 }
 
 fn scan_corner(s: &str) -> Option<(Corner, usize)> {
@@ -400,11 +409,53 @@ impl Parser<'_> {
             Tok::Name(name) => match name.as_str() {
                 "TRUE" => Ok(Expr::Bool(true)),
                 "FALSE" => Ok(Expr::Bool(false)),
-                _ => Ok(Expr::Err(ErrorKind::Name)),
+                _ => Ok(Expr::Name(name)),
             },
             _ => Err(ErrorKind::Parse),
         }
     }
+}
+
+/// How a token reads in a finished formula: functions and cells in capitals, and names of one's
+/// own as they were typed.
+pub fn finished(src: &str, tokens: &[Token], i: usize) -> String {
+    let text = &src[tokens[i].span.clone()];
+    let called = tokens.get(i + 1).is_some_and(|next| next.tok == Tok::Open);
+    match &tokens[i].tok {
+        Tok::Ref(_) => text.to_ascii_uppercase(),
+        Tok::Name(name) if called && functions::find(name).is_some() => name.clone(),
+        Tok::Name(name) if matches!(name.as_str(), "TRUE" | "FALSE") => name.clone(),
+        _ => plain(text).into(),
+    }
+}
+
+/// The names that `LET` gives in a formula, which may still be being typed.
+pub fn given(src: &str) -> Vec<&str> {
+    let (tokens, _) = tokenize(src);
+    let mut out = Vec::new();
+    // For each open parenthesis whether it is one of LET, and how many commas it has had.
+    let mut open: Vec<(bool, usize)> = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| &tokens[i].tok);
+        match &token.tok {
+            Tok::Open => open.push((matches!(before, Some(Tok::Name(name)) if name == "LET"), 0)),
+            Tok::Close => _ = open.pop(),
+            Tok::Comma => {
+                if let Some((_, commas)) = open.last_mut() {
+                    *commas += 1;
+                }
+            }
+            Tok::Name(_) => {
+                let first = matches!(before, Some(Tok::Open | Tok::Comma));
+                let alone = tokens.get(i + 1).is_some_and(|next| next.tok == Tok::Comma);
+                if first && alone && open.last().is_some_and(|(own, n)| *own && n % 2 == 0) {
+                    out.push(&src[token.span.clone()]);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Every reference in a formula with its byte span in `input` (which starts with `=`).

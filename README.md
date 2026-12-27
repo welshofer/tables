@@ -228,6 +228,8 @@ Select Revenue B2, type `5000`, and press Return. Summary B2 should change from 
 
 You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the signs that Google Sheets and Excel read too. While you type a formula, a list offers the functions and tables that can finish the word. Use the arrow keys and press Return or Tab, or click one. Escape puts the list away. Inside a function its arguments appear, with the current one marked.
 
+**LET** gives names to values, so a long formula reads well: `=LET(net, SUM(B2:B5), tax, net*20%, net+tax)`. Each name counts in everything that follows it, can stand for a range of cells, and is offered while you type.
+
 Select a formula cell to see its references in the formula bar and matching outlines in the source tables. Click **ƒx** to search functions by name or description. Click a result or press Return to insert it, then drag across the cells to use as its argument.
 
 Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.

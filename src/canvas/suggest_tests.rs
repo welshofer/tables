@@ -40,6 +40,29 @@ fn a_function_is_finished_from_the_list_and_then_shows_its_arguments() {
 }
 
 #[test]
+fn names_given_with_let_are_offered_and_keep_their_looks() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("=let(netPrice,B3,net");
+    assert!(w.listed());
+    w.press(Key::Tab);
+    assert_eq!(w.formula(), "=let(netPrice,B3,netPrice");
+    // It is all there, so Return ends the formula.
+    assert!(!w.listed());
+    w.keys("*2\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(B2), "=LET(netPrice,B3,netPrice*2)");
+    assert_eq!(p.results.display(0, B2), "$6,400.00");
+    // Between tables as well.
+    w.rt.click("table-1-B2");
+    w.keys("=let(all,revenue::b2:b3,sum(all))\n");
+    let p = w.rt.state.project();
+    let input = p.tables[1].sheet.input(B2);
+    assert_eq!(input, "=LET(all,revenue::B2:B3,SUM(all))");
+    assert_eq!(p.results.display(1, B2), "$9,600.00");
+}
+
+#[test]
 fn escape_puts_the_list_away_before_it_cancels_the_edit() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

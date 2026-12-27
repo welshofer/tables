@@ -715,3 +715,34 @@ fn a_whole_column_stays_one_when_its_only_visible_row_is_the_last() {
     w.rt.update(|s, _| s.project_mut().filter_command("filter-clear"));
     assert_eq!(whole(w.rt.state.project()), (0, Some(5)));
 }
+
+#[test]
+fn an_agent_works_out_a_function_of_x() {
+    let mut w = Window::open();
+    let mut values = |args: Json| {
+        let all = w.agent("evaluate_function", args)?;
+        Ok::<_, String>(all["values"].clone())
+    };
+    let some = json!({"function": "y = -x^2 + 1/x", "x": [-2, 0, 0.5]});
+    assert_eq!(
+        values(some),
+        Ok(json!([[-2, -4.5], [0, null], [0.5, 1.75]]))
+    );
+    let range = json!({"function": "2x", "from": 0, "to": 1, "count": 5});
+    let expected = json!([[0, 0], [0.25, 0.5], [0.5, 1], [0.75, 1.5], [1, 2]]);
+    assert_eq!(values(range), Ok(expected));
+    let many = values(json!({"function": "x", "from": 0, "to": 1, "count": 5000}));
+    assert_eq!(many.unwrap().as_array().unwrap().len(), 1000);
+    for (args, says) in [
+        (json!({"function": "sinus x", "x": [1]}), "isn’t a function"),
+        (json!({"function": "x"}), "either the values of x"),
+        (
+            json!({"function": "x", "x": [1], "from": 0, "to": 1}),
+            "either the values",
+        ),
+        (json!({"function": "x", "x": vec![1; 1001]}), "at most 1000"),
+    ] {
+        let error = values(args).unwrap_err();
+        assert!(error.contains(says), "{error}");
+    }
+}

@@ -1158,3 +1158,25 @@ fn a_message_has_the_size_from_before_and_not_that_of_a_round_in_between() {
     w.keys("1\n");
     assert_eq!((size(&w), w.pivoted().len()), (before, 5));
 }
+
+#[test]
+fn a_pivot_table_that_could_not_be_shown_can_be_used_as_an_ordinary_table() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.go(orders, 3, 1);
+    w.keys("='Orders Pivot'::B5\n");
+    assert!(w.pivoted()[0][0].contains("its source reads it"));
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders]);
+    w.act("delete");
+    let shown = w.pivoted().concat();
+    assert_eq!(shown.iter().filter(|text| !text.is_empty()).count(), 1);
+    // What someone types there now is summed up again.
+    for (col, row, text) in [(0, 0, "Kind"), (1, 0, "Cost"), (0, 1, "a"), (1, 1, "5")] {
+        w.go(orders, col, row);
+        w.keys(text);
+        w.keys("\n");
+    }
+    w.act("add-pivot");
+    assert_eq!(w.pivoted()[1], ["a", "5"]);
+}

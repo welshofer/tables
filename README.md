@@ -364,3 +364,9 @@ print("Added", args[0]);
 Scripts run outside the app. They have JavaScript and these objects, but no files, network or other programs. A table is read as a whole, however large it is. Each edit is one Command-Z. Use `try` and `catch` to handle a tool’s error; an unhandled error stops the script and names its file and line.
 
 What a command changes shows at once, and each command is one Command-Z. While you type in a cell, it is refused. Errors go to standard error. The exit code is 1 if something went wrong in the app and 2 if the command itself is wrong. A formula that ends in an error is reported, but was written.
+
+### Scripts in the app
+
+Choose **Scripts → New Script…** for a monospaced JavaScript editor with line numbers and undo. Scripts are saved with your library; **Edit Script…** opens them again. Command-F finds exact text, and Return or Command-G finds the next match. Tab moves between the editor and its controls.
+
+**Copy Script** copies the whole script and shows a Terminal command using the app’s full path. Close the editor before running that command. Escape or **Done** returns to the same cells. Scripts save as you type; an empty or repeated name keeps the previous name without losing the script’s text.

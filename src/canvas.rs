@@ -40,6 +40,7 @@ mod persistence;
 mod pivot;
 mod rows;
 mod rules;
+mod scripts;
 mod sidebar;
 mod spoken;
 mod structure;
@@ -483,6 +484,7 @@ struct Canvas {
     current: usize,
     deleted: Vec<Project>,
     history: history::History,
+    scripts: scripts::State,
     /// Tells whether this is the app in use.
     in_front: fn() -> bool,
     clip: Option<clipboard::Clipboard>,
@@ -598,6 +600,7 @@ impl Canvas {
             current: 0,
             deleted: vec![],
             history: Default::default(),
+            scripts: Default::default(),
             #[cfg(target_os = "macos")]
             in_front: tables_macos_auth::in_front,
             #[cfg(not(target_os = "macos"))]
@@ -728,6 +731,9 @@ impl Canvas {
     }
 
     fn switch_project(&mut self, index: usize, tx: &mut Tx) {
+        if self.scripts.editor.is_some() {
+            self.close_script(tx);
+        }
         self.end_rename(true);
         self.finish(true, tx);
         self.find = Default::default();
@@ -1002,7 +1008,8 @@ impl Canvas {
 
     /// Whether someone is naming, dragging or choosing something.
     fn busy(&self) -> bool {
-        self.renaming.is_some()
+        self.scripts.editor.is_some()
+            || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.menu.is_some()
@@ -1012,6 +1019,9 @@ impl Canvas {
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.scripts.editor.is_some() {
+            return self.script_key(ev, tx);
+        }
         #[cfg(target_os = "macos")]
         if self.google.open {
             // Rune handles dialog focus, activation and Escape.

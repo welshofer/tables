@@ -26,7 +26,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // before 10 there was no choice about completing while typing, and before 11 pivot fields could only
 // group unique values.
 // Before 12 there were no scatter charts, and before 13 charts and text boxes had no persistent ids.
-pub(super) const VERSION: u32 = 14;
+// Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
+pub(super) const VERSION: u32 = 15;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -43,6 +44,8 @@ struct Workspace {
     chart_preview: Option<SavedSource>,
     projects: Vec<SavedProject>,
     deleted: Vec<SavedProject>,
+    #[serde(default)]
+    scripts: Vec<super::scripts::Script>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -460,6 +463,17 @@ impl Workspace {
     fn validate(&self) -> io::Result<()> {
         let mut ids = HashSet::new();
         let mut objects = HashSet::new();
+        for (i, script) in self.scripts.iter().enumerate() {
+            if script.id.is_nil()
+                || !ids.insert(script.id)
+                || script.name.trim().is_empty()
+                || self.scripts[..i]
+                    .iter()
+                    .any(|s| names::same(&s.name, &script.name))
+            {
+                return Err(invalid("Invalid or duplicate script name or ID."));
+            }
+        }
         let mut spreadsheets = HashSet::new();
         for p in self.projects.iter().chain(&self.deleted) {
             if p.id.is_nil() || !ids.insert(p.id) {
@@ -524,6 +538,7 @@ impl Workspace {
                 .map(|(i, range)| SavedSource::new(i, range)),
             projects: s.projects.iter().map(SavedProject::from).collect(),
             deleted: s.deleted.iter().map(SavedProject::from).collect(),
+            scripts: s.scripts.saved.clone(),
         };
         // A quit can arrive while a shrink preview still keeps out-of-bounds
         // blank styles for Escape. Only store cells inside the visible grid.
@@ -568,6 +583,7 @@ impl Workspace {
         s.sidebar = self.sidebar;
         s.inspector = self.inspector;
         s.autocompleting = self.autocompleting;
+        s.scripts.saved = self.scripts;
         s.window = self.window;
         s.initial_layout = false;
         Ok(s)
@@ -804,6 +820,9 @@ impl Canvas {
     }
 
     pub(super) fn leave(&mut self, tx: &mut Tx) {
+        if self.scripts.editor.is_some() {
+            self.close_script(tx);
+        }
         self.end_rename(true);
         self.finish(true, tx);
         self.flush_canvas(tx);

@@ -1,6 +1,6 @@
 //! Whole numbers, angles and statistics.
 
-use super::functions::{Args, mean, sorted};
+use super::functions::{Args, center, mean, sorted};
 use super::value::{ErrorKind, Value, round_half_up};
 
 type Res<T> = Result<T, ErrorKind>;
@@ -66,8 +66,28 @@ fn percentile(ns: &[f64], share: f64, exclusive: bool) -> Res<f64> {
     Ok(ns[low] + (ns[high] - ns[low]) * (at - low as f64))
 }
 
-/// The slope and height of the straight line closest to the points, and how well it fits.
-pub(super) fn line(points: &[(f64, f64)]) -> Res<(f64, f64, f64)> {
+pub(super) struct Line {
+    pub(super) slope: f64,
+    pub(super) height: f64,
+    pub(super) fit: f64,
+    left: f64,
+    low: f64,
+    mx: f64,
+    my: f64,
+}
+
+impl Line {
+    pub(super) fn prediction(&self, x: f64) -> f64 {
+        self.low + (self.my + self.slope * ((x - self.left) - self.mx))
+    }
+
+    pub(super) fn distance(&self, x: f64, y: f64) -> f64 {
+        ((y - self.low) - self.my) - self.slope * ((x - self.left) - self.mx)
+    }
+}
+
+/// Keep the centered fit so predictions do not subtract large offsets.
+pub(super) fn line(points: &[(f64, f64)]) -> Res<Line> {
     // Counted from the first one, so that rounding makes no difference out of equal numbers.
     let &(left, low) = points.first().ok_or(ErrorKind::Div0)?;
     let points = points.iter().map(|(x, y)| (x - left, y - low));
@@ -81,7 +101,15 @@ pub(super) fn line(points: &[(f64, f64)]) -> Res<(f64, f64, f64)> {
     }
     let slope = xy / xx;
     let height = low + my - slope * (left + mx);
-    Ok((slope, height, xy / (xx * yy).sqrt()))
+    Ok(Line {
+        slope,
+        height,
+        fit: xy / (xx * yy).sqrt(),
+        left,
+        low,
+        mx,
+        my,
+    })
 }
 
 pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
@@ -165,8 +193,8 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
             percentile(&sorted(a.first(1).nums(0)?), share, name.ends_with(".EXC"))
         })(),
         "VARP" | "STDEVP" | "AVEDEV" => a.nums(0).and_then(|ns| {
-            let middle = mean(&ns)?;
-            let far = |f: fn(f64) -> f64| ns.iter().map(|n| f(n - middle)).sum::<f64>();
+            let (first, middle) = center(&ns)?;
+            let far = |f: fn(f64) -> f64| ns.iter().map(|n| f((n - first) - middle)).sum::<f64>();
             let n = ns.len() as f64;
             Ok(match name {
                 "AVEDEV" => far(f64::abs) / n,
@@ -186,15 +214,14 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
         }),
         "CORREL" => a.pairs(0, false).and_then(|p| {
             // Without any spread there is nothing to follow.
-            let fit = line(&p)?.2;
+            let fit = line(&p)?.fit;
             fit.is_finite().then_some(fit).ok_or(ErrorKind::Div0)
         }),
-        "SLOPE" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.0)),
-        "INTERCEPT" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.1)),
-        "FORECAST" => a.pairs(1, false).and_then(|p| {
-            let (slope, height, _) = line(&p)?;
-            Ok(height + slope * a.num(0)?)
-        }),
+        "SLOPE" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.slope)),
+        "INTERCEPT" => a.pairs(0, false).and_then(|p| Ok(line(&p)?.height)),
+        "FORECAST" => a
+            .pairs(1, false)
+            .and_then(|p| Ok(line(&p)?.prediction(a.num(0)?))),
         _ => return None,
     })
 }

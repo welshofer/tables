@@ -853,6 +853,13 @@ pub(super) fn mean(ns: &[f64]) -> Res<f64> {
     }
 }
 
+/// Measure from the first value so equal decimals have no rounding spread.
+pub(super) fn center(ns: &[f64]) -> Res<(f64, f64)> {
+    let first = *ns.first().ok_or(ErrorKind::Div0)?;
+    let mean = ns.iter().map(|n| n - first).sum::<f64>() / ns.len() as f64;
+    Ok((first, mean))
+}
+
 /// The number in the middle, or halfway between the two there.
 pub(crate) fn median(ns: Vec<f64>) -> Res<f64> {
     let ns = sorted(ns);
@@ -868,8 +875,8 @@ pub(crate) fn variance(ns: &[f64]) -> Res<f64> {
     if ns.len() < 2 {
         return Err(ErrorKind::Div0);
     }
-    let m = mean(ns)?;
-    Ok(ns.iter().map(|n| (n - m) * (n - m)).sum::<f64>() / (ns.len() - 1) as f64)
+    let (first, mean) = center(ns)?;
+    Ok(ns.iter().map(|n| ((n - first) - mean).powi(2)).sum::<f64>() / (ns.len() - 1) as f64)
 }
 
 /// Few enough numbers to draw in a cell, keeping the highs and lows of long runs.

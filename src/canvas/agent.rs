@@ -7,11 +7,13 @@ use super::pivot::{Group, How, Measure, Pivot, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
+use crate::engine::value::{editable, parse_literal};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
 use crate::mcp::{self, tool};
 use rune::Tx;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value as Json, json};
+use std::borrow::Cow;
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -84,6 +86,8 @@ fn tools() -> Vec<Json> {
                     empty cells, and dates such as 2026-03-01 instead of the text that shows. \
                     Default: false."},
                 "styles": {"type": "boolean", "description": "Also return formatting. Default: false."},
+                "all": {"type": "boolean", "description": "Return everything at once, for programs. \
+                    Default: false, which returns 5,000 cells at most and says how to go on."},
             }),
         ),
         tool(
@@ -357,6 +361,10 @@ fn list(s: &Canvas) -> Json {
             "id": project.id,
             "name": project.name,
             "open": p == s.current,
+            "google": project.google.is_some(),
+            "charts": (0..project.charts.len())
+                .filter(|&i| project.charts[i].kind != super::charts::ChartKind::Text)
+                .map(|i| project.chart_title(i)).collect::<Vec<_>>(),
             "tables": tables.collect::<Vec<_>>(),
         })
     });
@@ -372,6 +380,18 @@ struct Read {
     plain: bool,
     #[serde(default)]
     styles: bool,
+    #[serde(default)]
+    all: bool,
+}
+
+/// What was entered, as someone would type it again. Not even a split second gets lost.
+fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
+    let input = t.sheet.input(at);
+    let text = editable(input, t.sheet.style(at).format);
+    match [input, &text].map(|text| parse_literal(text).0) {
+        [Value::Num(a), Value::Num(b)] if (a - b).abs() > 1e-9 => input.into(),
+        _ => text,
+    }
 }
 
 /// A date as programs write it, with the time if it has one. A length of time is in hours, as in
@@ -450,14 +470,17 @@ fn read(s: &Canvas, a: Read) -> Reply {
         return Ok(out);
     };
     let last = r.max.row;
-    r.max.row = last.min(r.min.row + (READ_LIMIT / r.cols()).max(1) - 1);
+    if !a.all {
+        r.max.row = last.min(r.min.row + (READ_LIMIT / r.cols()).max(1) - 1);
+    }
     let (mut inputs, mut styles, mut notes) = (Map::new(), Map::new(), Map::new());
     let mut rows = vec![];
     for row in r.min.row..=r.max.row {
         let mut cells = vec![];
         for col in r.min.col..=r.max.col {
             let at = Pos::new(col, row);
-            let (shown, input) = (project.results.display(i, at), t.sheet.input(at));
+            let shown = project.results.display(i, at);
+            let input = entered(t, at);
             if input != shown {
                 inputs.insert(at.to_string(), json!(input));
             }

@@ -5,6 +5,8 @@
 mod agent;
 mod calc;
 mod charts;
+#[cfg(unix)]
+pub(super) mod cli;
 mod clipboard;
 mod columns;
 mod commands;

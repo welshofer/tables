@@ -242,12 +242,21 @@ pub fn start() {
 /// Serves tables to a local agent over standard input and output, if that is what the program
 /// was started for: `tables --canvas mcp`, or `tables mcp` for the single-table editor. That one
 /// keeps its words, so agents connected to it never find themselves in other tables.
+/// Also handles the Canvas shell commands before normal startup.
 #[cfg(unix)]
 pub fn serve_mcp() -> bool {
-    let args: Vec<_> = std::env::args().skip(1).take(2).collect();
+    let args: Vec<_> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["--canvas", "mcp"] => mcp::serve(&canvas::SERVICE),
-        ["mcp", ..] | ["--classic", "mcp"] => mcp::serve(&agent::SERVICE),
+        ["--canvas", "mcp", ..] => mcp::serve(&canvas::SERVICE),
+        ["--canvas", command, ..]
+            if !matches!(
+                command,
+                mcp::BEHIND | "--script" | "--snap" | "--tree" | "--settle"
+            ) && (command == "--help" || !command.starts_with('-') || !rune::is_headless()) =>
+        {
+            std::process::exit(canvas::cli::run(&args[1..]));
+        }
+        ["mcp", ..] | ["--classic", "mcp", ..] => mcp::serve(&agent::SERVICE),
         _ => return false,
     }
     true

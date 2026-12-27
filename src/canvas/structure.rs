@@ -97,6 +97,9 @@ impl Project {
         if above_footer {
             self.stretch_footer(self.active.0, at, at, count as u32);
         }
+        if !cols && count > 0 {
+            self.go_on(self.active.0, at, count as u32);
+        }
         let table = &mut self.tables[self.active.0];
         if count < 0 {
             let mut active = self.active.1;
@@ -134,6 +137,7 @@ impl Project {
             });
             self.active = active;
             self.tables[i].rows += count;
+            self.go_on(i, last, count);
             if active.0 == i {
                 let corners = std::iter::once(&mut self.active.1).chain(&mut self.far);
                 for corner in corners.filter(|corner| corner.row == last) {
@@ -143,6 +147,7 @@ impl Project {
             return true;
         }
         self.tables[i].rows += count;
+        self.go_on(i, last + 1, count);
         false
     }
 

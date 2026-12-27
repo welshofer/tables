@@ -258,6 +258,7 @@ impl Canvas {
             let width = rows.iter().map(Vec::len).max().unwrap_or(1);
             (width, rows.len(), width == 1 && rows.len() == 1)
         };
+        let whole = clip.is_some() || repeat;
         let project = &mut self.projects[self.current];
         let i = project.active.0;
         let selection = project.range();
@@ -307,20 +308,24 @@ impl Canvas {
         let at = Pos::new(dest_cols[0], dest_rows[0]);
         let last = Pos::new(*dest_cols.last().unwrap(), *dest_rows.last().unwrap());
         let dst = Rect::new(at, last);
+        // Separate canvases have independent formulas. As with separate documents, pasting into
+        // another one leaves the original intact.
+        let moving = clip.filter(|c| !values_only && c.cut && c.project == self.current);
+        let changed = |c: &Clipboard| {
+            let source = &project.tables[c.table];
+            let mut cells = positions(&c.cols, &c.rows);
+            !c.unchanged(&source.sheet) || cells.any(|p| !source.visible(p))
+        };
+        if moving.is_some_and(changed) {
+            self.refuse("The cut cells changed. Cut them again to move them.", tx);
+            return;
+        }
+        project.grow(i, dst.max.col + 1, dst.max.row + 1);
+        let blank = project.tables[i].before_entry(dest_rows.iter().copied());
         if let Some(c) = clip {
-            // Separate canvases have independent formulas. As with separate
-            // documents, pasting into another one leaves the original intact.
-            let moving = !values_only && c.cut && c.project == self.current;
             let mut qualifier = None;
-            if moving {
+            if moving.is_some() {
                 let source = &mut project.tables[c.table];
-                let mut cells = positions(&c.cols, &c.rows);
-                if !c.unchanged(&source.sheet) || cells.any(|p| !source.visible(p)) {
-                    let why = "The cut cells changed. Cut them again to move them.";
-                    self.notice = Some(why);
-                    tx.announce(why, rune::LiveRegion::Assertive);
-                    return;
-                }
                 if i != c.table {
                     qualifier = Some(names::qualifier(&source.name));
                 }
@@ -331,7 +336,7 @@ impl Canvas {
             c.write(
                 &mut project.tables[i].sheet,
                 [&dest_cols, &dest_rows],
-                moving,
+                moving.is_some(),
                 qualifier.as_deref(),
                 values_only,
             );
@@ -353,9 +358,13 @@ impl Canvas {
         if !values_only && clip.is_some_and(|c| c.cut) {
             self.clip = None;
         }
-        let target = &mut project.tables[i];
-        target.cols = target.cols.max(dst.max.col + 1);
-        target.rows = target.rows.max(dst.max.row + 1);
+        // A line of text can be shorter than others, and hidden columns are left out.
+        let written = |at: Pos| {
+            let field = dest_rows.binary_search(&at.row).ok();
+            let field = field.zip(dest_cols.binary_search(&at.col).ok());
+            field.is_some_and(|(r, c)| whole || c < rows[r].len())
+        };
+        project.tables[i].after_entry(blank, written);
         project.active = (i, at);
         project.far = (!dst.is_single()).then_some(dst.max);
         project.recalculate();

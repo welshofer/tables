@@ -144,7 +144,9 @@ impl Canvas {
                 Format::Menu(_) => as_shown(input).into(),
                 _ => input.into(),
             };
-            sheet.put(at, cell);
+            let blank = p.tables[i].before_entry([at.row]);
+            p.tables[i].sheet.put(at, cell);
+            p.tables[i].after_entry(blank, |_| false);
             p.recalculate();
             self.notice = None;
             self.changed();
@@ -183,16 +185,17 @@ impl Canvas {
                 let input = if on { "FALSE" } else { "TRUE" };
                 let p = self.project_mut();
                 let table = &mut p.tables[i];
-                for at in range
-                    .iter()
-                    .filter(|at| at.row < table.rows && at.col < table.cols)
-                {
-                    let cell = table.sheet.cell(at);
+                let boxes = |at: &Pos| {
+                    let cell = table.sheet.cell(*at).filter(|cell| !cell.is_formula());
                     let check = cell.is_some_and(|c| c.style.format == Format::Checkbox);
-                    if check && !cell.is_some_and(|c| c.is_formula()) && table.visible(at) {
-                        table.sheet.enter(at, input);
-                    }
+                    check && at.row < table.rows && at.col < table.cols && table.visible(*at)
+                };
+                let boxes: Vec<_> = range.iter().filter(boxes).collect();
+                let blank = table.before_entry(boxes.iter().map(|at| at.row));
+                for at in boxes {
+                    table.sheet.enter(at, input);
                 }
+                table.after_entry(blank, |_| false);
                 p.recalculate();
                 self.changed();
                 tx.instant();

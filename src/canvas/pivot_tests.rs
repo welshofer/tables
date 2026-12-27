@@ -16,7 +16,7 @@ const ORDERS: [[&str; 4]; 8] = [
 
 impl Window {
     /// Adds a table in a free place and says which one it is.
-    fn with_table<const N: usize>(&mut self, name: &str, rows: &[[&str; N]]) -> usize {
+    pub(super) fn with_table<const N: usize>(&mut self, name: &str, rows: &[[&str; N]]) -> usize {
         self.rt.update(|s, _| {
             let viewport = s.world_viewport();
             let p = s.project_mut();
@@ -38,7 +38,7 @@ impl Window {
     }
 
     /// Selects a cell wherever it is.
-    fn go(&mut self, i: usize, col: u32, row: u32) {
+    pub(super) fn go(&mut self, i: usize, col: u32, row: u32) {
         self.rt.update(|s, _| {
             let p = s.project_mut();
             p.selected.clear();

@@ -314,20 +314,23 @@ impl Canvas {
 
     /// Pans just enough to show a cell the keyboard moved to.
     pub(super) fn keep_in_view(&self, i: usize, pos: Pos) {
-        const MARGIN: f32 = 16.0;
+        let t = &self.project().tables[i];
+        self.keep_box(i, pos, [t.width(pos.col), t.height(pos.row)]);
+    }
+
+    pub(super) fn keep_box(&self, i: usize, pos: Pos, size: [f32; 2]) {
         let p = self.project();
         if p.zoom < GRID_ZOOM {
             return;
         }
         let (at, covered) = self.cell_place(i, pos);
-        let table = &p.tables[i];
-        let size = [table.width(pos.col), table.height(pos.row)];
         let room = self.world_viewport();
         let mut pan = p.pan.get();
         for axis in 0..2 {
+            let margin = ((room[axis] - covered[axis] - size[axis]) / 2.0).clamp(0.0, 16.0);
             // When a cell is larger than the window, its start matters most.
-            let past = (at[axis] + size[axis] + MARGIN - room[axis]).max(0.0);
-            let short = (covered[axis] + MARGIN - (at[axis] - past)).max(0.0);
+            let past = (at[axis] + size[axis] + margin - room[axis]).max(0.0);
+            let short = (covered[axis] + margin - (at[axis] - past)).max(0.0);
             pan[axis] += short - past;
         }
         if pan != p.pan.get() {

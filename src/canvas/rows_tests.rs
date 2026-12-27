@@ -1,6 +1,175 @@
 use super::*;
+use crate::engine::Value;
 
 const LONG: &str = "Rent for the flat in Lisbon, paid by both of us on the first of each month";
+
+#[test]
+fn move_commands_clear_a_series_that_leaves_its_range_and_save_valid_content() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let range = Rect::new(B2, Pos::new(3, 3));
+    w.rt.click("table-0-A2");
+    w.keys("1\n2\n=A5\n=SUM(A2:A3)\n");
+    w.rt.click("table-0-row-3");
+    w.run("move-rows-up");
+    assert_eq!(w.rt.state.project().results.display(0, Pos::new(0, 4)), "3");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[1].sheet.enter(B2, "=Revenue::C2");
+        p.charts.push(charts::Chart::new(0, range, [0.0, 600.0]));
+        p.charts[0].series = Some(2);
+        p.recalculate();
+    });
+    w.menu("table-0-col-2", "move-cols-left");
+    w.run("move-cols-left");
+    let p = w.rt.state.project();
+    assert_eq!(p.charts[0].range.to_string(), "C2:D4");
+    assert_eq!(p.charts[0].series, None);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].series, None);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$1,900.00");
+    w.rt.click("table-0-title");
+    w.run("add-pivot");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].rows = 7;
+        s.project_mut().recalculate();
+    });
+    let before = w.rt.state.project().tables[2].sheet.clone();
+    w.rt.click("table-0-row-5");
+    w.run("move-rows-down");
+    assert!(w.rt.state.project().tables[2].sheet.same(&before));
+    w.rt.click("table-0-A2");
+    w.keys("1\n1\n");
+    w.rt.click("table-0-B2");
+    w.keys("20\n10\n100\n");
+    for (formula, value) in [
+        ("SUMIF(A2:A3,1,B2)", 30.0),
+        ("MINIFS(B2,A2:A3,1)", 10.0),
+        ("MAXIFS(B2,A2:A3,1)", 20.0),
+    ] {
+        w.rt.click("table-0-C4");
+        w.keys(&format!("={formula}\n"));
+        w.rt.click("table-0-row-1");
+        w.run("move-rows-down");
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(0, Pos::new(2, 3)), Value::Num(value));
+    }
+}
+
+#[test]
+fn move_commands_invalidate_waiting_cuts_on_undo_and_redo_but_not_untouched_cuts() {
+    let link = |w: &mut Window, on: bool| {
+        let p = w.rt.state.project_mut();
+        p.google = on.then(|| google_tests::linked(p));
+        if !on {
+            p.tables.iter_mut().for_each(|t| t.sheet_id = None);
+        }
+    };
+    for redo in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-A2");
+        w.rt.update(|s, tx| s.paste("Same\t\t\t\nSame\t\t\t", tx));
+        w.rt.click("table-1-A1");
+        w.keys("=RAND()\n");
+        let before = w.rt.state.project().results.value(1, Pos::new(0, 0));
+        w.rt.click("table-0-row-1");
+        w.run("move-rows-down");
+        let after = w.rt.state.project().results.value(1, Pos::new(0, 0));
+        if redo {
+            w.shortcut('z');
+        }
+        w.rt.click(if redo { "table-0-A2" } else { "table-0-A3" });
+        w.shortcut('x');
+        link(&mut w, true);
+        w.run(if redo { "redo" } else { "undo" });
+        link(&mut w, false);
+        w.run(if redo { "redo" } else { "undo" });
+        let p = w.rt.state.project();
+        assert_eq!(p.active.1.row, if redo { 2 } else { 1 });
+        let want = if redo { after } else { before };
+        assert_eq!(p.results.value(1, Pos::new(0, 0)), want);
+        w.rt.click("table-1-A2");
+        w.shortcut('v');
+        assert!(w.rt.state.notice.unwrap().contains("cut cells changed"));
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[0].sheet.input(Pos::new(0, 2)), "Same");
+        w.rt.click("table-0-A5");
+        w.shortcut('x');
+        w.rt.click("table-0-row-1");
+        w.run("move-rows-down");
+        w.rt.click("table-1-A2");
+        w.shortcut('v');
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[1].sheet.input(Pos::new(0, 1)), "Events");
+    }
+}
+
+#[test]
+fn move_commands_anchor_on_visible_cells_and_keep_the_moved_selection_in_view() {
+    for cols in [false, true] {
+        let mut w = Window::open();
+        w.rt.set_viewport((315.0 + sidebar::WIDTH + inspector::WIDTH, 440.0), 2.0);
+        w.rt.update(|s, _| {
+            s.inspector = true;
+            let p = s.project_mut();
+            (p.tables[0].cols, p.tables[0].rows) = (20, 80);
+            p.tables[0].hidden_cols.insert(0);
+            p.tables[0].hidden_rows.insert(0);
+            p.tables[1].position.set([5000.0, 0.0]);
+        });
+        w.rt.frame(FRAME);
+        let heading = |n| format!("table-0-{}-{n}", if cols { "col" } else { "row" });
+        w.drag(w.at(&heading(1)), w.at(&heading(3)));
+        let was = w.rt.state.project().reshaped;
+        let mut key = KeyEvent::from(if cols { Key::Right } else { Key::Down });
+        key.mods = Mods::CTRL | Mods::CMD;
+        for _ in 0..10 {
+            w.rt.key(key.clone());
+            w.rt.frame(FRAME);
+            let p = w.rt.state.project();
+            assert!(p.active_visible() && p.far.is_some());
+            let end = p.range().max;
+            let end = if cols {
+                Pos::new(end.col, p.active.1.row)
+            } else {
+                Pos::new(p.active.1.col, end.row)
+            };
+            let shown = |pos| w.rt.presented(&format!("table-0-{pos}")).unwrap().0;
+            let (a, b) = (shown(p.active.1), shown(end));
+            let room = w.rt.presented("canvas").unwrap().0;
+            let axis = usize::from(!cols);
+            assert!(a[axis] >= room[axis] && b[axis] + b[axis + 2] <= room[axis] + room[axis + 2]);
+        }
+        let changes = w.rt.state.project().reshaped - was;
+        assert_eq!(changes, if cols { 10 } else { 0 });
+    }
+}
+
+#[test]
+fn move_commands_recheck_a_filtered_cell_after_committing_its_edit() {
+    let mut w = Window::open();
+    {
+        let p = w.rt.state.project_mut();
+        let t = &mut p.tables[0];
+        (t.cols, t.rows, t.sheet) = (4, 1, Sheet::default());
+        for (c, value) in (0..).zip(["1", "2", "4", "=SUM(A1:B1)"]) {
+            t.sheet.enter(Pos::new(c, 0), value);
+        }
+        p.active = (0, Pos::new(2, 0));
+        p.recalculate();
+        p.filter_command("filter:3:0");
+    }
+    w.rt.invalidate();
+    w.rt.click("table-0-C1");
+    w.keys("5");
+    w.run("move-cols-left");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "5");
+    let sheet = &w.rt.state.project().tables[0].sheet;
+    assert_eq!(sheet.input(Pos::new(3, 0)), "=SUM(A1:B1)");
+}
 
 impl Window {
     fn rows(&self) -> Vec<f32> {

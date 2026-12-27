@@ -142,6 +142,16 @@ impl Clipboard {
 }
 
 impl Canvas {
+    pub(super) fn invalidate_move(&mut self, cols: bool, [first, last]: [u32; 2]) {
+        if let Some(c) = &mut self.clip
+            && c.cut
+            && (c.project, c.table) == (self.current, self.projects[self.current].active.0)
+        {
+            let list = if cols { &c.cols } else { &c.rows };
+            c.moved |= list.iter().any(|n| (first..=last).contains(n));
+        }
+    }
+
     /// Notices when cut cells have gone somewhere else since the last time, whoever added rows or
     /// columns before them. In their old place there could be the same formula by now.
     pub(super) fn check_cut(&mut self) {
@@ -168,7 +178,7 @@ impl Canvas {
     pub(super) fn lose_cut(&mut self, before: Option<(u32, u32)>) {
         let moved = self.clip_size() != before;
         if let Some(clip) = &mut self.clip {
-            clip.moved |= moved;
+            clip.moved |= moved || clip.cut;
         }
     }
 

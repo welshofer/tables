@@ -110,6 +110,10 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Add Row Below", "row-below", "alt+down"),
             Do("Add Column Before", "col-left", "alt+left"),
             Do("Add Column After", "col-right", "alt+right"),
+            Do("Move Columns Left", "move-cols-left", "ctrl+cmd+left"),
+            Do("Move Columns Right", "move-cols-right", "ctrl+cmd+right"),
+            Do("Move Rows Up", "move-rows-up", "ctrl+cmd+up"),
+            Do("Move Rows Down", "move-rows-down", "ctrl+cmd+down"),
             Line,
             Do("Delete Rows", "delete-rows", ""),
             Do("Delete Columns", "delete-cols", ""),
@@ -567,6 +571,16 @@ impl Canvas {
                 let rows = (r.min.row..=r.max.row).filter(|&row| t.row_visible(row));
                 count("Fit", rows.count() as u32, "Row", "Rows")
             }
+            _ if id.starts_with("move-cols-") || id.starts_with("move-rows-") => {
+                let (n, one, many, way) = match id {
+                    "move-cols-left" => (r.cols(), "Column", "Columns", "Left"),
+                    "move-cols-right" => (r.cols(), "Column", "Columns", "Right"),
+                    "move-rows-up" => (r.rows(), "Row", "Rows", "Up"),
+                    "move-rows-down" => (r.rows(), "Row", "Rows", "Down"),
+                    _ => return None,
+                };
+                format!("{} {way}", count("Move", n, one, many))
+            }
             "hide-rows" | "hide-cols" => {
                 let delete = self.menu_title(&id.replace("hide", "delete"))?;
                 delete.replace("Delete", "Hide")
@@ -882,6 +896,9 @@ impl Canvas {
             "function" => self.browse_functions(tx),
             "duplicate" => self.duplicate_objects(tx),
             "fill-down" | "fill-right" => self.fill_selection(id == "fill-right", tx),
+            "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
+                self.move_command(id, tx)
+            }
             "delete-tables" => self.delete_tables(tx),
             "delete" if self.project().chart.is_some() => self.remove_chart(tx),
             "delete" if !self.project().selected.is_empty() => self.delete_tables(tx),

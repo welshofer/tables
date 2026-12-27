@@ -53,6 +53,7 @@ struct Step {
     at: Uuid,
     /// What came from Google. Undoing it would send Google's edits back out.
     merge: bool,
+    reorder: bool,
 }
 
 #[derive(Default)]
@@ -62,6 +63,7 @@ pub(super) struct History {
     redo: Vec<Step>,
     // Canvases undo took away, kept whole in case redo brings them back.
     parked: Vec<Project>,
+    pub(super) reorder: bool,
 }
 
 impl History {
@@ -92,7 +94,7 @@ impl History {
         if let Some(i) = self.redo.iter().rposition(gap) {
             self.redo.drain(..=i);
         }
-        let changes = |s: &Step| !s.before.same_content(&s.after);
+        let changes = |s: &Step| !s.before.same_content(&s.after) || s.reorder && s.at != id;
         self.undo.retain(changes);
         self.redo.retain(changes);
     }
@@ -289,6 +291,7 @@ impl Canvas {
         if !self.settled() {
             return false;
         }
+        let reorder = std::mem::take(&mut self.history.reorder);
         let mut after = self.state();
         let moved = self.push_aside(&after);
         if moved {
@@ -296,7 +299,7 @@ impl Canvas {
             after = self.state();
         }
         let before = self.history.now.replace(after.clone());
-        let Some(before) = before.filter(|b| !after.same_content(b)) else {
+        let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
             return false;
         };
         let at = after.changed(&before);
@@ -306,6 +309,7 @@ impl Canvas {
             after,
             at,
             merge,
+            reorder,
         });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
@@ -344,6 +348,21 @@ impl Canvas {
         self.end_note();
         self.end_text();
         self.record();
+        let pending = if redo {
+            self.history.redo.last()
+        } else {
+            self.history.undo.back()
+        };
+        if pending.is_some_and(|s| {
+            s.reorder
+                && self
+                    .projects
+                    .iter()
+                    .any(|p| p.id == s.at && p.google.is_some())
+        }) {
+            self.refuse(super::moving::LINKED, tx);
+            return;
+        }
         let step = if redo {
             self.history.redo.pop()
         } else {
@@ -360,7 +379,11 @@ impl Canvas {
             );
             return;
         };
-        self.go_to(if redo { &step.after } else { &step.before }, step.at);
+        self.go_to(
+            if redo { &step.after } else { &step.before },
+            step.at,
+            step.reorder,
+        );
         let mut said = step.describe(redo);
         if let Some(link) = self.project_mut().google.as_mut().filter(|_| step.merge) {
             match (redo, link.live) {
@@ -395,7 +418,7 @@ impl Canvas {
             .collect()
     }
 
-    fn go_to(&mut self, to: &State, at: Uuid) {
+    fn go_to(&mut self, to: &State, at: Uuid, reorder: bool) {
         let (tables, size) = (self.table_ids(), self.clip_size());
         // Move canvases whole, so one that returns keeps its link and its place on screen.
         for i in (0..self.projects.len()).rev() {
@@ -423,7 +446,7 @@ impl Canvas {
                 self.projects.insert(i.min(self.projects.len()), project);
             }
             if let Some(p) = self.projects.iter_mut().find(|p| p.id == page.id)
-                && !page.content.matches(p)
+                && (!page.content.matches(p) || reorder && page.id == at)
             {
                 page.restore(p);
             }

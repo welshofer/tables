@@ -11,18 +11,22 @@ use crate::{
 use rune::{Drag, Phase, PopupAnchor, PopupEntry, PopupItem, PopupMenu, Tx};
 
 /// The commands for columns and for rows, in the order that menus have them.
-const COLUMNS: [&str; 7] = [
+const COLUMNS: [&str; 9] = [
     "col-left",
     "col-right",
+    "move-cols-left",
+    "move-cols-right",
     "delete-cols",
     "hide-cols",
     "show-cols",
     "fit-columns",
     "freeze-col",
 ];
-const ROWS: [&str; 7] = [
+const ROWS: [&str; 9] = [
     "row-above",
     "row-below",
+    "move-rows-up",
+    "move-rows-down",
     "delete-rows",
     "hide-rows",
     "show-rows",
@@ -397,8 +401,13 @@ impl Canvas {
             false => menu,
         };
         let hiding: &[&str] = match target {
-            Target::Row(_) => &["hide-rows", "show-rows"],
-            Target::Column(_) => &["hide-cols", "show-cols"],
+            Target::Row(_) => &["hide-rows", "show-rows", "move-rows-up", "move-rows-down"],
+            Target::Column(_) => &[
+                "hide-cols",
+                "show-cols",
+                "move-cols-left",
+                "move-cols-right",
+            ],
             _ => &[],
         };
         let hiding = hiding.iter().filter(|id| self.available(id));
@@ -469,6 +478,9 @@ impl Canvas {
             "paste-values" => return self.paste_values(tx),
             "fit-columns" => self.fit_columns(),
             "fit-rows" => self.fit_selected_rows(),
+            "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
+                return self.move_command(id, tx);
+            }
             "hide-rows" | "hide-cols" => self.project_mut().hide(id == "hide-cols"),
             "show-rows" | "show-cols" => self.project_mut().unhide(id == "show-cols"),
             _ if id.starts_with("copy-stat-") => {

@@ -66,7 +66,7 @@ fn selected_file_is_a_preview_and_account_details_never_enter_the_workspace() {
     }
 }
 
-fn linked(p: &mut Project) -> Link {
+pub(super) fn linked(p: &mut Project) -> Link {
     p.tables[0].sheet_id = Some(0);
     p.tables[1].sheet_id = Some(42);
     let link = Link {

@@ -84,6 +84,22 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
     out
 }
 
+pub(super) fn object(s: &Canvas, id: &str) -> Result<(usize, usize), String> {
+    s.projects
+        .iter()
+        .enumerate()
+        .find_map(|(p, project)| {
+            project
+                .charts
+                .iter()
+                .position(|c| c.id.to_string() == id)
+                .map(|i| (p, i))
+        })
+        .ok_or_else(|| {
+            "There is no chart or text box with that id. Call list_canvases for ids.".into()
+        })
+}
+
 pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) -> Reply {
     let mut target = None;
     let p = if tool == "create_chart" {
@@ -93,20 +109,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
             .chart
             .as_deref()
             .ok_or("Give a chart id from list_canvases objects.")?;
-        let (p, i) = s
-            .projects
-            .iter()
-            .enumerate()
-            .find_map(|(p, project)| {
-                project
-                    .charts
-                    .iter()
-                    .position(|c| c.id.to_string() == id)
-                    .map(|i| (p, i))
-            })
-            .ok_or("There is no chart with that id. Call list_canvases for ids.")?;
+        let (p, i) = object(s, id)?;
         if s.projects[p].charts[i].kind == ChartKind::Text {
-            return Err("That id belongs to a text box; change_chart only changes charts.".into());
+            return Err("That id belongs to a text box. Use change_text.".into());
         }
         target = Some(i);
         p

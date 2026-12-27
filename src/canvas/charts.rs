@@ -178,7 +178,11 @@ impl ChartKind {
 
 impl Project {
     pub(super) fn place_chart(&mut self, c: Chart, viewport: [f32; 2]) -> usize {
-        c.position.set(self.place_object(c.size, viewport));
+        let mut room = c.size;
+        if c.kind == ChartKind::Text {
+            room[1] = room[1].max(140.0);
+        }
+        c.position.set(self.place_object(room, viewport));
         let i = self.charts.len();
         self.charts.push(c);
         i

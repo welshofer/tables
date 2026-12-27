@@ -8,6 +8,8 @@ mod chart_tools;
 mod formatting;
 #[path = "agent_table_format.rs"]
 mod table_format;
+#[path = "agent_text.rs"]
+mod text_tools;
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Measure, Pivot, Source};
@@ -206,6 +208,7 @@ fn tools() -> Vec<Json> {
     tools.push(formatting::tool());
     tools.push(table_format::tool());
     tools.extend(chart_tools::tools());
+    tools.extend(text_tools::tools());
     tools
 }
 
@@ -277,6 +280,7 @@ pub(super) fn call(
         "format_cells" => formatting::cells(s, from(args)?, &who, tx),
         "format_table" => table_format::apply(s, from(args)?, &who, tx),
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
+        "create_text" | "change_text" => text_tools::call(s, tool, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }

@@ -5,6 +5,7 @@
 
 mod anchor;
 mod gather;
+mod way;
 mod wheel;
 
 use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};

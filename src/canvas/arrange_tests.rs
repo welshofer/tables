@@ -1,5 +1,6 @@
 use super::*;
 use rune::{Mods, PhysicalInput};
+use serde_json::json;
 
 impl Window {
     fn modified_click(&mut self, key: &str, mods: Mods) {
@@ -138,4 +139,79 @@ fn a_dragged_table_lines_up_with_others_unless_command_is_held() {
     w.rt.frame(FRAME);
     assert_eq!(left(&w, 1)[0], x0 + 4.0);
     assert!(w.rt.state.guides.is_empty());
+}
+
+#[test]
+fn others_make_room_for_a_table_that_grows() {
+    let mut w = Window::open();
+    let two = [["Item", "Price"], ["Tea", "4"]];
+    let [list, below, last, beside, under] =
+        ["List", "Below", "Last", "Beside", "Under"].map(|name| w.with_table(name, &two));
+    let [wide, high] = w.rt.state.project().tables[list].size();
+    // One below the other, 20 and 8 points apart, one to the right, and one half under the list.
+    let places = [
+        (list, [900.0, 5000.0]),
+        (below, [900.0, 5000.0 + high + 20.0]),
+        (last, [950.0, 5000.0 + 2.0 * high + 28.0]),
+        (beside, [900.0 + wide + 32.0, 5000.0]),
+        (under, [800.0, 5000.0 + high / 2.0]),
+    ];
+    w.rt.update(|s, _| {
+        for (i, at) in places {
+            s.project().tables[i].position.set(at);
+        }
+    });
+    w.rt.frame(FRAME);
+    let at = |w: &Window, i: usize| w.rt.state.project().tables[i].position.get();
+    let moved = |w: &Window| {
+        places.map(|(i, from)| {
+            let to = at(w, i);
+            [to[0] - from[0], to[1] - from[1]]
+        })
+    };
+    let still = [0.0; 2];
+    let grown = |w: &Window| {
+        let size = w.rt.state.project().tables[list].size();
+        [size[0] - wide, size[1] - high]
+    };
+    w.go(list, 0, 1);
+    w.keys("Milk\n");
+    let down = [0.0, grown(&w)[1]];
+    assert!(down[1] > 20.0);
+    assert_eq!(moved(&w), [still, down, down, still, still]);
+    w.act("undo");
+    assert_eq!(moved(&w), [still; 5]);
+    let said = w.rt.state.said.as_ref().map(|said| said.message.as_str());
+    assert_eq!(said, Some("Undid a change to “List”."));
+    // Two at once, as after an update from Google.
+    w.rt.update(|s, _| {
+        for i in [list, below] {
+            s.project_mut().tables[i].rows += 1;
+        }
+    });
+    w.rt.frame(FRAME);
+    let [first, second] = [1.0, 2.0].map(|n| [0.0, n * grown(&w)[1]]);
+    assert_eq!(moved(&w), [still, first, second, still, still]);
+    w.act("undo");
+    assert_eq!(moved(&w), [still; 5]);
+    // Several rows from an agent, and a column.
+    let rows = json!([["Milk", 2], ["Rice", 1], ["Soup", 5]]);
+    w.agent("add_rows", json!({"table": "List", "rows": rows}))
+        .unwrap();
+    let down = [0.0, grown(&w)[1]];
+    assert!(down[1] > 90.0);
+    assert_eq!(moved(&w), [still, down, down, still, still]);
+    w.go(list, 1, 1);
+    w.act("col-right");
+    let right = [grown(&w)[0], 0.0];
+    assert_eq!(moved(&w), [still, down, down, right, still]);
+
+    // What someone puts on top of a table stays there.
+    w.rt.update(|s, _| {
+        s.project().tables[beside].position.set([950.0, 5050.0]);
+    });
+    w.rt.frame(FRAME);
+    w.go(list, 0, 1);
+    w.act("row-below");
+    assert_eq!(at(&w, beside), [950.0, 5050.0]);
 }

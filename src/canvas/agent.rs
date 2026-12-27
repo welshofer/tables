@@ -5,6 +5,7 @@
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Group, How, Measure, Pivot, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
+use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
 use crate::mcp::{self, tool};
@@ -115,6 +116,23 @@ fn tools() -> Vec<Json> {
             }),
         ),
         tool(
+            "evaluate_function",
+            "Work out a function of x for several values of x. Write it as in math: 2x² sin x, \
+             e^(-x), |x - 1|, log2(x), sqrt(x). A power comes first, so -x^2 is negative, 1/2x is \
+             half of x, 2e-3 is 0.002, and angles are in radians. Give the values of x, or from, to \
+             and count for evenly spaced ones. \
+             Nothing changes. Returns pairs of x and y, with null where the function has no value.",
+            true,
+            &["function"],
+            json!({
+                "function": {"type": "string"},
+                "x": {"type": "array", "items": {"type": "number"}},
+                "from": {"type": "number"},
+                "to": {"type": "number"},
+                "count": {"type": "integer", "description": "How many values from the first to the last, 2 to 1000. Default: 21."},
+            }),
+        ),
+        tool(
             "write_cells",
             "Write a block of cells. Cells beyond the last row or column make the table larger. Returns where it wrote, what the formulas there come \
              to, and the errors now on the canvas, up to 100 of each and how many more there are.",
@@ -168,6 +186,7 @@ pub(super) fn call(
         }
         "read_table" => read(s, from(args)?),
         "summarize_table" => summarize(s, from(args)?),
+        "evaluate_function" => evaluate(from(args)?),
         "write_cells" => write(s, from(args)?, &who, tx),
         "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
@@ -519,6 +538,9 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
     let (p, i) = find(s, &a.table)?;
     let project = &s.projects[p];
     let (t, results) = (&project.tables[i], &project.results);
+    if t.failed {
+        return Err(format!("“{}” can’t be shown right now.", t.name));
+    }
     let groups = |names: &[String]| -> Result<Vec<_>, String> {
         let cols = names.iter().map(|name| column(project, i, name));
         cols.map(|col| Ok(Group { col: col? })).collect()
@@ -557,6 +579,40 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
     let rows: Vec<Vec<_>> = (0..table.rows).map(|r| row(r).collect()).collect();
     let total = t.total_row(&project.results, i).map(|row| row + 1);
     Ok(json!({"id": t.id, "name": t.name, "rows": rows, "left_out_total_row": total}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Evaluate {
+    function: String,
+    #[serde(default)]
+    x: Vec<f64>,
+    from: Option<f64>,
+    to: Option<f64>,
+    count: Option<u32>,
+}
+
+fn evaluate(a: Evaluate) -> Reply {
+    const MOST: usize = 1000;
+    let function = Math::read(&a.function)?;
+    let xs = match (a.x.is_empty(), a.from, a.to) {
+        (false, None, None) => a.x,
+        (true, Some(from), Some(to)) => {
+            let last = a.count.unwrap_or(21).clamp(2, MOST as u32) - 1;
+            let part = |n: u32| f64::from(n) / f64::from(last);
+            let xs = (0..=last).map(|n| from * (1.0 - part(n)) + to * part(n));
+            xs.collect()
+        }
+        _ => return Err("Give either the values of x, or both from and to.".into()),
+    };
+    if xs.len() > MOST {
+        return Err(format!("Give at most {MOST} values of x at a time."));
+    }
+    let pairs = xs.into_iter().map(|x| {
+        let y = function.at(x);
+        json!([number(x), y.is_finite().then(|| number(y))])
+    });
+    Ok(json!({"values": pairs.collect::<Vec<_>>()}))
 }
 
 type Rows = Vec<Vec<Json>>;

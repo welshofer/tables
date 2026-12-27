@@ -1,6 +1,7 @@
 //! The spreadsheet itself: values, formulas, and edits. Nothing here knows about the UI.
 
 mod calendar;
+pub mod curve;
 pub mod date;
 pub mod delimited;
 pub mod eval;

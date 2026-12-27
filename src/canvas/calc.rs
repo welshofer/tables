@@ -52,6 +52,7 @@ impl Results {
             left += t.cols;
         }
         self.calc.bands = self.bands.iter().map(|band| band.min.col).collect();
+        self.calc.references.inputs.clear();
         for (i, table) in tables.iter().enumerate() {
             for (&p, cell) in table.sheet.cells() {
                 // A resize preview can temporarily hide formatted empty cells.
@@ -60,6 +61,10 @@ impl Results {
                 }
                 let mut cell = cell.clone();
                 if cell.is_formula() {
+                    self.calc
+                        .references
+                        .inputs
+                        .insert(self.address(i, p), cell.input.clone());
                     cell.input = self.formula(tables, i, &cell.input).into();
                 }
                 self.sheet.put(self.address(i, p), cell);

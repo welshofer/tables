@@ -39,6 +39,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ABS" "number" "Size of a number without its sign";
     "ACOS" "number" "Angle in radians with this cosine";
     "ACOSH" "number" "Inverse hyperbolic cosine";
+    "ADDRESS" "row, column, [absolute], [a1], [table]" "Makes a cell address. ADDRESS(2, 2) gives “$B$2”.";
     "AND" "condition, …" "True when every condition is true";
     "ARABIC" "text" "Turns a Roman numeral into a number";
     "ASIN" "number" "Angle in radians with this sine";
@@ -114,6 +115,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
     "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
+    "FORMULATEXT" "cell" "Shows the formula in a cell. FORMULATEXT(B2) shows what was typed in B2.";
     "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
     "GAMMA" "number" "Gamma function of a number";
     "GAMMALN" "number" "Natural logarithm of the gamma function";
@@ -317,8 +319,8 @@ const MAX_TEXT: usize = 32_768;
 
 /// Evaluated arguments with typed access. `a.num(1)?` reads the second as a number.
 pub(super) struct Args<'e, 'v> {
-    env: &'e Env<'v>,
-    args: &'e [Expr],
+    pub(super) env: &'e Env<'v>,
+    pub(super) args: &'e [Expr],
 }
 
 impl Args<'_, '_> {
@@ -888,6 +890,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         Ok(Value::text(s))
     };
     match name {
+        "ADDRESS" | "FORMULATEXT" => super::indirection::call(env, name, args),
         // Totals
         "SUM" => num(a.nums(0)?.iter().sum()),
         "PRODUCT" => {

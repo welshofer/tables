@@ -7,6 +7,7 @@ pub mod delimited;
 mod engineering;
 pub mod eval;
 pub mod functions;
+mod indirection;
 mod maths;
 mod money;
 pub mod parse;

@@ -837,6 +837,7 @@ pub struct Calc {
     began: (u64, f64),
     /// Where the tables begin that share this sheet.
     pub(crate) bands: Vec<u32>,
+    pub(crate) references: super::indirection::References,
 }
 
 struct Formula {
@@ -982,6 +983,8 @@ impl Calc {
                 }
                 let env = Env {
                     values: &self.values,
+                    sheet,
+                    references: &self.references,
                     used,
                     at: p,
                     now,

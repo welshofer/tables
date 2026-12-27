@@ -768,7 +768,7 @@ impl Project {
         let sources: Vec<_> = tables.clone().map(|i| self.pivot_source(i)).collect();
         let pivots: Vec<_> = tables.filter(|&i| sources[i].is_some()).collect();
         let reads = |i: usize, input: &str| {
-            let refs = names::references(input).into_iter();
+            let refs = names::value_references(input).into_iter();
             refs.filter_map(move |r| Some((r.source(&self.tables, i)?, r.reference.rect())))
         };
         // What each formula reads counts as it stands there, inside of a table or not, since

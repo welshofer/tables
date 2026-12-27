@@ -70,8 +70,22 @@ impl Expr {
                 a.each_ref(f);
                 b.each_ref(f);
             }
+            // Formula text reads the input, not the calculated value.
+            Expr::Call(name, args) if name == "FORMULATEXT" => {
+                args.iter().for_each(|a| a.each_address(f));
+            }
             Expr::Call(_, args) => args.iter().for_each(|a| a.each_ref(f)),
             _ => {}
+        }
+    }
+
+    fn each_address(&self, f: &mut impl FnMut(&Reference)) {
+        match self {
+            Expr::Ref(_) | Expr::Name(_) => {}
+            Expr::Call(name, args) if name == "LET" => {
+                args.iter().for_each(|a| a.each_address(f));
+            }
+            _ => self.each_ref(f),
         }
     }
 }

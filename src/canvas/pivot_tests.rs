@@ -81,6 +81,38 @@ impl Window {
 }
 
 #[test]
+fn address_text_functions_do_not_make_a_pivot_value_cycle() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Sales",
+        &[
+            ["Kind", "Group", "Pointer", "Amount"],
+            ["a", "=FORMULATEXT(C2)", "=1", "1"],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    w.pivot(|p| {
+        p.rows[0].col = 1;
+        p.values = vec![Measure {
+            col: 3,
+            how: How::Sum,
+        }];
+    });
+    w.go(i, 2, 1);
+    w.keys("='Sales Pivot'::B2\n");
+    assert!(!w.rt.state.project().tables.last().unwrap().failed);
+    let p = w.rt.state.project();
+    assert_eq!(
+        p.results.value(p.tables.len() - 1, B2),
+        crate::engine::Value::Num(1.0)
+    );
+    w.go(i, 1, 1);
+    w.keys("=FORMULATEXT(LET(r,C2,r))\n");
+    assert!(!w.rt.state.project().tables.last().unwrap().failed);
+}
+
+#[test]
 fn rows_are_summed_up_for_each_group() {
     let mut w = Window::open();
     w.with_table("Orders", &ORDERS);

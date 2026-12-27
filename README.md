@@ -247,6 +247,8 @@ You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the si
 
 **LET** gives names to values, so a long formula reads well: `=LET(net, SUM(B2:B5), tax, net*20%, net+tax)`. Each name counts in everything that follows it, can stand for a range of cells, and is offered while you type.
 
+**ADDRESS** makes an address: `=ADDRESS(2, 2)` gives `$B$2`; optional arguments choose relative addresses, R1C1 notation and a table name. **FORMULATEXT** shows what was typed in a formula cell, including across tables: `=FORMULATEXT(Revenue::D2)`. It follows edited formulas, renamed tables and inserted rows, and returns `#N/A` for a cell without a formula. These two functions stay local when sending to Google Sheets.
+
 Functions for statistics cover correlation and regression, covariance, percentiles and ranks, skewness and kurtosis, and the normal and Student’s t distributions with their inverses and confidence intervals. **NORM.S.DIST** takes other arguments in Google Sheets, so a cell with it isn’t sent there. Use **NORMSDIST** instead.
 
 **CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.

@@ -47,9 +47,18 @@ impl Project {
     /// `Column B, Sales`
     pub(super) fn column_name(&self, i: usize, col: u32) -> String {
         let title = self.results.display(i, Pos::new(col, 0));
-        match self.tables[i].sheet.header && !title.is_empty() {
+        let name = match self.tables[i].sheet.header && !title.is_empty() {
             true => format!("Column {}, {title}", col_name(col)),
             false => format!("Column {}", col_name(col)),
+        };
+        if self.tables[i]
+            .filter
+            .as_ref()
+            .is_some_and(|f| f.on(col).is_some())
+        {
+            format!("{name}, filtered")
+        } else {
+            name
         }
     }
 

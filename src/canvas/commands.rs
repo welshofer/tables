@@ -1,5 +1,6 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
+use super::view::{GUTTER, HEAD};
 use super::{Canvas, Table, names, pivot};
 use crate::quick::{Action, Quick};
 use crate::{
@@ -7,7 +8,74 @@ use crate::{
     edit::Place,
     engine::{Pos, Rect, Style},
 };
-use rune::{Drag, Phase, PointerPress, PopupItem, Tx};
+use rune::{Drag, Phase, PopupAnchor, PopupEntry, PopupItem, PopupMenu, Tx};
+
+/// The commands for columns and for rows, in the order that menus have them.
+const COLUMNS: [&str; 7] = [
+    "col-left",
+    "col-right",
+    "delete-cols",
+    "hide-cols",
+    "show-cols",
+    "fit-columns",
+    "freeze-col",
+];
+const ROWS: [&str; 7] = [
+    "row-above",
+    "row-below",
+    "delete-rows",
+    "hide-rows",
+    "show-rows",
+    "fit-rows",
+    "freeze-row",
+];
+
+fn group_menu(menu: PopupMenu, cols: bool) -> PopupMenu {
+    let primary = if cols { COLUMNS } else { ROWS };
+    let cells = [
+        "cut",
+        "copy",
+        "copy-selection-csv",
+        "paste",
+        "paste-values",
+        "clear",
+        "clear-style",
+        "note",
+        "delete-notes",
+    ];
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    let mut edit = PopupMenu::new();
+    let mut options = PopupMenu::new();
+    for entry in menu.entries {
+        match entry {
+            PopupEntry::Separator => {}
+            PopupEntry::Item(item) if primary.contains(&item.id.as_str()) => first.push(item),
+            PopupEntry::Item(item) if cells.contains(&item.id.as_str()) => edit = edit.item(item),
+            PopupEntry::Item(item) if [COLUMNS, ROWS].concat().contains(&item.id.as_str()) => {
+                options = options.item(item)
+            }
+            PopupEntry::Submenu { title, menu, .. } if title == "Table Options" => {
+                options.entries.extend(menu.entries);
+            }
+            PopupEntry::Submenu { title, menu, .. } if title == "Copy Calculation" => {
+                edit = edit.submenu(title, menu);
+            }
+            entry => rest.push(entry),
+        }
+    }
+    let mut menu = PopupMenu::new();
+    for id in primary {
+        if let Some(i) = first.iter().position(|item| item.id == id) {
+            menu = menu.item(first.remove(i));
+        }
+    }
+    menu = menu.separator();
+    menu.entries.extend(rest);
+    menu.separator()
+        .submenu("Table Options", options)
+        .submenu("Edit Cells", edit)
+}
 
 /// Where one can go to: the name of a table, its columns and which of its rows are shown.
 struct Spot {
@@ -225,7 +293,41 @@ impl Canvas {
         }
     }
 
-    pub(super) fn context_menu(&mut self, i: usize, target: Target, at: PointerPress, tx: &mut Tx) {
+    pub(super) fn heading_menu(&mut self, i: usize, target: Target, tx: &mut Tx) {
+        let name = match target {
+            Target::Column(c) => format!("col-{c}"),
+            Target::Row(r) => format!("row-{r}"),
+            Target::Cell(at) => at.to_string(),
+            Target::All => "corner".into(),
+        };
+        let key = format!("table-{i}-{name}");
+        tx.read_elements(move |s: &mut Canvas, elements, tx| {
+            let shown = elements.iter().any(|e| {
+                e.key.as_deref() == Some(&key) && e.visible[2] > 0.0 && e.visible[3] > 0.0
+            });
+            if !shown {
+                let t = &s.project().tables[i];
+                let at = target.endpoints(t, s.project().pan.get(), None).0;
+                s.reveal_cell(i, at);
+                let mut pan = s.project().pan.get();
+                match target {
+                    Target::Column(_) => pan[1] += HEAD,
+                    Target::Row(_) => pan[0] += GUTTER,
+                    _ => {}
+                }
+                s.project().pan_to(pan);
+            }
+            s.context_menu(i, target, key, tx);
+        });
+    }
+
+    pub(super) fn context_menu(
+        &mut self,
+        i: usize,
+        target: Target,
+        at: impl Into<PopupAnchor>,
+        tx: &mut Tx,
+    ) {
         self.deselect_chart();
         self.end_rename(true);
         self.finish(true, tx);
@@ -233,11 +335,13 @@ impl Canvas {
         self.notice = None;
         let p = self.project_mut();
         let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), None);
-        if !p.selected.is_empty()
-            || p.active.0 != i
-            || !p.range().contains(start)
-            || !p.range().contains(end)
-        {
+        let within = p.active.0 == i && p.range().contains(start);
+        let kept = match target {
+            Target::Column(_) => within && p.whole()[0],
+            Target::Row(_) => within && p.whole()[1],
+            _ => within && p.range().contains(end),
+        };
+        if !p.selected.is_empty() || !kept {
             p.active = (i, start);
             p.far = target.far(start, end);
         }
@@ -273,9 +377,31 @@ impl Canvas {
             _ => &[],
         };
         let hiding = hiding.iter().filter(|id| self.available(id));
-        let menu = hiding.fold(menu, |menu, &id| {
+        let mut menu = hiding.fold(menu, |menu, &id| {
             menu.item(PopupItem::new(id, self.menu_title(id).unwrap_or_default()))
         });
+        if matches!(target, Target::Column(_) | Target::Row(_)) {
+            menu = menu
+                .separator()
+                .item(PopupItem::new("fit-rows", "Fit Selected Rows"))
+                .item(PopupItem::new("sort-more", "Sort by Several Columns…"))
+                .item(PopupItem::new("filter-more", "Filter Rows…"));
+            let options = [
+                ("header", "Header Row"),
+                ("header-col", "Header Column"),
+                ("footer", "Footer Row"),
+                ("banded", "Alternating Rows"),
+                ("gridlines", "Gridlines"),
+                ("fill-down", "Fill Down"),
+                ("fill-right", "Fill Right"),
+            ];
+            let options = options.into_iter().map(|(id, title)| {
+                PopupItem::new(id, title).checked(self.checked(id).unwrap_or(false))
+            });
+            menu = menu.submenu("Table Options", PopupMenu::new().items(options));
+            self.name_menu(&mut menu);
+            menu = group_menu(menu, matches!(target, Target::Column(_)));
+        }
         self.changed();
         tx.popup_menu(menu, at, |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
@@ -284,12 +410,29 @@ impl Canvas {
         });
     }
 
+    fn name_menu(&self, menu: &mut PopupMenu) {
+        for entry in &mut menu.entries {
+            match entry {
+                PopupEntry::Item(item) => {
+                    if let Some(title) = self.menu_title(&item.id) {
+                        item.title = title;
+                    }
+                    item.enabled = self.available(&item.id);
+                }
+                PopupEntry::Submenu { menu, .. } => self.name_menu(menu),
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn command(&mut self, id: &str, tx: &mut Tx) {
         self.notice = None;
         if pivot::changes_cells(id) && self.is_fixed(tx) {
             return;
         }
         match id {
+            "sort-more" | "filter-more" | "header" | "header-col" | "footer" | "banded"
+            | "gridlines" | "fill-down" | "fill-right" => return self.act(id, tx),
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
             "paste" => return tx.request_paste(),

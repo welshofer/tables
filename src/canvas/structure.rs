@@ -101,6 +101,9 @@ impl Project {
             self.go_on(self.active.0, at, count as u32);
         }
         let table = &mut self.tables[self.active.0];
+        if cols && count > 0 {
+            table.dress_columns(at, count as u32);
+        }
         if count < 0 {
             let mut active = self.active.1;
             if cols {

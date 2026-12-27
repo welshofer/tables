@@ -507,8 +507,8 @@ struct Canvas {
     snapped: [f32; 2],
     viewport: [f32; 2],
     resizing: Option<usize>,
-    /// The hidden rows and columns of all tables and the active cell, as they were before a resize.
-    put_away: (Vec<[BTreeSet<u32>; 2]>, (usize, Pos)),
+    /// Hidden rows and columns, the active cell, and the table before a resize.
+    put_away: (Vec<[BTreeSet<u32>; 2]>, (usize, Pos), Option<Table>),
     /// The dot at the selection's corner while it is being pulled.
     pull: Option<fill::Pull>,
     renaming: Option<Rename>,
@@ -606,7 +606,7 @@ impl Canvas {
             snapped: [0.0; 2],
             viewport: [0.0; 2],
             resizing: None,
-            put_away: (vec![], (0, Pos::new(0, 0))),
+            put_away: (vec![], (0, Pos::new(0, 0)), None),
             pull: None,
             renaming: None,
             title: TextEdit::new(""),

@@ -137,6 +137,10 @@ impl Canvas {
         if kind != Some("table") || i >= p.tables.len() {
             return false;
         }
+        if matches!(name, "add-column" | "add-row") {
+            self.add_end(i, name == "add-column", tx);
+            return true;
+        }
         let number = |kind: &str| name.strip_prefix(kind)?.parse().ok();
         let target = match (number("col-"), number("row-")) {
             (Some(col), _) => Some(Target::Column(col)),

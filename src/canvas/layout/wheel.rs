@@ -45,15 +45,18 @@ fn zoomed(zoom: f32, ev: &WheelEvent, natural: bool) -> f32 {
 
 impl Canvas {
     pub(in crate::canvas) fn wheel(&mut self, ev: WheelEvent, tx: &mut Tx) -> bool {
+        let zoomed_here = self.project().zoomed_here.get();
         if ev.phase == GesturePhase::Began {
-            self.touched = Some((self.project().pan.get(), tx.clock()));
+            self.touched = Some((self.project().pan.get(), zoomed_here, tx.clock()));
         }
         if ev.mods == Mods::ALT {
-            if let Some((pan, clock)) = self.touched.take()
+            if let Some((pan, zoomed_there, clock)) = self.touched.take()
                 && tx.clock() - clock < LATE
                 && !self.dragging()
             {
-                self.project_mut().pan_to(pan);
+                let p = self.project_mut();
+                p.pan_to(pan);
+                p.zoomed_here.set(zoomed_there);
             }
             let zoom = self.project().zoom;
             self.zoom_at(zoomed(zoom, &ev, natural()), [ev.x, ev.y], tx);
@@ -69,6 +72,10 @@ impl Canvas {
         let [dx, dy] = p.logical([ev.dx, ev.dy]);
         p.pan_to([x + dx, y + dy]);
         let (zoom, redraw) = (p.zoom, p.redraw_on_pan());
+        let (p, anchor) = (self.project(), self.anchor.as_ref());
+        if zoomed_here && anchor.is_some_and(|anchor| anchor.hardly_moved(p)) {
+            p.zoomed_here.set(true);
+        }
         tx.request_poll();
         if let Some(([x, y], [left, top])) = dot.zip(self.dot())
             && let Some(pull) = &mut self.pull

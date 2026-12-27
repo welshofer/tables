@@ -59,15 +59,25 @@ impl Anchor {
         self.pan_at(to)
     }
 
-    /// Whether nothing but zooming happened since. The pointer and the canvas may tremble a little,
-    /// and a little more while the corner holds the canvas back, as the way back would be long.
+    /// How far the pointer and the canvas may tremble. That is a little more while the corner holds
+    /// the canvas back, as the way back would be long.
+    fn room(&self, zoom: f32) -> f32 {
+        let held = apart(self.pan_at(zoom), self.pan) * zoom;
+        held.clamp(2.0 * DRAG_THRESHOLD, 3.0 * DRAG_THRESHOLD)
+    }
+
+    /// Whether nothing but zooming happened since.
     pub(super) fn holds(&self, p: &Project, pointer: [f32; 2]) -> bool {
-        let held = apart(self.pan_at(p.zoom), self.pan) * p.zoom;
-        let room = held.clamp(2.0 * DRAG_THRESHOLD, 3.0 * DRAG_THRESHOLD);
-        apart(self.pan, p.pan.get()) * p.zoom <= room
+        let room = self.room(p.zoom);
+        p.zoomed_here.get()
             && apart(self.pointer, pointer) <= room
             && apart(self.at, pointer) <= 3.0 * room
             && self.project == p.id
             && self.selection == Place::of(p)
+    }
+
+    /// Whether the canvas has hardly moved since, as fingers tremble without Option, too.
+    pub(super) fn hardly_moved(&self, p: &Project) -> bool {
+        apart(self.pan, p.pan.get()) * p.zoom <= self.room(p.zoom)
     }
 }

@@ -108,6 +108,7 @@ impl Project {
 
     pub(super) fn pan_to(&self, pos: [f32; 2]) {
         let pos = pos.map(|v| v.min(EDGE / self.zoom));
+        self.zoomed_here.set(false);
         self.pan.set(pos);
         self.dot_offset
             .set(pos.map(|v| (v * self.zoom).rem_euclid(PITCH)));
@@ -393,7 +394,9 @@ impl Canvas {
         let mut anchor = last.unwrap_or_else(|| Anchor::new(p, at));
         let pan = anchor.follow(p.zoom, next, at);
         self.set_camera(next, pan, tx);
-        (anchor.pointer, anchor.pan) = (at, self.project().pan.get());
+        let p = self.project();
+        p.zoomed_here.set(true);
+        (anchor.pointer, anchor.pan) = (at, p.pan.get());
         self.anchor = Some(anchor);
     }
 
@@ -440,8 +443,10 @@ impl Canvas {
             }
         };
         // About the middle of the window, but what is at an edge of the canvas stays there. Right
-        // after another zoom, it goes on from that.
-        let last = self.anchor.as_ref().filter(|a| a.holds(p, a.pointer));
+        // after another zoom, it goes on from that, unless the inspector covers the place by now.
+        let inside = |at: [f32; 2]| (0..2).all(|axis| at[axis] <= self.viewport[axis]);
+        let last = self.anchor.as_ref();
+        let last = last.filter(|a| inside(a.pointer) && a.holds(p, a.pointer));
         let pan = p.pan.get();
         let middle = [0, 1].map(|axis| match pan[axis] * p.zoom > EDGE - 0.5 {
             true => EDGE,

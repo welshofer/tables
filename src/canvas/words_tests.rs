@@ -13,6 +13,45 @@ impl Window {
 }
 
 #[test]
+fn what_is_being_typed_ends_before_something_else_begins() {
+    let mut w = Window::open();
+    let tables = w.rt.state.project().tables.len();
+    w.act("add-text");
+    w.keys("Notes");
+    w.rt.update(|s, _| s.project().pan_to([0.0; 2]));
+    w.rt.frame(FRAME);
+    // Moving a table selects that, and then the keys are about it.
+    let (x, y) = w.at("table-0-title");
+    w.drag((x, y), (x + 60.0, y + 40.0));
+    assert_eq!(words(&w).title.as_deref(), Some("Notes"));
+    w.press(Key::Backspace);
+    assert_eq!(w.rt.state.project().tables.len(), tables - 1);
+    assert_eq!(words(&w).title.as_deref(), Some("Notes"));
+    w.act("undo");
+
+    // A new canvas and the entry before it are two steps.
+    w.rt.click("table-0-B2");
+    w.keys("7");
+    w.rt.update(|s, tx| s.new_project(tx));
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.act("undo");
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+
+    // VoiceOver can remove a chart while its title is being typed.
+    w.act("add-chart");
+    let chart = w.rt.state.project().charts.len() - 1;
+    w.rt.update(|s, tx| s.rename(Rename::Chart(chart), tx));
+    w.keys("Costs");
+    w.act("delete");
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().charts.len(), chart);
+    w.act("undo");
+    assert_eq!(words(&w).title.as_deref(), Some("Costs"));
+}
+
+#[test]
 fn a_text_box_is_typed_moved_and_made_wider_like_everything_else() {
     let workspace = persistence_tests::Workspace::new();
     let mut w = workspace.open();

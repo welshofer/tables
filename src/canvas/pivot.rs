@@ -10,14 +10,15 @@ use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value
 use rune::{LiveRegion, Tx};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
 const TOTAL: &str = "Grand Total";
 const NO_VALUE: &str = "(blank)";
 /// The columns of a pivot table are as wide as their contents at first, up to this.
 const WIDE: f32 = 260.0;
-const FIXED: &str = "The cells of a pivot table come from its source. Change them there.";
+pub(super) const FIXED: &str =
+    "The cells of a pivot table come from its source. Change them there.";
 
 /// What a pivot table shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -369,12 +370,28 @@ impl Pivot {
         }
     }
 
-    /// Follows its columns when some are added to the source or deleted there.
-    fn splice(&mut self, edit: Splice) {
-        let follow = |col: &mut u32| edit.moved(*col).map(|at| *col = at).is_some();
+    /// Follows its columns when they move. Without a place for one it goes without.
+    fn follow(&mut self, to: impl Fn(u32) -> Option<u32>) {
+        let follow = |col: &mut u32| to(*col).map(|at| *col = at).is_some();
         self.rows.retain_mut(|g| follow(&mut g.col));
         self.cols.retain_mut(|g| follow(&mut g.col));
         self.values.retain_mut(|m| follow(&mut m.col));
+    }
+
+    /// Finds its columns by their headings, after some may have been added to the source or
+    /// deleted there while this was on the clipboard. Says whether all are there.
+    pub(super) fn find_again(&mut self, old: &[String], new: &[String]) -> bool {
+        let place = |col: u32| {
+            let name = old.get(col as usize).filter(|name| !name.is_empty())?;
+            let mut named = (0..).zip(new).filter(|(_, other)| *other == name);
+            match (named.next(), named.next()) {
+                (Some((at, _)), None) => Some(at),
+                _ => None,
+            }
+        };
+        let found = self.fields().all(|col| place(col).is_some());
+        self.follow(place);
+        found
     }
 
     /// The columns it reads.
@@ -554,7 +571,73 @@ impl Pivot {
     }
 }
 
+/// Where the columns or rows of a chart are after there are more groups or fewer. One that shows
+/// all of them goes on doing so, with or without their totals.
+fn follow((from, to): (u32, u32), whole: bool, old: [u32; 3], new: [u32; 3]) -> (u32, u32) {
+    let ([_, end, _], [_, new_end, len]) = (old, new);
+    let moved = |at: u32| (at + new_end).saturating_sub(end).min(len - 1);
+    let (from, to) = match from >= end {
+        true => (moved(from), moved(to)),
+        false if whole => (from, moved(to)),
+        false => (from, to.min(new_end.max(1) - 1)),
+    };
+    (from.min(to), to)
+}
+
+/// Says that pivot tables became ordinary ones.
+pub(super) fn settled(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [name] => format!("“{name}” keeps what it shows, as an ordinary table."),
+        _ => format!("{} pivot tables keep what they show.", names.len()),
+    }
+}
+
 impl Table {
+    /// Where the groups of a pivot table begin and end, and where their totals end: its columns
+    /// and its rows. That is about the cells it has, also when other fields were just chosen.
+    pub(super) fn groups(&self) -> [[u32; 3]; 2] {
+        if let Some(groups) = self.grouped {
+            return groups;
+        }
+        let pivot = self.pivot.as_ref();
+        let left = pivot.map_or(1, |p| p.rows.len().max(1) as u32);
+        let across = pivot.filter(|p| !p.cols.is_empty());
+        let totals = across.map_or(0, |p| p.values.len().max(1) as u32);
+        let end = self.cols.saturating_sub(totals).max(1);
+        let rows = self.rows - u32::from(self.is_footer(self.rows - 1));
+        [
+            [left.min(self.cols - 1), end, self.cols],
+            [u32::from(self.sheet.header), rows, self.rows],
+        ]
+    }
+
+    /// Whether a range has all groups of a pivot table: across, and down.
+    pub(super) fn covered(&self, r: Rect) -> [bool; 2] {
+        let all = |from, to, [first, end, _]: [u32; 3]| from <= first && to + 1 >= end;
+        let [cols, rows] = self.groups();
+        let across = all(r.min.col, r.max.col, cols);
+        [across, all(r.min.row, r.max.row, rows)].map(|all| all && self.pivot.is_some())
+    }
+
+    /// Makes an ordinary table of a pivot table, with what it shows. Values that were missing for
+    /// others weren't shown.
+    fn detach(&mut self) {
+        (self.pivot, self.grouped) = (None, None);
+        if std::mem::take(&mut self.failed) {
+            for at in self
+                .sheet
+                .cells()
+                .keys()
+                .skip(1)
+                .copied()
+                .collect::<Vec<_>>()
+            {
+                self.sheet.put(at, Cell::default());
+            }
+        }
+    }
+
     /// Takes on new cells and says whether anything is different.
     fn refill(&mut self, mut made: Made) -> bool {
         made.cells
@@ -589,6 +672,16 @@ impl Project {
         at.filter(|at| *at != i)
     }
 
+    /// What the columns of a table are headed.
+    pub(super) fn headings(&self, i: usize) -> Vec<String> {
+        let t = &self.tables[i];
+        let heading = |col| match t.sheet.header {
+            true => self.results.display(i, Pos::new(col, 0)),
+            false => String::new(),
+        };
+        (0..t.cols).map(heading).collect()
+    }
+
     /// Whether a range of a table is there, also after a pivot table got smaller.
     pub(super) fn has_cells(&self, (i, r): (usize, Rect)) -> bool {
         self.tables.get(i).is_some_and(|t| t.clamp(r.max) == r.max)
@@ -599,18 +692,72 @@ impl Project {
         self.cells_selected() && self.tables[self.active.0].pivot.is_some()
     }
 
-    /// Pivot tables follow the columns of a table when it gets some or loses some.
-    pub(super) fn splice_pivots(&mut self, source: usize, edit: Splice) {
-        let id = self.tables[source].id;
-        let pivots = self.tables.iter_mut().filter_map(|t| t.pivot.as_mut());
-        pivots
-            .filter(|p| p.source == id)
-            .for_each(|p| p.splice(edit));
+    /// The pivot tables that read cells which depend on what they show, directly or through other
+    /// tables. They could never be right.
+    fn circular(&self) -> Vec<usize> {
+        let tables = 0..self.tables.len();
+        let sources: Vec<_> = tables.clone().map(|i| self.pivot_source(i)).collect();
+        let pivots: Vec<_> = tables.filter(|&i| sources[i].is_some()).collect();
+        let reads = |i: usize, input: &str| {
+            let refs = names::references(input).into_iter();
+            refs.filter_map(move |r| Some((r.source(&self.tables, i)?, r.reference.rect())))
+        };
+        // What each formula reads counts as it stands there, inside of a table or not, since
+        // pivot tables grow and shrink.
+        let mut formulas = BTreeMap::new();
+        if !pivots.is_empty() {
+            for (i, t) in self.tables.iter().enumerate() {
+                let cells = t.sheet.cells().iter().filter(|(_, cell)| cell.is_formula());
+                formulas.extend(cells.map(|(at, cell)| ((i, *at), &*cell.input)));
+            }
+        }
+        // Without any that reads a pivot table, which is how it is most often, none leads back.
+        let mut others = formulas.iter().filter(|(_, input)| input.contains("::"));
+        if !others.any(|((i, _), input)| reads(*i, input).any(|(t, _)| sources[t].is_some())) {
+            formulas.clear();
+        }
+        // The columns that a pivot table reads, without a footer.
+        let fields = |i: usize| {
+            let from = sources[i].expect("a pivot table with a source");
+            let t = &self.tables[from];
+            let last = t.rows - 1 - u32::from(t.is_footer(t.rows - 1));
+            let pivot = self.tables[i].pivot.iter();
+            pivot.flat_map(Pivot::fields).map(move |col| {
+                let column = Rect::new(Pos::new(col, 0), Pos::new(col, last));
+                (from, column)
+            })
+        };
+        let leads_back = |&pivot: &usize| {
+            // Each formula is only looked at the first time something reads it.
+            let (mut left, mut seen) = (formulas.clone(), HashSet::new());
+            let mut todo: Vec<_> = fields(pivot).collect();
+            while let Some((i, r)) = todo.pop() {
+                if i == pivot {
+                    return true;
+                }
+                if !seen.insert((i, r.min, r.max)) {
+                    continue;
+                }
+                if sources[i].is_some() {
+                    todo.extend(fields(i));
+                }
+                for col in r.min.col..=r.max.col.min(self.tables[i].cols) {
+                    let rows = (i, Pos::new(col, r.min.row))..=(i, Pos::new(col, r.max.row));
+                    let found: Vec<_> = left.range(rows).map(|(at, _)| *at).collect();
+                    for at in found {
+                        todo.extend(left.remove(&at).into_iter().flat_map(|f| reads(i, f)));
+                    }
+                }
+            }
+            false
+        };
+        pivots.into_iter().filter(leads_back).collect()
     }
 
     /// Brings all pivot tables up to date after everything was calculated. They can read each
     /// other, and formulas read them, so it goes on until nothing changes any more.
     pub(super) fn refresh_pivots(&mut self) {
+        let circular = self.circular();
         let pivots = 0..self.tables.len();
         let pivots: Vec<_> = pivots.filter(|&i| self.tables[i].pivot.is_some()).collect();
         let before: Vec<_> = pivots.iter().map(|&i| self.tables[i].clone()).collect();
@@ -622,18 +769,25 @@ impl Project {
                     continue;
                 };
                 let room = self.free_columns() + self.tables[i].cols;
-                let made = self.summary_of(source, i, room);
+                let made = match circular.contains(&i) {
+                    true => Err("This can’t be worked out, since its source reads it.".into()),
+                    false => self.summary_of(source, i, room),
+                };
                 self.tables[i].failed = made.is_err();
                 let made = made.unwrap_or_else(|why| Made::message(&why, before, room));
                 changed |= self.tables[i].refill(made);
+                // As the fields are now, which these cells come from.
+                let t = &mut self.tables[i];
+                t.grouped = Some(before.groups()).filter(|_| t.failed);
+                t.grouped = Some(t.groups());
             }
             if !changed {
                 break;
             }
             self.results.again(&self.tables);
         }
-        for i in pivots {
-            self.settle(i);
+        for (i, before) in pivots.into_iter().zip(before) {
+            self.settle(i, before.groups());
         }
     }
 
@@ -654,9 +808,9 @@ impl Project {
         pivot.make(&source, room)
     }
 
-    /// Keeps what points at the cells of a pivot table inside of it. That waits for the end, since
-    /// it can be smaller for a round.
-    fn settle(&mut self, i: usize) {
+    /// Lets what points at the cells of a pivot table follow them. That waits for the end, since it
+    /// can be smaller for a round.
+    fn settle(&mut self, i: usize, old: [[u32; 3]; 2]) {
         for col in 0..self.tables[i].cols {
             if !self.tables[i].sheet.widths().contains_key(&col) {
                 let width = self.fitted_width(i, col).clamp(DEFAULT_COL_WIDTH, WIDE);
@@ -670,9 +824,13 @@ impl Project {
         (t.filter, t.sort) = (None, vec![]);
         t.heights.retain(|row, _| *row < t.rows);
         let t = &self.tables[i];
+        let new = t.groups();
         let charts = self.charts.iter_mut();
         for chart in charts.filter(|c| c.table == i && !c.unlinked) {
-            let (min, max) = (t.clamp(chart.range.min), t.clamp(chart.range.max));
+            let (min, max) = (chart.range.min, chart.range.max);
+            let cols = follow((min.col, max.col), chart.whole[0], old[0], new[0]);
+            let rows = follow((min.row, max.row), chart.whole[1], old[1], new[1]);
+            let (min, max) = (Pos::new(cols.0, rows.0), Pos::new(cols.1, rows.1));
             chart.range = Rect::new(min, max);
             chart
                 .series
@@ -682,6 +840,36 @@ impl Project {
             self.active.1 = t.clamp(self.active.1);
             self.far = self.far.map(|far| t.clamp(far));
         }
+    }
+
+    /// Pivot tables follow the columns of a table when it gets some or loses some.
+    pub(super) fn splice_pivots(&mut self, source: usize, edit: Splice) {
+        let id = self.tables[source].id;
+        let pivots = self.tables.iter_mut().filter_map(|t| t.pivot.as_mut());
+        pivots
+            .filter(|p| p.source == id)
+            .for_each(|p| p.follow(|col| edit.moved(col)));
+    }
+
+    /// Pivot tables whose source is gone keep what they show, as ordinary tables, and are named.
+    /// Copied together with their source, they read the copy. `ids` are pairs of an old and a new
+    /// one.
+    pub(super) fn settle_pivots(&mut self, ids: &[(Uuid, Uuid)], fresh: &[usize]) -> Vec<String> {
+        for &i in fresh {
+            if let Some(pivot) = &mut self.tables[i].pivot
+                && let Some((_, new)) = ids.iter().find(|(old, _)| *old == pivot.source)
+            {
+                pivot.source = *new;
+            }
+        }
+        let mut names = vec![];
+        for i in 0..self.tables.len() {
+            if self.tables[i].pivot.is_some() && self.pivot_source(i).is_none() {
+                self.tables[i].detach();
+                names.push(self.tables[i].name.clone());
+            }
+        }
+        names
     }
 }
 

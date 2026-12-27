@@ -522,16 +522,18 @@ fn recently_deleted(s: &Canvas, t: &Theme) -> El {
 }
 
 fn duplicate(source: &Project) -> Project {
-    let tables = source
-        .tables
-        .iter()
-        .map(|t| Table {
-            id: uuid::Uuid::new_v4(),
-            sheet_id: None,
-            ..t.clone()
-        })
-        .collect();
-    let mut copy = Project::new(format!("{} copy", source.name), tables);
+    let mut tables = source.tables.clone();
+    let ids = tables.iter_mut().map(|t| {
+        t.sheet_id = None;
+        (std::mem::replace(&mut t.id, uuid::Uuid::new_v4()), t.id)
+    });
+    let ids: Vec<_> = ids.collect();
+    for pivot in tables.iter_mut().filter_map(|t| t.pivot.as_mut()) {
+        let new = ids.iter().find(|(old, _)| *old == pivot.source);
+        pivot.source = new.map_or(pivot.source, |(_, new)| *new);
+    }
+    let name = format!("{} copy", source.name);
+    let mut copy = Project::bare(uuid::Uuid::new_v4(), name, tables);
     copy.tables_expanded = source.tables_expanded;
     copy.zoom = source.zoom;
     copy.pan_to(source.pan.get());
@@ -541,6 +543,7 @@ fn duplicate(source: &Project) -> Project {
     copy.selected.clone_from(&source.selected);
     copy.charts.clone_from(&source.charts);
     copy.chart = source.chart;
+    copy.recalculate();
     copy
 }
 

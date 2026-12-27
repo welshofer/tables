@@ -322,7 +322,7 @@ fn nobody_changes_the_cells_of_a_pivot_table() {
         assert_eq!(w.pivoted(), before, "{what}");
         let s = &mut w.rt.state;
         assert!(s.editing.is_none() && s.noting.is_none(), "{what}");
-        assert!(s.notice.take().is_some(), "{what}");
+        assert_eq!(s.notice.take(), Some(super::pivot::FIXED), "{what}");
         tried += 1;
     };
     w.go(i, 1, 1);
@@ -369,7 +369,24 @@ fn a_pivot_table_says_what_it_cannot_do() {
     let orders = w.with_table("Orders", &ORDERS);
     w.act("add-pivot");
     let pivot = orders + 1;
-    // Its source may show a share of the total beside the data.
+    // Its source reads it, so that it could never be right.
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let total = "='Orders Pivot'::B5+1";
+        p.tables[orders].sheet.enter(Pos::new(3, 1), total);
+        p.recalculate();
+    });
+    assert!(
+        w.pivoted()[0][0].contains("its source reads it"),
+        "{:?}",
+        w.pivoted()
+    );
+    let settled = w.pivoted();
+    w.rt.update(|s, _| s.project_mut().recalculate());
+    assert_eq!(w.pivoted(), settled);
+    w.shortcut('z');
+    assert_eq!(w.pivoted()[4][1], "$117.50");
+    // A share of the total beside the data isn't among what it reads.
     w.rt.update(|s, _| {
         let p = s.project_mut();
         p.tables[orders]
@@ -505,4 +522,394 @@ fn a_pivot_table_follows_what_is_a_heading_or_a_footer_and_what_is_missing() {
     assert_eq!(total(&w), "7");
     w.act("header");
     assert_eq!(w.pivoted()[0], ["Column B", "Column C (Sum)"]);
+}
+
+#[test]
+fn a_pivot_table_follows_columns_and_outlives_its_source() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    let i = orders + 1;
+    let fields = |w: &Window, i: usize| {
+        let pivot = w.rt.state.project().tables[i].pivot.clone().unwrap();
+        (pivot.rows[0].col, pivot.values.first().map(|m| m.col))
+    };
+    w.go(orders, 1, 1);
+    w.act("col-left");
+    assert_eq!(fields(&w, i), (2, Some(4)));
+    assert_eq!(w.pivoted()[4], ["Grand Total", "$117.50"]);
+    w.go(orders, 4, 1);
+    w.act("delete-cols");
+    assert_eq!(fields(&w, i), (2, None));
+    w.shortcut('z');
+
+    // Copied together, the copy reads the copy. Alone, it goes on reading the original.
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders, i]);
+    w.act("duplicate");
+    let source = |w: &Window, i: usize| w.rt.state.project().pivot_source(i);
+    assert_eq!(
+        (source(&w, i), source(&w, i + 2)),
+        (Some(orders), Some(orders + 2))
+    );
+    w.rt.update(|s, _| s.project_mut().selected = vec![i]);
+    w.act("duplicate");
+    assert_eq!(source(&w, i + 3), Some(orders));
+    w.act("duplicate-canvas");
+    let p = w.rt.state.project();
+    assert_eq!((w.rt.state.current, p.pivot_source(i)), (1, Some(orders)));
+    assert_ne!(
+        p.tables[orders].id,
+        w.rt.state.projects[0].tables[orders].id
+    );
+
+    // Without its source it keeps what it shows.
+    let before = w.rt.state.project().results.display(i, Pos::new(1, 4));
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders]);
+    w.act("delete");
+    let said = &w.rt.state.said.as_ref().unwrap().message;
+    assert!(
+        said.ends_with("pivot tables keep what they show."),
+        "{said}"
+    );
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i - 1].name, "Orders Pivot");
+    assert!(p.tables[i - 1].pivot.is_none());
+    assert_eq!(p.results.display(i - 1, Pos::new(1, 4)), before);
+    w.shortcut('z');
+    assert_eq!(source(&w, i), Some(orders));
+
+    // Cut or pasted without its source, it says so as well.
+    let said = |w: &Window| w.rt.state.said.as_ref().unwrap().message.clone();
+    w.rt.update(|s, _| s.project_mut().selected = vec![i]);
+    w.shortcut('c');
+    w.act("new");
+    w.keys("\n");
+    w.shortcut('v');
+    let alone = "keeps what it shows, as an ordinary table.";
+    assert!(said(&w).ends_with(alone), "{}", said(&w));
+    let p = w.rt.state.project();
+    assert!(p.tables.last().unwrap().pivot.is_none());
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders]);
+    w.shortcut('x');
+    assert_eq!(said(&w), format!("“Orders Pivot” {alone}"));
+}
+
+#[test]
+fn a_chart_of_all_groups_goes_on_showing_all_of_them() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    let i = orders + 1;
+    // All groups, all of them with their total, two of them, and only the total.
+    let rows = [(0, 3), (1, 4), (1, 2), (4, 4)];
+    w.rt.update(|s, tx| {
+        for (from, to) in rows {
+            let p = s.project_mut();
+            (p.selected, p.chart) = (vec![], None);
+            (p.active, p.far) = ((i, Pos::new(0, from)), Some(Pos::new(1, to)));
+            s.act("add-chart", tx);
+        }
+    });
+    let shown = |w: &Window| {
+        let charts = w.rt.state.project().charts.iter();
+        let rows = charts.map(|c| (c.range.min.row, c.range.max.row));
+        rows.collect::<Vec<_>>()
+    };
+    let type_in = |w: &mut Window, row, text: &str| {
+        w.go(orders, 1, row);
+        w.keys(text);
+    };
+    type_in(&mut w, 6, "Books\n");
+    assert_eq!(shown(&w), [(0, 4), (1, 5), (1, 2), (5, 5)]);
+    for row in [2, 4, 6] {
+        type_in(&mut w, row, "Food\n");
+    }
+    assert_eq!(w.pivoted().len(), 3);
+    assert_eq!(shown(&w), [(0, 1), (1, 2), (1, 1), (2, 2)]);
+    // An error for a while changes nothing, whichever part they show.
+    w.go(orders, 3, 2);
+    w.keys("='Orders Pivot'::B3\n");
+    assert!(w.pivoted()[0][0].contains("its source reads it"));
+    w.go(orders, 3, 2);
+    w.keys("7\n");
+    assert_eq!(shown(&w), [(0, 1), (1, 2), (1, 1), (2, 2)]);
+    // Two of the groups stay two, also after they were all there is for a while.
+    type_in(&mut w, 6, "Books\n");
+    assert_eq!(shown(&w), [(0, 2), (1, 3), (1, 1), (3, 3)]);
+    // Without any rows there is nothing to show for a while.
+    w.go(orders, 0, 1);
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.far = Some(Pos::new(3, 6));
+        s.act("delete", tx);
+    });
+    type_in(&mut w, 1, "Tea\n");
+    type_in(&mut w, 2, "Milk\n");
+    assert_eq!(shown(&w)[0], (0, 2), "{:?}", w.pivoted());
+}
+
+#[test]
+fn a_round_of_the_calculation_with_fewer_groups_leaves_no_trace() {
+    let mut w = Window::open();
+    let sales = w.with_table("Sales", &[["Kind", "Cost"], ["a", "1"]]);
+    w.act("add-pivot");
+    let when = |name: &str| format!("=IF(Sales::B2='Sales Pivot'::B2,\"{name}\",\"Pending\")");
+    let [a, b, c] = ["Food", "Books", "Toys"].map(when);
+    let rows = [["Kind", "Cost"], [&a, "1"], [&b, "2"], [&c, "3"]];
+    w.with_table("Later", &rows);
+    w.act("add-pivot");
+    let i = w.rt.state.project().tables.len() - 1;
+    assert_eq!(w.pivoted().len(), 5);
+    w.rt.update(|s, tx| {
+        s.project_mut().tables[i].heights.insert(3, 50.0);
+        s.act("add-chart", tx);
+    });
+    let state = |w: &Window| {
+        let p = w.rt.state.project();
+        (p.charts[0].range.max, p.tables[i].heights.clone())
+    };
+    let before = state(&w);
+    w.go(sales, 1, 1);
+    w.keys("2\n");
+    assert_eq!((w.pivoted().len(), state(&w)), (5, before));
+}
+
+#[test]
+fn calling_off_a_smaller_table_gives_it_back_all_of_its_columns() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        // One column is left where two are needed, and the last of Revenue is only bold.
+        let t = &mut p.tables[0];
+        let last = Rect::new(Pos::new(t.cols - 1, 0), Pos::new(t.cols - 1, t.rows - 1));
+        t.sheet.clear(last);
+        t.sheet.restyle(last, |style| style.bold = true);
+        while p.free_columns() > 1 {
+            let mut table = Table::new("Wide", Sheet::default());
+            table.cols = (p.free_columns() - 1).min(100);
+            table.position.set([0.0, 5000.0]);
+            p.put_tables(vec![table]).unwrap();
+        }
+        p.recalculate();
+        p.selected = vec![orders];
+    });
+    w.act("add-pivot");
+    let says = "2 columns, and there is room for 1";
+    assert!(w.pivoted()[0][0].contains(says), "{:?}", w.pivoted());
+    let before = w.rt.state.project().tables[0].cols;
+    w.rt.update(|s, tx| s.jump_table(0, tx));
+    w.rt.frame(1.0);
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x - 100.0, y);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[0].cols < before);
+    w.keys("\x1b");
+    w.rt.pointer_up(x - 100.0, y);
+    w.rt.frame(1.0);
+    assert_eq!(w.rt.state.project().tables[0].cols, before);
+    assert!(w.pivoted()[0][0].contains(says));
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[0].cols, before);
+}
+
+#[test]
+fn chance_and_other_cells_stay_as_they_are_when_nothing_was_changed() {
+    let mut w = Window::open();
+    let once = w.with_table("Once", &[["Kind", "Cost"], ["a", "1"]]);
+    w.act("add-pivot");
+    w.with_table("Coin", &[["", ""], ["", "=RANDBETWEEN(0,1)"]]);
+    w.go(once, 1, 1);
+    w.keys("=1/Coin::B2\n");
+    let shown = |w: &Window, i: usize, row| {
+        let p = w.rt.state.project();
+        p.results.display(i, Pos::new(1, row))
+    };
+    // An error takes more room among the formulas than a number.
+    for _ in 0..20 {
+        w.rt.update(|s, _| s.project_mut().recalculate());
+        assert_eq!(shown(&w, once, 1), shown(&w, once + 1, 1));
+    }
+    let luck = w.with_table("Luck", &[["Kind", "Cost"], ["a", "=RAND()"]]);
+    w.act("add-pivot");
+    let before = shown(&w, luck, 1);
+    w.rt.update(|s, _| s.project_mut().selected = vec![luck]);
+    w.act("banded");
+    w.act("gridlines");
+    w.act("undo");
+    // Words that only a pivot table has can't be replaced.
+    w.act("find-replace");
+    w.rt.frame(FRAME);
+    w.keys("Grand Total");
+    w.rt.click("replace-all");
+    w.rt.frame(FRAME);
+    let said = &w.rt.state.said.as_ref().unwrap().message;
+    assert!(said.contains("format or pivot table"), "{said}");
+    w.act("find-replace");
+    w.rt.frame(FRAME);
+    w.rt.click("find-next");
+    w.rt.click("replace-one");
+    assert_eq!(w.rt.state.notice, Some(super::pivot::FIXED));
+    w.rt.click("replace-all");
+    assert_eq!((shown(&w, luck, 1), w.rt.state.notice), (before, None));
+}
+
+#[test]
+fn a_long_chain_that_starts_at_a_pivot_table_is_no_circle() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.with_table("Chain", &[["='Orders Pivot'::B5"]]);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let chain = p.tables.last_mut().unwrap();
+        chain.rows = 2000;
+        for row in 1..2000 {
+            chain.sheet.enter(Pos::new(0, row), &format!("=A{row}+1"));
+        }
+        // Reading its end from a column that the pivot table doesn't read is fine as well.
+        p.tables[orders]
+            .sheet
+            .enter(Pos::new(2, 1), "=Chain::A2000");
+        p.recalculate();
+    });
+    let shop = |w: &Window| w.rt.state.project().results.display(orders, Pos::new(2, 1));
+    assert_eq!(shop(&w), "$2,116.50");
+    // From one that it reads, the circle closes at the far end.
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[orders].sheet.enter(Pos::new(3, 1), "=C2");
+        p.recalculate();
+        let says = p.results.display(orders + 1, Pos::new(0, 0));
+        assert!(says.contains("its source reads it"), "{says}");
+    });
+}
+
+#[test]
+fn a_pivot_table_from_the_clipboard_finds_its_columns_again() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    let i = orders + 1;
+    // The look of a whole table is free, unlike that of its cells.
+    w.act("copy-style");
+    assert!(w.rt.state.available("paste-style"));
+    let shown = w.pivoted();
+    w.shortcut('c');
+    w.go(orders, 1, 1);
+    w.act("col-left");
+    let paste = |w: &mut Window| {
+        w.rt.update(|s, _| s.project_mut().selected = vec![i]);
+        w.shortcut('v');
+        let last = w.rt.state.project().tables.last().unwrap();
+        (w.pivoted(), last.pivot.is_some())
+    };
+    assert_eq!(paste(&mut w), (shown.clone(), true));
+    // Another one in its place isn't the same column, whatever it is called.
+    w.go(orders, 2, 1);
+    w.act("delete-cols");
+    w.act("col-left");
+    w.go(orders, 1, 0);
+    w.keys("Kind\n");
+    assert_eq!(paste(&mut w), (shown, false));
+    let said = &w.rt.state.said.as_ref().unwrap().message;
+    assert!(said.contains("as an ordinary table"), "{said}");
+
+    // Two of one source each find theirs once. Another column in the place of one isn't it.
+    let costs = w.with_table("Costs", &[["Kind", "Cost", "Tax"], ["a", "1", "9"]]);
+    w.act("add-pivot");
+    w.pivot(|p| _ = p.values.pop());
+    w.act("duplicate");
+    let shown = w.pivoted();
+    let copied = |s: &mut Canvas| s.project_mut().selected = vec![costs + 1, costs + 2];
+    let pasted = |w: &mut Window| {
+        w.rt.update(|s, _| copied(s));
+        w.shortcut('v');
+        let p = w.rt.state.project();
+        let last = p.tables[p.tables.len() - 2..].iter();
+        (w.pivoted(), last.filter(|t| t.pivot.is_some()).count())
+    };
+    w.rt.update(|s, _| copied(s));
+    w.shortcut('c');
+    w.go(costs, 0, 1);
+    w.act("col-left");
+    assert_eq!(pasted(&mut w), (shown.clone(), 2));
+    w.act("undo");
+    w.act("undo");
+    w.go(costs, 2, 1);
+    w.act("col-right");
+    w.go(costs, 1, 1);
+    w.act("delete-cols");
+    assert_eq!(pasted(&mut w), (shown, 0));
+}
+
+#[test]
+fn a_table_that_compares_a_source_with_its_pivot_table_opens_as_it_was() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    // What the source holds is another number the next time.
+    w.with_table("Sales", &[["Kind", "Cost"], ["a", "=RAND()"]]);
+    w.act("add-pivot");
+    let check = "=IF(Sales::B2='Sales Pivot'::B2,\"same\",\"other\")";
+    let i = w.with_table("Check", &[["Result"], [check], [""]]);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].hidden_rows.insert(0);
+        p.keep_rows(
+            i,
+            0,
+            Some(filters::Keep::Values(["same".to_owned()].into())),
+        );
+    });
+    w.go(i, 0, 1);
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.active, (i, Pos::new(0, 1)));
+    assert_eq!(p.tables[i].visible_rows().collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn charts_stay_inside_when_chance_decides_how_many_groups_there_are() {
+    let mut w = Window::open();
+    let coin = "=IF(RAND()<0.5,\"A\",\"B\")";
+    w.with_table("Coins", &[["Side", "Bet"], [coin, "1"], [coin, "2"]]);
+    w.act("add-pivot");
+    w.act("add-chart");
+    for _ in 0..12 {
+        w.act("duplicate-canvas");
+        w.keys("\n");
+        let p = w.rt.state.project();
+        let (chart, t) = (&p.charts[0], p.tables.last().unwrap());
+        assert_eq!(
+            chart.range.max.row + 2,
+            t.rows,
+            "all groups without their total"
+        );
+    }
+    // A row that comes with what is typed there is worked out together with it.
+    let same = |name| format!("=IF(ROWS(C:C)=B4,\"{name}\",\"C\")");
+    let [a, b] = ["A", "B"].map(same);
+    let rows = [
+        ["Kind", "Rows", ""],
+        [&a, "1", ""],
+        [&b, "2", ""],
+        ["C", "4", ""],
+    ];
+    let source = w.with_table("Rows", &rows);
+    w.act("add-pivot");
+    w.rt.update(|s, _| _ = s.project_mut().tables[source + 1].heights.insert(3, 50.0));
+    w.go(source, 1, 3);
+    w.keys("5\n");
+    let p = w.rt.state.project();
+    assert_eq!((p.tables[source].rows, w.pivoted().len()), (5, 5));
+    assert_eq!(p.tables[source + 1].heights.get(&3), Some(&50.0));
 }

@@ -156,6 +156,7 @@ impl Page {
         p.far = self.place.far;
         p.selected.clone_from(&self.place.selected);
         p.chart = self.place.chart;
+        p.reshaped += 1;
         p.results.at(self.moment, &p.tables);
         p.refresh();
     }

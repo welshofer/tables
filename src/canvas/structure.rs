@@ -165,6 +165,7 @@ impl Project {
     fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
         self.spliced.push((target, edit));
+        self.reshaped += u64::from(edit.cols);
         self.splice_charts(target, edit);
         self.tables[target].splice_rules(edit);
         if !edit.cols {

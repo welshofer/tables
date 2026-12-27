@@ -57,6 +57,8 @@ pub(super) struct Chart {
     pub(super) series: Option<u32>,
     pub(super) table: usize,
     pub(super) range: Rect,
+    /// It shows all columns or all rows of a pivot table, and so it does when there are more.
+    pub(super) whole: [bool; 2],
     pub(super) position: Live<[f32; 2]>,
     pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
@@ -78,6 +80,7 @@ impl Chart {
             series: None,
             table,
             range,
+            whole: [false; 2],
             position: Live::new(position),
             size: SIZE,
             unlinked: false,
@@ -105,6 +108,7 @@ impl Chart {
             series,
             table,
             range,
+            whole,
             position,
             size,
             unlinked,
@@ -115,7 +119,7 @@ impl Chart {
             values,
         } = self;
         (*kind, *series, *table) == (other.kind, other.series, other.table)
-            && *range == other.range
+            && (*range, *whole) == (other.range, other.whole)
             && position.get() == other.position.get()
             && *size == other.size
             && *unlinked == other.unlinked
@@ -189,6 +193,12 @@ impl Project {
 
 fn default_range(table: &Table) -> Rect {
     let mut r = Rect::new(Pos::new(0, 0), Pos::new(table.cols - 1, table.rows - 1));
+    if table.pivot.is_some() {
+        // Totals would dwarf the groups they are made of.
+        let [cols, rows] = table.groups();
+        r.max = Pos::new(cols[1] - 1, rows[1] - 1);
+        return r;
+    }
     // Match the sheet's notion of a closing total for automatic ranges.
     // An explicit selection always includes exactly the rows the user chose.
     if let Some(body) = table.sheet.sort_within(r) {
@@ -222,7 +232,9 @@ impl Canvas {
         p.selected.clear();
         p.far = None;
         p.chart = Some(p.charts.len());
-        p.charts.push(Chart::new(table, range, at));
+        let mut chart = Chart::new(table, range, at);
+        chart.whole = p.tables[table].covered(range);
+        p.charts.push(chart);
         self.inspector = true;
         tx.blur();
         tx.instant();
@@ -277,10 +289,12 @@ impl Canvas {
         let data = self.chart_data.take();
         let data = data.filter(|data| self.project().has_cells(*data));
         if let (Some(i), Some((table, range))) = (self.project().chart, data) {
-            let chart = &mut self.project_mut().charts[i];
+            let p = self.project_mut();
+            let whole = p.tables[table].covered(range);
+            let chart = &mut p.charts[i];
             chart.series = chart.series_in(table, range);
             chart.table = table;
-            chart.range = range;
+            (chart.range, chart.whole) = (range, whole);
             chart.unlinked = false;
         }
         tx.instant();

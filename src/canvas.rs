@@ -93,6 +93,8 @@ struct Table {
     /// What it summarizes, if it is a pivot table, and whether that can't be shown right now.
     pivot: Option<pivot::Pivot>,
     failed: bool,
+    /// Where the groups are in its cells.
+    grouped: Option<[[u32; 3]; 2]>,
 }
 
 impl Table {
@@ -133,6 +135,7 @@ impl Table {
             fitted: BTreeMap::new(),
             pivot: None,
             failed: false,
+            grouped: None,
         }
     }
 
@@ -170,6 +173,7 @@ impl Table {
             fitted: _,
             pivot,
             failed: _,
+            grouped: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -216,6 +220,7 @@ impl Clone for Table {
             fitted: self.fitted.clone(),
             pivot: self.pivot.clone(),
             failed: self.failed,
+            grouped: self.grouped,
         }
     }
 }
@@ -322,6 +327,8 @@ struct Project {
     results: calc::Results,
     /// Rows and columns that were added or deleted lately, for cells that someone has cut.
     spliced: Vec<(usize, crate::engine::Splice)>,
+    /// How often columns may have moved, to tell that a number of one is out of date.
+    reshaped: u64,
     zoom: f32,
     pan: Live<[f32; 2]>,
     dot_offset: Live<[f32; 2]>,
@@ -357,6 +364,7 @@ impl Project {
             tables_expanded: true,
             results: calc::Results::default(),
             spliced: vec![],
+            reshaped: 0,
             zoom: 1.0,
             pan: Live::new([0.0; 2]),
             dot_offset: Live::new([0.0; 2]),

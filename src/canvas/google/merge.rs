@@ -692,6 +692,7 @@ impl Project {
     // All or nothing: when the result doesn't fit, the canvas keeps what it had.
     fn install(&mut self, tables: Vec<Table>) -> Result<()> {
         let before = std::mem::replace(&mut self.tables, tables);
+        self.reshaped += 1;
         for (i, old) in before.iter().enumerate() {
             // Charts, filters and other tables can still use cells past Google's last one.
             let t = &mut self.tables[i];

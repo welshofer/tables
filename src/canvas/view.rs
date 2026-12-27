@@ -52,7 +52,7 @@ static CHART: Icon = Icon::svg(
     "add-chart",
     r#"<svg viewBox="0 0 18 18" fill="currentColor"><rect x="2" y="8" width="3.5" height="8" rx="1"/><rect x="7.25" y="2" width="3.5" height="14" rx="1"/><rect x="12.5" y="5" width="3.5" height="11" rx="1"/></svg>"#,
 );
-static WORDS: Icon = Icon::svg(
+pub(super) static WORDS: Icon = Icon::svg(
     "add-text",
     r#"<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5v-2h11v2M9 3.5v11M7 14.5h4"/></svg>"#,
 );
@@ -240,7 +240,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if s.renaming == Some(Rename::Project) {
         "Return to name the canvas    ·    Esc to cancel"
     } else if s.renaming.is_some() {
-        "Return to rename    ·    Esc to cancel    ·    Formulas will follow the new name"
+        "Press Return to finish, or Escape to cancel."
     } else if s.resizing.is_some() {
         "Drag to resize    ·    Esc to cancel"
     } else if s.pull.is_some() {

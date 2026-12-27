@@ -197,9 +197,13 @@ impl Canvas {
         let Some(id) = id else { return };
         match id.split_once(':') {
             Some(("go", address)) => self.go_to_place(address, tx),
-            Some(("table", i)) => {
-                let i = i.parse().ok().filter(|&i| i < self.project().tables.len());
-                i.into_iter().for_each(|i| self.jump_table(i, tx));
+            Some((kind @ ("table" | "chart"), ids)) => {
+                let ids = ids
+                    .split_once(':')
+                    .and_then(|(p, i)| Some((p.parse().ok()?, i.parse().ok()?)));
+                if let Some((project, object)) = ids {
+                    self.open_object(project, object, kind == "chart", tx);
+                }
             }
             _ => self.act(id, tx),
         }

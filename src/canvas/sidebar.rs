@@ -8,6 +8,7 @@ use rune::{
 };
 use rune_kit::ScrollBar;
 use std::rc::Rc;
+use uuid::Uuid;
 
 pub(super) const WIDTH: f32 = 208.0;
 const ROW_HEIGHT: f32 = 28.0;
@@ -109,7 +110,21 @@ struct Match {
     project: usize,
     by_name: bool,
     expanded: bool,
-    tables: Vec<usize>,
+    objects: Vec<Object>,
+}
+
+#[derive(Clone, Copy)]
+enum Object {
+    Table(usize),
+    Chart(usize),
+}
+
+fn chart_name(s: &Canvas, i: usize, j: usize) -> &str {
+    if i == s.current {
+        super::charts::title(s, j)
+    } else {
+        s.projects[i].chart_title(j)
+    }
 }
 
 fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
@@ -125,23 +140,25 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
             } else {
                 !s.search_collapsed.contains(&project.id)
             };
-            let tables = if !expanded && by_name {
+            let objects = if !expanded && by_name {
                 vec![]
-            } else if by_name {
-                (0..project.tables.len()).collect()
             } else {
-                project
+                let tables = project
                     .tables
                     .iter()
                     .enumerate()
-                    .filter_map(|(j, t)| t.name.to_lowercase().contains(&q).then_some(j))
-                    .collect()
+                    .filter(|(_, t)| by_name || t.name.to_lowercase().contains(&q))
+                    .map(|(j, _)| Object::Table(j));
+                let charts = (0..project.charts.len())
+                    .filter(|&j| by_name || chart_name(s, i, j).to_lowercase().contains(&q))
+                    .map(Object::Chart);
+                tables.chain(charts).collect()
             };
-            (by_name || !tables.is_empty()).then_some(Match {
+            (by_name || !objects.is_empty()).then_some(Match {
                 project: i,
                 by_name,
                 expanded,
-                tables,
+                objects,
             })
         })
 }
@@ -149,7 +166,7 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
 fn search(s: &Canvas, t: &Theme) -> El {
     let field = text_input(&s.search, font(13.0, 400.0))
         .key("canvas-search")
-        .label("Search canvases and tables")
+        .label("Search canvases, tables, charts and text boxes")
         .placeholder("Search", t.muted)
         .single_line()
         .color(t.text)
@@ -175,7 +192,12 @@ fn search(s: &Canvas, t: &Theme) -> El {
                 if hit.by_name || !hit.expanded {
                     s.switch_project(hit.project, tx);
                 } else {
-                    s.open_table(hit.project, hit.tables[0], tx);
+                    let p = &s.projects[hit.project];
+                    let (id, chart) = match hit.objects[0] {
+                        Object::Table(j) => (p.tables[j].id, false),
+                        Object::Chart(j) => (p.charts[j].id, true),
+                    };
+                    s.open_object(p.id, id, chart, tx);
                 }
             }
         });
@@ -218,7 +240,7 @@ fn entry(s: &Canvas, t: &Theme, hit: Match) -> El {
     }
     // Only mount names in and near the sidebar viewport, even when several
     // large spreadsheets are open at the same time.
-    let rows = Rc::new(hit.tables);
+    let rows = Rc::new(hit.objects);
     let keys = rows.clone();
     let theme = *t;
     let tables = col()
@@ -228,15 +250,15 @@ fn entry(s: &Canvas, t: &Theme, hit: Match) -> El {
         .virtual_rows(
             rows.len(),
             ROW_HEIGHT,
-            move |s: &Canvas, r| {
-                let j = keys[r];
-                if i == s.current {
-                    format!("jump-table-{j}").into()
-                } else {
-                    format!("jump-table-{i}-{j}").into()
-                }
+            move |s: &Canvas, r| match keys[r] {
+                Object::Table(j) if i == s.current => format!("jump-table-{j}").into(),
+                Object::Table(j) => format!("jump-table-{i}-{j}").into(),
+                Object::Chart(j) => format!("jump-chart-{}", s.projects[i].charts[j].id).into(),
             },
-            move |s: &Canvas, r| table_row(s, &theme, i, rows[r]),
+            move |s: &Canvas, r| match rows[r] {
+                Object::Table(j) => table_row(s, &theme, i, j),
+                Object::Chart(j) => chart_row(s, &theme, i, j),
+            },
         );
     col().w_full().child(header).child(tables)
 }
@@ -249,8 +271,8 @@ fn disclosure(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
     };
     el().key(format!("project-disclosure-{i}"))
         .role("button")
-        .label(format!("{action} tables in {}", s.projects[i].name))
-        .help(format!("{action} tables"))
+        .label(format!("{action} objects in {}", s.projects[i].name))
+        .help(format!("{action} objects"))
         .expanded(expanded)
         .focusable(true)
         .preserve_focus_on_press(true)
@@ -287,6 +309,11 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         0 => {}
         1 => count.push_str(" · 1 chart"),
         n => count.push_str(&format!(" · {n} charts")),
+    }
+    match project.charts.iter().filter(|c| c.kind == words).count() {
+        0 => {}
+        1 => count.push_str(" · 1 text box"),
+        n => count.push_str(&format!(" · {n} text boxes")),
     }
     let item = row()
         .key(format!("project-{i}"))
@@ -386,6 +413,7 @@ impl Project {
 fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
     let project = &s.projects[i];
     let table = &project.tables[j];
+    let (project_id, id) = (project.id, table.id);
     let active = i == s.current && project.marks_table(j);
     let item = row();
     let item = match active {
@@ -396,6 +424,7 @@ fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
         .label(format!("Go to {} in {}", table.name, project.name))
         .help(&table.name)
         .focusable(true)
+        .press_on_return()
         .h(ROW_HEIGHT)
         .w_full()
         .pl(26.0)
@@ -415,7 +444,54 @@ fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
                 .font(font(12.5, if active { 600.0 } else { 400.0 }))
                 .color(if active { t.text } else { t.secondary }),
         )
-        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_table(i, j, tx))
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project_id, id, false, tx))
+}
+
+fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
+    let p = &s.projects[i];
+    let chart = &p.charts[j];
+    let name = chart_name(s, i, j);
+    let (project, id) = (p.id, chart.id);
+    let active = i == s.current && p.chart == Some(j);
+    let kind = match chart.kind {
+        ChartKind::Text => "Text Box",
+        _ => "Chart",
+    };
+    let glyph = if chart.kind == ChartKind::Text {
+        &view::WORDS
+    } else {
+        &icons::CHART
+    };
+    let item = row()
+        .role("button")
+        .label(format!("Go to {kind} “{name}” in {}", p.name))
+        .help(name)
+        .focusable(true)
+        .press_on_return()
+        .h(ROW_HEIGHT)
+        .w_full()
+        .pl(26.0)
+        .pr(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(6.0)
+        .cursor(Cursor::Pointer)
+        .hover(t.hover)
+        .press(t.press)
+        .child(icon(glyph, 14.0).color(t.secondary))
+        .child(
+            text(name)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(font(12.5, if active { 600.0 } else { 400.0 }))
+                .color(if active { t.text } else { t.secondary }),
+        )
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project, id, true, tx));
+    if active {
+        return item.current(Current::True);
+    }
+    item
 }
 
 impl Canvas {
@@ -424,11 +500,65 @@ impl Canvas {
         project_pick(self, self.current, Some(id), tx);
     }
 
-    fn open_table(&mut self, project: usize, table: usize, tx: &mut Tx) {
-        if self.current != project {
-            self.switch_project(project, tx);
+    pub(super) fn object_at(
+        &mut self,
+        project: Uuid,
+        id: Uuid,
+        chart: bool,
+        tx: &mut Tx,
+    ) -> Option<(usize, usize)> {
+        if self.pressing
+            || self.panning
+            || self.resizing.is_some()
+            || self.pull.is_some()
+            || !self.drag_origins.is_empty()
+        {
+            self.notice = Some("Finish dragging before selecting another object.");
+            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+            return None;
         }
-        self.jump_table(table, tx);
+        let found = self
+            .projects
+            .iter()
+            .position(|p| p.id == project)
+            .and_then(|i| {
+                let p = &self.projects[i];
+                let j = if chart {
+                    p.charts.iter().position(|c| c.id == id)
+                } else {
+                    p.tables.iter().position(|t| t.id == id)
+                };
+                j.map(|j| (i, j))
+            });
+        if found.is_none() {
+            self.notice = Some("This object isn’t there any more.");
+            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+        }
+        found
+    }
+
+    pub(super) fn open_object(&mut self, project: Uuid, id: Uuid, chart: bool, tx: &mut Tx) {
+        let Some((p, j)) = self.object_at(project, id, chart, tx) else {
+            return;
+        };
+        if self.current != p {
+            self.switch_project(p, tx);
+        }
+        if !chart {
+            return self.jump_table(j, tx);
+        }
+        self.select_chart(j, tx);
+        self.project_mut().leave_overview();
+        let [w, h] = self.world_viewport();
+        let p = self.project();
+        let edge = super::layout::EDGE / p.zoom;
+        let [x, y] = p.charts[j].position.get();
+        let [width, height] = p.charts[j].size;
+        p.pan_to([
+            ((w - width) / 2.0).max(edge) - x,
+            ((h - height) / 2.0).max(edge) - y,
+        ]);
+        tx.instant();
     }
 
     pub(super) fn jump_table(&mut self, index: usize, tx: &mut Tx) {
@@ -542,6 +672,9 @@ fn duplicate(source: &Project) -> Project {
     copy.far = source.far;
     copy.selected.clone_from(&source.selected);
     copy.charts.clone_from(&source.charts);
+    for chart in &mut copy.charts {
+        chart.id = Uuid::new_v4();
+    }
     copy.chart = source.chart;
     copy.recalculate();
     copy

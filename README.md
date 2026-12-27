@@ -172,7 +172,8 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.
 - After you delete, undo or redo something, the bottom of the window says what happened and which formulas and charts still used what you deleted. The message leaves when you select something else.
-- Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
+- Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Charts and text boxes appear below its tables in drawing order; click one to select and reveal it. Search and Command-K find them too.
+- Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
 - Click **Add Table** for a blank table with four columns and six rows. Drag its title to move it. Drag the bottom-right handle to add or remove rows and columns. Shrinking stops at occupied cells and cells explicitly referenced by formulas. When a table grows, what it would cover makes room. What you put on top of a table yourself stays there.
 - Click the two-bar handle beside the column letters or below the row numbers to add one column or row, or drag it to add or remove several with a live preview. Handles appear on the table in use and the one under the pointer; Escape cancels a drag, and Command-Z undoes the whole change. VoiceOver names the buttons **Add Column** and **Add Row**.
 - Point at a column letter or row number and click its small arrow for the same menu as a right-click: add, delete, hide, fit, sort, filter, and table options. Selected headings keep their arrows visible; very narrow columns keep the letter instead. Shift-F10 opens the menu for the current selection, and VoiceOver offers **Menu for Column B** or **Menu for Row 2** as a heading action.
@@ -246,7 +247,7 @@ Select a chart and choose **Chart type** in the right sidebar. **Column** (the d
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.
 
-Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.
+Click **Edit Data** to see the matching series or slice colors in the table. Drag across another range to preview it. Click **Done** to keep the change or press Escape to cancel. Returning to that chart through the sidebar keeps the range you are previewing. Its entry and Quick Actions use the title on the chart. Each chart uses one rectangular range from one table. Removing a chart leaves its data intact.
 
 Chart size, position, type and series selection autosave with the canvas. Charts saved before resizing was available open at 424 × 260 points. Builds predating the chart type picker cannot open the current workspace format.
 

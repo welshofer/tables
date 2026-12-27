@@ -54,6 +54,7 @@ impl ChartKind {
 }
 
 pub(super) struct Chart {
+    pub(super) id: uuid::Uuid,
     pub(super) kind: ChartKind,
     // Absolute source column for pie and donut. Switching back to a
     // multi-series type keeps this preference without narrowing the range.
@@ -79,6 +80,7 @@ pub(super) struct Chart {
 impl Chart {
     pub(super) fn new(table: usize, range: Rect, position: [f32; 2]) -> Self {
         Self {
+            id: uuid::Uuid::new_v4(),
             kind: ChartKind::default(),
             series: None,
             table,
@@ -107,6 +109,7 @@ impl Chart {
     // Like Table::same, name every field.
     pub(super) fn same(&self, other: &Self) -> bool {
         let Self {
+            id,
             kind,
             series,
             table,
@@ -121,7 +124,7 @@ impl Chart {
             legend,
             values,
         } = self;
-        (*kind, *series, *table) == (other.kind, other.series, other.table)
+        (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
             && (*range, *whole) == (other.range, other.whole)
             && position.get() == other.position.get()
             && *size == other.size
@@ -361,11 +364,21 @@ impl Canvas {
 
 pub(super) fn source(s: &Canvas, i: usize) -> Option<(usize, Rect)> {
     let p = s.project();
-    if p.chart == Some(i) && s.chart_data.is_some() {
-        return s.chart_data;
-    }
     let c = &p.charts[i];
-    (!c.unlinked).then_some((c.table, c.range))
+    let data = if p.chart == Some(i) && s.chart_data.is_some() {
+        s.chart_data
+    } else {
+        (!c.unlinked).then_some((c.table, c.range))
+    };
+    data.filter(|(table, _)| *table < p.tables.len())
+}
+
+pub(super) fn title(s: &Canvas, i: usize) -> &str {
+    let p = s.project();
+    let chart = &p.charts[i];
+    chart.title.as_deref().unwrap_or_else(|| {
+        source(s, i).map_or(chart.kind.title(), |(table, _)| &p.tables[table].name)
+    })
 }
 
 fn color(t: &Theme, r: Rect, c: u32) -> Color {

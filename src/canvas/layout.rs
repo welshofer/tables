@@ -634,9 +634,11 @@ impl Canvas {
                 }
             }
             let added = t.rows.saturating_sub(y as u32);
-            if t.footer && added > 0 {
+            if t.footer && added > 0 && !d.cancelled() {
                 t.rows -= added;
                 p.add_rows(i, added);
+            } else if !d.cancelled() {
+                p.go_on(i, y as u32, added);
             }
             if i == p.active.0 {
                 p.active.1 = p.tables[i].clamp(p.active.1);

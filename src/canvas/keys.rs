@@ -150,7 +150,10 @@ impl Canvas {
         {
             let typed = self.raw() != self.input.text;
             let p = self.project_mut();
+            // This row takes over a look before the next one does.
+            p.tables[i].before_entry([at.row]);
             p.tables[i].rows += 1;
+            p.go_on(i, at.row + 1, 1);
             // Otherwise what was typed is worked out in a moment, together with the new row.
             if !typed {
                 p.recalculate();

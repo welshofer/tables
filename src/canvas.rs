@@ -8,6 +8,7 @@ mod charts;
 mod clipboard;
 mod columns;
 mod commands;
+mod continued;
 mod controls;
 mod files;
 mod fill;
@@ -902,7 +903,9 @@ impl Canvas {
                 }
             }
         } else if table.row_visible(p.row) {
+            let blank = table.before_entry([p.row]);
             table.sheet.enter(p, text);
+            table.after_entry(blank, |_| false);
         } else {
             return;
         }

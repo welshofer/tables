@@ -147,7 +147,9 @@ fn tools() -> Vec<Json> {
         tool(
             "add_rows",
             "Add rows at the end of a table: below the last filled one, and above a footer, whose \
-             totals then cover them as well. Returns the same as write_cells.",
+             totals then cover them as well. New rows take over the look and the formulas that the \
+             rows above share. Leave these cells out, or write \"\" to keep one empty. Returns the \
+             same as write_cells.",
             false,
             &["table", "rows"],
             json!({"table": table, "rows": rows}),
@@ -772,10 +774,24 @@ fn put(
     // A single row closes nothing, and neither does what now goes below it.
     let t = &mut project.tables[i];
     t.footer = t.is_footer(t.rows - 1);
+    // What goes beside a table doesn't go on with its rows.
+    let beside = wrote.min.col >= t.cols;
     project.grow(i, wrote.max.col + 1, wrote.max.row + 1);
-    let formulas = enter(&mut project.tables[i].sheet, wrote.min, rows);
+    let t = &mut project.tables[i];
+    let blank = match beside {
+        true => vec![],
+        false => t.before_entry(wrote.min.row..=wrote.max.row),
+    };
+    let mut formulas = enter(&mut t.sheet, wrote.min, rows);
+    let written = |at: Pos| {
+        let col = at.col.checked_sub(wrote.min.col);
+        let row = &rows[(at.row - wrote.min.row) as usize];
+        let value = col.and_then(|col| row.get(col as usize));
+        value.is_some_and(|value| !value.is_null())
+    };
+    formulas.extend(t.after_entry(blank, written));
+    let said = said(&t.name);
     project.recalculate();
-    let said = said(&project.tables[i].name);
     done(s, said, before, tx);
     report(s, p, i, Some(wrote), &formulas)
 }

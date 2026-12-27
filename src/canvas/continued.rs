@@ -1,0 +1,168 @@
+//! New rows go on like the ones beside them. They take over their look at once. The formulas that
+//! those rows share come with the first thing someone enters, since a row that only had formulas
+//! would add zeros to an average.
+
+use super::{Project, Table, names};
+use crate::engine::{Cell, Pos, Style};
+use std::ops::Range;
+use std::rc::Rc;
+
+/// Empty rows, one below the other, that something is about to be entered into.
+pub(super) struct Fresh {
+    rows: Range<u32>,
+    /// Where each formula comes from, and what it is there.
+    formulas: Vec<(Pos, Rc<str>)>,
+}
+
+impl Table {
+    /// Neither a heading nor a footer.
+    fn is_ordinary(&self, row: u32) -> bool {
+        row < self.rows && !(row == 0 && self.sheet.header) && !self.is_footer(row)
+    }
+
+    fn is_blank(&self, row: u32) -> bool {
+        (0..self.cols).all(|col| self.sheet.input(Pos::new(col, row)).is_empty())
+    }
+
+    /// Up to two ordinary rows beside `count` others from `first` on, the nearest first: those
+    /// above, and those below where there aren't enough.
+    fn neighbors(&self, first: u32, count: u32, fits: impl Fn(u32) -> bool) -> Vec<u32> {
+        let fits = |row: &u32| self.is_ordinary(*row) && fits(*row);
+        let above = (0..first).rev().take_while(fits).take(2);
+        let below = (first + count..self.rows).take_while(fits).take(2);
+        above.chain(below).take(2).collect()
+    }
+
+    /// Gives cells of these rows that have no look of their own the one that the rows beside them
+    /// share.
+    fn dress(&mut self, first: u32, count: u32) {
+        let beside = self.neighbors(first, count, |_| true);
+        let Some(nearest) = beside.first() else {
+            return;
+        };
+        for col in 0..self.cols {
+            let style = self.sheet.style(Pos::new(col, *nearest));
+            let same = |row: &u32| self.sheet.style(Pos::new(col, *row)) == style;
+            if style == Style::default() || !beside.iter().all(same) {
+                continue;
+            }
+            for at in (first..first + count).map(|row| Pos::new(col, row)) {
+                if self.sheet.cell(at).is_none() {
+                    self.sheet.put(
+                        at,
+                        Cell {
+                            style,
+                            ..Cell::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Gives those of these rows that are empty the look of the rows beside them, and says which
+    /// formulas come with the first entry. Ask before anything is entered: rows that are filled
+    /// together all go on like the ones that were there already.
+    pub(super) fn before_entry(&mut self, rows: impl IntoIterator<Item = u32>) -> Vec<Fresh> {
+        let rows = rows.into_iter();
+        let mut fresh: Vec<Fresh> = vec![];
+        for row in rows.filter(|row| self.is_ordinary(*row) && self.is_blank(*row)) {
+            match fresh.last_mut().filter(|last| last.rows.end == row) {
+                Some(last) => last.rows.end += 1,
+                None => fresh.push(Fresh {
+                    rows: row..row + 1,
+                    formulas: vec![],
+                }),
+            }
+        }
+        for Fresh { rows, formulas } in &mut fresh {
+            let count = rows.end - rows.start;
+            self.dress(rows.start, count);
+            let beside = self.neighbors(rows.start, count, |row| !self.is_blank(row));
+            *formulas = self.shared(&beside);
+        }
+        fresh
+    }
+
+    /// The formulas that these rows have in common.
+    fn shared(&self, rows: &[u32]) -> Vec<(Pos, Rc<str>)> {
+        let Some(&nearest) = rows.first() else {
+            return vec![];
+        };
+        let formula = |col| {
+            let at = Pos::new(col, nearest);
+            let cell = self.sheet.cell(at).filter(|cell| cell.is_formula())?;
+            let shared = match rows.get(1) {
+                Some(&other) => {
+                    let down = i64::from(other) - i64::from(nearest);
+                    self.sheet.input(Pos::new(col, other)) == names::shifted(&cell.input, 0, down)
+                }
+                None => self.is_about_its_row(at, &cell.input),
+            };
+            shared.then(|| (at, cell.input.clone()))
+        };
+        (0..self.cols).filter_map(formula).collect()
+    }
+
+    /// A single row only says what others do if its formula reads that row, and no other one that
+    /// would move along, not even in another table.
+    fn is_about_its_row(&self, at: Pos, input: &str) -> bool {
+        let mut own = false;
+        for r in names::references(input) {
+            let ends = [Some(r.reference.start), r.reference.end];
+            let rows = ends.into_iter().flatten().filter_map(|end| end.row);
+            let mut rows = rows.filter(|row| !row.abs).peekable();
+            let here = r.name.is_none_or(|name| names::same(&name, &self.name));
+            own |= here && rows.peek().is_some();
+            if rows.any(|row| row.at != at.row) {
+                return false;
+            }
+        }
+        own
+    }
+
+    /// Fills in the formulas of rows that have something in them now. What was `written` stays,
+    /// also where it is nothing. Returns the cells.
+    pub(super) fn after_entry(
+        &mut self,
+        fresh: Vec<Fresh>,
+        written: impl Fn(Pos) -> bool,
+    ) -> Vec<Pos> {
+        let mut filled = vec![];
+        for Fresh { rows, formulas } in fresh {
+            for row in rows {
+                if formulas.is_empty() || self.is_blank(row) {
+                    continue;
+                }
+                for (like, input) in &formulas {
+                    let at = Pos::new(like.col, row);
+                    let input = names::shifted(input, 0, i64::from(row) - i64::from(like.row));
+                    let free = self.sheet.input(at).is_empty() && !written(at);
+                    if free && !input.contains("#REF!") {
+                        let mut cell = self.sheet.cell(at).cloned().unwrap_or_default();
+                        cell.input = input.into();
+                        self.sheet.put(at, cell);
+                        filled.push(at);
+                    }
+                }
+            }
+        }
+        filled
+    }
+}
+
+impl Project {
+    /// Lets `count` new rows from `first` on look like the ones beside them. Rules that color cells
+    /// up to there take them in.
+    pub(super) fn go_on(&mut self, i: usize, first: u32, count: u32) {
+        let table = &mut self.tables[i];
+        table.dress(first, count);
+        for rule in &mut table.rules {
+            let [_, _, top, bottom] = &mut rule.area;
+            // A rule for a single row is about that row.
+            if top < bottom && *bottom + 1 == first {
+                *bottom += count;
+            }
+        }
+    }
+}

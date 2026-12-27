@@ -1,6 +1,8 @@
 //! Pivot tables group the rows of another table and summarize them. A pivot table is a table whose
 //! cells are worked out again with every change to the canvas, so nobody types over them.
 
+pub(super) mod options;
+
 use super::calc::Results;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
@@ -53,6 +55,8 @@ pub(super) enum How {
 }
 
 impl How {
+    const ALL: [Self; 5] = [Self::Sum, Self::Count, Self::Average, Self::Min, Self::Max];
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Sum => "Sum",
@@ -944,6 +948,8 @@ impl Canvas {
         self.deselect_chart();
         tx.blur();
         self.project_mut().selected = vec![i];
+        // Its fields are there to be changed.
+        self.inspector = true;
         tx.instant();
     }
 }

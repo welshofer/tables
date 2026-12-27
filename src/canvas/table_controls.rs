@@ -174,6 +174,8 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             .on_press(move |s: &mut Canvas| apply(s, |table| table.tint = tint))
     });
     let kit = ui::kit(t);
+    // A pivot table has the headings and totals that its fields call for.
+    let own = selected().all(|table| table.pivot.is_none());
     let toggle = |key: &'static str,
                   title: &'static str,
                   get: fn(&Table) -> bool,
@@ -194,24 +196,30 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         .child(text("Table style").font(font(13.0, 600.0)).color(t.text))
         .child(label(t, "Header color").mt(4.0))
         .child(row().w_full().gap(3.0).children(swatches).mb(4.0))
-        .child(toggle(
-            "table-header",
-            "Header row",
-            |t| t.sheet.header,
-            |t, on| t.sheet.header = on,
-        ))
-        .child(toggle(
-            "table-header-col",
-            "Header column",
-            |t| t.header_col,
-            |t, on| t.header_col = on,
-        ))
-        .child(toggle(
-            "table-footer",
-            "Footer row",
-            |t| t.footer,
-            |t, on| t.footer = on,
-        ))
+        .children(own.then(|| {
+            toggle(
+                "table-header",
+                "Header row",
+                |t| t.sheet.header,
+                |t, on| t.sheet.header = on,
+            )
+        }))
+        .children(own.then(|| {
+            toggle(
+                "table-header-col",
+                "Header column",
+                |t| t.header_col,
+                |t, on| t.header_col = on,
+            )
+        }))
+        .children(own.then(|| {
+            toggle(
+                "table-footer",
+                "Footer row",
+                |t| t.footer,
+                |t, on| t.footer = on,
+            )
+        }))
         .child(toggle(
             "table-banded",
             "Alternating rows",

@@ -311,6 +311,7 @@ pub(super) fn remove(t: &Theme, key: String, what: &str, ink: Color) -> El {
     el().key(key)
         .role("button")
         .label(format!("Remove {what}"))
+        .focusable(true)
         .size(24.0, 24.0)
         .radius(5.0)
         .center()

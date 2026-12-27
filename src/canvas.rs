@@ -372,6 +372,11 @@ impl Project {
 
     fn recalculate(&mut self) {
         self.results.run(&self.tables);
+        self.refresh();
+    }
+
+    /// Brings everything up to date that depends on results.
+    fn refresh(&mut self) {
         self.refresh_filters();
         self.fit_rows();
     }
@@ -471,8 +476,8 @@ struct Canvas {
     snapped: [f32; 2],
     viewport: [f32; 2],
     resizing: Option<usize>,
-    /// The hidden rows and columns of the table being resized, as they were before.
-    put_away: [BTreeSet<u32>; 2],
+    /// The hidden rows and columns of all tables and the active cell, as they were before a resize.
+    put_away: (Vec<[BTreeSet<u32>; 2]>, (usize, Pos)),
     /// The dot at the selection's corner while it is being pulled.
     pull: Option<fill::Pull>,
     renaming: Option<Rename>,
@@ -570,7 +575,7 @@ impl Canvas {
             snapped: [0.0; 2],
             viewport: [0.0; 2],
             resizing: None,
-            put_away: Default::default(),
+            put_away: (vec![], (0, Pos::new(0, 0))),
             pull: None,
             renaming: None,
             title: TextEdit::new(""),

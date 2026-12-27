@@ -328,3 +328,79 @@ fn text_fields_keep_their_own_undo_and_a_misplaced_paste_can_be_repeated() {
     w.rt.frame(FRAME);
     assert_eq!(w.table(0).sheet.input(Pos::new(3, 2)), "=B3-C3");
 }
+
+#[test]
+fn undo_and_escape_bring_back_the_same_random_numbers() {
+    let mut w = Window::open();
+    w.rt.click("table-1-A2");
+    w.keys("=RAND()\n");
+    let shown = |w: &Window| w.rt.state.project().results.display(1, Pos::new(0, 1));
+    let before = shown(&w);
+    w.rt.click("table-0-A2");
+    w.keys("Web\n");
+    let after = shown(&w);
+    assert_ne!(after, before);
+    w.undo();
+    assert_eq!(shown(&w), before);
+    w.redo();
+    assert_eq!(shown(&w), after);
+    w.undo();
+    // Letting go of an edge with Escape changes nothing, nor does replacing what nobody typed.
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x, y + 90.0);
+    w.rt.frame(FRAME);
+    assert_eq!((w.table(0).rows > 6, shown(&w)), (true, before.clone()));
+    w.keys("\x1b");
+    w.rt.pointer_up(x, y + 90.0);
+    w.rt.update(|s, tx| s.act("find-replace", tx));
+    w.rt.frame(FRAME);
+    w.keys("$4,800");
+    w.rt.click("replace-all");
+    w.rt.frame(FRAME);
+    assert_eq!(shown(&w), before);
+    w.redo();
+    assert_eq!((shown(&w), w.input(0, 0, 1)), (after, "Web"));
+}
+
+#[test]
+fn a_resize_in_progress_leaves_what_is_hidden_elsewhere_alone() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[1];
+        for row in 1..t.rows {
+            let size = "=IF(ROWS(Revenue::A:A)=6,\"six\",\"more\")";
+            t.sheet.enter(Pos::new(3, row), size);
+        }
+        t.hidden_rows.insert(0);
+        p.recalculate();
+        let six = filters::Keep::Values(["six".to_owned()].into());
+        p.keep_rows(1, 3, Some(six));
+    });
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x, y + 90.0);
+    w.rt.frame(FRAME);
+    // For now no row of the other table passes its filter, and nothing would be left of it.
+    w.rt.pointer_move(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    let shown = |w: &Window| w.table(1).visible_rows().collect::<Vec<_>>();
+    assert_eq!(shown(&w), [1, 2, 3, 4, 5]);
+    // The same with Escape in the middle of it.
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x, y + 90.0);
+    w.rt.frame(FRAME);
+    w.keys("\x1b");
+    w.rt.pointer_up(x, y + 90.0);
+    w.rt.frame(FRAME);
+    assert_eq!((w.table(0).rows, shown(&w)), (6, vec![1, 2, 3, 4, 5]));
+}

@@ -833,11 +833,23 @@ pub struct Calc {
     last_summary: StdCell<Option<(Rect, Summary)>>,
     parsed: HashMap<Rc<str>, Rc<Formula>>,
     seed: StdCell<u64>,
+    /// The seed and the moment of the last run.
+    began: (u64, f64),
+    /// Where the tables begin that share this sheet.
+    pub(crate) bands: Vec<u32>,
 }
 
 struct Formula {
     expr: Expr,
     reads: Vec<Rect>,
+}
+
+/// Makes numbers that follow each other have nothing in common.
+fn scattered(n: u64) -> u64 {
+    let n = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let n = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    n ^ (n >> 31)
 }
 
 impl Formula {
@@ -878,6 +890,29 @@ impl Calc {
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 | 1,
         );
+        self.again(sheet, (self.seed.get(), now));
+    }
+
+    /// The seed and the moment of the last run.
+    pub fn moment(&self) -> (u64, f64) {
+        self.began
+    }
+
+    /// Recomputes everything as at an earlier moment, with the same random numbers.
+    pub fn again(&mut self, sheet: &Sheet, moment: (u64, f64)) {
+        self.began = moment;
+        self.work(sheet, moment.1);
+    }
+
+    /// A number for a cell that stays the same when tables before it get wider, so that it has
+    /// luck of its own, whatever happens elsewhere.
+    fn place(&self, p: Pos) -> u64 {
+        let table = self.bands.partition_point(|left| *left <= p.col);
+        let left = table.checked_sub(1).map_or(0, |i| self.bands[i]);
+        (table as u64) << 48 | u64::from(p.col - left) << 24 | u64::from(p.row)
+    }
+
+    fn work(&mut self, sheet: &Sheet, now: f64) {
         let mut formulas: BTreeMap<Pos, Rc<Formula>> = BTreeMap::new();
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         self.values.clear();
@@ -953,6 +988,7 @@ impl Calc {
                     seed: &self.seed,
                     names: None,
                 };
+                self.seed.set(scattered(self.began.0 ^ self.place(p)));
                 let expr = &formulas[&p].expr;
                 let value = match env.eval(expr) {
                     Value::Empty => Value::Num(0.0),

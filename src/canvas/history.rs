@@ -340,6 +340,7 @@ impl Canvas {
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
         self.ranging = None;
+        self.end_caption(true);
         self.end_note();
         self.end_text();
         self.record();

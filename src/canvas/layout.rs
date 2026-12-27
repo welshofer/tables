@@ -8,7 +8,7 @@ mod gather;
 mod way;
 mod wheel;
 
-use super::view::{CELL_H, GUTTER, HEAD, PITCH, TITLE};
+use super::view::{CELL_H, GUTTER, HEAD, PITCH};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, names};
 use crate::engine::refs::MAX_COLS;
 use crate::engine::{Cell, Pos};
@@ -86,7 +86,7 @@ impl Table {
         let rows = Some(self.y(self.rows)).filter(|h| *h > 0.0);
         [
             GUTTER + self.x(self.cols),
-            TITLE + HEAD + rows.unwrap_or(CELL_H),
+            self.title_height() + HEAD + rows.unwrap_or(CELL_H) + self.caption_height(),
         ]
     }
 }
@@ -298,7 +298,7 @@ impl Canvas {
         let [x, y] = table.position.get();
         let [px, py] = p.pan.get();
         let x = x + px + GUTTER + table.x(pos.col);
-        let y = y + py + TITLE + HEAD + table.y(pos.row);
+        let y = y + py + table.title_height() + HEAD + table.y(pos.row);
         let left = if table.freeze_col && pos.col != 0 {
             GUTTER + table.width(0)
         } else {
@@ -465,6 +465,7 @@ impl Canvas {
         let extend = d.press_mods.shift || d.press_mods.cmd;
         if d.phase == Phase::Down {
             self.end_rename(true);
+            self.end_caption(true);
             self.notice = None;
             self.drag_origins.clear();
             self.panning = table.is_none();
@@ -544,6 +545,7 @@ impl Canvas {
         if !d.cancelled() && !moved {
             self.end_note();
             self.end_text();
+            self.end_caption(true);
             self.deselect_chart();
             if table.is_some() {
                 self.finish(true, tx);

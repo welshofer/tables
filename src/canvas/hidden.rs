@@ -1,7 +1,7 @@
 //! Rows and columns that someone hid. They keep their addresses, and formulas go on reading them.
 //! As with rows a filter leaves out, nothing done to a selection reaches what can't be seen.
 
-use super::view::{GUTTER, HEAD, TITLE};
+use super::view::{GUTTER, HEAD};
 use super::{Canvas, Project, Table};
 use crate::engine::{Pos, Rect, Tint, col_name};
 use crate::theme::{Theme, font};
@@ -187,14 +187,23 @@ pub(super) fn marks(
     let more = last.then(|| table.hidden_before(cols, all)).flatten();
     let count = first.iter().chain(&more).count().max(1);
     let long = ((to - from) / count as f32).clamp(1.0, long);
-    let first = first.map(|which| mark(t, i, cols, which, from, long));
-    let more = more.map(|which| mark(t, i, cols, which, to - long, long));
+    let title = table.title_height();
+    let first = first.map(|which| mark(t, i, cols, which, from, long, title));
+    let more = more.map(|which| mark(t, i, cols, which, to - long, long, title));
     first.into_iter().chain(more).collect()
 }
 
-fn mark(t: &Theme, i: usize, cols: bool, which: Range<u32>, from: f32, long: f32) -> El {
+fn mark(
+    t: &Theme,
+    i: usize,
+    cols: bool,
+    which: Range<u32>,
+    from: f32,
+    long: f32,
+    title: f32,
+) -> El {
     let (kind, [x, y, w, h]) = match cols {
-        true => ("column", [from, TITLE + HEAD - 12.0, long, 11.0]),
+        true => ("column", [from, title + HEAD - 12.0, long, 11.0]),
         false => ("row", [0.0, from, GUTTER / 2.0 - 1.0, long]),
     };
     let [first, last] = [which.start, which.end - 1].map(|n| match cols {

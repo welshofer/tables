@@ -5,6 +5,223 @@ fn words(w: &Window) -> &Chart {
     w.rt.state.project().charts.last().unwrap()
 }
 
+fn edit_caption_with_voiceover(w: &mut Window) {
+    use rune::a11y::{Action, ActionData};
+    let tree = w.rt.accessibility_tree();
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("table-0-caption"))
+        .unwrap()
+        .1;
+    let action = node
+        .custom_actions()
+        .iter()
+        .find(|a| a.description == "Edit Caption")
+        .unwrap()
+        .id;
+    assert!(w.rt.accessibility_action(
+        "table-0-caption",
+        Action::CustomAction,
+        Some(ActionData::CustomAction(action))
+    ));
+    w.rt.frame(FRAME);
+}
+
+#[test]
+fn tb1_caption_exits_chart_data_and_reopens() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.act("show-caption");
+    w.act("add-chart");
+    w.rt.click("inspector-toggle");
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.chart_data.is_some());
+    edit_caption_with_voiceover(&mut w);
+    assert!(w.rt.state.chart_data.is_none());
+    assert_eq!(w.rt.state.save_status().0, "Editing");
+    w.keys("Chart source\n");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[0].caption,
+        "Chart source"
+    );
+}
+
+#[test]
+fn tb1_edit_caption_reveals_a_distant_caption() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, _| s.project_mut().tables[0].rows = 100);
+    w.act("show-caption");
+    w.act("fit");
+    w.act("edit-caption");
+    let field = w.rt.presented("table-caption").unwrap().0;
+    let stage = w.rt.presented("canvas").unwrap().0;
+    assert!(field[1] >= stage[1] && field[1] + field[3] <= stage[1] + stage[3]);
+    w.keys("Visible\n");
+    assert_eq!(w.rt.state.project().tables[0].caption, "Visible");
+}
+
+#[test]
+fn tb1_hidden_titles_keep_cells_formulas_movement_and_undo() {
+    for zoom in [0.5, 2.0] {
+        let mut w = Window::open();
+        w.rt.set_viewport((2300.0, 1500.0), 2.0);
+        w.rt.click("table-0-B2");
+        w.rt.update(|s, tx| s.zoom_at(zoom, [layout::EDGE; 2], tx));
+        w.rt.frame(FRAME);
+        let cell = w.at("table-0-B2");
+        let size = w.rt.state.project().tables[0].size();
+        w.act("show-title");
+        assert!(!w.rt.state.project().tables[0].show_title);
+        assert!((w.at("table-0-B2").1 - cell.1 + view::TITLE * zoom).abs() < 0.01);
+        assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+        w.rt.click("table-0-B2");
+        w.keys("5000\n");
+        assert_eq!(w.rt.state.project().results.display(1, B2), "$12,200.00");
+        let at = w.at("table-0-title");
+        let before = w.rt.state.project().tables[0].position.get();
+        w.drag(at, (at.0 + 60.0 * zoom, at.1 + 40.0 * zoom));
+        assert_ne!(w.rt.state.project().tables[0].position.get(), before);
+        assert_eq!(w.rt.state.project().selected, [0]);
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].position.get(), before);
+        w.shortcut('z');
+        w.shortcut('z');
+        assert!(w.rt.state.project().tables[0].show_title);
+        assert_eq!(w.rt.state.project().tables[0].size(), size);
+    }
+}
+
+#[test]
+fn tb1_caption_edits_blur_cancel_copy_duplicate_and_save() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.click("table-show-caption");
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-caption");
+    w.press(Key::Enter);
+    assert!(w.rt.state.captioning.is_some());
+    w.keys("Sales without tax.");
+    w.rt.click("table-0-B2");
+    assert_eq!(w.rt.state.project().tables[0].caption, "Sales without tax.");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].caption, "");
+    w.act("redo");
+    w.rt.click("table-0-caption");
+    w.rt.click("table-0-caption");
+    w.keys("Discard this");
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().tables[0].caption, "Sales without tax.");
+    w.rt.click("table-0-title");
+    w.shortcut('d');
+    assert_eq!(w.rt.state.project().tables[2].caption, "Sales without tax.");
+    w.act("edit-caption");
+    w.keys("Moved copy");
+    let (x, y) = w.at("table-2-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.captioning.is_none());
+    w.shortcut('z');
+    w.rt.pointer_up(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[2].caption, "Moved copy");
+    w.act("undo");
+    w.act("undo");
+    assert_eq!(w.rt.state.project().tables[2].caption, "Sales without tax.");
+    w.shortcut('c');
+    w.shortcut('v');
+    assert_eq!(w.rt.state.project().tables[3].caption, "Sales without tax.");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    for i in [0, 2, 3] {
+        assert!(w.rt.state.project().tables[i].show_caption);
+        assert_eq!(w.rt.state.project().tables[i].caption, "Sales without tax.");
+    }
+}
+
+#[test]
+fn tb1_caption_ends_on_undo_switch_and_a_deleted_table() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.act("show-caption");
+    w.act("edit-caption");
+    w.keys("Draft");
+    w.shortcut('z');
+    assert!(w.rt.state.captioning.is_none());
+    assert_eq!(w.rt.state.project().tables[0].caption, "");
+    w.act("redo");
+    w.rt.frame(0.6);
+    w.rt.click("table-0-caption");
+    w.press(Key::Enter);
+    w.keys("Saved before switching");
+    assert!(w.rt.state.captioning.is_some());
+    w.rt.update(|s, tx| s.new_project(tx));
+    assert_eq!(
+        w.rt.state.projects[0].tables[0].caption,
+        "Saved before switching"
+    );
+    assert!(w.rt.state.captioning.is_none());
+    w.press(Key::Escape);
+    w.rt.click("project-0");
+    w.rt.frame(0.6);
+    w.rt.click("table-0-caption");
+    w.press(Key::Enter);
+    w.keys("Not for another table");
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables.remove(0);
+        p.order = vec![0];
+        p.active = (0, B2);
+        p.selected.clear();
+        p.recalculate();
+        s.finish(true, tx);
+    });
+    assert!(w.rt.state.captioning.is_none());
+    assert!(w.rt.state.project().tables[0].caption.is_empty());
+}
+
+#[test]
+fn tb1_caption_and_corner_are_accessible_and_older_files_open() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.act("show-title");
+    w.act("show-caption");
+    assert!(w.rt.accessibility_action("table-0-title", Action::Click, None));
+    assert_eq!(w.rt.state.project().selected, [0]);
+    w.rt.frame(FRAME);
+    edit_caption_with_voiceover(&mut w);
+    w.keys("Accessible\n");
+    w.act("show-caption");
+    w.act("show-caption");
+    assert_eq!(w.rt.state.project().tables[0].caption, "Accessible");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = (persistence::VERSION - 1).into();
+    for table in json["projects"][0]["tables"].as_array_mut().unwrap() {
+        for key in ["show_title", "show_caption", "caption"] {
+            table.as_object_mut().unwrap().remove(key);
+        }
+    }
+    std::fs::write(file.path(), json.to_string()).unwrap();
+    let w = file.open();
+    assert!(w.rt.state.project().tables[0].show_title);
+    assert!(!w.rt.state.project().tables[0].show_caption);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
 impl Window {
     pub(super) fn act(&mut self, id: &str) {
         self.rt.update(|s, tx| s.act(id, tx));

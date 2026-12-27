@@ -193,7 +193,7 @@ impl Table {
         };
         let dy = if self.freeze_row {
             let most = (self.y(self.rows) - self.height(0)).max(0.0);
-            (-y - pan[1] - super::view::TITLE).clamp(0.0, most)
+            (-y - pan[1] - self.title_height()).clamp(0.0, most)
         } else {
             0.0
         };

@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod agent;
 mod calc;
+mod captions;
 mod charts;
 #[cfg(unix)]
 pub(super) mod cli;
@@ -71,6 +72,9 @@ struct Table {
     id: Uuid,
     sheet_id: Option<i32>,
     name: String,
+    show_title: bool,
+    show_caption: bool,
+    caption: String,
     sheet: Sheet,
     cols: u32,
     rows: u32,
@@ -121,6 +125,9 @@ impl Table {
             id: Uuid::new_v4(),
             sheet_id: None,
             name: name.to_owned(),
+            show_title: true,
+            show_caption: false,
+            caption: String::new(),
             sheet,
             cols: INITIAL_COLS,
             rows: INITIAL_ROWS,
@@ -164,6 +171,9 @@ impl Table {
             id,
             sheet_id: _,
             name,
+            show_title,
+            show_caption,
+            caption,
             sheet,
             cols,
             rows,
@@ -188,6 +198,8 @@ impl Table {
         } = self;
         *id == other.id
             && *name == other.name
+            && (*show_title, *show_caption) == (other.show_title, other.show_caption)
+            && *caption == other.caption
             && sheet.same(&other.sheet)
             && (*cols, *rows) == (other.cols, other.rows)
             && *tint == other.tint
@@ -210,6 +222,9 @@ impl Clone for Table {
             id: self.id,
             sheet_id: self.sheet_id,
             name: self.name.clone(),
+            show_title: self.show_title,
+            show_caption: self.show_caption,
+            caption: self.caption.clone(),
             sheet: self.sheet.clone(),
             cols: self.cols,
             rows: self.rows,
@@ -486,6 +501,7 @@ struct Canvas {
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     noting: Option<notes::Draft>,
+    captioning: Option<captions::Draft>,
     wording: Option<charts::words::Draft>,
     ranging: Option<pivot::options::Draft>,
     /// What Copy Style took.
@@ -600,6 +616,7 @@ impl Canvas {
             quick: None,
             choice: TextEdit::new(""),
             noting: None,
+            captioning: None,
             wording: None,
             ranging: None,
             look: None,
@@ -667,6 +684,7 @@ impl Canvas {
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.editing.is_some()
+            || self.captioning.is_some()
             || self.chart_data.is_some()
     }
 
@@ -935,6 +953,7 @@ impl Canvas {
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.completion = Default::default();
+        self.end_caption(commit);
         self.end_range(commit, tx);
         self.end_note();
         self.end_text();
@@ -971,7 +990,10 @@ impl Canvas {
         if self.ranging.is_some() {
             return true;
         }
-        self.editing.is_some() || self.noting.is_some() || self.wording.is_some()
+        self.editing.is_some()
+            || self.noting.is_some()
+            || self.wording.is_some()
+            || self.captioning.is_some()
     }
 
     fn command_blocked(&self) -> bool {

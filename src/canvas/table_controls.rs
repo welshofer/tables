@@ -194,6 +194,24 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         .w_full()
         .gap(8.0)
         .child(text("Table style").font(font(13.0, 600.0)).color(t.text))
+        .children(
+            [
+                ("show-title", "Show Title"),
+                ("show-caption", "Show Caption"),
+            ]
+            .map(|(id, title)| {
+                let get = super::menus::setting(id).unwrap().0;
+                let on = selected().all(get);
+                Checkbox::new(on)
+                    .indeterminate(!on && selected().any(get))
+                    .label(title)
+                    .on_toggle(move |s: &mut Canvas| s.toggle_setting(id))
+                    .build(&kit)
+                    .key(format!("table-{id}"))
+                    .w_full()
+                    .h(24.0)
+            }),
+        )
         .child(label(t, "Header color").mt(4.0))
         .child(row().w_full().gap(3.0).children(swatches).mb(4.0))
         .children(own.then(|| {

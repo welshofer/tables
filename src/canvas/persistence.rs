@@ -26,7 +26,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // before 10 there was no choice about completing while typing, and before 11 pivot fields could only
 // group unique values.
 // Before 12 there were no scatter charts, and before 13 charts and text boxes had no persistent ids.
-pub(super) const VERSION: u32 = 13;
+pub(super) const VERSION: u32 = 14;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -161,6 +161,12 @@ struct SavedTable {
     sheet_id: Option<i32>,
     name: String,
     sheet: SheetData,
+    #[serde(default = "shown")]
+    show_title: bool,
+    #[serde(default)]
+    show_caption: bool,
+    #[serde(default)]
+    caption: String,
     cols: u32,
     rows: u32,
     position: [f32; 2],
@@ -199,6 +205,9 @@ impl From<&Project> for SavedProject {
                 id: t.id,
                 sheet_id: t.sheet_id,
                 name: t.name.clone(),
+                show_title: t.show_title,
+                show_caption: t.show_caption,
+                caption: t.caption.clone(),
                 sheet: SheetData::of(&t.sheet),
                 cols: t.cols,
                 rows: t.rows,
@@ -331,6 +340,9 @@ impl SavedProject {
                 id: t.id,
                 sheet_id: t.sheet_id,
                 name: t.name,
+                show_title: t.show_title,
+                show_caption: t.show_caption,
+                caption: t.caption,
                 sheet: t.sheet.sheet(),
                 cols: t.cols,
                 rows: t.rows,
@@ -778,15 +790,16 @@ impl Canvas {
         if let Some(err) = &store.error {
             return ("Save failed · Retrying", err.clone(), true);
         }
-        let status = if self.editing.is_some() || self.renaming.is_some() {
-            "Editing"
-        } else if store.dirty {
-            "Saving…"
-        } else if store.pending.contains(&self.project().id) {
-            "Saved locally"
-        } else {
-            "Saved"
-        };
+        let status =
+            if self.editing.is_some() || self.renaming.is_some() || self.captioning.is_some() {
+                "Editing"
+            } else if store.dirty {
+                "Saving…"
+            } else if store.pending.contains(&self.project().id) {
+                "Saved locally"
+            } else {
+                "Saved"
+            };
         (status, store.path.display().to_string(), false)
     }
 

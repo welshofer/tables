@@ -162,7 +162,7 @@ impl Env<'_> {
 
     fn try_eval(&self, e: &Expr) -> Res<Value> {
         Ok(match e {
-            Expr::Num(n) => Value::Num(*n),
+            Expr::Num(n) => Value::num(*n),
             Expr::Str(s) => Value::text(s.as_str()),
             Expr::Bool(b) => Value::Bool(*b),
             Expr::Err(e) => Value::Err(*e),

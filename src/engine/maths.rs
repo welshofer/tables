@@ -100,7 +100,7 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
     Some(match name {
         "QUOTIENT" => (|| match a.num(1)? {
             0.0 => Err(ErrorKind::Div0),
-            by => Ok((a.num(0)? / by).trunc()),
+            by => Ok(super::functions::division(a.num(0)?, by).0),
         })(),
         "MROUND" => (|| {
             let (n, by) = (a.num(0)?, a.num(1)?);

@@ -105,7 +105,7 @@ fn tools() -> Vec<Json> {
                         "type": "object",
                         "properties": {
                             "column": {"type": "string"},
-                            "how": {"enum": ["sum", "count", "average", "min", "max"]},
+                            "how": {"enum": How::ALL},
                         },
                         "required": ["column", "how"],
                         "additionalProperties": false,

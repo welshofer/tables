@@ -735,7 +735,18 @@ pub(super) fn mean(ns: &[f64]) -> Res<f64> {
     }
 }
 
-fn variance(ns: &[f64]) -> Res<f64> {
+/// The number in the middle, or halfway between the two there.
+pub(crate) fn median(ns: Vec<f64>) -> Res<f64> {
+    let ns = sorted(ns);
+    let mid = ns.len() / 2;
+    match ns.len() {
+        0 => Err(ErrorKind::Num),
+        n if n % 2 == 1 => Ok(ns[mid]),
+        _ => Ok((ns[mid - 1] + ns[mid]) / 2.0),
+    }
+}
+
+pub(crate) fn variance(ns: &[f64]) -> Res<f64> {
     if ns.len() < 2 {
         return Err(ErrorKind::Div0);
     }
@@ -835,15 +846,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 .count();
             num(f64::from(r.cols()) * f64::from(r.rows()) - filled as f64)
         }
-        "MEDIAN" => {
-            let ns = sorted(a.nums(0)?);
-            let mid = ns.len() / 2;
-            match ns.len() {
-                0 => Err(ErrorKind::Num),
-                n if n % 2 == 1 => num(ns[mid]),
-                _ => num((ns[mid - 1] + ns[mid]) / 2.0),
-            }
-        }
+        "MEDIAN" => num(median(a.nums(0)?)?),
         "MODE" => {
             let ns = a.nums(0)?;
             let mut seen: HashMap<u64, usize> = HashMap::new();

@@ -298,4 +298,12 @@ fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
     let w = file.open();
     let p = &w.rt.state.projects[0];
     assert_eq!(p.tables[0].position.get(), [700.0, 800.0]);
+    // Nor does a newer version of the file take it away.
+    drop(w);
+    let mut saved = read();
+    saved["version"] = 6.into();
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let w = file.open();
+    let p = &w.rt.state.projects[0];
+    assert_eq!(p.tables[0].position.get(), [700.0, 800.0]);
 }

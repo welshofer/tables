@@ -1,5 +1,5 @@
 use super::persistence_tests::Workspace;
-use super::pivot::Pivot;
+use super::pivot::{How, Measure, Pivot};
 use super::*;
 use serde_json::{Value as Json, json};
 
@@ -1035,4 +1035,126 @@ fn the_fields_of_a_pivot_table_are_chosen_in_the_inspector() {
     ] {
         assert!(at.iter().any(|label| label == name), "{name}: {at:?}");
     }
+}
+
+#[test]
+fn values_can_be_summed_up_with_statistics() {
+    let mut w = Window::open();
+    w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    let all = [How::Median, How::Product, How::Deviation, How::Variance];
+    let all = all.map(|how| Measure { col: 3, how });
+    let unique = Measure {
+        col: 1,
+        how: How::Unique,
+    };
+    w.pivot(|p| p.values = [&[unique][..], &all].concat());
+    let head = "Category|Category (Count Unique)|Amount (Median)|Amount (Product)|\
+                Amount (Standard Deviation)|Amount (Variance)";
+    let lines = w
+        .pivoted()
+        .iter()
+        .map(|row| row.join("|"))
+        .collect::<Vec<_>>();
+    assert_eq!(lines[0], head);
+    // One amount alone has no spread.
+    let expected = [
+        "Food|1|$8.25|50|$6.01|36.125",
+        "Travel|1|$50.00|1600|$42.43|1800",
+        "(blank)|0|$1.00|1||",
+        "Grand Total|2|$12.50|80000|$32.45|1053",
+    ];
+    assert_eq!(lines[1..], expected);
+
+    // The order of the rows makes no difference, however large it gets on the way.
+    let mut product = |amounts: [&str; 4]| {
+        let rows = amounts.map(|amount| ["a", amount]);
+        let i = w.with_table("Large", &[&[["Kind", "Amount"]][..], &rows].concat());
+        let table = w.rt.state.project().tables[i].id;
+        let values = json!([{"column": "B", "how": "product"}]);
+        w.summary(json!({"table": table, "values": values, "plain": true}))[1].clone()
+    };
+    assert_eq!(product(["1e200", "1e200", "0", "3"]), "Grand Total | 0");
+    assert_eq!(
+        product(["1e200", "1e200", "1e-200", "1e-200"]),
+        "Grand Total | 1"
+    );
+    assert_eq!(
+        product(["-1e200", "1e200", "2", "3"]),
+        "Grand Total | #NUM!"
+    );
+}
+
+#[test]
+fn amounts_in_columns_with_many_blanks_are_summed_up() {
+    let mut w = Window::open();
+    let rows = [
+        ["Category", "Cash", "Card"],
+        ["Food", "$5", ""],
+        ["Rent", "", "$900"],
+        ["Food", "$7", ""],
+        ["Rent", "", "$50"],
+    ];
+    w.with_table("Expenses", &rows);
+    w.act("add-pivot");
+    let shown = w.pivoted();
+    assert_eq!(shown[0], ["Category", "Cash (Sum)", "Card (Sum)"]);
+    assert_eq!(shown[3], ["Grand Total", "$12.00", "$950.00"]);
+}
+
+#[test]
+fn whoever_reads_a_pivot_table_that_cannot_be_shown_gets_no_number() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    w.with_table("Reader", &[["='Orders Pivot'::B5*2"]]);
+    w.rt.update(|s, _| s.project_mut().selected = vec![orders + 1]);
+    w.act("add-pivot");
+    w.act("add-chart");
+    let state = |w: &Window| {
+        let p = w.rt.state.project();
+        let says = p.results.display(orders + 3, Pos::new(0, 0));
+        let read = p.results.display(orders + 2, Pos::new(0, 0));
+        (read, says, p.charts[0].range)
+    };
+    let before = state(&w);
+    assert_eq!(before.0, "$235.00");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[orders + 1].pivot.as_mut().unwrap().rows.clear();
+        p.tables[orders + 1].pivot.as_mut().unwrap().values.clear();
+        p.recalculate();
+    });
+    let (read, says, range) = state(&w);
+    assert_eq!((read.as_str(), range), ("#N/A", before.2));
+    assert!(says.contains("“Orders Pivot” can’t be shown"), "{says}");
+    w.act("undo");
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_message_has_the_size_from_before_and_not_that_of_a_round_in_between() {
+    let mut w = Window::open();
+    let sales = w.with_table("Sales", &[["Kind", "Cost"], ["a", "1"]]);
+    w.act("add-pivot");
+    let group = "=IF(Sales::$B$2=1,MOD(ROW(),3),IF('Sales Pivot'::$B$2=1,0,ROW()))";
+    let mut rows = vec![["Group", "Cost"]];
+    rows.extend([[group, "1"]; 1999]);
+    let i = w.with_table("Long", &rows) + 1;
+    w.act("add-pivot");
+    w.pivot(|p| (p.rows[0].col, p.values[0].col) = (0, 1));
+    w.act("add-chart");
+    let size = |w: &Window| {
+        let p = w.rt.state.project();
+        (p.tables[i].rows, p.charts[0].range)
+    };
+    let before = size(&w);
+    assert_eq!(before.0, 5);
+    w.go(sales, 1, 1);
+    w.keys("2\n");
+    assert!(w.pivoted()[0][0].contains("2001 rows"), "{:?}", w.pivoted());
+    assert_eq!(size(&w), before);
+    w.go(sales, 1, 1);
+    w.keys("1\n");
+    assert_eq!((size(&w), w.pivoted().len()), (before, 5));
 }

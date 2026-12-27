@@ -220,8 +220,10 @@ impl Project {
     pub(super) fn grow(&mut self, i: usize, cols: u32, rows: u32) {
         let whole = self.active.0 == i && self.whole_columns();
         let t = &mut self.tables[i];
+        let first = t.cols;
         let last = t.rows;
         (t.cols, t.rows) = (t.cols.max(cols), t.rows.max(rows));
+        t.dress_columns(first, t.cols - first);
         let rows = t.rows;
         self.go_on(i, last, rows - last);
         let t = &self.tables[i];

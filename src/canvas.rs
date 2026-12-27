@@ -430,8 +430,8 @@ struct Canvas {
     resizing: Option<usize>,
     /// The hidden rows and columns of the table being resized, as they were before.
     put_away: [BTreeSet<u32>; 2],
-    /// The cells the selection would cover if it were let go now.
-    filling: Option<crate::engine::Rect>,
+    /// The dot at the selection's corner while it is being pulled.
+    pull: Option<fill::Pull>,
     renaming: Option<Rename>,
     title: TextEdit,
     dots: rune::Pixels,
@@ -521,7 +521,7 @@ impl Canvas {
             viewport: [0.0; 2],
             resizing: None,
             put_away: Default::default(),
-            filling: None,
+            pull: None,
             renaming: None,
             title: TextEdit::new(""),
             dots: view::dot_tile(),
@@ -847,7 +847,7 @@ impl Canvas {
     fn command_blocked(&self) -> bool {
         self.renaming.is_some()
             || self.resizing.is_some()
-            || self.filling.is_some()
+            || self.pull.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
             || self.quick.is_some()

@@ -83,19 +83,17 @@ impl Target {
             let Some([x, _]) = drag else { return c };
             let at = if c == 0 { dx } else { t.x(c) } + x;
             // Only the very first column can be frozen, and it may be hidden.
-            if at < dx + if t.col_visible(0) { t.width(0) } else { 0.0 } {
-                t.first_col()
-            } else {
-                t.column_at(at)
+            match t.col_visible(0) && at < dx + t.width(0) {
+                true => 0,
+                false => t.column_at(at),
             }
         };
         let row = |r: u32| {
             let Some([_, y]) = drag else { return r };
             let at = if r == 0 { dy } else { t.y(r) } + y;
-            if at < dy + if t.row_visible(0) { t.height(0) } else { 0.0 } {
-                t.first_row()
-            } else {
-                t.row_at(at)
+            match t.row_visible(0) && at < dy + t.height(0) {
+                true => 0,
+                false => t.row_at(at),
             }
         };
         match self {

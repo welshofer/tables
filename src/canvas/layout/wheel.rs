@@ -50,12 +50,19 @@ impl Canvas {
             }
             return true;
         }
+        let dot = self.dot();
         let p = self.project_mut();
         let [x, y] = p.pan.get();
         let [dx, dy] = p.logical([ev.dx, ev.dy]);
         p.pan_to([x + dx, y + dy]);
+        let (zoom, redraw) = (p.zoom, p.redraw_on_pan());
         tx.request_poll();
-        if !p.redraw_on_pan() {
+        if let Some(([x, y], [left, top])) = dot.zip(self.dot())
+            && let Some(pull) = &mut self.pull
+        {
+            // Other cells are under the pointer now.
+            pull.go([x - left, y - top], zoom);
+        } else if !redraw {
             tx.live_only();
         }
         true

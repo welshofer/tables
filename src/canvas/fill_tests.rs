@@ -89,11 +89,11 @@ fn the_dot_stays_usable_in_the_last_cell_and_away_while_it_would_mislead() {
     w.rt.pointer_down(x, y);
     w.rt.pointer_move(x, y - 120.0);
     w.rt.frame(FRAME);
-    assert!(w.rt.state.filling.is_some());
+    assert!(w.rt.state.filling().is_some());
     w.press(Key::Escape);
     w.rt.pointer_up(x, y - 120.0);
     w.rt.frame(FRAME);
-    assert!(w.rt.state.filling.is_none());
+    assert!(w.rt.state.filling().is_none());
     assert_eq!(w.shown("D2:D4"), ["", "", "Week 10"]);
 
     w.keys("5");
@@ -195,6 +195,20 @@ fn frozen_cells_are_filled_only_where_the_pointer_is_over_them() {
     let dot = show(&mut w, B2, [6.0; 2]);
     assert_eq!(pull(&mut w, dot, 0.0, -20.0), "7,,7,7,x,");
     assert_eq!(w.shown("A1:A2"), ["Name", "a"]);
+    // While they are hidden, only the one that would be there is under the pointer.
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.hidden_rows.insert(0);
+        t.hidden_cols.insert(0);
+        t.sheet.enter(Pos::new(1, 8), "y");
+        t.sheet.enter(Pos::new(3, 1), "z");
+    });
+    let dot = show(&mut w, Pos::new(1, 8), [6.0, -102.0]);
+    pull(&mut w, dot, 0.0, -150.0);
+    assert_eq!(w.shown("B2:B9").join(","), "7,x,x,y,y,y,y,y");
+    let dot = show(&mut w, Pos::new(3, 1), [-102.0, 6.0]);
+    pull(&mut w, dot, -150.0, 0.0);
+    assert_eq!(w.shown("B2:D2").join(","), "7,z,z");
 }
 
 #[test]
@@ -228,14 +242,15 @@ fn a_click_on_the_dot_fills_nothing_and_a_second_one_only_if_it_stays() {
     w.enter("B1", "Row");
     w.enter("B2", "=ROW()");
     // In a low row, the dot is close to the cell above as well.
-    w.rt.update(|s, _| {
+    w.rt.update(|s, tx| {
         s.project_mut().tables[2].heights.insert(1, 20.0);
+        s.zoom_at(0.5, [0.0; 2], tx);
     });
+    w.rt.frame(1.0);
     w.rt.click("table-2-B2");
-    w.rt.frame(FRAME);
-    let (x, y) = w.at("table-2-fill");
     let mut press = |clicks: u32, far: f32, end: f32| {
         w.rt.frame(1.0);
+        let (x, y) = w.at("table-2-fill");
         w.rt.pointer_move(x, y);
         for _ in 1..clicks {
             w.rt.pointer_down(x, y);
@@ -254,6 +269,100 @@ fn a_click_on_the_dot_fills_nothing_and_a_second_one_only_if_it_stays() {
     assert_eq!(press(1, -3.5, -3.5), "Row,2,,,");
     assert_eq!(press(2, 100.0, 0.0), "Row,2,,,");
     assert_eq!(press(2, -3.5, -3.5), "Row,2,3,4,");
+}
+
+#[test]
+fn a_pull_goes_its_longer_way_and_no_farther_than_the_pointer() {
+    let mut w = Window::open();
+    w.column(&["a", "b", "c", "d", "e", "f"]);
+    w.enter("C5", "x");
+    // A low row, so that the one above is close.
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].heights.insert(4, 20.0);
+    });
+    let mut pull = |dx: f32, dy: f32| {
+        w.rt.frame(1.0);
+        w.rt.click("table-2-C5");
+        w.rt.frame(FRAME);
+        let (x, y) = w.at("table-2-fill");
+        w.drag((x, y), (x + dx, y + dy));
+        let p = w.rt.state.project();
+        let range = p.range().to_string();
+        if range != "C5" {
+            w.rt.update(|s, tx| s.act("undo", tx));
+        }
+        range
+    };
+    // Along the row, also with a drift up or down that ends in another one.
+    assert_eq!(pull(60.0, -12.0), "C5:D5");
+    assert_eq!(pull(60.0, -25.0), "C5:D5");
+    assert_eq!(pull(60.0, 30.0), "C5:D5");
+    assert_eq!(pull(30.0, 40.0), "C5:C6");
+    // Up and to the left, a cell counts when the pointer is over it.
+    assert_eq!(pull(0.0, -17.0), "C5");
+    assert_eq!(pull(0.0, -25.0), "C4:C5");
+    assert_eq!(pull(0.0, -50.0), "C4:C5");
+    assert_eq!(pull(-100.0, 0.0), "C5");
+    assert_eq!(pull(-110.0, -25.0), "B5:C5");
+    // Down and to the right, halfway into the next one is enough.
+    assert_eq!(pull(0.0, 14.0), "C5");
+    assert_eq!(pull(0.0, 20.0), "C5:C6");
+    assert_eq!(pull(14.0, 0.0), "C5");
+    assert_eq!(pull(20.0, 0.0), "C5:D5");
+}
+
+#[test]
+fn a_pull_goes_on_while_the_canvas_is_scrolled() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    // How far the pointer goes down in all, how far the canvas is scrolled then, and the outline.
+    let mut pull = |row: u32, frozen: bool, steps: &[(f32, f32, &str)]| {
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let t = &mut p.tables[2];
+            t.position.set([0.0; 2]);
+            (t.rows, t.freeze_row, t.sheet) = (20, frozen, Sheet::default());
+            t.sheet.enter(Pos::new(1, row), "x");
+            p.pan.set([0.0; 2]);
+            (p.active, p.far) = ((2, Pos::new(1, row)), None);
+            p.recalculate();
+        });
+        w.rt.frame(1.0);
+        let (x, y) = w.at("table-2-fill");
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_down(x, y);
+        w.rt.frame(FRAME);
+        for &(moved, scrolled, outline) in steps {
+            w.rt.pointer_move(x, y + moved);
+            w.rt.frame(FRAME);
+            let ev = rune::WheelEvent::new(0.0, scrolled).precise(true);
+            w.rt.wheel_event(ev.at(x, y + moved));
+            w.rt.frame(FRAME);
+            assert_eq!(w.rt.state.filling().unwrap().to_string(), outline);
+            // It is the same when the pointer goes on from there.
+            w.rt.pointer_move(x, y + moved + 0.1);
+            w.rt.frame(FRAME);
+            assert_eq!(w.rt.state.filling().unwrap().to_string(), outline);
+        }
+        w.rt.pointer_up(x, y + steps[steps.len() - 1].0);
+        w.rt.frame(FRAME);
+        w.shown("B1:B14").concat()
+    };
+    let steps = [
+        (0.0, -3.0, "B5"),
+        (0.0, -100.0, "B5:B8"),
+        (40.0, 0.0, "B5:B9"),
+        // The canvas stops in its corner, long before this much.
+        (40.0, 900.0, "B5:B6"),
+        (-60.0, 0.0, "B3:B5"),
+        (40.0, -240.0, "B5:B13"),
+    ];
+    assert_eq!(pull(4, false, &steps), "xxxxxxxxx");
+    // Also when a frozen row covers the dot meanwhile.
+    assert_eq!(pull(4, true, &steps), "xxxxxxxxx");
+    // The dot of a frozen cell stays while the others go by.
+    let steps = [(40.0, 0.0, "B1:B2"), (40.0, -100.0, "B1:B5")];
+    assert_eq!(pull(0, true, &steps), "xxxxx");
 }
 
 #[test]

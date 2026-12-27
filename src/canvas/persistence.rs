@@ -3,7 +3,9 @@
 
 use super::charts::{self, Chart, ChartKind};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, rows};
+use super::{
+    Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, pivot, rows,
+};
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
@@ -19,8 +21,9 @@ use uuid::Uuid;
 const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Older builds would silently drop what they don't know: identities and the last sync baseline
 // before 4, and notes, hidden rows, row heights, footers, rules and more before 5. Before 6 a
-// canvas had no edges, and its objects could be anywhere. Before 7 there were no pivot tables.
-const VERSION: u32 = 7;
+// canvas had no edges, and its objects could be anywhere. Before 7 there were no pivot tables, and
+// before 8 their charts didn't grow with them.
+pub(super) const VERSION: u32 = 8;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -84,6 +87,12 @@ struct SavedChart {
     legend: bool,
     #[serde(default)]
     values: bool,
+    #[serde(default, skip_serializing_if = "is_partial")]
+    whole: [bool; 2],
+}
+
+fn is_partial(whole: &[bool; 2]) -> bool {
+    *whole == [false; 2]
 }
 
 fn shown() -> bool {
@@ -163,7 +172,7 @@ struct SavedTable {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_cols: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pivot: Option<super::pivot::Pivot>,
+    pivot: Option<pivot::Pivot>,
 }
 
 impl From<&Project> for SavedProject {
@@ -223,6 +232,7 @@ impl From<&Project> for SavedProject {
                     stacked: c.stacked,
                     legend: c.legend,
                     values: c.values,
+                    whole: c.whole,
                 })
                 .collect(),
             chart: p.chart,
@@ -326,6 +336,7 @@ impl SavedProject {
                 fitted: BTreeMap::new(),
                 pivot: t.pivot,
                 failed: false,
+                grouped: None,
             });
         }
         // Everything was saved for pivot tables as they were then. They may have fewer rows today,
@@ -357,6 +368,7 @@ impl SavedProject {
             chart.title = c.title.filter(|title| !title.trim().is_empty());
             chart.style = c.style;
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
+            chart.whole = c.whole;
             chart.fit();
             p.charts.push(chart);
         }

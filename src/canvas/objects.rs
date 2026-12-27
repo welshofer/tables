@@ -1,8 +1,9 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
-use super::{Canvas, Project, Rename, Table, count, files, layout::held, names};
+use super::{Canvas, Project, Rename, Table, count, files, layout::held, names, pivot};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{Live, PointerPress, PopupItem, PopupMenu, Tx};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const OFFSET: f32 = 24.0;
@@ -16,10 +17,14 @@ pub(super) struct Tables {
     project: Uuid,
     // A paste beside the originals steps clear of them. Cut tables go back where they were.
     step: f32,
+    /// The headings of what the pivot tables among them read, at this time.
+    sources: Vec<(Uuid, Vec<String>)>,
+    reshaped: u64,
 }
 
 impl Project {
-    fn remove_tables(&mut self, gone: &[usize]) {
+    /// Returns the names of the pivot tables that read one of them.
+    fn remove_tables(&mut self, gone: &[usize]) -> Vec<String> {
         let mut next = 0;
         let moved: Vec<_> = (0..self.tables.len())
             .map(|i| {
@@ -39,6 +44,7 @@ impl Project {
             }
         }
         self.order = self.order.iter().filter_map(|&i| moved[i]).collect();
+        let settled = self.settle_pivots(&[], &[]);
         if self.tables.is_empty() {
             // Everything on a canvas is measured from a table, so one is always there.
             let blank = Table::new("Table1", Sheet::default());
@@ -54,6 +60,7 @@ impl Project {
         self.far = None;
         self.selected.clear();
         self.recalculate();
+        settled
     }
 
     /// How many formulas and charts elsewhere on the canvas use these tables.
@@ -90,14 +97,15 @@ impl Project {
     }
 
     // Add independent tables in front of the others and select them.
-    fn insert_tables(&mut self, tables: Vec<Table>) -> Result<(), &'static str> {
-        self.put_tables(tables)?;
+    fn insert_tables(&mut self, tables: Vec<Table>) -> Result<Vec<String>, &'static str> {
+        let settled = self.put_tables(tables)?;
         self.recalculate();
-        Ok(())
+        Ok(settled)
     }
 
-    /// Adds tables to the canvas, which has to be recalculated afterwards.
-    pub(super) fn put_tables(&mut self, tables: Vec<Table>) -> Result<(), &'static str> {
+    /// Adds tables to the canvas, which has to be recalculated afterwards. Returns the names of
+    /// the pivot tables that came without their source.
+    pub(super) fn put_tables(&mut self, tables: Vec<Table>) -> Result<Vec<String>, &'static str> {
         if tables.iter().map(|t| t.cols).sum::<u32>() > self.free_columns() {
             return Err(NO_ROOM);
         }
@@ -105,12 +113,15 @@ impl Project {
         self.far = None;
         self.chart = None;
         let mut names = Vec::with_capacity(tables.len());
+        let mut ids = Vec::with_capacity(tables.len());
         for t in tables {
             let i = self.tables.len();
             let name = self.free_name(&t.name);
             names.push((t.name.clone(), name.clone()));
+            let id = Uuid::new_v4();
+            ids.push((t.id, id));
             self.tables.push(Table {
-                id: Uuid::new_v4(),
+                id,
                 sheet_id: None,
                 name,
                 ..t
@@ -122,9 +133,10 @@ impl Project {
         for &i in &self.selected {
             names::rename_in(&mut self.tables[i].sheet, &names);
         }
+        let settled = self.settle_pivots(&ids, &self.selected.clone());
         let i = self.tables.len() - 1;
         self.active = (i, self.tables[i].first_cell());
-        Ok(())
+        Ok(settled)
     }
 
     pub(super) fn table_text(&self, i: usize, separator: char) -> String {
@@ -158,15 +170,16 @@ impl Canvas {
                 format!(" {formulas} and {charts} still used {them}.")
             }
         };
-        self.take_tables();
-        self.say(format!("Deleted {what}.{used}"), tx);
+        let settled = pivot::settled(&self.take_tables());
+        let said = format!("Deleted {what}.{used} {settled}");
+        self.say(said.trim_end().into(), tx);
         tx.instant();
     }
 
-    fn take_tables(&mut self) {
+    fn take_tables(&mut self) -> Vec<String> {
         let gone = self.project().selected.clone();
         self.clear_references();
-        self.project_mut().remove_tables(&gone);
+        self.project_mut().remove_tables(&gone)
     }
 
     // Everything that holds a table number, apart from the canvas itself.
@@ -177,10 +190,18 @@ impl Canvas {
         self.notice = None;
     }
 
+    fn tell(&mut self, settled: &[String], tx: &mut Tx) {
+        if !settled.is_empty() {
+            self.say(pivot::settled(settled), tx);
+        }
+    }
+
     fn add_tables(&mut self, tables: Vec<Table>, tx: &mut Tx) -> bool {
         self.chart_data = None;
         self.find = Default::default();
-        self.notice = self.project_mut().insert_tables(tables).err();
+        let settled = self.project_mut().insert_tables(tables);
+        self.notice = settled.as_ref().err().copied();
+        self.tell(&settled.unwrap_or_default(), tx);
         tx.blur();
         tx.instant();
         self.notice.is_none()
@@ -226,12 +247,17 @@ impl Canvas {
             .collect::<Vec<_>>()
             .join("\n\n");
         let tables = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
-        let project = p.id;
+        let sources = p.selected.iter().filter_map(|&i| p.pivot_source(i));
+        let sources: BTreeSet<_> = sources.collect();
+        let sources = sources.iter().map(|&i| (p.tables[i].id, p.headings(i)));
+        let sources = sources.collect();
+        let (project, reshaped) = (p.id, p.reshaped);
         tx.copy(text.clone());
         if cut {
             self.end_rename(true);
             self.finish(true, tx);
-            self.take_tables();
+            let settled = self.take_tables();
+            self.tell(&settled, tx);
             tx.instant();
         }
         self.clip = None;
@@ -240,6 +266,8 @@ impl Canvas {
             tables,
             project,
             step: if cut { 0.0 } else { OFFSET },
+            sources,
+            reshaped,
         });
     }
 
@@ -263,7 +291,7 @@ impl Canvas {
         }
         let here = self.project().id;
         let clip = self.table_clip.as_ref().unwrap();
-        let tables = clip.tables.clone();
+        let mut tables = clip.tables.clone();
         if clip.project == here {
             for t in &tables {
                 let [x, y] = t.position.get();
@@ -287,6 +315,23 @@ impl Canvas {
             }
         }
         let placed = tables.clone();
+        let p = self.project();
+        let moved = clip.reshaped != p.reshaped;
+        for (id, old) in clip.sources.iter().filter(|_| moved) {
+            let source = p.tables.iter().position(|t| t.id == *id);
+            let together = tables.iter().any(|t| t.id == *id);
+            let Some(source) = source.filter(|_| !together) else {
+                continue;
+            };
+            let new = p.headings(source);
+            let pivots = tables.iter_mut().filter_map(|t| t.pivot.as_mut());
+            for pivot in pivots.filter(|pivot| pivot.source == *id) {
+                if !pivot.find_again(old, &new) {
+                    // Without its columns it becomes an ordinary table, as without its source.
+                    pivot.source = Uuid::nil();
+                }
+            }
+        }
         if self.add_tables(tables, tx)
             && let Some(clip) = &mut self.table_clip
         {

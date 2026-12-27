@@ -186,7 +186,7 @@ The workspace is `~/Library/Application Support/com.github.welshofer.tables.canv
 
 Select a table, or any cell in it, and choose **Insert → Pivot Table**. A new table next to it groups the rows and sums up the numbers: a list of expenses becomes one line for each category with its total. It is always up to date, and formulas and charts can use its cells. Its own cells can’t be typed over, since they come from the source.
 
-Tables picks what is most likely wanted: rows for the first column that repeats itself, and sums for up to three columns of numbers. Rows with totals at the end of the source aren’t counted again.
+Tables picks what is most likely wanted: rows for the first column that repeats itself, and sums for up to three columns of numbers. Rows with totals at the end of the source aren’t counted again. When columns are added to the source or deleted there, a pivot table goes along. Copied together with its source, it reads the copy. If you delete the source, it stays as an ordinary table with what it showed last.
 
 ### Selection and formatting
 

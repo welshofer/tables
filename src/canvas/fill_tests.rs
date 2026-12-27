@@ -366,6 +366,55 @@ fn a_pull_goes_on_while_the_canvas_is_scrolled() {
 }
 
 #[test]
+fn a_scrolled_pull_reaches_frozen_cells_only_under_the_pointer() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    // Each starts far from the frozen cells and goes to just beside them. Then its start is
+    // scrolled away under them.
+    for (start, moved, scrolled, before, after) in [
+        (
+            Pos::new(1, 4),
+            [0.0, -170.0],
+            [0.0, -400.0],
+            "B1:B5",
+            "B5:B12",
+        ),
+        (
+            Pos::new(4, 1),
+            [-408.0, 0.0],
+            [-700.0, 0.0],
+            "B2:E2",
+            "E2:H2",
+        ),
+    ] {
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let t = &mut p.tables[2];
+            t.position.set([0.0; 2]);
+            (t.rows, t.cols, t.freeze_row, t.freeze_col) = (30, 20, true, true);
+            p.pan.set([0.0; 2]);
+            (p.active, p.far) = ((2, start), None);
+            p.recalculate();
+        });
+        w.rt.frame(1.0);
+        let (x, y) = w.at("table-2-fill");
+        let (to_x, to_y) = (x + moved[0], y + moved[1]);
+        w.rt.pointer_move(x, y);
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(to_x, to_y);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.filling().unwrap().to_string(), before);
+        let ev = rune::WheelEvent::new(scrolled[0], scrolled[1]).precise(true);
+        w.rt.wheel_event(ev.at(to_x, to_y));
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.filling().unwrap().to_string(), after);
+        w.press(Key::Escape);
+        w.rt.pointer_up(to_x, to_y);
+        w.rt.frame(FRAME);
+    }
+}
+
+#[test]
 fn times_go_on_by_the_hour_and_dates_are_edited_as_dates() {
     let mut w = Window::open();
     w.column(&["9:30 AM", "1/5/2026", "x"]);

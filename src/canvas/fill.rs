@@ -56,8 +56,18 @@ impl Table {
             false => by,
         });
         let Pos { col, row } = from.max;
-        let at = [self.width(col) + x, self.height(row) + y];
-        let (_, at) = Target::Cell(from.max).endpoints(self, pan, Some(at));
+        let cell = |x: f32, y: f32| {
+            let at = [self.width(col) + x, self.height(row) + y];
+            Target::Cell(from.max).endpoints(self, pan, Some(at)).1
+        };
+        let (mut at, over) = (cell(x, y), cell(dx, dy));
+        // Halfway back from just beside a frozen row or column is on it already.
+        if at.col == 0 {
+            at.col = over.col;
+        }
+        if at.row == 0 {
+            at.row = over.row;
+        }
         let beside = x != 0.0 && !(from.min.col..=col).contains(&at.col);
         let below = y != 0.0 && !(from.min.row..=row).contains(&at.row);
         let mut to = from;

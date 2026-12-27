@@ -426,7 +426,30 @@ fn fraction(n: f64, signs: &[Sign], slash: usize) -> String {
         None => (0.0, size),
     };
     let (mut over, mut under) = match shown(&below[..wide]).parse::<f64>() {
-        Ok(fixed) if fixed > 0.0 => ((part * fixed).round(), fixed),
+        Ok(fixed) if fixed > 0.0 => {
+            let units = size.fract() * fixed;
+            // Removing the whole part can expose rounding in the original amount.
+            let limit = if fixed == 10.0 { 1e13 } else { 1e12 };
+            let noise = if size < limit {
+                let ulp = size.next_up() - size;
+                let allowance = if size < 1e6 { ulp } else { ulp * 0.5 };
+                (allowance * fixed).max(5e-12)
+            } else {
+                0.0
+            };
+            let fraction = units.fract();
+            let rounded = if fraction > 0.0 && fraction < 0.5 && 0.5 - fraction <= noise {
+                units.ceil()
+            } else {
+                units.round()
+            };
+            let over = if mixed.is_some() {
+                rounded
+            } else {
+                size.trunc() * fixed + rounded
+            };
+            (over, fixed)
+        }
         _ => {
             let off = |under: f64| ((part * under).round() / under - part).abs();
             let mut best = 1.0;
@@ -467,6 +490,34 @@ mod tests {
     use super::{Pattern, text};
     use crate::engine::Format;
     use crate::engine::date::serial;
+
+    #[test]
+    fn fixed_fraction_styles_round_halves_and_keep_large_numerators() {
+        for (n, pattern, expected) in [
+            (0.15, "# ?/10", "2/10"),
+            (1.15, "# ?/10", "1 2/10"),
+            (16.15, "# ?/10", "16 2/10"),
+            (-16.15, "# ?/10", "-16 2/10"),
+            (2.005, "# ?/100", "2 1/100"),
+            (1.99, "# ?/8", "2"),
+            (5.999999999999995, "# ?/16", "6"),
+            (-0.001, "# ?/100", "0"),
+            (2e14, "?/2", "400000000000000/2"),
+            (5e14 + 0.25, "?/2", "1000000000000001/2"),
+            (5e14 + 0.25, "# ?/100", "500000000000000 25/100"),
+            (5e14 + 0.125, "# ?/2", "500000000000000"),
+            (1e10 + 0.005, "# ?/100", "10000000000 1/100"),
+            (8e10 + 0.0049, "# ?/100", "80000000000"),
+            (8e10 + 0.00499, "# ?/100", "80000000000"),
+            (2.5e14 + 0.21875, "# ?/2", "250000000000000"),
+            (10000.005, "?/100", "1000001/100"),
+            (0.004999995, "# ?/100", "0"),
+            (0.00499999995, "# ?/100", "0"),
+            (8e10 + 0.08499, "# ?/100", "80000000000 8/100"),
+        ] {
+            assert_eq!(text(n, pattern), expected, "{n} {pattern}");
+        }
+    }
 
     #[test]
     fn numbers_follow_the_pattern_for_their_sign() {

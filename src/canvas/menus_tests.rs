@@ -2,6 +2,93 @@ use super::*;
 use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
+#[test]
+fn fixed_fraction_styles_keep_halfway_rounding_after_subtraction() {
+    let mut s = Canvas::new();
+    let tx = &mut Tx::default();
+    for (amount, whole, pattern, shown, part) in [
+        ("2.005", "2", "# ?/100", "2 1/100", "1/100"),
+        ("1.249999", "1", "# ?/2", "1", "0"),
+        ("1.00499999", "1", "# ?/100", "1", "0"),
+        ("129.075", "2", "# ?/100", "129 8/100", "127 8/100"),
+        ("129.075", "129", "# ?/100", "129 8/100", "8/100"),
+    ] {
+        let p = s.project_mut();
+        p.active = (0, Pos::new(0, 0));
+        p.far = Some(Pos::new(1, 0));
+        p.tables[0].sheet.enter(Pos::new(0, 0), amount);
+        p.tables[0]
+            .sheet
+            .enter(Pos::new(1, 0), &format!("=A1-{whole}"));
+        p.recalculate();
+        s.format(&format!("pattern:{pattern}"), tx);
+        let p = s.project();
+        assert_eq!(p.results.display(0, Pos::new(0, 0)), shown);
+        assert_eq!(p.results.display(0, Pos::new(1, 0)), part);
+    }
+}
+
+#[test]
+fn fixed_fraction_styles_work_in_the_menu_inspector_and_quick_actions() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("1 3/4\n");
+    w.rt.click("table-0-C2");
+    w.choose("auto");
+    w.keys("=B2*2\n");
+    w.rt.click("table-0-B2");
+    w.rt.click("inspector-toggle");
+    for (id, expected) in [
+        ("pattern:# ?/2", "2"),
+        ("pattern:# ?/4", "1 3/4"),
+        ("pattern:# ?/8", "1 6/8"),
+        ("pattern:# ?/16", "1 12/16"),
+        ("pattern:# ?/10", "1 8/10"),
+        ("pattern:# ?/100", "1 75/100"),
+    ] {
+        w.choose(id);
+        assert_eq!(w.rt.state.project().results.display(0, B2), expected);
+        assert_eq!(w.item(id).checked_state(), Some(true));
+        w.rt.click("format-style");
+        w.pick(id);
+        assert_eq!(w.rt.state.project().results.display(0, B2), expected);
+        assert!(!w.enabled("more-decimals"));
+    }
+    w.shortcut('k');
+    w.keys("fraction eighths\n");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1 6/8");
+    w.shortcut('z');
+    let p = w.rt.state.project();
+    assert_eq!(p.results.display(0, B2), "1 75/100");
+    assert_eq!(p.results.value(0, B2), Value::Num(1.75));
+    assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::Num(3.5));
+}
+
+#[test]
+fn fixed_fraction_styles_copy_and_reopen_without_rounding_the_number() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("16 3/20\n");
+    w.rt.click("table-0-B2");
+    w.choose("pattern:# ?/10");
+    w.shortcut('c');
+    w.rt.click("table-0-D2");
+    w.shortcut('v');
+    w.rt.click("table-0-C2");
+    w.choose("auto");
+    w.keys("=B2*2\n");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, B2), Value::Num(16.15));
+    assert_eq!(p.results.display(0, B2), "16 2/10");
+    assert_eq!(p.results.display(0, Pos::new(3, 1)), "16 2/10");
+    assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::Num(32.3));
+    assert_eq!(p.results.display(0, Pos::new(2, 1)), "32 3/10");
+}
+
 fn flatten(items: &[MenuItem<Canvas>]) -> Vec<MenuItem<Canvas>> {
     let one = |item: &MenuItem<Canvas>| match item.children() {
         Some(children) => flatten(children),

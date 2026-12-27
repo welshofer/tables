@@ -67,6 +67,15 @@ pub(super) fn held(places: impl Iterator<Item = [f32; 2]>, by: [f32; 2]) -> [f32
     places.fold(by, |[dx, dy], [x, y]| [dx.max(-x), dy.max(-y)])
 }
 
+/// How far a divider was pulled, or `None` while that is no more than a click: less than a point,
+/// or a few for the second one of a double-click.
+pub(super) fn pulled(d: &mut Drag, by: f32) -> Option<f32> {
+    // A drag that comes back to its origin is still a drag, and nobody can see half a point.
+    d.data_xy[0] = d.data_xy[0].max(by.abs());
+    let click = d.data_xy[0] < 1.0 || d.clicks == 2 && d.data_xy[0] <= DRAG_THRESHOLD;
+    (!click).then_some(if by.abs() < 0.5 { 0.0 } else { by })
+}
+
 impl Table {
     pub(super) fn size(&self) -> [f32; 2] {
         // Without a visible row, one stays blank.

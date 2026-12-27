@@ -2,7 +2,7 @@
 //! someone made it, or else as its wrapped text needs. Hidden rows take no room.
 
 use super::view::CELL_H;
-use super::{Canvas, Project, Table};
+use super::{Canvas, Project, Table, layout::pulled};
 use crate::engine::{Pos, Style, TEXT_SIZE};
 use crate::theme::styled_width;
 use rune::{Drag, Phase, Tx};
@@ -161,17 +161,16 @@ impl Canvas {
             tx.instant();
             return;
         }
-        let had = d.data_rect[0] > 0.0;
-        let height = if d.cancelled() {
-            had.then_some(d.data)
-        } else if d.clicks == 2 {
-            None
-        } else if d.dy == 0.0 {
-            had.then_some(d.data)
-        } else {
-            let height = d.data + d.dy / self.project().zoom;
-            Some(height.round().clamp(LOWEST, HIGHEST))
+        let height = match pulled(d, d.dy) {
+            _ if d.cancelled() => Some(d.data),
+            Some(by) => Some(d.data + (by / self.project().zoom).round()),
+            None if d.clicks == 2 && d.phase == Phase::Up => None,
+            None => Some(d.data),
         };
+        // As high as before, it is also as if nobody had touched it.
+        let had = d.data_rect[0] > 0.0;
+        let height = height.map(|h| h.clamp(LOWEST, HIGHEST));
+        let height = height.filter(|h| had || *h != d.data);
         let heights = &mut self.project_mut().tables[i].heights;
         match height {
             Some(height) => heights.insert(row, height),

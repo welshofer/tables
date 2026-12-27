@@ -247,6 +247,84 @@ fn cell_links_keyboard_menu_works_in_a_single_column_table() {
 use crate::theme::theme;
 
 #[test]
+fn sp1_computed_offset_targets_recover_after_undo() {
+    for formula in [
+        "=SUMIF(A3:A4,\">0\",B3)",
+        "=LOOKUP(2,A3:A4,B3)",
+        "=LET(r,A3:A4,s,B3,SUMIF(r,\">0\",s))",
+    ] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[0].sheet = Sheet::default();
+            for (at, text) in [
+                (Pos::new(0, 2), "1"),
+                (Pos::new(0, 3), "2"),
+                (Pos::new(1, 2), "10"),
+                (Pos::new(1, 3), "=A4*10"),
+                (B2, formula),
+            ] {
+                p.tables[0].sheet.enter(at, text);
+            }
+            p.recalculate();
+        });
+        w.rt.frame(FRAME);
+        let expected = if formula.contains("LOOKUP") {
+            20.0
+        } else {
+            30.0
+        };
+        assert_eq!(
+            w.rt.state.project().results.value(0, B2),
+            Value::Num(expected)
+        );
+        w.rt.click("table-0-B4");
+        w.keys("\u{7f}");
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().results.value(0, B2),
+            Value::Num(expected)
+        );
+    }
+}
+
+#[test]
+fn sp1_offset_reads_stay_in_their_table_after_deletion_and_undo() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        for t in &mut p.tables {
+            t.sheet = Sheet::default();
+        }
+        for (at, text) in [
+            (Pos::new(0, 1), "1"),
+            (B2, "2"),
+            (Pos::new(2, 1), "10"),
+            (Pos::new(0, 2), "=SUMIF(A2:B2,\">0\",C2)"),
+        ] {
+            p.tables[0].sheet.enter(at, text);
+        }
+        p.tables[1].sheet.enter(Pos::new(0, 1), "=10*2");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let total = |w: &Window| w.rt.state.project().results.value(0, Pos::new(0, 2));
+    assert_eq!(total(&w), Value::Num(10.0));
+    w.rt.click("table-0-D2");
+    w.rt.update(|s, tx| s.act("delete-cols", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(total(&w), Value::Num(10.0));
+    w.shortcut('z');
+    assert_eq!(total(&w), Value::Num(10.0));
+    w.rt.click("table-0-C4");
+    w.keys("=IFNA(LOOKUP(2,A2:B3,C2:C3),0)\n");
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(2, 3)),
+        Value::Num(0.0)
+    );
+}
+
+#[test]
 fn address_text_functions_follow_edits_renames_rows_undo_and_reopening() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

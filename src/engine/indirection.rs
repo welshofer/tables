@@ -6,13 +6,14 @@ use super::{
     eval::{Env, Res},
     functions::{Args, check_len},
     parse::Expr,
-    refs::{Pos, col_name},
+    refs::{Pos, Rect, col_name},
     value::{ErrorKind, Value},
 };
 
 #[derive(Default)]
 pub(crate) struct References {
     pub inputs: BTreeMap<Pos, Rc<str>>,
+    pub bands: Vec<Rect>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {

@@ -19,12 +19,15 @@ pub(super) struct Results {
     sheet: Sheet,
     calc: Calc,
     bands: Vec<Rect>,
+    sources: Vec<(uuid::Uuid, String, u32, u32, Sheet)>,
 }
 
 impl Results {
     pub(super) fn run(&mut self, tables: &[Table]) {
-        self.prepare(tables);
-        self.calc.run(&self.sheet, now_serial());
+        match self.prepare(tables) {
+            Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
+            None => self.calc.run(&self.sheet, now_serial()),
+        }
     }
 
     /// The same once more after some cells changed, at the same moment and with the same luck.
@@ -34,15 +37,46 @@ impl Results {
 
     /// The same as at an earlier moment.
     pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
-        self.prepare(tables);
-        self.calc.again(&self.sheet, moment);
+        match self.prepare(tables) {
+            Some(changed) => self.calc.changed(&self.sheet, &changed, moment),
+            None => self.calc.again(&self.sheet, moment),
+        }
     }
 
     pub(super) fn moment(&self) -> (u64, f64) {
         self.calc.moment()
     }
 
-    fn prepare(&mut self, tables: &[Table]) {
+    fn prepare(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {
+        let same = self.sources.len() == tables.len()
+            && self
+                .sources
+                .iter()
+                .zip(tables)
+                .all(|((id, name, cols, rows, _), t)| {
+                    (*id, name, *cols, *rows) == (t.id, &t.name, t.cols, t.rows)
+                });
+        if same {
+            let mut changed = Vec::new();
+            for (i, table) in tables.iter().enumerate() {
+                for p in table.sheet.changed_cells(&self.sources[i].4) {
+                    if p.col >= table.cols || p.row >= table.rows {
+                        continue;
+                    }
+                    let at = self.address(i, p);
+                    let mut cell = table.sheet.cell(p).cloned().unwrap_or_default();
+                    self.calc.references.inputs.remove(&at);
+                    if cell.is_formula() {
+                        self.calc.references.inputs.insert(at, cell.input.clone());
+                        cell.input = self.formula(tables, i, &cell.input).into();
+                    }
+                    self.sheet.put(at, cell);
+                    changed.push(at);
+                }
+                self.sources[i].4 = table.sheet.clone();
+            }
+            return Some(changed);
+        }
         self.sheet = Sheet::default();
         self.bands.clear();
         let mut left = 0;
@@ -51,7 +85,7 @@ impl Results {
             self.bands.push(Rect::new(Pos::new(left, 0), end));
             left += t.cols;
         }
-        self.calc.bands = self.bands.iter().map(|band| band.min.col).collect();
+        self.calc.tables(&self.bands);
         self.calc.references.inputs.clear();
         for (i, table) in tables.iter().enumerate() {
             for (&p, cell) in table.sheet.cells() {
@@ -70,6 +104,11 @@ impl Results {
                 self.sheet.put(self.address(i, p), cell);
             }
         }
+        self.sources = tables
+            .iter()
+            .map(|t| (t.id, t.name.clone(), t.cols, t.rows, t.sheet.clone()))
+            .collect();
+        None
     }
 
     /// Every cell with an error: its table, its place there, and what is wrong.
@@ -231,5 +270,190 @@ mod tests {
         for bad in ["=F1", "=A8", "=Revenue::D1:E1", "=Unknown::A1"] {
             assert_eq!(formula(1, bad), "=#REF!");
         }
+    }
+
+    #[test]
+    fn sp1_changed_cells_and_cross_table_dependents_only() {
+        let mut tables = pair();
+        tables[0].sheet.enter(A1, "5");
+        tables[0].sheet.enter(B2, "=A1+1");
+        tables[1].sheet.enter(A1, "=Revenue::B2*2");
+        tables[1].sheet.enter(B2, "=3+4");
+        let mut results = Results::default();
+        results.run(&tables);
+        tables[0].sheet.enter(A1, "9");
+        results.run(&tables);
+        assert_eq!(results.value(1, A1), Value::Num(20.0));
+        assert_eq!(results.calc.evaluated, 2);
+        results.again(&tables);
+        assert_eq!(results.calc.evaluated, 0);
+        tables[0].sheet.clear(Rect::cell(A1));
+        results.run(&tables);
+        assert_eq!(results.value(1, A1), Value::Num(2.0));
+        assert_eq!(results.calc.evaluated, 2);
+    }
+
+    #[test]
+    fn sp1_ranges_cycles_formula_text_and_volatile_match_full() {
+        let mut tables = pair();
+        for (i, p, text) in [
+            (0, A1, "5"),
+            (0, B2, "=SUM(A:A)"),
+            (0, Pos::new(2, 1), "=Summary::A1"),
+            (1, A1, "=Revenue::C2"),
+            (1, B2, "=RAND()+RANDBETWEEN(1,99)"),
+            (1, Pos::new(2, 1), "=NOW()+TODAY()"),
+            (1, Pos::new(3, 1), "=FORMULATEXT(Revenue::C2)"),
+        ] {
+            tables[i].sheet.enter(p, text);
+        }
+        let mut results = Results::default();
+        for (n, (p, text)) in [
+            (A1, "9"),
+            (Pos::new(2, 1), "=A1"),
+            (Pos::new(2, 1), ""),
+            (A1, "12%"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            tables[0].sheet.enter(p, text);
+            let moment = (123 + n as u64, 46_000.5 + n as f64);
+            results.at(moment, &tables);
+            let mut full = Results::default();
+            full.at(moment, &tables);
+            assert_eq!(results.calc.values(), full.calc.values());
+        }
+        assert_eq!(results.value(0, B2), Value::Num(0.12));
+        assert_eq!(results.value(1, A1), Value::Num(0.0));
+    }
+
+    #[test]
+    fn sp1_random_edits_match_full_calculation() {
+        let mut seed = 73_u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as u32
+        };
+        let mut tables: Vec<_> = (0..3)
+            .map(|i| {
+                let mut t = Table::new(&format!("T{i}"), Sheet::default());
+                t.rows = 30;
+                for row in 0..t.rows {
+                    t.sheet.enter(Pos::new(0, row), &(next() % 10).to_string());
+                    t.sheet.enter(
+                        Pos::new(1, row),
+                        &format!("=IF(A{0}<5,A{0}*2,SUM(A1:A{0}))", row + 1),
+                    );
+                    t.sheet.enter(
+                        Pos::new(2, row),
+                        &format!("=T{}::B{}+B{}", (i + 1) % 3, row + 1, row + 1),
+                    );
+                }
+                t
+            })
+            .collect();
+        let mut results = Results::default();
+        results.at((1, 46_000.0), &tables);
+        for n in 0..100 {
+            let i = next() as usize % tables.len();
+            let at = Pos::new(next() % 4, next() % 30);
+            let text = match next() % 6 {
+                0 => String::new(),
+                1 => "=A1+B1".into(),
+                2 => "=SUM(A:A)".into(),
+                3 => "=RAND()+NOW()".into(),
+                4 => "'007".into(),
+                _ => (next() % 100).to_string(),
+            };
+            tables[i].sheet.enter(at, &text);
+            if n % 17 == 0 {
+                tables[i]
+                    .sheet
+                    .restyle(Rect::cell(at), |st| st.format = Format::Text);
+            }
+            let moment = (17 + n, 46_000.0 + n as f64);
+            results.at(moment, &tables);
+            let mut full = Results::default();
+            full.at(moment, &tables);
+            assert_eq!(results.calc.values(), full.calc.values(), "edit {n}");
+        }
+    }
+
+    #[test]
+    fn sp1_offset_targets_and_blank_counts_refresh() {
+        for (formula, expected) in [
+            ("=SUMIF(A2:A3,\">0\",B2)", 60.0),
+            ("=AVERAGEIF(A2:A3,\">0\",B2)", 30.0),
+            ("=SUMIFS(B2,A2:A3,\">0\")", 60.0),
+            ("=AVERAGEIFS(B2,A2:A3,\">0\")", 30.0),
+            ("=MINIFS(B2,A2:A3,\">0\")", 10.0),
+            ("=MAXIFS(B2,A2:A3,\">0\")", 50.0),
+            ("=LOOKUP(2,A2:A3,B2)", 50.0),
+        ] {
+            let mut t = Table::new("Tasks", Sheet::default());
+            for (p, text) in [
+                (B2, "10"),
+                (Pos::new(1, 2), "20"),
+                (Pos::new(0, 1), "1"),
+                (Pos::new(0, 2), "2"),
+                (Pos::new(2, 1), formula),
+            ] {
+                t.sheet.enter(p, text);
+            }
+            let mut results = Results::default();
+            results.run(std::slice::from_ref(&t));
+            t.sheet.enter(Pos::new(1, 2), "50");
+            results.run(std::slice::from_ref(&t));
+            assert_eq!(
+                results.value(0, Pos::new(2, 1)),
+                Value::Num(expected),
+                "{formula}"
+            );
+        }
+    }
+
+    #[test]
+    fn sp1_blank_counts_follow_occupied_bounds() {
+        for formula in ["=COUNTIF(B2:B3,\"\")", "=COUNTIFS(B2:B3,\"\")"] {
+            let mut t = Table::new("Tasks", Sheet::default());
+            t.sheet.enter(B2, "Done");
+            t.sheet.enter(Pos::new(2, 1), formula);
+            let mut results = Results::default();
+            results.run(std::slice::from_ref(&t));
+            assert_eq!(results.value(0, Pos::new(2, 1)), Value::Num(0.0));
+            t.sheet.enter(Pos::new(0, 2), "New task");
+            results.run(std::slice::from_ref(&t));
+            assert_eq!(results.value(0, Pos::new(2, 1)), Value::Num(1.0));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn sp1_timing_large_canvas() {
+        let mut table = Table::new("Large", Sheet::default());
+        (table.cols, table.rows) = (51, 2_000);
+        for row in 0..table.rows {
+            table.sheet.enter(Pos::new(0, row), "1");
+            for col in 1..table.cols {
+                table
+                    .sheet
+                    .enter(Pos::new(col, row), &format!("=A{}+{col}", row + 1));
+            }
+        }
+        let mut project = crate::canvas::Project::new("Timing".into(), vec![table]);
+        let mut times = Vec::new();
+        for n in 2..7 {
+            let undo = project.tables[0].sheet.clone();
+            let start = std::time::Instant::now();
+            project.tables[0].sheet.enter(A1, &n.to_string());
+            project.recalculate();
+            times.push(start.elapsed().as_secs_f64() * 1_000.0);
+            std::hint::black_box(undo);
+            assert_eq!(project.results.value(0, B2), Value::Num(2.0));
+            assert_eq!(project.results.calc.evaluated, 50);
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!("SP-1: 100,000 formulas, edit + recalculate: {times:?} ms");
     }
 }

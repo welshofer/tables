@@ -62,6 +62,19 @@ impl Env<'_> {
             .map_or(Value::Empty, |c| c.value.clone())
     }
 
+    pub(super) fn offset(&self, range: Rect, col: u32, row: u32) -> Value {
+        let at = Pos::new(range.min.col + col, range.min.row + row);
+        if self
+            .references
+            .bands
+            .iter()
+            .any(|band| band.contains(range.min) && !band.contains(at))
+        {
+            return Value::Empty;
+        }
+        self.get(at)
+    }
+
     /// The rect cut to the part of the sheet in use.
     pub fn clip(&self, r: Rect) -> Option<Rect> {
         let (cols, rows) = self.used;

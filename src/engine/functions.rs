@@ -521,10 +521,7 @@ impl Args<'_, '_> {
     fn nums_at(&self, target: Rect, hits: Vec<(u32, u32)>) -> Res<Vec<f64>> {
         let mut out = Vec::new();
         for (c, r) in hits {
-            match self
-                .env
-                .get(Pos::new(target.min.col + c, target.min.row + r))
-            {
+            match self.env.offset(target, c, r) {
                 Value::Num(n) => out.push(n),
                 Value::Err(e) => return Err(e),
                 _ => {}
@@ -572,7 +569,7 @@ impl Args<'_, '_> {
     /// The cell some way along a row or a column.
     pub(super) fn along(&self, r: Rect, at: u32) -> Value {
         let (dc, dr) = if r.cols() == 1 { (0, at) } else { (at, 0) };
-        match self.env.get(Pos::new(r.min.col + dc, r.min.row + dr)) {
+        match self.env.offset(r, dc, dr) {
             Value::Empty => Value::Num(0.0),
             v => v,
         }

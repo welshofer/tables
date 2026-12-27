@@ -3,6 +3,215 @@ use crate::engine::HAlign;
 
 const D2: Pos = Pos::new(3, 1);
 
+fn contacts(w: &mut Window) {
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Contacts", "rows": [["Item", "Count"], ["Tea", 2], ["Milk", 3]]
+        }),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+}
+
+#[test]
+fn transpose_table_keeps_values_styles_notes_headers_and_a_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    contacts(&mut w);
+    let id = w.nth(2).id;
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.sheet.header = true;
+        t.freeze_row = true;
+        t.show_caption = true;
+        t.caption = "Receipts".into();
+        let at = Pos::new(1, 2);
+        t.sheet.restyle(Rect::cell(at), |style| {
+            style.format = Format::Currency;
+            style.bold = true;
+            style.fill = Some(Tint::Purple);
+        });
+        t.sheet.set_note(at, Some("Keep this note."));
+    });
+    w.rt.frame(FRAME);
+    w.shortcut('k');
+    w.keys("transpose\n");
+    let t = w.nth(2);
+    assert_eq!((t.cols, t.rows, t.id), (3, 2, id));
+    assert_eq!(t.sheet.input(Pos::new(1, 0)), "Tea");
+    assert_eq!(t.sheet.input(Pos::new(0, 1)), "Count");
+    assert_eq!(t.sheet.note(Pos::new(2, 1)), Some("Keep this note."));
+    assert!(t.sheet.style(Pos::new(2, 1)).bold);
+    assert_eq!(t.sheet.style(Pos::new(2, 1)).fill, Some(Tint::Purple));
+    assert!(t.header_col && !t.sheet.header && t.freeze_col && !t.freeze_row);
+    assert!(t.show_caption && t.caption == "Receipts");
+    w.shortcut('z');
+    assert_eq!((w.nth(2).cols, w.nth(2).rows), (2, 3));
+    assert_eq!(w.nth(2).sheet.note(Pos::new(1, 2)), Some("Keep this note."));
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!((w.nth(2).cols, w.nth(2).rows), (3, 2));
+    assert_eq!(
+        w.rt.state.project().results.display(2, Pos::new(2, 1)),
+        "$3.00"
+    );
+}
+
+#[test]
+fn transpose_table_refuses_formulas_and_chart_or_pivot_dependencies() {
+    for problem in ["formula", "reference", "indirect", "chart", "pivot"] {
+        let mut w = Window::open();
+        contacts(&mut w);
+        match problem {
+            "formula" => {
+                w.rt.click("table-2-A2");
+                w.keys("=B2*2\n");
+            }
+            "reference" | "indirect" => {
+                w.rt.update(|s, tx| s.jump_table(1, tx));
+                w.rt.frame(FRAME);
+                w.rt.click("table-1-B2");
+                w.keys(if problem == "reference" {
+                    "=SUM(Contacts::B2:B3)\n"
+                } else {
+                    "=INDIRECT(\"Contacts::B2\")\n"
+                });
+            }
+            "chart" => w.run("add-chart"),
+            _ => w.run("add-pivot"),
+        }
+        w.rt.update(|s, tx| s.jump_table(2, tx));
+        w.rt.frame(FRAME);
+        let before = w.nth(2).clone();
+        w.run("transpose-table");
+        assert!(w.rt.state.notice.is_some(), "{problem}");
+        assert!(before.same(w.nth(2)), "{problem}");
+    }
+}
+
+#[test]
+fn transpose_table_refuses_unsupported_structure_and_preserves_a_pending_cut() {
+    for problem in ["footer", "hidden", "height", "width", "limit", "cut"] {
+        let mut w = Window::open();
+        contacts(&mut w);
+        w.rt.update(|s, _| {
+            let t = &mut s.project_mut().tables[2];
+            match problem {
+                "footer" => t.footer = true,
+                "hidden" => {
+                    t.hidden_rows.insert(1);
+                }
+
+                "height" => {
+                    t.heights.insert(1, 70.0);
+                }
+                "width" => t.sheet.set_width(0, 150.0),
+                "limit" => t.rows = 101,
+                _ => {}
+            }
+        });
+        w.rt.frame(FRAME);
+        if problem == "cut" {
+            w.shortcut('x');
+        }
+        let before = w.nth(2).clone();
+        w.run("transpose-table");
+        assert!(w.rt.state.notice.is_some(), "{problem}");
+        assert!(before.same(w.nth(2)), "{problem}");
+        if problem == "cut" {
+            assert!(w.rt.state.clip.is_some());
+        }
+    }
+}
+
+#[test]
+fn transpose_table_keeps_another_tables_active_cell_and_reports_an_identity() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    contacts(&mut w);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (1, D5);
+        p.selected = vec![2];
+    });
+    w.run("transpose-table");
+    assert_eq!(w.rt.state.project().active, (1, D5));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().active, (1, D5));
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        serde_json::json!({"name": "Tiny", "rows": [["Only"]]}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| {
+        s.project_mut().tables[2].sheet.header = false;
+        s.jump_table(2, tx);
+    });
+    w.rt.frame(FRAME);
+    let before = w.nth(2).clone();
+    w.run("transpose-table");
+    assert!(before.same(w.nth(2)));
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "The table already has this arrangement."
+    );
+}
+
+#[test]
+fn transpose_table_ignores_an_unlinked_chart_placeholder() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    contacts(&mut w);
+    w.rt.update(|s, tx| s.jump_table(0, tx));
+    w.rt.frame(FRAME);
+    w.run("add-chart");
+    for _ in 0..2 {
+        w.rt.update(|s, tx| s.jump_table(0, tx));
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-title");
+        w.press(Key::Delete);
+    }
+    assert!(w.rt.state.project().charts[0].unlinked);
+    w.rt.update(|s, tx| s.jump_table(0, tx));
+    w.rt.frame(FRAME);
+    w.run("transpose-table");
+    assert!(w.rt.state.notice.is_none());
+    assert_eq!((w.nth(0).cols, w.nth(0).rows), (3, 2));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!((w.nth(0).cols, w.nth(0).rows), (3, 2));
+}
+
+#[test]
+fn transpose_table_keeps_the_active_cell_in_view_for_voiceover() {
+    let mut w = Window::open();
+    let rows: Vec<Vec<u32>> = (0..90)
+        .map(|r| (0..12).map(|c| r * 12 + c).collect())
+        .collect();
+    w.agent(
+        "create_table",
+        serde_json::json!({"name": "Report", "rows": rows}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    w.rt.set_system_screen_reader(true);
+    w.shortcut('k');
+    w.keys("B90\n");
+    assert!(w.rt.find("table-2-B90").is_some());
+    w.shortcut('k');
+    w.keys("transpose\n");
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(89, 1)));
+    assert!(w.rt.find("table-2-CL2").is_some());
+}
+
 impl Window {
     fn names(&self) -> Vec<&str> {
         let p = self.rt.state.project();

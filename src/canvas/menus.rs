@@ -127,6 +127,7 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
+            Do("Transpose", "transpose-table", ""),
             Line,
             Do("Sort Ascending", "sort-up", ""),
             Do("Sort Descending", "sort-down", ""),
@@ -771,6 +772,14 @@ impl Canvas {
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
             | "import" | "add-text" => true,
             "autocomplete" => true,
+            "transpose-table" => {
+                self.transpose_choice().is_some()
+                    && !self.is_typing()
+                    && !self.link_draft
+                    && self.renaming.is_none()
+                    && !self.pressing
+                    && !self.panning
+            }
             "open-link" | "copy-link" => self.active_link().is_some(),
             "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
             "show-rows" | "show-cols" => p.has_hidden(id == "show-cols"),
@@ -846,6 +855,7 @@ impl Canvas {
             }
             "script-copy" => self.copy_script(tx),
             "autocomplete" => self.toggle_completion(tx),
+            "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),
             "paste-formats" => self.paste_special(super::clipboard::Paste::Formats, tx),
             "open-link" | "copy-link" => self.link_action(id, tx),

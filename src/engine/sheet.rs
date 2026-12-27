@@ -16,6 +16,8 @@ use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Value};
 
+#[path = "cycles.rs"]
+mod cycles;
 #[path = "incremental.rs"]
 mod incremental;
 
@@ -957,12 +959,6 @@ impl Formula {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-    Open,
-    Done,
-}
-
 impl Calc {
     pub(crate) fn tables(&mut self, bands: &[Rect]) {
         self.bands = bands.iter().map(|band| band.min.col).collect();
@@ -1072,75 +1068,41 @@ impl Calc {
             self.evaluated = 0;
         }
         let used = sheet.used();
-        let mut marks: HashMap<Pos, Mark> = HashMap::with_capacity(formulas.len());
-        let mut stack: Vec<Pos> = Vec::new();
-        for &root in formulas.keys() {
-            stack.push(root);
-            while let Some(&p) = stack.last() {
-                match marks.get(&p) {
-                    Some(Mark::Done) => {
-                        stack.pop();
-                        continue;
-                    }
-                    Some(Mark::Open) => {}
-                    None => {
-                        marks.insert(p, Mark::Open);
-                        let depth = stack.len();
-                        let mut circular = false;
-                        for r in &formulas[&p].reads {
-                            for q in reads_in(&formulas, *r, used) {
-                                match marks.get(&q) {
-                                    Some(Mark::Open) => circular = true,
-                                    Some(Mark::Done) => {}
-                                    None => stack.push(q),
-                                }
-                            }
-                        }
-                        if circular {
-                            stack.truncate(depth);
-                            self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
-                            marks.insert(p, Mark::Done);
-                            stack.pop();
-                            continue;
-                        }
-                        if stack.len() > depth {
-                            continue;
-                        }
-                    }
-                }
-                let link = RefCell::new(None);
-                let env = Env {
-                    values: &self.values,
-                    sheet,
-                    references: &self.references,
-                    used,
-                    at: p,
-                    now,
-                    seed: &self.seed,
-                    names: None,
-                    link: &link,
-                };
-                self.seed.set(scattered(self.began.0 ^ self.place(p)));
-                let expr = &formulas[&p].expr;
-                #[cfg(test)]
-                {
-                    self.evaluated += 1;
-                }
-                let computed = env.computed(expr);
-                let value = match computed.value {
-                    Value::Empty => Value::Num(0.0),
-                    v => v,
-                };
-                if matches!(expr, Expr::Call(name, _) if name == "HYPERLINK")
-                    && matches!(value, Value::Text(_))
-                    && let Some(url) = link.into_inner()
-                {
-                    self.links.insert(p, url);
-                }
-                self.finish(p, value, computed.format, sheet);
-                marks.insert(p, Mark::Done);
-                stack.pop();
+        for (p, circular) in cycles::order(formulas, used) {
+            if circular {
+                self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
+                continue;
             }
+            let link = RefCell::new(None);
+            let env = Env {
+                values: &self.values,
+                sheet,
+                references: &self.references,
+                used,
+                at: p,
+                now,
+                seed: &self.seed,
+                names: None,
+                link: &link,
+            };
+            self.seed.set(scattered(self.began.0 ^ self.place(p)));
+            let expr = &formulas[&p].expr;
+            #[cfg(test)]
+            {
+                self.evaluated += 1;
+            }
+            let computed = env.computed(expr);
+            let value = match computed.value {
+                Value::Empty => Value::Num(0.0),
+                v => v,
+            };
+            if matches!(expr, Expr::Call(name, _) if name == "HYPERLINK")
+                && matches!(value, Value::Text(_))
+                && let Some(url) = link.into_inner()
+            {
+                self.links.insert(p, url);
+            }
+            self.finish(p, value, computed.format, sheet);
         }
     }
 

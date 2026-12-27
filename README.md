@@ -270,6 +270,8 @@ Select Revenue B2, type `5000`, and press Return. Summary B2 should change from 
 
 Edits recalculate the cells that depend on them, including in other tables, without working out unrelated formulas again. Random numbers, the current date and time, conditional totals and lookups still update on every edit; changing table names or dimensions rebuilds the calculation.
 
+Every formula in a circular reference shows `#CIRC!`, whether you just edited the cells or reopened the canvas. Other cells that read the circle follow the usual error rules, so `IFERROR` can catch it.
+
 You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the signs that Google Sheets and Excel read too. While you type a formula, a list offers the functions and tables that can finish the word. Use the arrow keys and press Return or Tab, or click one. Escape puts the list away. Inside a function its arguments appear, with the current one marked.
 
 **LET** gives names to values, so a long formula reads well: `=LET(net, SUM(B2:B5), tax, net*20%, net+tax)`. Each name counts in everything that follows it, can stand for a range of cells, and is offered while you type.

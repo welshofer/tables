@@ -1,0 +1,72 @@
+//! Visit dependencies first, keeping every member of a circle together.
+
+use super::{Formula, Pos, reads_in};
+use std::{collections::BTreeMap, collections::HashMap, rc::Rc};
+
+struct Visit {
+    index: usize,
+    low: usize,
+    open: bool,
+}
+
+pub(super) fn order(formulas: &BTreeMap<Pos, Rc<Formula>>, used: (u32, u32)) -> Vec<(Pos, bool)> {
+    let mut visits: HashMap<Pos, Visit> = HashMap::with_capacity(formulas.len());
+    let mut members = Vec::new();
+    let mut stack = Vec::new();
+    let mut ordered = Vec::with_capacity(formulas.len());
+    let enter = |at, visits: &mut HashMap<Pos, Visit>, members: &mut Vec<Pos>| {
+        let index = visits.len();
+        visits.insert(
+            at,
+            Visit {
+                index,
+                low: index,
+                open: true,
+            },
+        );
+        members.push(at);
+        let reads: Vec<_> = formulas[&at]
+            .reads
+            .iter()
+            .flat_map(|r| reads_in(formulas, *r, used))
+            .collect();
+        (at, reads.into_iter())
+    };
+    for &root in formulas.keys() {
+        if visits.contains_key(&root) {
+            continue;
+        }
+        stack.push(enter(root, &mut visits, &mut members));
+        while let Some((at, reads)) = stack.last_mut() {
+            let at = *at;
+            if let Some(next) = reads.next() {
+                match visits.get(&next) {
+                    None => stack.push(enter(next, &mut visits, &mut members)),
+                    Some(visit) if visit.open => {
+                        let index = visit.index;
+                        let visit = visits.get_mut(&at).unwrap();
+                        visit.low = visit.low.min(index);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let low = visits[&at].low;
+            if low == visits[&at].index {
+                let start = members.iter().rposition(|p| *p == at).unwrap();
+                let circular =
+                    members.len() - start > 1 || formulas[&at].reads.iter().any(|r| r.contains(at));
+                for member in members.drain(start..) {
+                    visits.get_mut(&member).unwrap().open = false;
+                    ordered.push((member, circular));
+                }
+            }
+            stack.pop();
+            if let Some((parent, _)) = stack.last() {
+                let parent = visits.get_mut(parent).unwrap();
+                parent.low = parent.low.min(low);
+            }
+        }
+    }
+    ordered
+}

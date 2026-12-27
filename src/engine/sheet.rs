@@ -16,6 +16,9 @@ use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Value};
 
+#[path = "incremental.rs"]
+mod incremental;
+
 /// A cell's colour, saved by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -255,6 +258,39 @@ impl Sheet {
             && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
             && self.header == other.header
             && self.bands == other.bands
+    }
+
+    pub(crate) fn changed_cells(&self, other: &Self) -> Vec<Pos> {
+        if Rc::ptr_eq(&self.cells, &other.cells) {
+            return vec![];
+        }
+        let (mut a, mut b) = (self.cells.iter().peekable(), other.cells.iter().peekable());
+        let mut changed = Vec::new();
+        while a.peek().is_some() || b.peek().is_some() {
+            match (a.peek(), b.peek()) {
+                (Some((p, x)), Some((q, y))) if p == q => {
+                    if x != y {
+                        changed.push(**p);
+                    }
+                    a.next();
+                    b.next();
+                }
+                (Some((p, _)), Some((q, _))) if p < q => {
+                    changed.push(**p);
+                    a.next();
+                }
+                (_, Some((q, _))) => {
+                    changed.push(**q);
+                    b.next();
+                }
+                (Some((p, _)), None) => {
+                    changed.push(**p);
+                    a.next();
+                }
+                (None, None) => break,
+            }
+        }
+        changed
     }
 
     pub fn width(&self, col: u32) -> f32 {
@@ -845,11 +881,17 @@ pub struct Calc {
     /// Where the tables begin that share this sheet.
     pub(crate) bands: Vec<u32>,
     pub(crate) references: super::indirection::References,
+    formulas: BTreeMap<Pos, Rc<Formula>>,
+    dependencies: incremental::Dependencies,
+    #[cfg(test)]
+    pub(crate) evaluated: usize,
 }
 
 struct Formula {
     expr: Expr,
     reads: Vec<Rect>,
+    watches: Vec<Rect>,
+    volatile: bool,
 }
 
 /// Makes numbers that follow each other have nothing in common.
@@ -861,11 +903,41 @@ fn scattered(n: u64) -> u64 {
 }
 
 impl Formula {
-    fn new(input: &str) -> Self {
+    fn new(input: &str, bands: &[Rect]) -> Self {
         let expr = parse::parse(&input[1..]).unwrap_or_else(Expr::Err);
         let mut reads = Vec::new();
         expr.each_ref(&mut |r| reads.push(r.rect()));
-        Self { expr, reads }
+        let mut targets = Vec::new();
+        incremental::targets(&expr, &BTreeMap::new(), &mut targets);
+        for mut target in targets {
+            if let Some(band) = bands.iter().find(|band| band.contains(target.min)) {
+                target.max.col = target.max.col.min(band.max.col);
+                target.max.row = target.max.row.min(band.max.row);
+            }
+            reads.push(target);
+        }
+        let tokens = parse::tokenize(input).0;
+        let mut watches: Vec<_> = tokens
+            .iter()
+            .filter_map(|t| match t.tok {
+                parse::Tok::Ref(r) => Some(r.rect()),
+                _ => None,
+            })
+            .collect();
+        watches.extend(reads.iter().copied());
+        // Conditional totals and LOOKUP can read past the written target or depend on used bounds.
+        let volatile = tokens.array_windows().any(|[a, b]| {
+            matches!(&a.tok, parse::Tok::Name(n) if matches!(&**n, "RAND" | "RANDBETWEEN" | "NOW" | "TODAY"
+                | "SUMIF" | "SUMIFS" | "AVERAGEIF" | "AVERAGEIFS" | "MINIFS" | "MAXIFS"
+                | "LOOKUP" | "COUNTIF" | "COUNTIFS"))
+                && b.tok == parse::Tok::Open
+        });
+        Self {
+            expr,
+            reads,
+            watches,
+            volatile,
+        }
     }
 }
 
@@ -876,6 +948,12 @@ enum Mark {
 }
 
 impl Calc {
+    pub(crate) fn tables(&mut self, bands: &[Rect]) {
+        self.bands = bands.iter().map(|band| band.min.col).collect();
+        self.references.bands = bands.to_vec();
+        self.parsed.clear();
+    }
+
     pub fn values(&self) -> &Values {
         &self.values
     }
@@ -933,29 +1011,45 @@ impl Calc {
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
                 let f = parsed.entry(cell.input.clone()).or_insert_with(|| {
-                    self.parsed
-                        .get(&cell.input)
-                        .cloned()
-                        .unwrap_or_else(|| Rc::new(Formula::new(&cell.input)))
+                    self.parsed.get(&cell.input).cloned().unwrap_or_else(|| {
+                        Rc::new(Formula::new(&cell.input, &self.references.bands))
+                    })
                 });
                 formulas.insert(*p, f.clone());
-            } else if !cell.input.is_empty() {
-                let (value, typed) = value::parse_literal(&cell.input);
-                let (value, format) = match cell.style.format {
-                    Format::Text => (Value::text(cell.input.clone()), Format::Text),
-                    // A menu holds dates and amounts as well as words.
-                    Format::Menu(_) => (value, typed),
-                    // Text from before times could be typed keeps its looks.
-                    Format::Auto if matches!(typed, Format::Custom(own) if own.kind() == Format::Date) => {
-                        (value, typed)
-                    }
-                    chosen => (value, chosen),
-                };
-                self.values.insert(*p, Computed { value, format });
+            } else if let Some(computed) = Self::literal(cell) {
+                self.values.insert(*p, computed);
             }
         }
         self.parsed = parsed;
+        self.dependencies = incremental::Dependencies::default();
+        for (&at, formula) in &formulas {
+            self.dependencies.edit(at, formula, true);
+        }
+        self.evaluate(sheet, now, &formulas);
+        self.formulas = formulas;
+    }
 
+    fn literal(cell: &Cell) -> Option<Computed> {
+        if cell.input.is_empty() || cell.is_formula() {
+            return None;
+        }
+        let (value, typed) = value::parse_literal(&cell.input);
+        let (value, format) = match cell.style.format {
+            Format::Text => (Value::text(cell.input.clone()), Format::Text),
+            Format::Menu(_) => (value, typed),
+            Format::Auto if matches!(typed, Format::Custom(own) if own.kind() == Format::Date) => {
+                (value, typed)
+            }
+            chosen => (value, chosen),
+        };
+        Some(Computed { value, format })
+    }
+
+    fn evaluate(&mut self, sheet: &Sheet, now: f64, formulas: &BTreeMap<Pos, Rc<Formula>>) {
+        #[cfg(test)]
+        {
+            self.evaluated = 0;
+        }
         let used = sheet.used();
         let mut marks: HashMap<Pos, Mark> = HashMap::with_capacity(formulas.len());
         let mut stack: Vec<Pos> = Vec::new();
@@ -1007,6 +1101,10 @@ impl Calc {
                 };
                 self.seed.set(scattered(self.began.0 ^ self.place(p)));
                 let expr = &formulas[&p].expr;
+                #[cfg(test)]
+                {
+                    self.evaluated += 1;
+                }
                 let value = match env.eval(expr) {
                     Value::Empty => Value::Num(0.0),
                     v => v,

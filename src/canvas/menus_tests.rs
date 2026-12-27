@@ -532,6 +532,19 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                 w.rt.click("table-0-A3");
                 w.press(Key::Escape);
             }
+            if matches!(id.as_str(), "paste-transposed" | "paste-formats") {
+                w.rt.click("table-0-B2");
+                w.press(Key::Escape);
+                w.rt.update(|s, tx| {
+                    let p = s.project_mut();
+                    p.selected.clear();
+                    p.chart = None;
+                    p.active = (0, B2);
+                    p.far = Some(Pos::new(2, 2));
+                    s.copy(false, tx);
+                });
+                w.rt.frame(FRAME);
+            }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {
                 // An unknown command panics in a debug build.

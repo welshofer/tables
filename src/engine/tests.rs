@@ -65,6 +65,97 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn fx2_conditional_totals_reject_mismatched_targets() {
+    for name in ["SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS"] {
+        for (target, criteria, condition) in [
+            ("C2", "B2:B4", ">0"),
+            ("C2:C5", "B2:B4", ">0"),
+            ("C2:D2", "B2:B3", ">0"),
+            ("C2:C3", "B2:B4", "<0"),
+        ] {
+            let formula = format!("={name}({target},{criteria},\"{condition}\")");
+            assert_eq!(show(&formula), "#VALUE!", "{formula}");
+        }
+        assert_ne!(show(&format!("={name}(C2:C4,B2:B4,\">0\")")), "#VALUE!");
+    }
+    // COUNTIFS already checks every criterion range, including its orientation.
+    check(&[
+        ("=COUNTIFS(B2:B4,\">0\",C2:C3,\">0\")", "#VALUE!"),
+        ("=COUNTIFS(B2:B3,\">0\",C2:D2,\">0\")", "#VALUE!"),
+        ("=COUNTIFS(B2:B4,\">0\",C2:C4,\">0\")", "3"),
+        ("=SUMIFS(SEQUENCE(2),B2:B4,\">0\")", "#VALUE!"),
+        ("=SUMIFS(SEQUENCE(3),B2:B4,\">0\")", "6"),
+    ]);
+}
+
+#[test]
+fn fx2_invalid_targets_do_not_create_circular_dependencies() {
+    for name in ["SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS"] {
+        let s = sheet(&[
+            ("A1", "1"),
+            ("A2", "1"),
+            ("A3", "1"),
+            ("B1", "2"),
+            ("B2", "3"),
+            ("B3", &format!("={name}(B1,A1:A3,\">0\")")),
+        ]);
+        assert_eq!(shown(&s, "B3"), "#VALUE!", "{name}");
+    }
+}
+
+#[test]
+fn fx2_blank_text_criteria_agree_with_blank_count() {
+    let s = sheet(&[
+        ("A2", "=\"\""),
+        ("A3", "0"),
+        ("A4", "Done"),
+        ("A5", "=FALSE"),
+        ("A6", "=\" \""),
+        ("B1", "=COUNTIF(A1:A6,\"<>\")"),
+        ("B2", "=COUNTIFS(A1:A6,\"<>\")"),
+        ("B3", "=COUNTBLANK(A1:A6)"),
+        ("B4", "=COUNTIF(A1:A6,\"\")"),
+        ("B5", "=COUNTIFS(A1:A6,\"\")"),
+    ]);
+    let c = calc(&s);
+    for (cell, expected) in [
+        ("B1", 4.0),
+        ("B2", 4.0),
+        ("B3", 2.0),
+        ("B4", 2.0),
+        ("B5", 2.0),
+    ] {
+        assert_eq!(c.value(pos(cell)), Value::Num(expected), "{cell}");
+    }
+}
+
+#[test]
+fn fx2_sumproduct_propagates_errors_opposite_blanks() {
+    for error in ["=1/0", "=NA()", "=#REF!"] {
+        let mut s = sheet(&[
+            ("A2", "2"),
+            ("B2", "3"),
+            ("B3", error),
+            ("C1", "=SUMPRODUCT(A1:A3,B1:B3)"),
+            ("C2", "=SUMPRODUCT(B1:B3,A1:A3)"),
+            ("C3", "=IFERROR(SUMPRODUCT(A1:A3,B1:B3),9)"),
+            ("C4", "=SUMPRODUCT(FILTER(D2:D3,SEQUENCE(2)>0),B2:B3)"),
+        ]);
+        let mut c = calc(&s);
+        for cell in ["C1", "C2", "C4"] {
+            assert_eq!(c.value(pos(cell)), c.value(pos("B3")), "{error}: {cell}");
+        }
+        assert_eq!(c.value(pos("C3")), Value::Num(9.0));
+        s.enter(pos("B3"), "5");
+        c.changed(&s, &[pos("B3")], c.moment());
+        assert_eq!(c.value(pos("C1")), Value::Num(6.0));
+        assert_eq!(c.value(pos("C2")), Value::Num(6.0));
+        assert_eq!(c.value(pos("C4")), Value::Num(0.0));
+        assert_eq!(c.values(), calc(&s).values());
+    }
+}
+
+#[test]
 fn address_text_functions_cover_modes_limits_and_wrong_arguments() {
     check(&[
         ("=ADDRESS(2,3)", "$C$2"),

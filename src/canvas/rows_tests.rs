@@ -46,8 +46,8 @@ fn move_commands_clear_a_series_that_leaves_its_range_and_save_valid_content() {
     w.keys("20\n10\n100\n");
     for (formula, value) in [
         ("SUMIF(A2:A3,1,B2)", 30.0),
-        ("MINIFS(B2,A2:A3,1)", 10.0),
-        ("MAXIFS(B2,A2:A3,1)", 20.0),
+        ("MINIFS(B2:B3,A2:A3,1)", 10.0),
+        ("MAXIFS(B2:B3,A2:A3,1)", 20.0),
     ] {
         w.rt.click("table-0-C4");
         w.keys(&format!("={formula}\n"));

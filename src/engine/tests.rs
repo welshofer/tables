@@ -317,6 +317,152 @@ fn every_listed_function_is_implemented() {
 }
 
 #[test]
+fn statistics_match_reference_values() {
+    let mut s = sheet(&[
+        ("A7", "text"),
+        ("B7", "1000"),
+        ("A8", "1000"),
+        ("B9", "1000"),
+    ]);
+    for (r, n) in [1, 2, 3, 4, 5, 6].iter().enumerate() {
+        s.enter(Pos::new(0, r as u32), &n.to_string());
+        s.enter(Pos::new(1, r as u32), &(2 * n).to_string());
+        s.enter(Pos::new(2, r as u32), &[1, 2, 2, 3, 3, 4][r].to_string());
+    }
+    // Excel examples, normal tables, and exact uniform, Cauchy and t(3) identities.
+    for (formula, expected) in [
+        ("=PEARSON(A1:A9,B1:B9)", 1.0),
+        ("=RSQ(A1:A6,B1:B6)", 1.0),
+        ("=STEYX(C1:C4,A1:A4)", 0.31622776601683794),
+        ("=COVARIANCE.P(A1:A9,B1:B9)", 35.0 / 6.0),
+        ("=COVARIANCE.S(A1:A9,B1:B9)", 7.0),
+        ("=COVAR(A1:A6,B1:B6)", 35.0 / 6.0),
+        ("=TRIMMEAN(A1:A6,0.5)", 3.5),
+        ("=DEVSQ(A1:A6)", 17.5),
+        ("=SKEW(C1:C3)", -1.7320508075688772),
+        ("=KURT(A1:A6)", -1.2),
+        ("=STANDARDIZE(42,40,1.5)", 4.0 / 3.0),
+        ("=PERCENTRANK(A1:A6,3)", 0.4),
+        ("=PERCENTRANK.INC(A1:A6,3.5)", 0.5),
+        ("=PERCENTRANK.EXC(A1:A6,3,6)", 0.428571),
+        ("=PERCENTILE.EXC(A1:A6,0.25)", 1.75),
+        ("=QUARTILE.EXC(A1:A6,1)", 1.75),
+        ("=RANK.AVG(2,C1:C6,1)", 2.5),
+        ("=NORM.DIST(42,40,1.5,TRUE)", 0.9087887802741321),
+        ("=NORMDIST(42,40,1.5,FALSE)", 0.10934004978399577),
+        ("=NORM.S.DIST(-8,TRUE)", 6.220960574271784e-16),
+        ("=NORM.S.DIST(0,FALSE)", 0.3989422804014327),
+        ("=NORMSDIST(0)", 0.5),
+        ("=NORM.S.INV(0.975)", 1.959963984540054),
+        ("=NORMSINV(0.025)", -1.959963984540054),
+        ("=NORM.INV(0.9087887802741321,40,1.5)", 42.0),
+        ("=NORMINV(0.5,40,1.5)", 40.0),
+        ("=T.DIST(1,1,TRUE)", 0.75),
+        ("=T.DIST(1,1,FALSE)", 0.15915494309189535),
+        ("=T.DIST.RT(-1,1)", 0.75),
+        ("=T.DIST.2T(12,3)", 0.0012450158007893367),
+        ("=T.INV(0.75,1)", 1.0),
+        ("=T.INV.2T(0.5,1)", 1.0),
+        ("=T.INV.2T(T.DIST.2T(12,3),3)", 12.0),
+        ("=CONFIDENCE.NORM(0.05,2.5,50)", 0.692951912174839),
+        ("=CONFIDENCE(0.05,2.5,50)", 0.692951912174839),
+        ("=CONFIDENCE.T(0.05,1,2)", 8.98464353209376),
+        ("=GAMMA(-0.5)", -3.544907701811032),
+        ("=GAMMA(5)", 24.0),
+        ("=GAMMALN(5)", 3.1780538303479458),
+    ] {
+        s.enter(pos("Z1"), formula);
+        let Value::Num(actual) = calc(&s).value(pos("Z1")) else {
+            panic!("{formula}");
+        };
+        assert!(
+            (actual - expected).abs() <= expected.abs() * 1e-9,
+            "{formula}: {actual}"
+        );
+    }
+}
+
+#[test]
+fn statistics_reject_invalid_arguments() {
+    check(&[
+        ("=COVARIANCE.P(B2:B4,C2:C5)", "#N/A"),
+        ("=COVARIANCE.S(B2:B2,C2:C2)", "#DIV/0!"),
+        ("=SKEW(1,1,1)", "#DIV/0!"),
+        ("=KURT(1,2,3)", "#DIV/0!"),
+        ("=TRIMMEAN(B2:B4,1)", "#NUM!"),
+        ("=PERCENTILE.EXC(B2:B4,0)", "#NUM!"),
+        ("=PERCENTRANK(B2:B4,2)", "#NUM!"),
+        ("=PERCENTRANK(B2:B4,7,0)", "#NUM!"),
+        ("=RANK.AVG(3,B2:B4,1,4)", "#VALUE!"),
+        ("=STANDARDIZE(1,0,0)", "#NUM!"),
+        ("=NORM.INV(0,0,1)", "#NUM!"),
+        ("=T.DIST.2T(-1,3)", "#NUM!"),
+        ("=T.DIST(1,0.5,TRUE)", "#NUM!"),
+        ("=CONFIDENCE.T(0.05,1,1)", "#DIV/0!"),
+        ("=GAMMA(0)", "#NUM!"),
+        ("=GAMMALN(-1)", "#NUM!"),
+    ]);
+}
+
+#[test]
+fn statistics_review_arguments_and_tails() {
+    check(&[
+        ("=SKEW(0.1,0.1,0.1)", "#DIV/0!"),
+        ("=KURT(0.1,0.1,0.1,0.1,0.1,0.1)", "#DIV/0!"),
+        ("=PEARSON(B2:B4,C2:C4,1)", "#VALUE!"),
+        ("=ROUND(SKEW(1E12,1E12,1E12+1),9)", "1.732050808"),
+        ("=RSQ(D1:D3,D1:D3)", "#N/A"),
+        ("=ROUND(NORM.S.INV(1E-200),10)", "-30.20559418"),
+        ("=ROUND(T.DIST.RT(1,1E16),9)", "0.158655254"),
+        ("=ROUND(T.INV(1E-200,1)/(-3.183098862E199),9)", "1"),
+        ("=ROUND(T.INV(0.500001,1E16)/NORM.S.INV(0.500001),9)", "1"),
+        ("=ROUND(GAMMA(-171.01)/7.655094595E-308,9)", "1"),
+        ("=GAMMA(10)-FACT(9)", "0"),
+    ]);
+}
+
+#[test]
+fn statistics_review_ranges_and_rounding() {
+    let mut s = sheet(&[
+        ("C1", "=1/0"),
+        ("C2", "2"),
+        ("C3", "4"),
+        ("D2", "3"),
+        ("D3", "5"),
+        ("E1", "0.1"),
+        ("E2", "0.1"),
+        ("E3", "0.1"),
+        ("F1", "1"),
+        ("F2", "2"),
+        ("F3", "3"),
+    ]);
+    for r in 0..100 {
+        s.enter(Pos::new(0, r), &((r + 1) * (r + 1)).to_string());
+    }
+    let wrong: Vec<_> = [
+        ("=TRIMMEAN(A1:A100,58%)-SUM(A30:A71)/42", "0"),
+        ("=PERCENTILE.EXC(A1:A48,1/49)", "1"),
+        ("=PERCENTILE.EXC(A1:A48,48/49)", "2304"),
+        ("=PERCENTILE.EXC(A1:A100,100/101)", "10000"),
+        ("=PERCENTILE.EXC(A1:A48,1/49-1E-12)", "#NUM!"),
+        ("=CORREL(C1:C3,D1:D3)", "#DIV/0!"),
+        ("=CORREL(D1:D3,C1:C3)", "#DIV/0!"),
+        ("=RSQ(E1:E3,E1:E3)", "#DIV/0!"),
+        ("=STEYX(F1:F3,E1:E3)", "#DIV/0!"),
+        ("=SLOPE(F1:F3,E1:E3)", "#DIV/0!"),
+        ("=TRIMMEAN(A1:A4,0.4999999999)", "7.5"),
+    ]
+    .into_iter()
+    .filter_map(|(f, want)| {
+        s.enter(pos("Z1"), f);
+        let got = shown(&s, "Z1");
+        (got != want).then_some((f, want, got))
+    })
+    .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn typed_text_becomes_the_value_it_looks_like() {
     for (input, want) in [
         ("$1,200", "$1,200.00"),

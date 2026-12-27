@@ -46,6 +46,8 @@ fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     w.keys("Net sales\n");
     w.rt.click("table-0-B2");
     w.keys("5100\n");
+    w.rt.click("table-1-D5");
+    w.keys("=NORMSINV(0.5)\n");
     let (x, y) = w.at("table-0-resize");
     w.drag((x, y), (x, y + 2.0 * view::CELL_H));
     let width = w.rt.state.project().tables[0].sheet.width(0);
@@ -86,6 +88,8 @@ fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     assert_eq!(t.sheet.style(Pos::new(2, 3)).fill, Some(Tint::Purple));
     assert_eq!(t.name, "Net sales");
     assert_eq!(p.tables[1].sheet.input(B2), "=SUM('Net sales'::B2:B5)");
+    assert_eq!(p.tables[1].sheet.input(D5), "=NORMSINV(0.5)");
+    assert_eq!(p.results.display(1, D5), "0");
     assert_eq!(p.results.display(1, B2), "$12,300.00");
 
     w.rt.click("table-0-B2");

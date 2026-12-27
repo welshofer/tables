@@ -12,6 +12,7 @@ pub mod parse;
 pub mod pattern;
 pub mod refs;
 pub mod sheet;
+mod statistics;
 pub mod tailwind;
 pub mod value;
 mod words;

@@ -122,6 +122,36 @@ fn factorial(n: f64) -> f64 {
     }
 }
 
+/// By Lanczos, for anything but whole numbers.
+pub(super) fn gamma(z: f64) -> f64 {
+    if z.fract() == 0.0 {
+        return factorial(z - 1.0);
+    }
+    const PARTS: [f64; 8] = [
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if z < 0.5 {
+        let sign = (PI * z).sin();
+        return (PI.ln() - sign.abs().ln() - super::statistics::log_gamma(1.0 - z))
+            .exp()
+            .copysign(sign);
+    }
+    let z = z - 1.0;
+    let parts = (1..).zip(PARTS).map(|(n, part)| part / (z + f64::from(n)));
+    let sum = 0.999_999_999_999_809_9 + parts.sum::<f64>();
+    let t = z + 7.5;
+    // In two halves, since the power alone is too large long before the result is.
+    let half = t.powf((z + 0.5) / 2.0);
+    TAU.sqrt() * half * (-t).exp() * half * sum
+}
+
 /// A power, also of a negative number where a root of it exists: (-8)^(1/3) is -2, and (-8)^(2/3)
 /// is 4.
 fn power(base: f64, exponent: f64) -> f64 {

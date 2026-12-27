@@ -1467,6 +1467,7 @@ fn automatic_sync_sends_notes_and_pauses_when_both_sides_wrote_one() {
     s.add_table(&mut Tx::default());
     s.types(1, A1, "5");
     s.types(1, A2, "=SPARK(A1:A2)");
+    s.types(1, B2, "=NORM.S.DIST(0,1)");
     for (at, note) in [(A1, "Boxes"), (A2, "Drawn here")] {
         s.project_mut().tables[1].sheet.set_note(at, Some(note));
     }
@@ -1477,4 +1478,6 @@ fn automatic_sync_sends_notes_and_pauses_when_both_sides_wrote_one() {
     assert_eq!(google.cell(4242, 0, 1)["note"], "Drawn here");
     assert_eq!(google.value(4242, 0, 1), Value::Null);
     assert_eq!(s.project().tables[1].sheet.input(A2), "=SPARK(A1:A2)");
+    assert_eq!(google.value(4242, 1, 1), Value::Null);
+    assert_eq!(s.project().tables[1].sheet.input(B2), "=NORM.S.DIST(0,1)");
 }

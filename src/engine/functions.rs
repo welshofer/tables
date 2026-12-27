@@ -11,6 +11,7 @@ use super::money;
 use super::parse::Expr;
 use super::pattern;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
+use super::statistics;
 use super::value::{ErrorKind, Value, round_half_up};
 use super::words;
 
@@ -55,6 +56,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COMBIN" "number, chosen" "Ways to choose some of a number of things";
     "CONCAT" "text, …" "Joins text together";
     "CONCATENATE" "text, …" "Joins text together";
+    "CONFIDENCE" "alpha, standard_deviation, size" "Half the width of a normal confidence interval";
+    "CONFIDENCE.NORM" "alpha, standard_deviation, size" "Half the width of a normal confidence interval";
+    "CONFIDENCE.T" "alpha, standard_deviation, size" "Half the width of a sample confidence interval";
     "CORREL" "y_range, x_range" "How closely two sets of numbers follow each other";
     "COS" "angle" "Cosine of an angle in radians";
     "COSH" "number" "Hyperbolic cosine";
@@ -64,6 +68,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COUNTIF" "range, criterion" "How many cells match";
     "COUNTIFS" "range, criterion, …" "How many rows match every criterion";
     "COUNTUNIQUE" "range, …" "How many different values";
+    "COVAR" "range1, range2" "How two sets of numbers vary together";
+    "COVARIANCE.P" "range1, range2" "How two complete sets of numbers vary together";
+    "COVARIANCE.S" "range1, range2" "How two samples vary together";
     "CUMIPMT" "rate, periods, present_value, first, last, [at_start]" "Interest paid over several periods";
     "CUMPRINC" "rate, periods, present_value, first, last, [at_start]" "What is paid back over several periods";
     "DATE" "year, month, day" "Makes a date";
@@ -74,6 +81,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "DB" "cost, salvage, life, period, [months]" "Loss of value at a fixed rate";
     "DDB" "cost, salvage, life, period, [factor]" "Loss of value at twice the even rate";
     "DEGREES" "angle" "Turns radians into degrees";
+    "DEVSQ" "range, …" "Adds the squared distances from the mean";
     "DOLLAR" "number, [places]" "Writes a number as dollars";
     "EDATE" "date, months" "The same day some months away";
     "EFFECT" "rate, periods_per_year" "Yearly rate with compound interest";
@@ -88,6 +96,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
+    "GAMMA" "number" "Gamma function of a number";
+    "GAMMALN" "number" "Natural logarithm of the gamma function";
     "GCD" "number, …" "Largest number that divides them all";
     "GEOMEAN" "range, …" "Geometric mean";
     "HARMEAN" "range, …" "Harmonic mean";
@@ -114,6 +124,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ISOWEEKNUM" "date" "Week of the year, counted from Monday";
     "ISTEXT" "value" "True for text";
     "JOIN" "separator, text, …" "Joins text with a separator, empty cells too";
+    "KURT" "range, …" "How heavy a sample’s tails are";
     "LARGE" "range, n" "The nth largest number";
     "LCM" "number, …" "Smallest number they all divide";
     "LEFT" "text, [count]" "The first characters";
@@ -140,13 +151,26 @@ pub const FUNCTIONS: &[Function] = functions! {
     "NA" "" "The error #N/A";
     "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
     "NOMINAL" "effective_rate, periods_per_year" "Yearly rate without compound interest";
+    "NORM.DIST" "number, mean, standard_deviation, cumulative" "Probability in a normal distribution";
+    "NORM.INV" "probability, mean, standard_deviation" "Normal value at a probability";
+    "NORM.S.DIST" "number, cumulative" "Probability in the standard normal distribution";
+    "NORM.S.INV" "probability" "Standard normal value at a probability";
+    "NORMDIST" "number, mean, standard_deviation, cumulative" "Probability in a normal distribution";
+    "NORMINV" "probability, mean, standard_deviation" "Normal value at a probability";
+    "NORMSDIST" "number" "Cumulative standard normal probability";
+    "NORMSINV" "probability" "Standard normal value at a probability";
     "NOT" "condition" "Reverses true and false";
     "NOW" "" "Current date and time";
     "NPER" "rate, payment, present_value, [future_value], [at_start]" "Number of payments";
     "NPV" "rate, range, …" "Net present value of cash flows";
     "ODD" "number" "Rounds away from zero to an odd number";
     "OR" "condition, …" "True when any condition is true";
+    "PEARSON" "range1, range2" "How closely two sets of numbers follow each other";
     "PERCENTILE" "range, share" "The number a share of the way from smallest to largest";
+    "PERCENTILE.EXC" "range, share" "A percentile between the ends of the data";
+    "PERCENTRANK" "range, number, [significance]" "Position as a share of the data";
+    "PERCENTRANK.EXC" "range, number, [significance]" "Position as a share, excluding the ends";
+    "PERCENTRANK.INC" "range, number, [significance]" "Position as a share of the data";
     "PERMUT" "number, chosen" "Ways to choose some of a number of things in order";
     "PI" "" "3.14159…";
     "PMT" "rate, periods, present_value, [future_value], [at_start]" "Payment on a loan";
@@ -156,11 +180,13 @@ pub const FUNCTIONS: &[Function] = functions! {
     "PROPER" "text" "Capitalizes Each Word";
     "PV" "rate, periods, payment, [future_value], [at_start]" "Present value of an investment";
     "QUARTILE" "range, quarter" "The number a quarter, half or three quarters of the way up";
+    "QUARTILE.EXC" "range, quarter" "A quarter of the data, excluding the ends";
     "QUOTIENT" "number, divisor" "Whole part of a division";
     "RADIANS" "angle" "Turns degrees into radians";
     "RAND" "" "Random number from 0 to 1";
     "RANDBETWEEN" "low, high" "Random whole number";
     "RANK" "number, range, [ascending]" "Position when sorted";
+    "RANK.AVG" "number, range, [ascending]" "Position when sorted, averaging tied positions";
     "RATE" "periods, payment, present_value, [future_value], [at_start], [guess]" "Interest rate per period";
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
@@ -170,18 +196,22 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ROUNDUP" "number, [places]" "Rounds away from zero";
     "ROW" "[cell]" "Row number of a cell";
     "ROWS" "range" "Number of rows in a range";
+    "RSQ" "y_range, x_range" "Share of variation explained by a straight line";
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
     "SECOND" "time" "Second of a time";
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
     "SINH" "number" "Hyperbolic sine";
+    "SKEW" "range, …" "How unevenly a sample spreads around its mean";
     "SLN" "cost, salvage, life" "Even loss of value";
     "SLOPE" "y_range, x_range" "Steepness of the closest straight line";
     "SMALL" "range, n" "The nth smallest number";
     "SPARK" "range, …" "Draws the numbers as a small line";
     "SQRT" "number" "Square root";
+    "STANDARDIZE" "number, mean, standard_deviation" "Distance from the mean in standard deviations";
     "STDEV" "range, …" "Standard deviation of a sample";
     "STDEVP" "range, …" "Standard deviation of everything there is";
+    "STEYX" "y_range, x_range" "Typical distance from the closest straight line";
     "SUBSTITUTE" "text, search, replacement, [occurrence]" "Replaces text";
     "SUM" "range, …" "Adds the numbers";
     "SUMIF" "range, criterion, [sum_range]" "Adds the cells that match";
@@ -191,6 +221,11 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SWITCH" "value, case, result, …, [default]" "Matches a value against cases";
     "SYD" "cost, salvage, life, period" "Loss of value that slows down each year";
     "T" "value" "Text, or nothing for a number";
+    "T.DIST" "number, degrees, cumulative" "Probability in Student’s t distribution";
+    "T.DIST.2T" "number, degrees" "Probability in both tails of Student’s t distribution";
+    "T.DIST.RT" "number, degrees" "Probability above a Student’s t value";
+    "T.INV" "probability, degrees" "Student’s t value at a probability";
+    "T.INV.2T" "probability, degrees" "Student’s t value for both tails";
     "TAN" "angle" "Tangent of an angle in radians";
     "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
@@ -199,6 +234,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "TIMEVALUE" "text" "Turns text into a time of day";
     "TODAY" "" "Today’s date";
     "TRIM" "text" "Removes extra spaces";
+    "TRIMMEAN" "range, proportion" "Mean after removing equal shares from both ends";
     "TRUNC" "number, [places]" "Cuts off decimals";
     "UPPER" "text" "Makes text uppercase";
     "VALUE" "text" "Turns text into a number";
@@ -218,10 +254,17 @@ pub const FUNCTIONS: &[Function] = functions! {
 };
 
 /// The newer names that Google Sheets and Excel know some functions by.
-const ALSO: [(&str, &str); 12] = [
+const ALSO: &[(&str, &str)] = &[
+    ("CONFIDENCE", "CONFIDENCE.NORM"),
+    ("COVAR", "COVARIANCE.P"),
     ("FORECAST.LINEAR", "FORECAST"),
     ("MODE.SNGL", "MODE"),
+    ("NORMDIST", "NORM.DIST"),
+    ("NORMINV", "NORM.INV"),
+    ("NORMSINV", "NORM.S.INV"),
+    ("PEARSON", "CORREL"),
     ("PERCENTILE.INC", "PERCENTILE"),
+    ("PERCENTRANK.INC", "PERCENTRANK"),
     ("QUARTILE.INC", "QUARTILE"),
     ("RANK.EQ", "RANK"),
     ("STDEV.P", "STDEVP"),
@@ -252,7 +295,7 @@ pub(super) struct Args<'e, 'v> {
 }
 
 impl Args<'_, '_> {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.args.len()
     }
 
@@ -353,7 +396,7 @@ impl Args<'_, '_> {
             Value::Err(e) => Some(*e),
             _ => None,
         };
-        if let Some(e) = self.env.filled(xs).find_map(error).filter(|_| all) {
+        if let Some(e) = self.env.filled(xs).find_map(error) {
             return Err(e);
         }
         let mut out = Vec::new();
@@ -883,7 +926,10 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                     .ok_or(ErrorKind::Num)
             }
         }
-        "RANK" => {
+        "RANK" | "RANK.AVG" => {
+            if name == "RANK.AVG" && !(2..=3).contains(&a.len()) {
+                return Err(BAD);
+            }
             let n = a.num(0)?;
             let ascending = a.num_or(2, 0.0)? != 0.0;
             let r = Args {
@@ -894,12 +940,16 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             if !ns.contains(&n) {
                 return Err(ErrorKind::NA);
             }
-            count(
-                1 + ns
-                    .iter()
-                    .filter(|m| if ascending { **m < n } else { **m > n })
-                    .count(),
-            )
+            let rank = 1 + ns
+                .iter()
+                .filter(|m| if ascending { **m < n } else { **m > n })
+                .count();
+            num(rank as f64
+                + if name == "RANK.AVG" {
+                    (ns.iter().filter(|m| **m == n).count() - 1) as f64 / 2.0
+                } else {
+                    0.0
+                })
         }
         "SUMPRODUCT" => {
             let rects: Vec<Rect> = (0..a.len()).map(|i| a.range(i)).collect::<Res<_>>()?;
@@ -1264,6 +1314,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
+            .or_else(|| statistics::call(&a, name))
             .or_else(|| calendar::call(&a, name))
             .or_else(|| words::call(&a, name))
             .or_else(|| money::call(&a, name))

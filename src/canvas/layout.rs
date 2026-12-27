@@ -378,7 +378,7 @@ impl Canvas {
         let dragging = self.panning
             || !self.drag_origins.is_empty()
             || self.resizing.is_some()
-            || self.filling.is_some();
+            || self.pull.is_some();
         if dragging || !next.is_finite() || next == old {
             return;
         }

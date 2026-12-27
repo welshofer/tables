@@ -342,6 +342,9 @@ impl Canvas {
         at: impl Into<PopupAnchor>,
         tx: &mut Tx,
     ) {
+        if self.moving.is_some() {
+            return;
+        }
         self.deselect_chart();
         self.end_rename(true);
         self.finish(true, tx);

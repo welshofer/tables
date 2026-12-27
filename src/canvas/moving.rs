@@ -1,9 +1,14 @@
-use super::{Canvas, Project, Table, names, pivot};
+use super::{
+    Canvas, Project, Table,
+    commands::{Press, Target},
+    layout::DRAG_THRESHOLD,
+    names, pivot,
+};
 use crate::engine::{
     Pos, Rect,
     refs::{Corner, Reference},
 };
-use rune::Tx;
+use rune::{Drag, Phase, Tx};
 pub(super) const LINKED: &str = "Canvases linked to Google Sheets can’t be reordered safely here.";
 
 fn span(r: Rect, cols: bool) -> (u32, u32) {
@@ -17,6 +22,73 @@ fn body(t: &Table, cols: bool) -> (u32, u32) {
     match cols {
         true => (u32::from(t.header_col), t.cols),
         false => (u32::from(t.sheet.header), t.rows - u32::from(t.footer)),
+    }
+}
+
+impl Table {
+    pub(super) fn axis_at(&self, cols: bool, n: u32) -> (f32, f32) {
+        match cols {
+            true => (self.x(n), self.width(n)),
+            false => (self.y(n), self.height(n)),
+        }
+    }
+}
+
+pub(super) struct Heading {
+    pub(super) table: usize,
+    pub(super) cols: bool,
+    pub(super) heading: u32,
+    pub(super) from: Rect,
+    pub(super) moved: bool,
+    origin: f32,
+    pan: [f32; 2],
+    by: [f32; 2],
+}
+
+impl Heading {
+    pub(super) fn scrolled(&mut self, pan: [f32; 2], zoom: f32) {
+        let by = [0, 1].map(|a| self.pan[a] - pan[a]);
+        self.moved |= by[0].hypot(by[1]) * zoom > DRAG_THRESHOLD;
+    }
+
+    pub(super) fn keeps(&self, i: usize, cols: bool, n: u32) -> bool {
+        (self.table, self.cols, self.heading) == (i, cols, n)
+    }
+
+    pub(super) fn position(&self, t: &Table, pan: [f32; 2]) -> Option<(u32, f32, [f32; 2])> {
+        let (low, high) = body(t, self.cols);
+        if low >= high {
+            return None;
+        }
+        let axis = usize::from(!self.cols);
+        let by = [0, 1].map(|a| self.by[a] + self.pan[a] - pan[a]);
+        let point = self.origin + by[axis];
+        let frozen = match self.cols {
+            true => t.freeze_col && t.col_visible(0),
+            false => t.freeze_row && t.row_visible(0),
+        };
+        let shift = t.pinned(pan)[axis];
+        let n = if frozen && point < shift + t.axis_at(self.cols, 0).1 {
+            0
+        } else if self.cols {
+            t.column_at(point)
+        } else {
+            t.row_at(point)
+        };
+        let (edge, size) = t.axis_at(self.cols, n);
+        let edge = edge + if n == 0 { shift } else { 0.0 };
+        let at = (n + u32::from(point >= edge + size / 2.0)).clamp(low, high);
+        let line = t.axis_at(self.cols, at).0;
+        let line = if frozen {
+            if at == 0 {
+                shift
+            } else {
+                line.max(shift + t.axis_at(self.cols, 0).1)
+            }
+        } else {
+            line
+        };
+        Some((at, line, by))
     }
 }
 
@@ -230,6 +302,87 @@ impl Project {
 }
 
 impl Canvas {
+    pub(super) fn heading_selected(&self, i: usize, target: Target) -> bool {
+        let p = self.project();
+        let (first, last) = target.endpoints(&p.tables[i], p.pan.get(), None);
+        matches!(target, Target::Column(_) | Target::Row(_))
+            && p.active.0 == i
+            && p.cells_selected()
+            && p.range().contains(first)
+            && p.range().contains(last)
+    }
+
+    pub(super) fn heading_drag(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
+        if d.phase == Phase::Down
+            && !d.press_mods.shift
+            && !self.is_typing()
+            && self.chart_data.is_none()
+            && self.heading_selected(i, target)
+        {
+            let cols = matches!(target, Target::Column(_));
+            if let Ok(from) = self.project().moving_range(cols) {
+                self.end_rename(true);
+                self.record();
+                let p = self.project();
+                let t = &p.tables[i];
+                let heading = match target {
+                    Target::Column(n) | Target::Row(n) => n,
+                    _ => unreachable!(),
+                };
+                let axis = usize::from(!cols);
+                let origin = if heading == 0 {
+                    t.pinned(p.pan.get())[axis]
+                } else {
+                    t.axis_at(cols, heading).0
+                };
+                self.moving = Some(Heading {
+                    table: i,
+                    cols,
+                    heading,
+                    from,
+                    moved: false,
+                    origin: origin + [d.start_x, d.start_y][axis],
+                    pan: p.pan.get(),
+                    by: [0.0; 2],
+                });
+                self.pressing = true;
+                self.notice = None;
+            }
+        }
+        let Some(m) = &mut self.moving else {
+            return self.pointer(i, target, d.into(), tx);
+        };
+        let p = &self.projects[self.current];
+        m.by = p.logical([d.dx, d.dy]);
+        m.scrolled(p.pan.get(), p.zoom);
+        m.moved |= d.dx.hypot(d.dy) > DRAG_THRESHOLD;
+        if d.phase == Phase::Up {
+            let m = self.moving.take().unwrap();
+            self.pressing = false;
+            if !d.cancelled() {
+                if m.moved {
+                    let p = self.project();
+                    if p.active.0 != m.table || p.moving_range(m.cols) != Ok(m.from) {
+                        self.refuse(
+                            "The selection changed. Select the rows or columns again.",
+                            tx,
+                        );
+                    } else if let Some((at, _, _)) = m.position(&p.tables[i], p.pan.get()) {
+                        self.move_heading(m.cols, at, tx);
+                    }
+                } else {
+                    let mut click = Press::from(d);
+                    click.at = None;
+                    for phase in [Phase::Down, Phase::Up] {
+                        click.phase = phase;
+                        self.pointer(i, target, click, tx);
+                    }
+                }
+            }
+        }
+        tx.instant();
+    }
+
     pub(super) fn move_command(&mut self, id: &str, tx: &mut Tx) {
         match self.project().move_destination(id) {
             Ok((cols, at)) => self.move_heading(cols, at, tx),

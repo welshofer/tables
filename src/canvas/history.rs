@@ -283,7 +283,10 @@ impl Canvas {
 
     /// Whether a change made now can be a step of its own.
     pub(super) fn settled(&self) -> bool {
-        !self.initial_layout && self.resizing.is_none() && self.drag_origins.is_empty()
+        !self.initial_layout
+            && self.resizing.is_none()
+            && self.moving.is_none()
+            && self.drag_origins.is_empty()
     }
 
     fn record_step(&mut self, merge: bool) -> bool {

@@ -138,6 +138,11 @@ impl Chart {
         self.series
             .filter(|col| self.table == table && (range.min.col..=range.max.col).contains(col))
     }
+
+    pub(super) fn set_source(&mut self, table: usize, range: Rect, whole: [bool; 2]) {
+        self.series = self.series_in(table, range);
+        (self.table, self.range, self.whole, self.unlinked) = (table, range, whole, false);
+    }
 }
 
 impl Clone for Chart {
@@ -172,6 +177,13 @@ impl ChartKind {
 }
 
 impl Project {
+    pub(super) fn place_chart(&mut self, c: Chart, viewport: [f32; 2]) -> usize {
+        c.position.set(self.place_object(c.size, viewport));
+        let i = self.charts.len();
+        self.charts.push(c);
+        i
+    }
+
     pub(super) fn chart_title(&self, i: usize) -> &str {
         let chart = &self.charts[i];
         let table = self.tables.get(chart.table).filter(|_| !chart.unlinked);
@@ -197,7 +209,7 @@ impl Project {
     }
 }
 
-fn default_range(table: &Table) -> Rect {
+pub(super) fn default_range(table: &Table) -> Rect {
     let mut r = Rect::new(Pos::new(0, 0), Pos::new(table.cols - 1, table.rows - 1));
     if table.pivot.is_some() {
         // Totals would dwarf the groups they are made of.
@@ -233,14 +245,12 @@ impl Canvas {
         } else {
             inspector::WIDTH / p.zoom
         };
-        let at = p.place_object(SIZE, [w - lost, h]);
         let p = self.project_mut();
         p.selected.clear();
         p.far = None;
-        p.chart = Some(p.charts.len());
-        let mut chart = Chart::new(table, range, at);
+        let mut chart = Chart::new(table, range, [0.0; 2]);
         chart.whole = p.tables[table].covered(range);
-        p.charts.push(chart);
+        p.chart = Some(p.place_chart(chart, [w - lost, h]));
         self.inspector = true;
         tx.blur();
         tx.instant();
@@ -299,10 +309,7 @@ impl Canvas {
             let p = self.project_mut();
             let whole = p.tables[table].covered(range);
             let chart = &mut p.charts[i];
-            chart.series = chart.series_in(table, range);
-            chart.table = table;
-            (chart.range, chart.whole) = (range, whole);
-            chart.unlinked = false;
+            chart.set_source(table, range, whole);
         }
         tx.instant();
     }
@@ -428,6 +435,14 @@ struct Plot<'a> {
     max: f64,
     unit: Format,
     x: Option<u32>,
+}
+
+pub(super) fn numeric_series(p: &Project, table: usize, range: Rect) -> Vec<u32> {
+    Plot::new(p, table, range).series
+}
+
+pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
+    Plot::new(p, c.table, c.range).radial_column(c)
 }
 
 /// The rows a chart of these cells would show.

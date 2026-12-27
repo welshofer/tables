@@ -25,8 +25,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // before 8 their charts didn't grow with them. Before 9 values had five ways to be summed up,
 // before 10 there was no choice about completing while typing, and before 11 pivot fields could only
 // group unique values.
-// Before 12 there were no scatter charts.
-pub(super) const VERSION: u32 = 12;
+// Before 12 there were no scatter charts, and before 13 charts and text boxes had no persistent ids.
+pub(super) const VERSION: u32 = 13;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -73,6 +73,8 @@ fn default_zoom() -> f32 {
 
 #[derive(Serialize, Deserialize)]
 struct SavedChart {
+    #[serde(default, deserialize_with = "chart_id")]
+    id: Uuid,
     #[serde(flatten)]
     source: SavedSource,
     position: [f32; 2],
@@ -94,6 +96,14 @@ struct SavedChart {
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
     whole: [bool; 2],
+}
+
+fn chart_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
+    let id = serde_json::Value::deserialize(d)?;
+    Ok(id
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .unwrap_or_default())
 }
 
 fn is_partial(whole: &[bool; 2]) -> bool {
@@ -226,6 +236,7 @@ impl From<&Project> for SavedProject {
                 .charts
                 .iter()
                 .map(|c| SavedChart {
+                    id: c.id,
                     source: SavedSource::new(c.table, c.range),
                     position: c.position.get(),
                     size: c.size,
@@ -366,6 +377,7 @@ impl SavedProject {
                 return Err(invalid("Invalid chart series column."));
             }
             let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
+            chart.id = c.id;
             chart.size = c.size;
             chart.unlinked = c.unlinked;
             chart.kind = c.kind;
@@ -386,9 +398,23 @@ impl SavedProject {
 impl Workspace {
     // IDs were absent through v3. Never regenerate an ID lost from a v4 file,
     // or infer a connection from a canvas or tab title.
-    fn migrate(&mut self) -> io::Result<Option<u32>> {
+    fn migrate(&mut self) -> io::Result<(Option<u32>, bool)> {
+        let mut ids = HashSet::new();
+        let mut repaired = false;
+        for c in self
+            .projects
+            .iter_mut()
+            .chain(&mut self.deleted)
+            .flat_map(|p| &mut p.charts)
+        {
+            if c.id.is_nil() || !ids.insert(c.id) {
+                c.id = Uuid::new_v4();
+                ids.insert(c.id);
+                repaired = true;
+            }
+        }
         match self.version {
-            VERSION => return Ok(None),
+            VERSION => return Ok((None, repaired)),
             1..VERSION => (),
             _ => {
                 return Err(invalid(
@@ -411,13 +437,17 @@ impl Workspace {
                 table.id = Uuid::new_v4();
             }
         }
-        Ok(Some(std::mem::replace(&mut self.version, VERSION)))
+        Ok((
+            Some(std::mem::replace(&mut self.version, VERSION)),
+            repaired,
+        ))
     }
 
     // Check both directions so an invalid identity, mapping or chart resize
     // cannot replace a good file. Recently Deleted retains its identities.
     fn validate(&self) -> io::Result<()> {
         let mut ids = HashSet::new();
+        let mut objects = HashSet::new();
         let mut spreadsheets = HashSet::new();
         for p in self.projects.iter().chain(&self.deleted) {
             if p.id.is_nil() || !ids.insert(p.id) {
@@ -449,6 +479,9 @@ impl Workspace {
                 }
             }
             for c in &p.charts {
+                if c.id.is_nil() || !objects.insert(c.id) {
+                    return Err(invalid("Missing or duplicate object ID."));
+                }
                 for (axis, value) in c.size.iter().enumerate() {
                     let least = match c.kind {
                         // As high as its words are, which is worked out again when it opens.
@@ -640,8 +673,12 @@ impl Canvas {
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {
                 let mut workspace = serde_json::from_slice::<Workspace>(&bytes)?;
-                let from = workspace.migrate()?;
-                (workspace.restore()?, from)
+                let (from, repaired) = workspace.migrate()?;
+                let s = workspace.restore()?;
+                if repaired {
+                    replace(&path, &Workspace::capture(&s), from)?;
+                }
+                (s, from.filter(|_| !repaired))
             }
             Err(err) if err.kind() == ErrorKind::NotFound => (Self::new(), None),
             Err(err) => return Err(err),

@@ -6,6 +6,7 @@ pub(super) mod options;
 use super::calc::Results;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
+use crate::engine::functions::{median, variance};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{ErrorKind, literal_text};
 use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value, col_name};
@@ -49,22 +50,51 @@ pub(super) struct Measure {
 pub(super) enum How {
     Sum,
     Count,
+    Unique,
     Average,
+    Median,
     Min,
     Max,
+    Product,
+    Deviation,
+    Variance,
 }
 
 impl How {
-    const ALL: [Self; 5] = [Self::Sum, Self::Count, Self::Average, Self::Min, Self::Max];
+    pub(super) const ALL: [Self; 10] = [
+        Self::Sum,
+        Self::Count,
+        Self::Unique,
+        Self::Average,
+        Self::Median,
+        Self::Min,
+        Self::Max,
+        Self::Product,
+        Self::Deviation,
+        Self::Variance,
+    ];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Sum => "Sum",
             Self::Count => "Count",
+            Self::Unique => "Count Unique",
             Self::Average => "Average",
+            Self::Median => "Median",
             Self::Min => "Minimum",
             Self::Max => "Maximum",
+            Self::Product => "Product",
+            Self::Deviation => "Standard Deviation",
+            Self::Variance => "Variance",
         }
+    }
+
+    /// Whether the result is an amount like the ones it comes from, in dollars for example.
+    fn is_alike(self) -> bool {
+        !matches!(
+            self,
+            Self::Count | Self::Unique | Self::Product | Self::Variance
+        )
     }
 }
 
@@ -132,10 +162,13 @@ struct Tally {
     least: f64,
     most: f64,
     error: Option<ErrorKind>,
+    /// All of them, for what can't be worked out as they come.
+    list: Vec<f64>,
+    unique: BTreeSet<Key>,
 }
 
 impl Tally {
-    fn add(&mut self, value: &Value) {
+    fn add(&mut self, value: &Value, how: How) {
         match value {
             Value::Empty => return,
             Value::Err(e) => _ = self.error.get_or_insert(*e),
@@ -145,8 +178,17 @@ impl Tally {
                 self.sum += n;
                 self.least = if first { *n } else { self.least.min(*n) };
                 self.most = if first { *n } else { self.most.max(*n) };
+                if matches!(
+                    how,
+                    How::Median | How::Product | How::Deviation | How::Variance
+                ) {
+                    self.list.push(*n);
+                }
             }
             _ => {}
+        }
+        if how == How::Unique {
+            self.unique.insert(Key::new(value.clone()));
         }
         self.all += 1;
     }
@@ -154,14 +196,37 @@ impl Tally {
     fn result(&self, how: How) -> Value {
         match (how, self.error) {
             (How::Count, _) => Value::Num(self.all.into()),
+            (How::Unique, _) => Value::num(self.unique.len() as f64),
             (_, Some(e)) => Value::Err(e),
             _ if self.numbers == 0 => Value::Empty,
             (How::Sum, _) => Value::num(self.sum),
             (How::Average, _) => Value::num(self.sum / f64::from(self.numbers)),
             (How::Min, _) => Value::Num(self.least),
             (How::Max, _) => Value::Num(self.most),
+            (How::Median, _) => median(self.list.clone()).map_or_else(Value::Err, Value::num),
+            (How::Product, _) => Value::num(product(&self.list)),
+            // One number has no spread, which is no mistake.
+            (How::Deviation, _) => {
+                variance(&self.list).map_or(Value::Empty, |v| Value::num(v.sqrt()))
+            }
+            (How::Variance, _) => variance(&self.list).map_or(Value::Empty, Value::num),
         }
     }
+}
+
+/// The same in any order: what is multiplied on the way can be larger than any number there is, or
+/// smaller, so powers of two are counted apart.
+fn product(list: &[f64]) -> f64 {
+    let (mut rest, mut twos) = (1.0_f64, 0.0_f64);
+    for n in list.iter().chain([&1.0]) {
+        rest *= n;
+        if rest == 0.0 {
+            return 0.0;
+        }
+        let two = rest.abs().log2().floor();
+        (rest, twos) = (rest / two.exp2(), twos + two);
+    }
+    rest * (twos / 2.0).floor().exp2() * (twos / 2.0).ceil().exp2()
 }
 
 /// The cells of a pivot table.
@@ -445,7 +510,7 @@ impl Pivot {
                 let cell = tallies.entry(place);
                 let cell = cell.or_insert_with(|| vec![Tally::default(); values.len()]);
                 for (tally, m) in cell.iter_mut().zip(&values) {
-                    tally.add(&source.value(m.col, row));
+                    tally.add(&source.value(m.col, row), m.how);
                 }
             }
         }
@@ -520,9 +585,9 @@ impl Pivot {
 
         let looks: Vec<_> = values
             .iter()
-            .map(|m| match m.how {
-                How::Count => Style::default(),
-                _ => source.numbers(m.col),
+            .map(|m| match m.how.is_alike() {
+                true => source.numbers(m.col),
+                false => Style::default(),
             })
             .collect();
         let mut before: Option<&Vec<Key>> = None;

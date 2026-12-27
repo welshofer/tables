@@ -535,17 +535,23 @@ impl Canvas {
         // Unlike the single-sheet grid, the canvas has finite table edges.
         // Apply styles even to the empty part of a whole column or row.
         let range = p.range();
-        let table = &mut p.tables[p.active.0];
-        for pos in range.iter() {
-            if !table.visible(pos) {
-                continue;
-            }
-            let mut cell = table.sheet.cell(pos).cloned().unwrap_or_default();
-            change(&mut cell.style, p.results.format(p.active.0, pos));
-            table.sheet.put(pos, cell);
-        }
+        let (i, results) = (p.active.0, &p.results);
+        p.tables[i].restyle_cells(range, |style, pos| change(style, results.format(i, pos)));
         p.recalculate();
         self.changed();
         tx.instant();
+    }
+}
+
+impl Table {
+    pub(super) fn restyle_cells(&mut self, range: Rect, change: impl Fn(&mut Style, Pos)) {
+        for pos in range.iter() {
+            if !self.visible(pos) {
+                continue;
+            }
+            let mut cell = self.sheet.cell(pos).cloned().unwrap_or_default();
+            change(&mut cell.style, pos);
+            self.sheet.put(pos, cell);
+        }
     }
 }

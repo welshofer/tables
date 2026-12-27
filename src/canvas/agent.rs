@@ -2,6 +2,9 @@
 //! people see, and every answer says enough to go on without guessing. Each call that changes
 //! something is one step to undo.
 
+#[path = "agent_formats.rs"]
+mod formatting;
+
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Measure, Pivot, Source};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
@@ -79,7 +82,7 @@ fn tools() -> Vec<Json> {
             text. A JSON number is the value itself: 0.12 is 12% where a cell shows percentages. \
             null leaves a cell as it is and \"\" empties it.",
     });
-    vec![
+    let mut tools = vec![
         tool(
             "list_canvases",
             "List every canvas with its tables: ids, names and sizes, and which canvas is open.",
@@ -195,7 +198,9 @@ fn tools() -> Vec<Json> {
                 "footer_row": {"type": "boolean", "description": "The last row holds totals. Default: false."},
             }),
         ),
-    ]
+    ];
+    tools.push(formatting::tool());
+    tools
 }
 
 /// Runs one tool.
@@ -206,6 +211,48 @@ pub(super) fn call(
     client: Option<&str>,
     tx: &mut Tx,
 ) -> Reply {
+    let spec = tools()
+        .into_iter()
+        .find(|t| t["name"] == tool)
+        .ok_or_else(|| format!("There is no tool named {tool}."))?;
+    let fields = spec["inputSchema"]["properties"]
+        .as_object()
+        .expect("tool fields");
+    for (key, value) in args
+        .as_object()
+        .ok_or("Give the arguments as a JSON object.")?
+    {
+        let field = fields.get(key).ok_or_else(|| {
+            format!(
+                "Unknown field “{key}”. Choose from {}.",
+                fields.keys().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })?;
+        if field["type"] == "boolean" && !value.is_boolean() {
+            return Err(format!("Use true or false for {key}."));
+        }
+        if let Some(choices) = field["enum"].as_array()
+            && !choices.contains(value)
+        {
+            return Err(format!(
+                "For {key}, choose {}.",
+                choices
+                    .iter()
+                    .map(Json::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if let Some(n) = value.as_f64()
+            && (field["minimum"].as_f64().is_some_and(|min| n < min)
+                || field["maximum"].as_f64().is_some_and(|max| n > max))
+        {
+            return Err(format!(
+                "For {key}, use {} to {}.",
+                field["minimum"], field["maximum"]
+            ));
+        }
+    }
     let who = spoken(client);
     match tool {
         "list_canvases" => {
@@ -221,6 +268,7 @@ pub(super) fn call(
         "write_cells" => write(s, from(args)?, &who, tx),
         "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
+        "format_cells" => formatting::cells(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -264,7 +312,7 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
         return Err("Still opening. Try again in a moment.".into());
     }
     // Undo takes a whole gesture as one step, wherever else something happens meanwhile.
-    if !s.settled() {
+    if !s.settled() || s.pressing || s.pull.is_some() || s.panning {
         return Err(BUSY.into());
     }
     if p != s.current {
@@ -369,6 +417,19 @@ fn within(t: &Table, range: &str) -> Result<Rect, String> {
     }
     let max = Pos::new(r.max.col.min(all.max.col), r.max.row.min(all.max.row));
     Ok(Rect::new(r.min, max))
+}
+
+fn exact(t: &Table, range: &str) -> Result<Rect, String> {
+    if let Some(r) = parse::address(range.trim()) {
+        for corner in [r.start, r.end.unwrap_or(r.start)] {
+            if corner.col.is_some_and(|a| a.at >= t.cols)
+                || corner.row.is_some_and(|a| a.at >= t.rows)
+            {
+                return Err(format!("“{}” only has the cells {}.", t.name, all(t)));
+            }
+        }
+    }
+    within(t, range)
 }
 
 fn list(s: &Canvas) -> Json {

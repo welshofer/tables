@@ -172,6 +172,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
         )
     };
     row()
+        .key("inspector-content")
+        .role("toolbar")
+        .label("Inspector")
+        .focusable(true)
         .w(WIDTH)
         .h_full()
         .fill(t.bg)
@@ -215,6 +219,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         el().key(key)
             .role("button")
             .label(label)
+            .focusable(true)
             .checked(on)
             .size(w, 30.0)
             .center()

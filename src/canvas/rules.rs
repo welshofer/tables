@@ -226,6 +226,7 @@ impl Draft {
         let choose = row()
             .key(format!("{name}-test"))
             .role("button")
+            .focusable(true)
             .label(format!("{about}: {}", test.title()))
             .w_full()
             .h(28.0)
@@ -294,6 +295,7 @@ pub(super) fn small(label: String, ink: Color) -> El {
 pub(super) fn finish(t: &Theme, key: &'static str, label: &'static str) -> El {
     el().key(key)
         .role("button")
+        .focusable(true)
         .label(label)
         .w_full()
         .h(28.0)

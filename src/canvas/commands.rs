@@ -255,6 +255,7 @@ impl Canvas {
                 self.input.set_selection(a, b);
             } else {
                 self.finish(true, tx);
+                tx.blur();
                 self.raise(i);
                 let p = self.project_mut();
                 p.selected.clear();

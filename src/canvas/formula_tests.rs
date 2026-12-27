@@ -6,6 +6,14 @@ impl Window {
         self.rt.state.project().cell_link(0, at)
     }
 
+    /// Selects a cell. A second click on it soon after the first one would edit it.
+    fn select_cell(&mut self, cell: &str) {
+        self.rt.click(cell);
+        if self.rt.state.editing.is_some() {
+            self.press(Key::Escape);
+        }
+    }
+
     fn open_link_shortcut(&mut self) {
         let mut key = KeyEvent::from(Key::Command('o'));
         key.mods = Mods::CMD;
@@ -65,12 +73,10 @@ fn cell_links_recognize_web_and_mail_but_refuse_unsafe_addresses() {
             "mailto:anna@example.com",
         ),
     ] {
-        w.rt.click("table-0-A3");
-        w.press(Key::Escape);
+        w.select_cell("table-0-A3");
         w.keys(input);
         w.press(Key::Enter);
-        w.rt.click("table-0-A3");
-        w.press(Key::Escape);
+        w.select_cell("table-0-A3");
         assert_eq!(w.rt.state.active_link().as_deref(), Some(url));
         w.rt.update(|s, tx| s.act("open-link", tx));
         assert_eq!(w.rt.take_url_requests(), [url]);
@@ -92,25 +98,21 @@ fn cell_links_recognize_web_and_mail_but_refuse_unsafe_addresses() {
         "=HYPERLINK(\"file:///etc/hosts\",\"https://example.com\")",
         "=HYPERLINK(\"https://example.com\",1,2)",
     ] {
-        w.rt.click("table-0-A3");
-        w.press(Key::Escape);
+        w.select_cell("table-0-A3");
         w.keys(input);
         w.press(Key::Enter);
-        w.rt.click("table-0-A3");
-        w.press(Key::Escape);
+        w.select_cell("table-0-A3");
         assert!(w.rt.state.active_link().is_none(), "{input}");
         assert!(!w.rt.state.available("open-link"));
         assert!(w.rt.take_url_requests().is_empty());
     }
-    w.rt.click("table-0-A3");
-    w.press(Key::Escape);
+    w.select_cell("table-0-A3");
     w.keys("www.example.com/@anna\n");
     assert_eq!(
         w.link_url(Pos::new(0, 2)).as_deref(),
         Some("https://www.example.com/@anna")
     );
-    w.rt.click("table-0-A3");
-    w.press(Key::Escape);
+    w.select_cell("table-0-A3");
     w.keys("www.example.com/agenda?at=09:30\n");
     assert_eq!(
         w.link_url(Pos::new(0, 2)).as_deref(),
@@ -210,16 +212,14 @@ fn cell_links_only_use_the_outer_hyperlink_destination() {
     let at = Pos::new(0, 2);
     assert_eq!(w.rt.state.project().results.display(0, at), "A");
     assert!(w.rt.state.project().cell_link(0, at).is_none());
-    w.rt.click("table-0-A3");
-    w.press(Key::Escape);
+    w.select_cell("table-0-A3");
     w.keys("=LET(x,HYPERLINK(\"https://example.com\",\"sales@example.com\"),x)\n");
     assert_eq!(
         w.rt.state.project().results.display(0, at),
         "sales@example.com"
     );
     assert!(w.rt.state.project().cell_link(0, at).is_none());
-    w.rt.click("table-0-A3");
-    w.press(Key::Escape);
+    w.select_cell("table-0-A3");
     w.keys("=HYPERLINK(LET(base,\"https://example.com\",base&\"/a\"),\"A\")\n");
     assert_eq!(w.link_url(at).as_deref(), Some("https://example.com/a"));
 }

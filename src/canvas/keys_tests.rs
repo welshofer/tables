@@ -151,3 +151,252 @@ fn command_arrows_jump_over_data_and_gaps_and_command_a_widens() {
     w.shortcut('a');
     assert_eq!(w.rt.state.project().selected, [0]);
 }
+
+fn focused(w: &Window) -> Option<String> {
+    w.rt.elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key)
+}
+
+#[test]
+fn polish_objects_tab_visits_every_object_and_escape_keeps_the_cells() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.run("add-chart");
+    w.run("add-text");
+    w.keys("Budget\x1b");
+    w.run("fit");
+    w.rt.frame(0.6);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+    let active = w.rt.state.project().active;
+    let range = w.active();
+    assert_eq!(active, (0, B2));
+    assert_eq!(focused(&w), None);
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().selected, [0]);
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().selected, [1]);
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().chart, Some(0));
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().chart, Some(1));
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().selected, [0]);
+    w.arrow(Key::Tab, false, true);
+    assert_eq!(w.rt.state.project().chart, Some(1));
+    w.press(Key::Escape);
+    let p = w.rt.state.project();
+    assert!(p.cells_selected());
+    assert_eq!(p.active, active);
+    assert_eq!(w.active(), range);
+    w.press(Key::Tab);
+    assert_eq!(w.active(), "C2", "Tab still moves through cells");
+}
+
+#[test]
+fn polish_objects_return_edits_tables_charts_and_text() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.press(Key::Escape);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.editing, Some(Place::Cell));
+    w.shortcut('a');
+    w.keys("99\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "99");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.run("add-chart");
+    w.press(Key::Escape);
+    w.press(Key::Escape);
+    w.press(Key::Tab);
+    w.press(Key::Tab);
+    w.press(Key::Enter);
+    assert!(w.rt.state.chart_data.is_some());
+    w.press(Key::Escape);
+    w.run("add-text");
+    w.keys("Plan\x1b");
+    w.press(Key::Enter);
+    assert!(w.rt.state.wording.is_some());
+    w.keys("Budget\x1b");
+    assert_eq!(
+        w.rt.state.project().charts[1].title.as_deref(),
+        Some("Budget")
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().charts[1].title.as_deref(),
+        Some("Budget")
+    );
+}
+
+#[test]
+fn polish_objects_inspector_tabs_work_with_keyboard_navigation_off() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    let active = w.rt.state.project().active;
+    w.press(Key::Function(6));
+    assert_eq!(focused(&w).as_deref(), Some("inspector-content"));
+    let mut visited = Vec::new();
+    for _ in 0..55 {
+        w.press(Key::Tab);
+        let Some(key) = focused(&w) else { break };
+        visited.push(key);
+        if visited.last().is_some_and(|key| key == "strike") {
+            break;
+        }
+    }
+    for key in [
+        "auto",
+        "currency",
+        "choices",
+        "fewer-decimals",
+        "more-decimals",
+        "clear-style",
+        "copy-style",
+        "bigger",
+        "underline",
+        "strike",
+    ] {
+        assert!(
+            visited.iter().any(|v| v == key),
+            "missing {key}: {visited:?}"
+        );
+    }
+    assert_eq!(w.rt.state.project().active, active);
+    w.press(Key::Function(6));
+    assert_eq!(focused(&w), None);
+    w.run("add-chart");
+    w.press(Key::Function(6));
+    for _ in 0..3 {
+        w.press(Key::Tab);
+    }
+    assert_eq!(focused(&w).as_deref(), Some("chart-type-line"));
+    w.keys(" ");
+    assert_eq!(w.rt.state.project().charts[0].kind, charts::ChartKind::Line);
+    assert!(
+        w.rt.state.chart_data.is_none(),
+        "controls must not edit chart data"
+    );
+    w.press(Key::Function(6));
+    assert_eq!(w.rt.state.project().chart, Some(0));
+}
+
+#[test]
+fn polish_objects_voiceover_follows_and_dragging_blocks_navigation() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.press(Key::Escape);
+    let tree = w.rt.accessibility_tree();
+    let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+    assert_eq!(node.1.label(), Some("Table Revenue, 4 × 6"));
+    w.press(Key::Tab);
+    let tree = w.rt.accessibility_tree();
+    let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+    assert_eq!(node.1.label(), Some("Table Summary, 4 × 6"));
+    let (x, y) = w.at("table-1-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    w.press(Key::Tab);
+    w.press(Key::Function(6));
+    assert_eq!(w.rt.state.project().selected, [1]);
+    assert!(!w.rt.state.inspector);
+    assert_eq!(focused(&w), None);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    w.press(Key::Tab);
+    assert_eq!(w.rt.state.project().selected, [0]);
+}
+
+#[test]
+fn polish_objects_review_clicking_cells_after_text_keeps_the_keyboard() {
+    let mut w = Window::open();
+    w.run("add-text");
+    w.keys("Budget");
+    w.rt.update(|s, _| s.project().pan_to([0.0; 2]));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A3");
+    w.keys("Rent\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Rent"
+    );
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Budget")
+    );
+    w.run("note");
+    w.keys("Monthly");
+    w.rt.click("table-0-A2");
+    w.keys("5\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 1)),
+        "5"
+    );
+}
+
+#[test]
+fn polish_objects_review_inspector_opens_from_quick_actions_and_search() {
+    let mut w = Window::open();
+    w.shortcut('k');
+    w.keys("Focus Inspector\n");
+    assert!(w.rt.state.inspector);
+    assert_eq!(focused(&w).as_deref(), Some("inspector-content"));
+    w.press(Key::Function(6));
+    w.rt.click("canvas-search");
+    w.press(Key::Function(6));
+    assert_eq!(focused(&w).as_deref(), Some("inspector-content"));
+}
+
+#[test]
+fn polish_objects_review_organize_controls_are_tab_stops() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    w.run("sort-more");
+    w.press(Key::Function(6));
+    let mut visited = Vec::new();
+    for _ in 0..60 {
+        w.press(Key::Tab);
+        let Some(key) = focused(&w) else { break };
+        visited.push(key);
+    }
+    for key in [
+        "sort-add",
+        "sort-way-0",
+        "sort-now",
+        "filter-test",
+        "filter-add",
+        "filter-all",
+        "rule-test",
+    ] {
+        assert!(
+            visited.iter().any(|v| v == key),
+            "missing {key}: {visited:?}"
+        );
+    }
+}
+
+#[test]
+fn polish_objects_review_voiceover_follows_overview_tables() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|s, tx| s.zoom_at(0.2, [0.0; 2], tx));
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    for name in ["Open Summary", "Open Revenue"] {
+        let tree = w.rt.accessibility_tree();
+        let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
+        assert_eq!(node.1.label(), Some(name));
+        w.press(Key::Tab);
+    }
+    assert!(w.rt.accessibility_action("table-0", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().zoom, 1.0);
+    assert_eq!(w.rt.state.project().active.0, 0);
+}

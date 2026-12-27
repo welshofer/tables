@@ -726,6 +726,7 @@ fn button(t: &Theme, key: &'static str, label: &'static str, ink: Color) -> El {
         .key(key)
         .role("button")
         .label(label)
+        .focusable(true)
         .h(26.0)
         .px(10.0)
         .radius(6.0)

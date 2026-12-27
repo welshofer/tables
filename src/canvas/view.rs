@@ -832,7 +832,11 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
                 .truncate_fade(),
         );
     }
-    card
+    if s.is_at(At::Table(i)) {
+        card.a11y_focused()
+    } else {
+        card
+    }
 }
 
 /// How far from the window a cell can be whose text runs on into it.

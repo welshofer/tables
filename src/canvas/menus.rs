@@ -221,6 +221,7 @@ const BAR: &[(&str, &[Row])] = &[
         &[
             Do("Show Sidebar", "sidebar", "cmd+\\"),
             Do("Show Inspector", "inspector", "cmd+alt+i"),
+            Do("Focus Inspector", "focus-inspector", ""),
             Line,
             Do("Quick Actions…", "quick", "cmd+k"),
             Line,
@@ -573,7 +574,8 @@ impl Canvas {
             "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
-            | "inspector" | "quick" | "zoom-reset" | "fit" | "help" | "import" | "add-text" => true,
+            | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
+            | "import" | "add-text" => true,
             "autocomplete" => true,
             "open-link" | "copy-link" => self.active_link().is_some(),
             "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
@@ -624,7 +626,14 @@ impl Canvas {
         // Keep a cell or name being typed before anything moves, except to look around.
         let looking = matches!(
             id,
-            "function" | "sidebar" | "inspector" | "gather" | "reset" | "fit" | "help"
+            "function"
+                | "sidebar"
+                | "inspector"
+                | "focus-inspector"
+                | "gather"
+                | "reset"
+                | "fit"
+                | "help"
         ) || (self.wording.is_some() && styles(id));
         if !looking && !id.starts_with("zoom-") {
             self.end_rename(true);
@@ -687,6 +696,7 @@ impl Canvas {
             }
             "sidebar" => self.toggle_sidebar(tx),
             "inspector" => self.toggle_inspector(tx),
+            "focus-inspector" => self.focus_inspector(tx),
             "highlight" => self.show_rules(tx),
             "filter-more" => self.show_filter(None, tx),
             "sort-more" => self.show_sort(tx),

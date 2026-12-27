@@ -30,6 +30,7 @@ mod links;
 mod menus;
 mod names;
 mod notes;
+mod object_keys;
 mod objects;
 mod organize;
 mod overflow;
@@ -290,6 +291,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         poll: Some(Canvas::poll),
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
+    .tab_visits_controls(true)
     .in_window_popup_menus(rune::is_headless())
     .transparent(cfg!(target_os = "macos"))
     .titlebar(Titlebar::new(view::BAR))
@@ -993,8 +995,20 @@ impl Canvas {
             // Rune handles dialog focus, activation and Escape.
             return false;
         }
+        if self.pressing
+            || self.panning
+            || self.resizing.is_some()
+            || self.pull.is_some()
+            || !self.drag_origins.is_empty()
+        {
+            return ev.key == Key::Tab;
+        }
         if self.command_blocked() {
             return false;
+        }
+        if ev.key == Key::Function(6) && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt) {
+            self.focus_inspector(tx);
+            return true;
         }
         if ev.mods.alt
             && let Key::Command(c) = ev.key
@@ -1053,7 +1067,13 @@ impl Canvas {
         if self.type_on(ev, tx) {
             return true;
         }
-        if self.chart_key(ev, tx) {
+        if Self::canvas_keyboard(tx)
+            && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+            && self.object_key(ev, tx)
+        {
+            return true;
+        }
+        if Self::canvas_keyboard(tx) && self.chart_key(ev, tx) {
             return true;
         }
         if let Key::Command(c) = ev.key {
@@ -1106,6 +1126,9 @@ impl Canvas {
                 tx,
             );
             return true;
+        }
+        if !Self::canvas_keyboard(tx) {
+            return false;
         }
         if ev.key == Key::Escape {
             self.clip = None;

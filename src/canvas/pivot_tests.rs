@@ -1334,6 +1334,7 @@ fn the_fields_of_a_pivot_table_are_chosen_in_the_inspector() {
     w.with_table("Twice", &[["Kind", "Cost", "cost"], ["a", "1", "2"]]);
     w.act("add-pivot");
     // The keyboard gets to every one of them.
+    w.press(Key::Function(6));
     let mut at = vec![];
     for _ in 0..60 {
         w.press(Key::Tab);

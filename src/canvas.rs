@@ -26,6 +26,7 @@ mod history;
 mod inspector;
 mod keys;
 mod layout;
+mod links;
 mod menus;
 mod names;
 mod notes;
@@ -468,6 +469,8 @@ struct Canvas {
     /// Tells whether this is the app in use.
     in_front: fn() -> bool,
     clip: Option<clipboard::Clipboard>,
+    link_press: Option<links::Link>,
+    link_draft: bool,
     table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
     said: Option<Said>,
@@ -582,6 +585,8 @@ impl Canvas {
             #[cfg(not(target_os = "macos"))]
             in_front: || false,
             clip: None,
+            link_press: None,
+            link_draft: false,
             table_clip: None,
             notice: None,
             said: None,
@@ -1015,6 +1020,7 @@ impl Canvas {
                 'm' => "note",
                 'c' => "copy-style",
                 'v' => "paste-style",
+                'o' => "open-link",
                 _ => return false,
             };
             self.act(id, tx);
@@ -1042,6 +1048,14 @@ impl Canvas {
             let p = self.project();
             let (i, at) = p.active;
             let target = match p.whole() {
+                _ if p.range().is_single()
+                    && p.cell_link(i, at).is_some()
+                    && tx
+                        .focused()
+                        .is_none_or(|key| key == format!("table-{i}-{at}")) =>
+                {
+                    commands::Target::Cell(at)
+                }
                 [true, _] => commands::Target::Column(at.col),
                 [_, true] => commands::Target::Row(at.row),
                 _ => commands::Target::Cell(at),

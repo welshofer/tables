@@ -128,6 +128,10 @@ impl Results {
         self.calc.value(self.address(i, p))
     }
 
+    pub(super) fn link(&self, i: usize, p: Pos) -> Option<&str> {
+        self.calc.link(self.address(i, p))
+    }
+
     fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {
         let mut out = String::new();
         let mut last = 0;

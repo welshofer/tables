@@ -3,7 +3,7 @@
 //! `Sheet` is cheap to clone: its cells sit behind an `Rc` that an edit copies on first write, so
 //! undo keeps whole sheets instead of inverse operations.
 
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -836,6 +836,7 @@ impl Series {
 #[derive(Default)]
 pub struct Calc {
     values: Values,
+    links: BTreeMap<Pos, Rc<str>>,
     last_summary: StdCell<Option<(Rect, Summary)>>,
     parsed: HashMap<Rc<str>, Rc<Formula>>,
     seed: StdCell<u64>,
@@ -877,6 +878,10 @@ enum Mark {
 impl Calc {
     pub fn values(&self) -> &Values {
         &self.values
+    }
+
+    pub(crate) fn link(&self, p: Pos) -> Option<&str> {
+        self.links.get(&p).map(|url| &**url)
     }
 
     pub fn value(&self, p: Pos) -> Value {
@@ -923,6 +928,7 @@ impl Calc {
         let mut formulas: BTreeMap<Pos, Rc<Formula>> = BTreeMap::new();
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         self.values.clear();
+        self.links.clear();
         self.last_summary.set(None);
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
@@ -987,6 +993,7 @@ impl Calc {
                         }
                     }
                 }
+                let link = RefCell::new(None);
                 let env = Env {
                     values: &self.values,
                     sheet,
@@ -996,6 +1003,7 @@ impl Calc {
                     now,
                     seed: &self.seed,
                     names: None,
+                    link: &link,
                 };
                 self.seed.set(scattered(self.began.0 ^ self.place(p)));
                 let expr = &formulas[&p].expr;
@@ -1004,6 +1012,12 @@ impl Calc {
                     v => v,
                 };
                 let format = env.format_of(expr);
+                if matches!(expr, Expr::Call(name, _) if name == "HYPERLINK")
+                    && matches!(value, Value::Text(_))
+                    && let Some(url) = link.into_inner()
+                {
+                    self.links.insert(p, url);
+                }
                 self.finish(p, value, format, sheet);
                 marks.insert(p, Mark::Done);
                 stack.pop();

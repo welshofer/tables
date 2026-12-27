@@ -1,5 +1,249 @@
 use super::*;
 use crate::engine::Value;
+
+impl Window {
+    fn link_url(&self, at: Pos) -> Option<String> {
+        self.rt.state.project().cell_link(0, at)
+    }
+
+    fn open_link_shortcut(&mut self) {
+        let mut key = KeyEvent::from(Key::Command('o'));
+        key.mods = Mods::CMD;
+        key.mods.alt = true;
+        self.rt.key(key);
+        self.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn cell_links_follow_formulas_copy_open_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.rt.click("table-0-A3");
+    w.keys("https://example.com/one\n");
+    w.keys("=HYPERLINK(A3,\"Website\")\n");
+    let at = Pos::new(0, 3);
+    assert_eq!(w.rt.state.project().results.display(0, at), "Website");
+    w.rt.click("table-0-A4");
+    let p = w.rt.state.project();
+    assert_eq!(
+        p.cell_name(0, at, &p.results.value(0, at)),
+        "A4, Website, formula, link"
+    );
+    w.menu("table-0-A4", "copy-link");
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "https://example.com/one"
+    );
+    w.open_link_shortcut();
+    assert_eq!(w.rt.take_url_requests(), ["https://example.com/one"]);
+    w.rt.click("table-0-A3");
+    w.keys("https://example.com/two\n");
+    assert_eq!(w.link_url(at).as_deref(), Some("https://example.com/two"));
+    w.shortcut('z');
+    assert_eq!(w.link_url(at).as_deref(), Some("https://example.com/one"));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().link_url(at).as_deref(),
+        Some("https://example.com/one")
+    );
+}
+
+#[test]
+fn cell_links_recognize_web_and_mail_but_refuse_unsafe_addresses() {
+    let mut w = Window::open();
+    for (input, url) in [
+        ("www.example.com/about", "https://www.example.com/about"),
+        ("anna@example.com", "mailto:anna@example.com"),
+        ("HTTP://example.com", "http://example.com"),
+        ("https://[::1]:8080", "https://[::1]:8080"),
+        (
+            "=HYPERLINK(\"mailto:anna@example.com\",\"Email Anna\")",
+            "mailto:anna@example.com",
+        ),
+    ] {
+        w.rt.click("table-0-A3");
+        w.press(Key::Escape);
+        w.keys(input);
+        w.press(Key::Enter);
+        w.rt.click("table-0-A3");
+        w.press(Key::Escape);
+        assert_eq!(w.rt.state.active_link().as_deref(), Some(url));
+        w.rt.update(|s, tx| s.act("open-link", tx));
+        assert_eq!(w.rt.take_url_requests(), [url]);
+    }
+    for input in [
+        "javascript:alert(1)",
+        "file:///etc/hosts",
+        "data:text/plain,hello",
+        "https://",
+        "https://a b.example",
+        "mailto:",
+        "https://example.com:abc",
+        "https://[broken",
+        "https://example.com/search?q=50%+discount",
+        "anna@example..com",
+        "mailto:anna%2E%2Esmith@example.com",
+        "mailto://anna@example.com",
+        "mailto:#sales@example.com",
+        "=HYPERLINK(\"file:///etc/hosts\",\"https://example.com\")",
+        "=HYPERLINK(\"https://example.com\",1,2)",
+    ] {
+        w.rt.click("table-0-A3");
+        w.press(Key::Escape);
+        w.keys(input);
+        w.press(Key::Enter);
+        w.rt.click("table-0-A3");
+        w.press(Key::Escape);
+        assert!(w.rt.state.active_link().is_none(), "{input}");
+        assert!(!w.rt.state.available("open-link"));
+        assert!(w.rt.take_url_requests().is_empty());
+    }
+    w.rt.click("table-0-A3");
+    w.press(Key::Escape);
+    w.keys("www.example.com/@anna\n");
+    assert_eq!(
+        w.link_url(Pos::new(0, 2)).as_deref(),
+        Some("https://www.example.com/@anna")
+    );
+    w.rt.click("table-0-A3");
+    w.press(Key::Escape);
+    w.keys("www.example.com/agenda?at=09:30\n");
+    assert_eq!(
+        w.link_url(Pos::new(0, 2)).as_deref(),
+        Some("https://www.example.com/agenda?at=09:30")
+    );
+}
+
+#[test]
+fn cell_links_command_click_opens_but_clicks_and_drags_only_select() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A3");
+    w.keys("https://example.com\n");
+    w.rt.click("table-0-A3");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 2)));
+    assert!(w.rt.take_url_requests().is_empty());
+    w.press(Key::Escape);
+    let mods = Mods {
+        cmd: true,
+        logo: true,
+        ..Default::default()
+    };
+    w.rt.physical_key_input_with_modifier(rune::PhysicalInput::Modifiers(mods), None, None, None);
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-0-A3");
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.take_url_requests(), ["https://example.com"]);
+    w.drag((x, y), (x + 20.0, y));
+    assert!(w.rt.take_url_requests().is_empty());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "https://example.com"
+    );
+}
+
+#[test]
+fn cell_links_recheck_the_target_after_a_menu_or_a_hidden_row() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A3");
+    w.keys("https://example.com/one\n");
+    let at = Pos::new(0, 2);
+    let link = w.rt.state.project().link_at(0, at);
+    assert!(link.is_some());
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(at, "https://example.com/two");
+        p.recalculate();
+        s.use_link(link.as_ref(), "open-link", tx);
+    });
+    assert!(w.rt.state.notice.is_some() && w.rt.take_url_requests().is_empty());
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].hidden_rows.insert(2);
+        s.project_mut().refresh();
+    });
+    assert!(w.rt.state.project().cell_link(0, at).is_none());
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .enter(Pos::new(0, 0), "https://example.com/one");
+        s.project_mut().recalculate();
+    });
+    w.rt.click("table-0-A2");
+    w.keys("https://example.com/two\n");
+    w.menu("table-0-col-0", "filter:0:filled");
+    w.rt.click("table-0-A2");
+    w.press(Key::Escape);
+    w.press(Key::Enter);
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    assert!(w.rt.state.input.text.is_empty());
+    w.rt.update(|s, tx| s.act("open-link", tx));
+    assert!(w.rt.state.editing.is_some());
+    assert!(w.rt.take_url_requests().is_empty());
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| {
+        s.act("filter-clear", tx);
+        s.act("filter-more", tx);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("filter-value-0").is_some());
+    w.keys("example");
+    assert!(w.rt.state.editing.is_none());
+    assert!(!w.rt.state.available("open-link"));
+    assert!(!w.rt.state.available("copy-link"));
+    w.open_link_shortcut();
+    assert!(w.rt.take_url_requests().is_empty());
+}
+
+#[test]
+fn cell_links_only_use_the_outer_hyperlink_destination() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A3");
+    w.keys("=LET(x,HYPERLINK(\"https://example.com/a\",\"A\"),y,HYPERLINK(\"https://example.com/b\",\"B\"),x)\n");
+    let at = Pos::new(0, 2);
+    assert_eq!(w.rt.state.project().results.display(0, at), "A");
+    assert!(w.rt.state.project().cell_link(0, at).is_none());
+    w.rt.click("table-0-A3");
+    w.press(Key::Escape);
+    w.keys("=LET(x,HYPERLINK(\"https://example.com\",\"sales@example.com\"),x)\n");
+    assert_eq!(
+        w.rt.state.project().results.display(0, at),
+        "sales@example.com"
+    );
+    assert!(w.rt.state.project().cell_link(0, at).is_none());
+    w.rt.click("table-0-A3");
+    w.press(Key::Escape);
+    w.keys("=HYPERLINK(LET(base,\"https://example.com\",base&\"/a\"),\"A\")\n");
+    assert_eq!(w.link_url(at).as_deref(), Some("https://example.com/a"));
+}
+
+#[test]
+fn cell_links_keyboard_menu_works_in_a_single_column_table() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.rt.update(|s, _| {
+        let mut t = Table::new("Contacts", Sheet::default());
+        t.sheet.enter(Pos::new(0, 1), "a@example.com");
+        t.cols = 1;
+        t.rows = 2;
+        s.projects = vec![Project::new("Contacts".into(), vec![t])];
+    });
+    w.press(Key::Down);
+    let mut key = KeyEvent::from(Key::Function(10));
+    key.mods.shift = true;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    w.pick("copy-link");
+    assert_eq!(clipboard.text().unwrap().as_str(), "mailto:a@example.com");
+}
 use crate::theme::theme;
 
 #[test]

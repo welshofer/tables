@@ -1,6 +1,6 @@
 //! Evaluates one formula against already computed cells, and works out how its result reads.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -33,6 +33,7 @@ pub struct Env<'a> {
     pub seed: &'a Cell<u64>,
     /// What names mean here, the latest first.
     pub names: Option<Rc<Named>>,
+    pub link: &'a RefCell<Option<Rc<str>>>,
 }
 
 pub struct Named {

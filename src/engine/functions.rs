@@ -127,6 +127,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "HEX2OCT" "number, [places]" "Turns a hexadecimal number into octal";
     "HLOOKUP" "value, range, row, [sorted]" "Finds a value in the first row";
     "HOUR" "time" "Hour of a time";
+    "HYPERLINK" "address, [text]" "Shows text that opens a web or mail address";
     "IF" "condition, if_true, [if_false]" "Chooses between two values";
     "IFERROR" "value, fallback" "Replaces an error";
     "IFNA" "value, fallback" "Replaces #N/A";
@@ -1282,6 +1283,15 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "COLUMNS" => num(f64::from(a.range(0)?.cols())),
 
         // Text
+        "HYPERLINK" => {
+            if !(1..=2).contains(&a.len()) {
+                return Err(BAD);
+            }
+            let url = a.text(0)?;
+            let label = if a.has(1) { a.text(1)? } else { url.clone() };
+            *env.link.borrow_mut() = Some(url.into());
+            Ok(Value::text(label))
+        }
         "CONCAT" | "CONCATENATE" => {
             let mut out = String::new();
             for v in a.values(0) {

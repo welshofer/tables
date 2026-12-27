@@ -510,6 +510,12 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     for what in ["cells", "tables", "chart"] {
         for id in missed.clone() {
             let mut w = Window::selecting(what);
+            if matches!(id.as_str(), "open-link" | "copy-link") {
+                w.rt.click("table-0-A3");
+                w.keys("https://example.com\n");
+                w.rt.click("table-0-A3");
+                w.press(Key::Escape);
+            }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {
                 // An unknown command panics in a debug build.

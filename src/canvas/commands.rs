@@ -123,6 +123,7 @@ pub(super) struct Press {
     pub(super) at: Option<[f32; 2]>,
     pub(super) clicks: u32,
     pub(super) shift: bool,
+    pub(super) cmd: bool,
     pub(super) cancelled: bool,
 }
 
@@ -133,6 +134,7 @@ impl From<&mut Drag> for Press {
             at: Some([d.x, d.y]),
             clicks: d.clicks,
             shift: d.press_mods.shift,
+            cmd: d.press_mods.cmd,
             cancelled: d.cancelled(),
         }
     }
@@ -228,6 +230,9 @@ impl Canvas {
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
         self.pressing = d.phase != Phase::Up && !d.cancelled;
+        if self.link_pointer(i, target, d, tx) {
+            return;
+        }
         let p = self.project();
         let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
         if self.pick_chart_data(i, start, end, d, tx) {
@@ -351,14 +356,29 @@ impl Canvas {
             p.results.display(i, pos)
         });
         let menu = p.filter_menu(menu, target);
+        let link = match target {
+            Target::Cell(_) => p.link_at(i, start),
+            _ => None,
+        };
+        let menu = if link.is_some() {
+            menu.separator()
+                .item(PopupItem::new("open-link", "Open Link"))
+                .item(PopupItem::new("copy-link", "Copy Link"))
+        } else {
+            menu
+        };
         if p.in_pivot() {
             self.changed();
             return tx.popup_menu(
                 pivot::options::allowed(&menu),
                 at,
-                |s: &mut Canvas, id, tx| {
+                move |s: &mut Canvas, id, tx| {
                     if let Some(id) = id {
-                        s.command(id, tx);
+                        if matches!(id, "open-link" | "copy-link") {
+                            s.use_link(link.as_ref(), id, tx);
+                        } else {
+                            s.command(id, tx);
+                        }
                     }
                 },
             );
@@ -403,9 +423,13 @@ impl Canvas {
             menu = group_menu(menu, matches!(target, Target::Column(_)));
         }
         self.changed();
-        tx.popup_menu(menu, at, |s: &mut Canvas, id, tx| {
+        tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
-                s.command(id, tx);
+                if matches!(id, "open-link" | "copy-link") {
+                    s.use_link(link.as_ref(), id, tx);
+                } else {
+                    s.command(id, tx);
+                }
             }
         });
     }
@@ -431,6 +455,7 @@ impl Canvas {
             return;
         }
         match id {
+            "open-link" | "copy-link" => return self.link_action(id, tx),
             "sort-more" | "filter-more" | "header" | "header-col" | "footer" | "banded"
             | "gridlines" | "fill-down" | "fill-right" => return self.act(id, tx),
             "cut" | "copy" => return self.copy(id == "cut", tx),

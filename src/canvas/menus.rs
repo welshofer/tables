@@ -5,7 +5,7 @@ use super::charts::{ChartKind, words::styles};
 #[cfg(target_os = "macos")]
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
-use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, view};
+use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
 use crate::engine::{Format, HAlign, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, LiveRegion, MenuItem, Tx};
@@ -74,6 +74,7 @@ const BAR: &[(&str, &[Row])] = &[
         "Insert",
         &[
             Do("Table", "add-table", ""),
+            Do("Pivot Table", "add-pivot", ""),
             More(
                 "Chart",
                 &[
@@ -516,6 +517,12 @@ impl Canvas {
         }
         let p = self.project();
         let cells = p.cells_selected() && p.active_visible();
+        let mut tables = self.styled_tables().iter();
+        let pivot = p.chart.is_none() && tables.any(|&i| p.tables[i].pivot.is_some());
+        let whole = !p.cells_selected() && matches!(id, "delete" | "paste-style");
+        if pivot && !whole && pivot::changes_cells(id) {
+            return false;
+        }
         match id {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
@@ -534,6 +541,7 @@ impl Canvas {
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
+            "add-pivot" => self.pivotable().is_some(),
             "delete" => cells || !p.cells_selected(),
             "delete-tables" => !p.selected.is_empty(),
             "duplicate" => !p.cells_selected(),
@@ -551,6 +559,9 @@ impl Canvas {
     /// Runs one command, wherever it was chosen.
     pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
         if !self.available(id) {
+            if pivot::changes_cells(id) && self.is_fixed(tx) {
+                return;
+            }
             let reason = self.project().restructuring(id).err();
             let message =
                 reason.unwrap_or("This action isn’t available for the current selection.");
@@ -598,6 +609,7 @@ impl Canvas {
             "find" | "find-replace" => self.show_find(id == "find-replace", tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "add-table" => self.add_table(tx),
+            "add-pivot" => self.add_pivot(tx),
             "add-chart" => self.add_chart(tx),
             "add-text" => self.add_text(tx),
             "copy-style" => self.copy_style(tx),
@@ -654,7 +666,7 @@ impl Canvas {
                     for i in tables {
                         set(&mut p.tables[i], !on);
                     }
-                    p.refresh_filters();
+                    p.refresh();
                 } else {
                     debug_assert!(false, "no command named {id}");
                 }

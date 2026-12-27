@@ -88,6 +88,9 @@ impl Canvas {
 
     fn change_sort(&mut self, change: impl FnOnce(&mut Vec<(u32, bool)>), tx: &mut Tx) {
         self.finish(true, tx);
+        if self.is_fixed(tx) {
+            return;
+        }
         self.notice = None;
         let p = self.project_mut();
         change(&mut p.tables[p.active.0].sort);
@@ -104,6 +107,9 @@ impl Canvas {
 
     fn filter_rows(&mut self, i: usize, column: u32, keep: Option<Keep>, tx: &mut Tx) {
         self.finish(true, tx);
+        if self.is_fixed(tx) {
+            return;
+        }
         self.notice = None;
         self.project_mut().keep_rows(i, column, keep);
         self.changed();

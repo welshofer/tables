@@ -279,6 +279,22 @@ fn find(s: &Canvas, table: &str) -> Result<(usize, usize), String> {
     }
 }
 
+/// A table whose cells an agent may change now.
+fn open(s: &Canvas, table: &str, tx: &Tx) -> Result<(usize, usize), String> {
+    let (p, i) = find(s, table)?;
+    let project = &s.projects[p];
+    if project.tables[i].pivot.is_some() {
+        let source = project.pivot_source(i).map(|i| &project.tables[i].name);
+        return Err(format!(
+            "“{}” is a pivot table. Its cells follow the ones of {}, so change those.",
+            project.tables[i].name,
+            source.map_or("a table that is gone".into(), |name| format!("“{name}”"))
+        ));
+    }
+    free(s, p, tx)?;
+    Ok((p, i))
+}
+
 /// All cells of a table, also the empty ones.
 fn all(t: &Table) -> Rect {
     Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1))
@@ -307,12 +323,13 @@ fn within(t: &Table, range: &str) -> Result<Rect, String> {
 
 fn list(s: &Canvas) -> Json {
     let canvases = s.projects.iter().enumerate().map(|(p, project)| {
-        let tables = project.tables.iter().map(|t| {
+        let tables = project.tables.iter().enumerate().map(|(i, t)| {
             json!({
                 "id": t.id,
                 "name": t.name,
                 "size": all(t).to_string(),
                 "used": used(t).map(|r| r.to_string()),
+                "pivot_of": project.pivot_source(i).map(|i| &project.tables[i].name),
             })
         });
         json!({
@@ -511,6 +528,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         Ok::<_, String>(Measure { col, how: v.how })
     });
     let pivot = Pivot {
+        source: t.id,
         rows: groups(&a.rows)?,
         cols: groups(&a.columns)?,
         values: values.collect::<Result<_, _>>()?,
@@ -646,8 +664,7 @@ fn beyond(t: &Table, (cols, rows): (u32, u32)) -> String {
 }
 
 fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
-    let (p, i) = find(s, &a.table)?;
-    free(s, p, tx)?;
+    let (p, i) = open(s, &a.table, tx)?;
     let project = &s.projects[p];
     let t = &project.tables[i];
     let start = parse::address(a.start.trim()).map(|r| r.rect());
@@ -724,8 +741,7 @@ fn end(t: &Table, body: u32) -> u32 {
 }
 
 fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
-    let (p, i) = find(s, &a.table)?;
-    free(s, p, tx)?;
+    let (p, i) = open(s, &a.table, tx)?;
     if p == s.current && s.pressing {
         // The row under the pointer would become another one.
         return Err(BUSY.into());

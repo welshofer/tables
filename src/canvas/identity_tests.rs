@@ -50,7 +50,7 @@ fn legacy_workspaces_get_permanent_ids_even_without_an_edit() {
         fs::write(file.path(), &before).unwrap();
         file.open().rt.frame(1.0);
         let migrated = read(&file);
-        assert_eq!(migrated["version"], 6);
+        assert_eq!(migrated["version"], 7);
         let backup = file.path().with_extension(format!("v{version}.json"));
         assert_eq!(fs::read_to_string(&backup).unwrap(), before);
         let ids = identities(&migrated);
@@ -76,7 +76,7 @@ fn a_version_4_library_is_kept_and_nothing_but_the_version_changes() {
     file.open().rt.frame(1.0);
     let backup = file.path().with_extension("v4.json");
     assert_eq!(fs::read_to_string(backup).unwrap(), before.to_string());
-    before["version"] = 6.into();
+    before["version"] = 7.into();
     assert_eq!(read(&file), before);
 }
 

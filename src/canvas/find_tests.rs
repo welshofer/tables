@@ -90,7 +90,7 @@ fn replacing_changes_typed_text_only_and_all_of_it_is_one_undo() {
     let p = w.rt.state.project();
     assert_eq!(p.results.display(0, Pos::new(1, 1)), "$4,850.00");
     assert_eq!(w.input(1, 1, 1), TOTAL);
-    assert!(said(&w).contains("where a formula or format makes the text"));
+    assert!(said(&w).contains("where a formula, format or pivot table makes the text"));
 
     w.rt.update(|s, tx| s.act("find-replace", tx));
     w.rt.frame(FRAME);

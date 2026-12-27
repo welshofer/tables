@@ -28,7 +28,9 @@ impl Project {
         }
         let i = self.selected.first().copied().unwrap_or(self.active.0);
         let known = |t: &Tab| t.id == self.tables[i].id;
-        (!base.snapshot.tables.iter().any(known)).then_some(i)
+        let new = !base.snapshot.tables.iter().any(known);
+        // The cells of a pivot table are worked out here.
+        (new && self.tables[i].pivot.is_none()).then_some(i)
     }
 
     /// Everything in a table, for a tab with this number. The canvas remembers what it sent, so

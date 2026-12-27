@@ -108,6 +108,7 @@ impl Canvas {
         let p = self.project();
         p.cells_selected()
             && p.active_visible()
+            && !p.in_pivot()
             && p.tables[p.active.0].filter.is_none()
             && !p.tables[p.active.0].hides(p.range())
             && self.editing.is_none()

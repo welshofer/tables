@@ -1,6 +1,6 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
-use super::{Canvas, Table, names};
+use super::{Canvas, Table, names, pivot};
 use crate::quick::{Action, Quick};
 use crate::{
     actions,
@@ -96,12 +96,13 @@ impl Target {
                 false => t.row_at(at),
             }
         };
-        match self {
+        let (start, end) = match self {
             Self::Cell(p) => (p, Pos::new(col(p.col), row(p.row))),
             Self::Column(c) => (Pos::new(c, t.first_row()), Pos::new(col(c), last.row)),
             Self::Row(r) => (Pos::new(t.first_col(), r), Pos::new(last.col, row(r))),
             Self::All => (t.first_cell(), last),
-        }
+        };
+        (t.clamp(start), t.clamp(end))
     }
 }
 
@@ -180,6 +181,8 @@ impl Canvas {
                 self.raise(i);
                 let p = self.project_mut();
                 p.selected.clear();
+                // What was typed may have left a pivot table with fewer rows.
+                let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
                 let at = if d.shift && p.active.0 == i {
                     match target {
                         Target::Row(_) => Pos::new(start.col, p.active.1.row),
@@ -271,6 +274,9 @@ impl Canvas {
 
     pub(super) fn command(&mut self, id: &str, tx: &mut Tx) {
         self.notice = None;
+        if pivot::changes_cells(id) && self.is_fixed(tx) {
+            return;
+        }
         match id {
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
@@ -320,6 +326,9 @@ impl Canvas {
             return self.restyle_words(change, tx);
         }
         self.finish(true, tx);
+        if self.is_fixed(tx) {
+            return;
+        }
         let p = self.project_mut();
         if !p.cells_selected() {
             return;

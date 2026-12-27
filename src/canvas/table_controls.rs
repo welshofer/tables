@@ -156,7 +156,7 @@ fn apply(s: &mut Canvas, change: impl Fn(&mut Table)) {
     for &i in &p.selected {
         change(&mut p.tables[i]);
     }
-    p.refresh_filters();
+    p.refresh();
 }
 
 fn table_style(s: &Canvas, t: &Theme) -> El {

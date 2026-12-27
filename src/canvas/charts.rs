@@ -274,7 +274,9 @@ impl Canvas {
     }
 
     fn apply_chart(&mut self, tx: &mut Tx) {
-        if let (Some(i), Some((table, range))) = (self.project().chart, self.chart_data.take()) {
+        let data = self.chart_data.take();
+        let data = data.filter(|data| self.project().has_cells(*data));
+        if let (Some(i), Some((table, range))) = (self.project().chart, data) {
             let chart = &mut self.project_mut().charts[i];
             chart.series = chart.series_in(table, range);
             chart.table = table;

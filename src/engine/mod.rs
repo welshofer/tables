@@ -4,6 +4,7 @@ mod calendar;
 pub mod curve;
 pub mod date;
 pub mod delimited;
+mod engineering;
 pub mod eval;
 pub mod functions;
 mod maths;
@@ -14,6 +15,7 @@ pub mod refs;
 pub mod sheet;
 mod statistics;
 pub mod tailwind;
+mod units;
 pub mod value;
 mod words;
 

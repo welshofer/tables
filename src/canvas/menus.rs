@@ -235,6 +235,15 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Fit All in Window", "fit", "cmd+9"),
         ],
     ),
+    (
+        "Scripts",
+        &[
+            Do("New Script…", "script-new", ""),
+            Do("Edit Script…", "script-edit", ""),
+            Line,
+            Do("Copy Script", "script-copy", ""),
+        ],
+    ),
     ("Help", &[Do("Tables Canvas Help", "help", "")]),
 ];
 const HELP: &str = "https://github.com/welshofer/tables#using-canvas";
@@ -699,6 +708,12 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if id.starts_with("script-") && (self.pressing || self.panning) {
+            return false;
+        }
+        if self.scripts.editor.is_some() {
+            return matches!(id, "script-new" | "script-edit" | "script-copy");
+        }
         #[cfg(target_os = "macos")]
         if self.google.open {
             return false;
@@ -720,6 +735,9 @@ impl Canvas {
             return false;
         }
         match id {
+            "script-new" => true,
+            "script-edit" => !self.scripts.saved.is_empty(),
+            "script-copy" => false,
             "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
@@ -793,6 +811,13 @@ impl Canvas {
             self.finish(true, tx);
         }
         match id {
+            "script-new" => self.new_script(tx),
+            "script-edit" => {
+                if let Some(script) = self.scripts.saved.last() {
+                    self.edit_script(script.id, tx);
+                }
+            }
+            "script-copy" => self.copy_script(tx),
             "autocomplete" => self.toggle_completion(tx),
             "open-link" | "copy-link" => self.link_action(id, tx),
             "undo" | "redo" => self.undo(id == "redo", tx),

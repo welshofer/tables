@@ -771,6 +771,19 @@ fn mcp_f1_invalid_styles_no_ops_and_drafts_change_nothing() {
 }
 
 impl Window {
+    fn script_menu(&mut self, id: &str) {
+        let item = self
+            .rt
+            .state
+            .menu_items()
+            .into_iter()
+            .find(|item| item.item_id() == id)
+            .unwrap();
+        assert!(item.is_enabled());
+        self.rt.update(|s, tx| assert!(item.invoke(s, tx)));
+        self.rt.frame(FRAME);
+    }
+
     pub(super) fn agent(&mut self, tool: &str, args: Json) -> Result<Json, String> {
         self.caller(tool, args, "Claude")
     }
@@ -1734,6 +1747,189 @@ t.getRange("F9").setValues([[2]]); print(t.size, t.used);
         w.cli(&["run", "--eval", source], None).unwrap(),
         "A1:D7 A1:D7 A1:D7\n[\"Tax\",90,null,90]\nA1:E8 A1:E8\nA1:F9 A1:F9\n"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_editor_edits_finds_copies_undoes_and_reopens() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let active = w.rt.state.project().active;
+    w.script_menu("script-new");
+    w.shortcut('a');
+    w.keys("print('Tea');");
+    assert_eq!(w.rt.state.scripts.saved[0].source, "print('Tea');");
+    let id = w.rt.state.scripts.saved[0].id;
+    w.rt.click(&format!("script-edit-{id}"));
+    w.shortcut('z');
+    assert_ne!(w.rt.state.scripts.saved[0].source, "print('Tea');");
+    let mut redo = KeyEvent::from(Key::Command('z'));
+    redo.mods = Mods::CMD | Mods::SHIFT;
+    w.rt.key(redo);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.scripts.saved[0].source, "print('Tea');");
+    w.shortcut('f');
+    w.keys("Tea\n");
+    let e = w.rt.state.scripts.editor.as_ref().unwrap();
+    assert_eq!(
+        &e.source.text[e.source.range().0..e.source.range().1],
+        "Tea"
+    );
+    w.rt.click("script-name");
+    w.shortcut('a');
+    w.keys("Monthly Report");
+    w.script_menu("script-copy");
+    w.rt.update(|_, tx| tx.focus_in("script-code", "input", false));
+    w.rt.frame(FRAME);
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    w.shortcut('v');
+    assert_eq!(w.rt.state.scripts.saved[0].source, "print('Tea');");
+    w.rt.click("script-done");
+    assert_eq!(w.rt.state.project().active, active);
+    assert!(w.rt.state.scripts.editor.is_none());
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    w.script_menu("script-edit");
+    assert_eq!(w.rt.state.scripts.saved[0].name, "Monthly Report");
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.text,
+        "print('Tea');"
+    );
+    let tree = w.rt.accessibility_tree();
+    let labels = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label())
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"JavaScript") && labels.contains(&"Copy Script"));
+    w.press(Key::Escape);
+    assert_eq!(
+        w.cli(&["run", "--eval", "print('Tea');"], None).unwrap(),
+        "Tea\n"
+    );
+}
+
+#[test]
+fn script_editor_keeps_valid_names_drafts_and_cell_selection() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    w.rt.click("script-name");
+    w.shortcut('a');
+    w.keys("Report");
+    w.script_menu("script-new");
+    let previous_name = w.rt.state.scripts.saved[1].name.clone();
+    w.rt.click("script-name");
+    w.shortcut('a');
+    w.keys("report");
+    assert!(
+        w.rt.state
+            .script_name_error()
+            .unwrap()
+            .contains("already in use")
+    );
+    assert_eq!(w.rt.state.scripts.saved[1].name, previous_name);
+    w.rt.update(|s, tx| {
+        s.scripts
+            .editor
+            .as_mut()
+            .unwrap()
+            .source
+            .insert("// Keep this draft.\n");
+        s.save_script(tx);
+    });
+    let saved = w.rt.state.scripts.saved[1].source.clone();
+    assert!(
+        w.agent(
+            "write_cells",
+            json!({"table":"Revenue","start":"B2","rows":[[7]]})
+        )
+        .is_err()
+    );
+    w.rt.update(|s, tx| s.switch_project(s.current, tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.scripts.editor.is_none());
+    assert_eq!(w.rt.state.scripts.saved[1].source, saved);
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y);
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("script-new"));
+    w.rt.pointer_up(x + 40.0, y);
+}
+
+#[test]
+fn script_editor_older_libraries_open_without_scripts() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.script_menu("script-new");
+    w.rt.click("script-done");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut old: Json =
+        serde_json::from_str(&std::fs::read_to_string(file.path()).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("scripts");
+    old["version"] = json!(persistence::VERSION - 1);
+    std::fs::write(file.path(), old.to_string()).unwrap();
+    let w = file.open();
+    assert!(w.rt.state.scripts.saved.is_empty());
+    assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+}
+
+#[test]
+fn script_editor_find_repeats_without_editing_and_reveals_the_match() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    let source = format!("print(1); print(1);\n{}", "// padding\n".repeat(80));
+    w.rt.update(|s, tx| {
+        let e = s.scripts.editor.as_mut().unwrap();
+        e.source = TextEdit::new(&source);
+        e.source.set_caret(source.len());
+        s.save_script(tx);
+        tx.scroll_to_instant("script-code/scroll", 0.0, 10000.0);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.scroll_offset_f64("script-code/scroll").unwrap().1 > 500.0);
+    w.shortcut('f');
+    w.keys("missing\n");
+    w.shortcut('a');
+    w.keys("1\n\n");
+    assert_eq!(w.rt.state.scripts.saved[0].source, source);
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.range().0,
+        source.rfind('1').unwrap()
+    );
+    assert!(w.rt.scroll_offset_f64("script-code/scroll").unwrap().1 < 20.0);
+    let all = w.rt.elements();
+    assert!(
+        all.iter()
+            .any(|e| e.text.as_deref() == Some("Match 2 of 2."))
+    );
+    assert!(
+        all.iter()
+            .any(|e| e.key.as_deref() == Some("script-find") && e.focused)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_editor_copy_instructions_run_after_closing() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    w.shortcut('a');
+    let source = "canvas.table('Revenue').cell('B2').value = 7;";
+    w.keys(source);
+    w.script_menu("script-copy");
+    let all = w.rt.elements();
+    let executable = std::env::current_exe().unwrap();
+    let quoted = format!("'{}'", executable.to_str().unwrap().replace('\'', "'\\''"));
+    assert!(all.iter().any(|e| e.text.as_deref().is_some_and(|text| {
+        text.contains(&format!("pbpaste | {quoted} --canvas run -")) && text.contains("Close")
+    })));
+    w.rt.click("script-done");
+    w.cli(&["run", "-"], Some(source)).unwrap();
+    assert_eq!(w.input(0, 1, 1), "7");
 }
 
 #[test]

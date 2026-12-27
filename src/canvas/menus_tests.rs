@@ -519,6 +519,13 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     for what in ["cells", "tables", "chart", "caption"] {
         for id in missed.clone() {
             let mut w = Window::selecting(what);
+            if matches!(id.as_str(), "script-edit" | "script-copy") {
+                w.choose("script-new");
+                if id == "script-edit" {
+                    w.rt.click("script-done");
+                    w.rt.frame(FRAME);
+                }
+            }
             if matches!(id.as_str(), "open-link" | "copy-link") {
                 w.rt.click("table-0-A3");
                 w.keys("https://example.com\n");

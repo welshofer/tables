@@ -150,7 +150,13 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
                     .filter(|(_, t)| by_name || t.name.to_lowercase().contains(&q))
                     .map(|(j, _)| Object::Table(j));
                 let charts = (0..project.charts.len())
-                    .filter(|&j| by_name || chart_name(s, i, j).to_lowercase().contains(&q))
+                    .filter(|&j| {
+                        by_name
+                            || chart_name(s, i, j)
+                                .replace('\n', " ")
+                                .to_lowercase()
+                                .contains(&q)
+                    })
                     .map(Object::Chart);
                 tables.chain(charts).collect()
             };
@@ -445,6 +451,14 @@ fn table_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
                 .color(if active { t.text } else { t.secondary }),
         )
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project_id, id, false, tx))
+        .on_secondary_press(move |s: &mut Canvas, at, tx| {
+            if let Some((p, j)) = s.object_at(project_id, id, false, tx) {
+                if p != s.current {
+                    s.switch_project(p, tx);
+                }
+                s.table_menu(j, at, tx);
+            }
+        })
 }
 
 fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
@@ -487,7 +501,8 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
                 .font(font(12.5, if active { 600.0 } else { 400.0 }))
                 .color(if active { t.text } else { t.secondary }),
         )
-        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project, id, true, tx));
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project, id, true, tx))
+        .on_secondary_press(move |s: &mut Canvas, at, tx| s.chart_menu(project, id, at, tx));
     if active {
         return item.current(Current::True);
     }

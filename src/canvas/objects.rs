@@ -2,7 +2,7 @@
 
 use super::{Canvas, Project, Rename, Table, count, files, layout::held, names, pivot};
 use crate::engine::{Pos, Sheet, delimited};
-use rune::{Live, PointerPress, PopupItem, PopupMenu, Tx};
+use rune::{Live, PopupItem, PopupMenu, Tx};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -378,11 +378,12 @@ impl Canvas {
         }
     }
 
-    pub(super) fn table_menu(&mut self, i: usize, at: PointerPress, tx: &mut Tx) {
-        self.deselect_chart();
+    pub(super) fn table_menu(&mut self, i: usize, at: impl Into<rune::PopupAnchor>, tx: &mut Tx) {
         self.end_rename(true);
+        self.deselect_chart();
         self.finish(true, tx);
         self.notice = None;
+        tx.blur();
         self.raise(i);
         let p = self.project_mut();
         if !p.selected.contains(&i) {
@@ -390,6 +391,9 @@ impl Canvas {
         }
         p.far = None;
         let several = p.selected.len() > 1;
+        let project = p.id;
+        let table = p.tables[i].id;
+        let selected: Vec<_> = p.selected.iter().map(|&j| p.tables[j].id).collect();
         let mut menu = PopupMenu::new();
         if !several {
             menu = menu
@@ -416,15 +420,41 @@ impl Canvas {
         let menu = menu
             .separator()
             .item(PopupItem::new("delete-tables", delete).destructive(true));
-        tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| match id {
-            Some("rename-table") => s.rename(Rename::Table(i), tx),
-            Some("cut") => s.copy_tables(true, tx),
-            Some("copy") => s.copy_tables(false, tx),
-            Some("paste") => tx.request_paste(),
-            Some("duplicate") => s.duplicate_objects(tx),
-            Some("delete-tables") => s.delete_tables(tx),
-            Some(id @ "google-add") => s.act(id, tx),
-            _ => {}
+        tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| {
+            if id.is_none() {
+                return;
+            }
+            let Some((p, i)) = s.object_at(project, table, false, tx) else {
+                return;
+            };
+            let tables: Vec<_> = selected
+                .iter()
+                .filter_map(|id| s.projects[p].tables.iter().position(|t| t.id == *id))
+                .collect();
+            if tables.len() != selected.len() {
+                s.notice = Some("A selected table isn’t there any more.");
+                tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                return;
+            }
+            if p != s.current {
+                s.switch_project(p, tx);
+            }
+            s.deselect_chart();
+            s.project_mut().selected = tables;
+            match id {
+                Some("rename-table") => {
+                    s.open_object(project, table, false, tx);
+                    s.project_mut().selected = vec![i];
+                    s.rename(Rename::Table(i), tx);
+                }
+                Some("cut") => s.copy_tables(true, tx),
+                Some("copy") => s.copy_tables(false, tx),
+                Some("paste") => tx.request_paste(),
+                Some("duplicate") => s.duplicate_objects(tx),
+                Some("delete-tables") => s.delete_tables(tx),
+                Some(id @ "google-add") => s.act(id, tx),
+                _ => {}
+            }
         });
         tx.instant();
     }

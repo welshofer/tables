@@ -19,6 +19,7 @@ pub enum ErrorKind {
     NA,
     Circular,
     Parse,
+    Array,
 }
 
 impl ErrorKind {
@@ -43,6 +44,7 @@ impl ErrorKind {
             Self::NA => "#N/A",
             Self::Circular => "#CIRC!",
             Self::Parse => "#ERROR!",
+            Self::Array => "#VALUE!",
         }
     }
 
@@ -56,6 +58,7 @@ impl ErrorKind {
             Self::NA => "No match was found.",
             Self::Circular => "This formula refers to itself.",
             Self::Parse => "This formula isn’t complete.",
+            Self::Array => "This result needs several cells.",
         }
     }
 }

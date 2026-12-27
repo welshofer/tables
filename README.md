@@ -257,6 +257,8 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 ### Linked formulas
 
+Use `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` and `TRANSPOSE` inside formulas, such as `=SUM(FILTER(B2:B50,B2:B50>100))` or `=ROWS(UNIQUE(A2:A50))`. Arithmetic and comparisons work on whole ranges, and `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE` and `LET` keep their results without calculating unused branches. For now, a whole formula that returns several cells says “This result needs several cells.”
+
 Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
 
 Edits recalculate the cells that depend on them, including in other tables, without working out unrelated formulas again. Random numbers, the current date and time, conditional totals and lookups still update on every edit; changing table names or dimensions rebuilds the calculation.

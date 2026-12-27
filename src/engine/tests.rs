@@ -243,6 +243,95 @@ fn rounding_to_multiples_is_exact_for_decimals() {
 }
 
 #[test]
+fn array_functions_work_inside_formulas_and_lazy_branches() {
+    check(&[
+        ("=SUM(FILTER(B2:B4,B2:B4>5))", "17"),
+        ("=ROWS(UNIQUE(A2:A5))", "4"),
+        (
+            "=TEXTJOIN(\", \",TRUE,SORT(A2:A5))",
+            "Apple, Apricot, Pear, Plum",
+        ),
+        ("=SUM(TRANSPOSE(B2:C4))", "23.75"),
+        ("=SUM(B2:B4*C2:C4)", "26.25"),
+        ("=SUM(IFERROR(FILTER(B2:B4,B2:B4>5),1/0))", "17"),
+        ("=IFNA(FILTER(B2:B4,B2:B4>99),\"none\")", "none"),
+        ("=SUM(IFS(FALSE,1/0,TRUE,SEQUENCE(2)))", "3"),
+        ("=SUM(SWITCH(2,1,1/0,2,SEQUENCE(2)))", "3"),
+        ("=SUM(CHOOSE(2,1/0,SEQUENCE(2)))", "3"),
+        ("=SUM(LET(r,FILTER(B2:B4,B2:B4>5),IFERROR(r,1/0)))", "17"),
+        ("=SUM(IF(TRUE,B2:B4,1/0))", "20"),
+        ("=IFERROR(INDEX(FILTER(B2:B4,B2:B4>9),1),0)", "10"),
+        ("=COUNTIF(FILTER(B2:B4,B2:B4>9),\">0\")", "1"),
+        ("=LET(r,FILTER(B2:B4,B2:B4>9),COUNTIF(r,\">0\"))", "1"),
+        ("=SUM(FILTER(A2:A5,B2:B5>9))", "0"),
+        ("=COUNT(INDEX(D1:D2,2))", "1"),
+        ("=COUNTIF(FILTER(A2:A5,B2:B5>99,\"\"),\"Apple\")", "0"),
+        ("=COUNTIF(IFNA(SEQUENCE(1)*NA(),\"\"),\"Apple\")", "0"),
+        ("=IFNA(ROWS(FILTER(A2:A5,B2:B5>99,NA())),0)", "0"),
+        ("=COUNTIF(1/0,\">0\")", "#DIV/0!"),
+        ("=IFNA(INDEX(FILTER(B2:B4,B2:B4>99),2),123)", "123"),
+        ("=ISBLANK(CHOOSE(1,D1))", "TRUE"),
+        ("=ISBLANK(IFNA(NA(),D1))", "TRUE"),
+        (
+            "=TEXTJOIN(\", \",FALSE,IFERROR(SEQUENCE(3)/(SEQUENCE(3)-2),\"none\"))",
+            "-1, none, 3",
+        ),
+    ]);
+}
+
+#[test]
+fn single_array_results_keep_their_format_and_several_cells_explain_why() {
+    let s = sheet(&[
+        ("A1", "$3"),
+        ("A2", "$3"),
+        ("B1", "=UNIQUE(A1:A2)"),
+        ("C1", "=TRANSPOSE(A1)"),
+        ("D1", "TRUE"),
+        ("E1", "=SUM(+D1)"),
+        ("F1", "0"),
+        ("F2", "-0"),
+        ("G1", "=ROWS(UNIQUE(F1:F2))"),
+        ("H1", "=SEQUENCE(2)"),
+        ("I1", "=FILTER(A1:A2+0,A1:A2<1)"),
+        ("I2", "=INDEX(A1:A2+0,2)"),
+    ]);
+    let c = calc(&s);
+    for (p, want) in [("B1", "$3.00"), ("C1", "$3.00"), ("E1", "1"), ("G1", "1")] {
+        assert_eq!(c.display(&s, pos(p)), want);
+    }
+    let mut mixed = s.clone();
+    mixed.enter(pos("A2"), "50%");
+    mixed.restyle(Rect::cell(pos("A2")), |style| {
+        style.format = Format::Percent
+    });
+    assert_eq!(calc(&mixed).display(&mixed, pos("I1")), "50%");
+    assert_eq!(calc(&mixed).display(&mixed, pos("I2")), "50%");
+    let Value::Err(e) = c.value(pos("H1")) else {
+        panic!("No error.");
+    };
+    assert_eq!(e.explain(), "This result needs several cells.");
+}
+
+#[test]
+fn unused_grid_branches_do_not_calculate_or_advance_random_numbers() {
+    let mut s = sheet(&[("C1", "=SUM(SEQUENCE(2),RAND())")]);
+    let mut c = Calc::default();
+    c.again(&s, (99, now()));
+    let expected = c.value(pos("C1"));
+    s.enter(pos("C1"), "=SUM(IFERROR(SEQUENCE(2),RAND()),RAND())");
+    c.again(&s, (99, now()));
+    assert_eq!(c.value(pos("C1")), expected);
+    for r in 0..2000 {
+        s.enter(Pos::new(0, r), "1");
+        s.enter(Pos::new(1, r), "=IF(FALSE,LET(r,A$1:A$2000,SUM(r)),1)");
+    }
+    let start = std::time::Instant::now();
+    c.run(&s, now());
+    eprintln!("2,000 unused range branches: {:?}", start.elapsed());
+    assert!((0..2000).all(|r| c.value(Pos::new(1, r)) == Value::Num(1.0)));
+}
+
+#[test]
 fn functions_match_known_results() {
     check(&[
         ("=SUM(B2:B5)", "20"),

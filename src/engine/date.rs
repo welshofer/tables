@@ -216,11 +216,16 @@ pub fn hours_only(pat: &str) -> bool {
     !has("dy") && (has("hs") || parts.iter().any(|p| matches!(p, Part::Whole(..))))
 }
 
+/// Whether a pattern shows a length of time, such as `[h]:mm`.
+pub fn elapsed(pat: &str) -> bool {
+    parts(pat).iter().any(|p| matches!(p, Part::Whole(..)))
+}
+
 /// What to type for a serial that is shown with a pattern: `Jan 5, 2026`, `7:08 PM` or both.
 pub fn typed(serial: f64, pat: &str) -> Option<String> {
     let parts = parts(pat);
     let has = |want: fn(&Part) -> bool| parts.iter().any(want);
-    let (time, whole) = (seconds(serial), has(|p| matches!(p, Part::Whole(..))));
+    let (time, whole) = (seconds(serial), elapsed(pat));
     let hours = has(|p| matches!(p, Part::Code('h', _)));
     let day = if serial < 1.0 || whole {
         ""
@@ -345,6 +350,12 @@ fn parts(pat: &str) -> Vec<Part> {
 /// Formats with a `TEXT` pattern of dates and times: `yyyy`, `mmmm`, `mmm`, `m`, `dddd`, `ddd`,
 /// `d`, `h`, `m` beside hours or seconds, `s`, `AM/PM` and `[h]`. Twice a letter pads with a zero.
 pub fn pattern(serial: f64, pat: &str) -> Option<String> {
+    if serial < 0.0 && elapsed(pat) {
+        // Less than nothing: the same length of time with a minus, unless it rounds to nothing.
+        let text = pattern(-serial, pat)?;
+        let some = text.bytes().any(|b| matches!(b, b'1'..=b'9'));
+        return Some(if some { format!("-{text}") } else { text });
+    }
     let parts = parts(pat);
     let places = parts.iter().find_map(|p| match p {
         Part::Fraction(places) => Some(*places),

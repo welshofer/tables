@@ -1,3 +1,6 @@
+#[cfg(unix)]
+#[path = "agent_tests.rs"]
+mod agent_tests;
 #[path = "arrange_tests.rs"]
 mod arrange_tests;
 #[path = "chart_tests.rs"]

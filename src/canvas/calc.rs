@@ -3,9 +3,16 @@
 
 use super::{Table, names};
 use crate::app::now_serial;
+use crate::engine::functions::{FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
+
+/// The functions that work on a canvas. COLUMN would give away where a table is on the temporary
+/// sheet.
+pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
+    FUNCTIONS.iter().filter(|f| f.name != "COLUMN")
+}
 
 #[derive(Default)]
 pub(super) struct Results {

@@ -575,6 +575,13 @@ pub(super) fn write_over(
     result
 }
 
+/// Where agents reach the app while it runs. The system takes no more than 103 bytes, which a long
+/// account name nearly fills, so this one is short.
+#[cfg(unix)]
+pub(super) fn socket() -> Option<PathBuf> {
+    Some(rune::dirs::AppDirs::new(CANVAS_ID)?.data().join("mcp"))
+}
+
 impl Canvas {
     pub(super) fn launch() -> io::Result<Self> {
         let dirs = rune::dirs::AppDirs::new(CANVAS_ID)

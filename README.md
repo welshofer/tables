@@ -233,3 +233,14 @@ Select a formula cell to see its references in the formula bar and matching outl
 Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
 
 Canvas supports up to 100 columns and 2,000 rows per table, with a combined limit of 702 columns. Imports trim trailing unused rows and columns and reject grid responses over 32 MiB. `COLUMN()` is unavailable because the temporary calculation sheet uses different column numbers. Run `cargo test --locked canvas` for the interaction and calculation tests.
+
+### Agents
+
+Tables Canvas speaks [MCP](https://modelcontextprotocol.io), so an agent on this Mac can read your canvases: names, sizes, values, formulas, formatting and notes. To add it to Claude Code or Codex:
+
+```sh
+claude mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Tables" --canvas mcp
+codex mcp add tables-canvas -- "$PWD/dist/Tables Canvas.app/Contents/MacOS/Tables" --canvas mcp
+```
+
+Then ask for something like "Which channel in my Sales overview has the best margin?" The app opens behind your window if it is closed. Only programs that run as you can reach it, through a file beside your workspace and not over the network. Canvases with **Sync Automatically** keep syncing with Google Sheets for as long as the app is open, also when an agent opened it.

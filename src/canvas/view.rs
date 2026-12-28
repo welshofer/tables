@@ -83,7 +83,54 @@ pub(super) fn viewport(s: &Canvas, (w, h): (f32, f32)) -> [f32; 2] {
     [w - left - right, h - BAR - FORMULA - FOOT - 3.0]
 }
 
+#[cfg(target_os = "macos")]
+fn picture(s: &Canvas, target: super::agent_picture::Target, cx: &mut Cx<Canvas>) -> El {
+    let t = theme(cx.system_dark(), cx.system_increased_contrast());
+    let (w, h) = cx.window_size();
+    let p = s.project();
+    let links = formulas::Links::new(s, &t);
+    let overview = (p.zoom < GRID_ZOOM).then(|| s.areas(&[], None));
+    let mut cards: std::collections::HashMap<_, _> =
+        charts::views_matching(s, &t, |id| target.includes(super::layers::Layer::Chart(id)))
+            .into_iter()
+            .collect();
+    let mut world = el().live_offset(&p.pan);
+    for layer in p
+        .layer_order()
+        .into_iter()
+        .filter(|layer| target.includes(*layer))
+    {
+        let card = match layer {
+            super::layers::Layer::Table(id) => {
+                let i = p.tables.iter().position(|t| t.id == id).unwrap();
+                let card = match &overview {
+                    Some(areas) => overview_table(s, i, &t, areas, w / p.zoom - p.pan.get()[0]),
+                    None => table(s, i, &t, &links, Some(p.logical([w, h]))),
+                };
+                card.absolute(0.0, 0.0).live_offset(&p.tables[i].position)
+            }
+            super::layers::Layer::Chart(id) => cards.remove(&id).unwrap(),
+        };
+        world = world.child(card);
+    }
+    el().key("agent-picture")
+        .size(w, h)
+        .fill(t.workspace)
+        .clip_soft(0.0)
+        .child(
+            el().absolute(0.0, 0.0)
+                .size(w / p.zoom, h / p.zoom)
+                .origin(0.0, 0.0)
+                .scale(p.zoom)
+                .child(world),
+        )
+}
+
 pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
+    #[cfg(target_os = "macos")]
+    if let Some(target) = s.picture {
+        return picture(s, target, cx);
+    }
     cx.keyboard_focus_only();
     let t = theme(
         s.settings.values.dark(cx.system_dark()),

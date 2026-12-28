@@ -260,6 +260,8 @@ fn all_tools() -> Vec<Json> {
     tools.extend(inspect::tools());
     tools.push(batch::tool());
     tools.extend(canvases::tools());
+    #[cfg(target_os = "macos")]
+    tools.push(super::agent_picture::tool());
     tools
 }
 
@@ -344,6 +346,8 @@ pub(super) fn call(
     let pivots = super::agent_changes::edited_pivots(s, &args);
     let reply = match tool {
         #[cfg(target_os = "macos")]
+        "show_canvas" => super::agent_picture::show(s, from(args)?, tx),
+        #[cfg(target_os = "macos")]
         "list_scripts" | "run_script" | "run_script_source" | "read_script_output"
         | "stop_script" | "resolve_script" => {
             let reply = script_tools::call(s, tool, args, tx);
@@ -419,7 +423,7 @@ pub(super) fn spoken(client: Option<&str>) -> String {
 
 /// Whether an agent may change a canvas now. It waits while someone is in the middle of something
 /// there, so that what they type, drag or compare stays what they see.
-fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
+pub(super) fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if s.history.grouped() && !s.scripts.calling {
         return Err(

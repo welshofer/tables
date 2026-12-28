@@ -3,6 +3,195 @@ use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc12_inactive_chart_pictures_wait_for_a_different_canvas_data_preview() {
+    let mut w = Window::open();
+    let january = w
+        .agent(
+            "create_chart",
+            json!({"table":"Revenue","range":"A1:B5","title":"Sales"}),
+        )
+        .unwrap();
+    w.rt.state.project_mut().chart = Some(0);
+    w.agent("create_canvas", json!({"name":"February"}))
+        .unwrap();
+    let table = w.rt.state.project().tables[0].id;
+    w.agent(
+        "write_cells",
+        json!({"table":table,"start":"A1","rows":[["Channel","Sales","Costs"],["Online",7,4]]}),
+    )
+    .unwrap();
+    w.agent(
+        "create_chart",
+        json!({"table":table,"range":"A1:C2","title":"Costs"}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| {
+        s.project_mut().chart = Some(0);
+        s.edit_chart(tx);
+    });
+    let draft = w.rt.state.chart_data;
+    assert!(draft.is_some());
+    assert!(
+        w.agent(
+            "show_canvas",
+            json!({"chart":january["id"],"width":600,"height":400})
+        )
+        .is_err()
+    );
+    assert_eq!(w.rt.state.chart_data, draft);
+    w.rt.state.chart_data = None;
+    let out = w
+        .agent(
+            "show_canvas",
+            json!({"chart":january["id"],"width":600,"height":400}),
+        )
+        .unwrap();
+    assert_eq!(out["id"], january["id"]);
+    assert_eq!(w.rt.state.project().name, "February");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc12_renderer_rejection_returns_a_text_error_without_panicking() {
+    let gpu = rune::render::Gpu::try_new(rune::render::Gpu::instance(), None).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        super::agent_picture::make_renderer(&gpu, rune::wgpu::TextureFormat::Depth32Float)
+    }));
+    assert!(result.is_ok(), "Renderer rejection must return an error.");
+    let native = crate::mcp::image_result(result.unwrap().map(|_| json!({})));
+    assert_eq!(native["isError"], true);
+    assert_eq!(native["content"][0]["type"], "text");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc12_table_images_show_real_cell_changes_and_keep_camera_and_redo() {
+    use base64::Engine;
+    let mut w = Window::open();
+    let table = w.rt.state.project().tables[0].id;
+    w.rt.click("table-0-B2");
+    w.rt.state.project_mut().zoom = 2.0;
+    w.rt.state.project().pan.set([-100.0, -80.0]);
+    let active = w.rt.state.project().active;
+    let view = (w.rt.state.project().zoom, w.rt.state.project().pan.get());
+    let args = json!({"table":table,"width":640,"height":400});
+    let before = w.agent("show_canvas", args.clone()).unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(before["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 640);
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 400);
+    assert!(png.len() > 1000);
+    assert_eq!(w.rt.state.project().active, active);
+    assert_eq!(
+        (w.rt.state.project().zoom, w.rt.state.project().pan.get()),
+        view
+    );
+    w.agent(
+        "write_cells",
+        json!({"table":table,"start":"B2","rows":[[12345]]}),
+    )
+    .unwrap();
+    let after = w.agent("show_canvas", args.clone()).unwrap();
+    assert!(before["data"] != after["data"]);
+    w.shortcut('z');
+    w.agent("show_canvas", args).unwrap();
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12345");
+    let native = crate::mcp::image_result(Ok(after));
+    assert_eq!(native["content"][0]["type"], "image");
+    assert_eq!(native["content"][0]["mimeType"], "image/png");
+    assert!(
+        !native["content"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"data\"")
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc12_canvas_and_inactive_chart_images_keep_identity_and_saved_content() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let original = w.rt.state.project().id;
+    let other = w
+        .agent("create_canvas", json!({"name":"Forecast"}))
+        .unwrap();
+    let table = w.rt.state.project().tables[0].id;
+    w.agent(
+        "write_cells",
+        json!({"table":table,"start":"A1","rows":[["Year","Sales"],["2026",7]]}),
+    )
+    .unwrap();
+    let chart = w
+        .agent(
+            "create_chart",
+            json!({"table":table,"range":"A1:B2","title":"Forecast"}),
+        )
+        .unwrap();
+    w.agent("open_canvas", json!({"canvas":original})).unwrap();
+    let settings = file.path().with_file_name("picture-access.json");
+    std::fs::write(&settings, r#"{"access":"Read Only"}"#).unwrap();
+    w.rt.state.agents.path = Some(settings);
+    let out = w
+        .agent(
+            "show_canvas",
+            json!({"chart":chart["id"],"width":600,"height":400}),
+        )
+        .unwrap();
+    assert_eq!(out["id"], chart["id"]);
+    let whole = w
+        .agent(
+            "show_canvas",
+            json!({"canvas":other["id"],"width":600,"height":400}),
+        )
+        .unwrap();
+    assert_eq!(whole["id"], other["id"]);
+    assert!(whole["data"] != out["data"]);
+    assert_eq!(w.rt.state.project().id, original);
+    w.wait_save();
+    drop(w);
+    assert_eq!(file.open().rt.state.project().id, original);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc12_bad_selectors_dimensions_and_busy_calls_do_not_change_anything() {
+    let mut w = Window::open();
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    for args in [
+        json!({"canvas":"missing"}),
+        json!({"table":"missing"}),
+        json!({"chart":"missing"}),
+        json!({"canvas":"Sales overview","table":"Revenue"}),
+        json!({"width":1}),
+        json!({"height":1201}),
+        json!({"width":2.5}),
+        json!({"table":null}),
+    ] {
+        assert!(w.agent("show_canvas", args).is_err());
+        assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    }
+    let text = w.agent("create_text", json!({"text":"Heading"})).unwrap();
+    assert!(
+        w.agent("show_canvas", json!({"chart":text["id"]}))
+            .unwrap_err()
+            .contains("text box")
+    );
+    w.rt.state.pressing = true;
+    assert!(w.agent("show_canvas", json!({})).is_err());
+    w.rt.state.pressing = false;
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    assert!(w.agent("show_canvas", json!({})).is_err());
+    assert_eq!(w.rt.state.title.text, "Draft");
+    assert!(crate::mcp::image_result(Err("No picture.".into()))["isError"] == true);
+}
+
 fn connections_window(file: &super::persistence_tests::Workspace) -> (Window, std::path::PathBuf) {
     let home = file.path().with_file_name("assistant-home");
     let apps = home.join("Applications");

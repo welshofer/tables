@@ -94,6 +94,7 @@ impl Canvas {
         }
         // The footer marker can scroll into view during a drag.
         let redraw = redraw
+            || self.noting.is_some()
             || self.resizing.is_some()
                 && self.put_away.2.as_ref().is_some_and(|table| table.footer);
         let (p, anchor) = (self.project(), self.anchor.as_ref());

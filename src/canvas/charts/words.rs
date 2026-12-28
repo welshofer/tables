@@ -194,6 +194,15 @@ impl Canvas {
 
     /// Types this key into a text box or note although a button has taken the keyboard.
     pub(in crate::canvas) fn type_on(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.noting.is_some()
+            && tx
+                .focused()
+                .is_some_and(|key| ["note-delete", "note-done"].contains(&key))
+            && (matches!(ev.key, Key::Tab | Key::Enter)
+                || matches!(&ev.key, Key::Text(text) if text == " "))
+        {
+            return false;
+        }
         if !self.go_on_typing(tx) {
             return false;
         }

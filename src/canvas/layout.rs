@@ -411,13 +411,30 @@ impl Canvas {
     }
 
     fn set_camera(&mut self, zoom: f32, pan: [f32; 2], tx: &mut Tx) {
+        let overview = self.project().zoom < GRID_ZOOM;
         let p = self.project_mut();
         p.zoom = zoom;
         p.pan_to(pan);
+        if overview
+            && zoom >= GRID_ZOOM
+            && tx.focused().is_some_and(|key| {
+                key.strip_prefix("table-")
+                    .is_some_and(|i| i.parse::<usize>().is_ok())
+            })
+        {
+            tx.blur();
+        }
         // In the overview the grid editor unmounts. Keep its draft and focus
         // in the full-size formula bar until the user commits or cancels.
         if zoom < GRID_ZOOM && self.editing == Some(super::Place::Cell) {
             self.begin(super::Place::Bar, None, tx);
+        } else if zoom < GRID_ZOOM
+            && self.project().cells_selected()
+            && !self.is_typing()
+            && self.renaming.is_none()
+            && Self::canvas_keyboard(tx)
+        {
+            tx.focus(format!("table-{}", self.project().active.0), true);
         }
         tx.request_poll();
         tx.instant();

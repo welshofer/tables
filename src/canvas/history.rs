@@ -809,6 +809,15 @@ impl Canvas {
         if p.cells_selected() && p.zoom >= GRID_ZOOM {
             self.reveal_cell(p.active.0, p.active.1);
         }
+        if p.zoom < GRID_ZOOM && Self::canvas_keyboard(tx) {
+            tx.focus(
+                match p.chart {
+                    Some(i) => format!("chart-{i}"),
+                    None => format!("table-{}", p.selected.last().copied().unwrap_or(p.active.0)),
+                },
+                true,
+            );
+        }
         if order_only && let Some(id) = focused {
             self.restore_canvas_focus(id, tx);
         }

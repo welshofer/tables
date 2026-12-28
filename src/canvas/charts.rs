@@ -965,6 +965,18 @@ fn message(card: El, t: &Theme, [w, h]: [f32; 2], label: &str) -> El {
 
 pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
     views_matching(s, t, |_| true)
+        .into_iter()
+        .map(|(id, card)| {
+            let card = if s.project().zoom < super::layout::GRID_ZOOM {
+                card.focusable(true).on_key(|s: &mut Canvas, ev, tx| {
+                    matches!(ev.key, rune::Key::Tab | rune::Key::Escape) && s.object_key(ev, tx)
+                })
+            } else {
+                card
+            };
+            (id, card)
+        })
+        .collect()
 }
 
 pub(super) fn views_matching(

@@ -1,6 +1,103 @@
+use super::keys_tests::focused;
 use super::*;
 
 const B3: Pos = Pos::new(1, 2);
+
+fn inside_canvas(w: &Window, keys: &[&str]) {
+    let all = w.rt.elements();
+    let rect = |key: &str| {
+        all.iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let canvas = rect("canvas");
+    for key in keys {
+        let card = rect(key);
+        assert!(
+            (0..2).all(|axis| {
+                card[axis] >= canvas[axis]
+                    && card[axis] + card[axis + 2] <= canvas[axis] + canvas[axis + 2]
+            }),
+            "{key}: {card:?} in {canvas:?}"
+        );
+    }
+}
+
+#[test]
+fn fc5_note_card_and_buttons_stay_inside_a_small_window_at_double_size() {
+    for window in [(640.0, 480.0), (740.0, 600.0)] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.rt.set_viewport(window, 2.0);
+        w.rt.click("inspector-toggle");
+        let (x, y) = w.at("canvas");
+        w.rt.magnify_event(rune::MagnifyEvent::new(1.0).at(x, y));
+        w.rt.frame(FRAME);
+        w.choose("note");
+        inside_canvas(&w, &["note-card", "note", "note-delete", "note-done"]);
+    }
+}
+
+#[test]
+fn fc5_notes_stay_inside_the_canvas_while_scrolling() {
+    for zoom in [1.0, 2.0] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        let (x, y) = w.at("canvas");
+        w.rt.magnify_event(rune::MagnifyEvent::new(zoom - 1.0).at(x, y));
+        w.rt.frame(FRAME);
+        w.choose("note");
+        w.keys("Still here");
+        w.rt.pointer_move(x, y);
+        w.rt.wheel_event(WheelEvent::new(-900.0, -800.0).precise(true).at(x, y));
+        w.rt.frame(FRAME);
+        inside_canvas(&w, &["note-card"]);
+        assert_eq!(w.rt.state.noting.as_ref().unwrap().text.text, "Still here");
+    }
+}
+
+#[test]
+fn fc5_tab_reaches_note_buttons_without_finishing_the_draft() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    w.choose("note");
+    w.keys("Kept with the keyboard");
+    for key in ["note-delete", "note-done"] {
+        w.press(Key::Tab);
+        assert!(w.rt.state.noting.is_some(), "{key}");
+        assert_eq!(focused(&w).as_deref(), Some(key));
+    }
+    w.press(Key::Enter);
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(w.table(0).sheet.note(B2), Some("Kept with the keyboard"));
+    w.shortcut('z');
+    assert_eq!(w.table(0).sheet.note(B2), None);
+    w.act("redo");
+    w.choose("note");
+    let mut back = KeyEvent::from(Key::Tab);
+    back.mods.shift = true;
+    for key in ["note-done", "note-delete"] {
+        w.rt.key(back.clone());
+        w.rt.frame(FRAME);
+        assert_eq!(focused(&w).as_deref(), Some(key));
+    }
+    w.keys(" ");
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(w.table(0).sheet.note(B2), None);
+    w.shortcut('z');
+    assert_eq!(w.table(0).sheet.note(B2), Some("Kept with the keyboard"));
+    w.choose("note");
+    w.keys(" changed");
+    w.press(Key::Tab);
+    w.press(Key::Escape);
+    assert_eq!(w.table(0).sheet.note(B2), Some("Kept with the keyboard"));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.table(0).sheet.note(B2), Some("Kept with the keyboard"));
+}
 
 #[test]
 fn fb5_escape_cancels_new_and_existing_notes_without_an_undo_step() {

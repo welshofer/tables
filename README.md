@@ -220,6 +220,7 @@ When a library opens without repairs, Tables keeps an independent last good copy
 - **Table → New Table from Selection** copies the visible selected cells into an independent table beside the source. You can also drag the selection’s border onto empty canvas space; an outline previews the whole table, and Escape cancels. The original cells and clipboard stay unchanged. Ordinary formulas shift as in a regular paste; recognized closing totals read the copied visible amounts, with or without a footer. Formats, notes, widths, heights and table style come along, and default rows stay automatic; highlighting keeps its current look rather than its rules. One Undo removes the new table.
 - A canvas begins in its top left corner, as in Numbers, and goes on without end to the right and down. At any zoom, the first table there is a quarter inch from the edges. Nothing can be dragged or scrolled past them.
 - Drag empty canvas space or scroll to pan. Pinch to zoom, or hold Option and scroll: up zooms in, down zooms out. Zooming back always returns to where you began, until you point, scroll or click somewhere else. **Fit** shows everything without moving it. **Gather** arranges the tables, charts and text boxes from the corner on and fits them. **Reset Layout** arranges them at the current zoom.
+- Below 25%, table cards take the keyboard instead of unseen cells: typing and Delete leave their values alone, and Return opens the focused table. At a readable zoom, typing brings a selected cell back into view if you have scrolled away.
 
 ### Pivot tables
 
@@ -324,6 +325,7 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 
   Large tables draw only the cells near the window. Scrolling reuses how unchanged values are shown, and numeric highlighting rules prepare their comparisons once per table rather than for every cell.
 - **Insert → Note…** (Option-Command-M) writes a note beside a cell. Press Command-Return or click **Done** to keep it. A cell with a note has a mark in its corner; rest the pointer on it to read. Notes stay with their cell when you sort. Those from Google Sheets come along, and yours go there with your edits.
+- Note cards stay at a readable size inside the canvas, including at 200% and while scrolling. Tab and Shift-Tab move between the note, **Delete** and **Done**, even with Keyboard Navigation off; Return or Space presses a button, and Escape cancels the draft.
   Press Escape to cancel the edit and leave the saved note unchanged.
 - Click a table title to finish a note, then use Tab to visit objects. Clicking a checkbox or star after typing in a text box returns the keyboard to the cells, so Tab and Space keep working there.
 - Escape ends one thing at a time: first a waiting copy or cut, or a message, then the cell selection. From an inspector button, Escape returns to the canvas without changing your selection, as F6 does.

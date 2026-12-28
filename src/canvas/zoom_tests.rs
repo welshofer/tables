@@ -1,3 +1,4 @@
+use super::keys_tests::focused;
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use rune::{GesturePhase, MagnifyEvent, Mods};
@@ -10,6 +11,157 @@ fn half_size() -> Window {
     w.rt.frame(FRAME);
     assert_eq!(w.rt.state.project().zoom, 0.5);
     w
+}
+
+#[test]
+fn fc5_overview_keys_belong_to_the_visible_card_not_unseen_cells() {
+    let mut failed = Vec::new();
+    for key in [
+        Key::Backspace,
+        Key::Delete,
+        Key::Text("9".into()),
+        Key::Enter,
+    ] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        let before = google::Snapshot::capture(w.rt.state.project());
+        let (x, y) = w.at("canvas");
+        w.rt.magnify_event(MagnifyEvent::new(-0.8).at(x, y));
+        w.rt.frame(FRAME);
+        let focused = focused(&w);
+        let delete = w.item("delete").is_enabled();
+        w.press(key.clone());
+        let p = w.rt.state.project();
+        let opens = key == Key::Enter;
+        if focused.as_deref() != Some("table-0")
+            || delete
+            || google::Snapshot::capture(p) != before
+            || w.rt.state.is_typing()
+            || (opens && (p.zoom < layout::GRID_ZOOM || w.rt.find("table-0-A1").is_none()))
+        {
+            failed.push(format!(
+                "{key:?}: {focused:?}, delete {delete}, zoom {}",
+                p.zoom
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn fc5_typing_reveals_the_selected_cell_after_scrolling_away() {
+    let mut failed = Vec::new();
+    for zoom in [0.5, 1.0, 2.0] {
+        for frozen in [false, true] {
+            let mut w = Window::open();
+            w.rt.click("table-0-B2");
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                let t = &mut p.tables[0];
+                (t.cols, t.rows) = (40, 500);
+                (t.freeze_col, t.freeze_row) = (frozen, frozen);
+                p.recalculate();
+            });
+            let (x, y) = w.at("canvas");
+            w.rt.magnify_event(MagnifyEvent::new(zoom - 1.0).at(x, y));
+            w.rt.frame(FRAME);
+            w.rt.pointer_move(x, y);
+            w.rt.wheel_event(WheelEvent::new(-900.0, -800.0).precise(true).at(x, y));
+            w.rt.frame(FRAME);
+            let pan = w.rt.state.project().pan.get();
+            w.keys("7");
+            let all = w.rt.elements();
+            let canvas = all
+                .iter()
+                .find(|e| e.key.as_deref() == Some("canvas"))
+                .unwrap()
+                .rect;
+            let editor = all
+                .iter()
+                .find(|e| e.key.as_deref() == Some(Place::Cell.key()));
+            let visible = editor.is_some_and(|e| {
+                (0..2).all(|axis| {
+                    e.rect[axis] >= canvas[axis]
+                        && e.rect[axis] + e.rect[axis + 2] <= canvas[axis] + canvas[axis + 2]
+                })
+            });
+            if !visible || pan == w.rt.state.project().pan.get() {
+                failed.push((zoom, frozen));
+                continue;
+            }
+            w.keys("8\n");
+            assert_eq!(w.rt.state.project().active.0, 0);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "78");
+            w.shortcut('z');
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn fc5_returning_from_overview_gives_typing_back_to_the_cells() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    let (x, y) = w.at("canvas");
+    w.rt.magnify_event(MagnifyEvent::new(-0.8).at(x, y));
+    w.rt.frame(FRAME);
+    w.shortcut('0');
+    w.keys("7\n");
+    assert_eq!(w.rt.state.project().zoom, 1.0);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+}
+
+#[test]
+fn fc5_overview_tab_visits_tables_and_charts_instead_of_the_toolbar() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("add-chart");
+    w.rt.frame(0.6);
+    w.rt.click("table-0-B2");
+    let (x, y) = w.at("canvas");
+    w.rt.magnify_event(MagnifyEvent::new(-0.8).at(x, y));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().cells_selected());
+    for key in ["table-1", "chart-0", "table-0"] {
+        w.press(Key::Tab);
+        assert_eq!(focused(&w).as_deref(), Some(key));
+    }
+}
+
+#[test]
+fn fc5_undo_and_redo_keep_overview_focus_with_the_restored_selection() {
+    for toolbar in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        let (x, y) = w.at("canvas");
+        w.rt.magnify_event(MagnifyEvent::new(-0.8).at(x, y));
+        w.rt.frame(FRAME);
+        w.press(Key::Tab);
+        w.press(Key::Right);
+        w.press(Key::Tab);
+        if toolbar {
+            let mut key = KeyEvent::from(Key::Function(5));
+            key.mods.ctrl = true;
+            w.rt.key(key);
+            w.rt.frame(FRAME);
+        }
+        let expected = if toolbar {
+            focused(&w)
+        } else {
+            Some("table-1".into())
+        };
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().selected, [1]);
+        assert_eq!(focused(&w), expected);
+        w.choose("redo");
+        assert_eq!(focused(&w), expected);
+        if !toolbar {
+            w.press(Key::Delete);
+            assert_eq!(w.rt.state.project().tables.len(), 1);
+            assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+        }
+    }
 }
 
 #[test]

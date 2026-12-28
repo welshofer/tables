@@ -52,9 +52,15 @@ pub const FUNCTIONS: &[Function] = functions! {
     "AVERAGEIF" "range, criterion, [average_range]" "Mean of the cells that match";
     "AVERAGEIFS" "average_range, range, criterion, …" "Mean of the cells that match every criterion";
     "BASE" "number, radix, [places]" "Writes a number in another number system";
+    "BETA.DIST" "number, alpha, beta, cumulative, [low], [high]" "Beta probability or density. For example, model a share between two limits.";
+    "BETA.INV" "probability, alpha, beta, [low], [high]" "Beta value at a probability. For example, find a likely share.";
+    "BETADIST" "number, alpha, beta, [low], [high]" "Cumulative beta probability. For example, model a share between two limits.";
+    "BETAINV" "probability, alpha, beta, [low], [high]" "Beta value at a probability. For example, find a likely share.";
     "BIN2DEC" "number" "Turns a binary number into a decimal number";
     "BIN2HEX" "number, [places]" "Turns a binary number into hexadecimal";
     "BIN2OCT" "number, [places]" "Turns a binary number into octal";
+    "BINOM.DIST" "successes, trials, probability, cumulative" "Binomial probability. For example, find the chance of two successes in four trials.";
+    "BINOMDIST" "successes, trials, probability, cumulative" "Binomial probability. For example, find the chance of two successes in four trials.";
     "BITAND" "number1, number2" "Keeps the bits set in both numbers";
     "BITLSHIFT" "number, shift" "Moves a number’s bits to the left";
     "BITOR" "number1, number2" "Keeps the bits set in either number";
@@ -122,6 +128,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "EVEN" "number" "Rounds away from zero to an even number";
     "EXACT" "text1, text2" "True when texts match exactly";
     "EXP" "power" "e raised to a power";
+    "EXPON.DIST" "number, rate, cumulative" "Exponential probability or density. For example, model a wait between arrivals.";
+    "EXPONDIST" "number, rate, cumulative" "Exponential probability or density. For example, model a wait between arrivals.";
     "F.DIST" "number, degrees1, degrees2, cumulative" "F probability or density. For example, compare variation in two samples.";
     "F.DIST.RT" "number, degrees1, degrees2" "Chance above an F value. For example, find a variance test’s right-tail probability.";
     "F.INV" "probability, degrees1, degrees2" "F value at a probability. For example, find a lower-tail cutoff.";
@@ -140,6 +148,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FTEST" "sample1, sample2" "Compares two samples’ variation. For example, compare two suppliers’ delivery times.";
     "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
     "GAMMA" "number" "Gamma function of a number";
+    "GAMMA.DIST" "number, alpha, scale, cumulative" "Gamma probability or density. For example, model the wait for several arrivals.";
+    "GAMMA.INV" "probability, alpha, scale" "Gamma value at a probability. For example, find a waiting-time cutoff.";
+    "GAMMADIST" "number, alpha, scale, cumulative" "Gamma probability or density. For example, model the wait for several arrivals.";
+    "GAMMAINV" "probability, alpha, scale" "Gamma value at a probability. For example, find a waiting-time cutoff.";
     "GAMMALN" "number" "Natural logarithm of the gamma function";
     "GCD" "number, …" "Largest number that divides them all";
     "GEOMEAN" "range, …" "Geometric mean";
@@ -151,6 +163,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "HOUR" "time" "Hour of a time";
     "HSTACK" "range, …" "Joins ranges side by side";
     "HYPERLINK" "address, [text]" "Shows text that opens a web or mail address";
+    "HYPGEOM.DIST" "successes, draws, population_successes, population, cumulative" "Probability of draws without replacement. For example, sample a shipment for defects.";
+    "HYPGEOMDIST" "successes, draws, population_successes, population" "Probability of draws without replacement. For example, sample a shipment for defects.";
     "IF" "condition, if_true, [if_false]" "Chooses between two values";
     "IFERROR" "value, fallback" "Replaces an error";
     "IFNA" "value, fallback" "Replaces #N/A";
@@ -182,6 +196,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "LN" "number" "Natural logarithm";
     "LOG" "number, [base]" "Logarithm, base 10 by default";
     "LOG10" "number" "Base 10 logarithm";
+    "LOGINV" "probability, mean, deviation" "Lognormal value at a probability. For example, estimate a delivery-time cutoff.";
+    "LOGNORM.DIST" "number, mean, deviation, cumulative" "Lognormal probability or density. For example, model positive delivery times.";
+    "LOGNORM.INV" "probability, mean, deviation" "Lognormal value at a probability. For example, estimate a delivery-time cutoff.";
+    "LOGNORMDIST" "number, mean, deviation" "Cumulative lognormal probability. For example, model positive delivery times.";
     "LOOKUP" "value, lookup_range, [result_range]" "Finds a value in sorted cells";
     "LOWER" "text" "Makes text lowercase";
     "MAKEARRAY" "rows, columns, lambda" "Calculates each cell from its row and column";
@@ -200,6 +218,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "MROUND" "number, multiple" "Rounds to the nearest multiple";
     "N" "value" "A number, or 0 for text";
     "NA" "" "The error #N/A";
+    "NEGBINOM.DIST" "failures, successes, probability, cumulative" "Negative binomial probability. For example, count misses before three successes.";
+    "NEGBINOMDIST" "failures, successes, probability" "Negative binomial probability. For example, count misses before three successes.";
     "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
     "NOMINAL" "effective_rate, periods_per_year" "Yearly rate without compound interest";
     "NORM.DIST" "number, mean, standard_deviation, cumulative" "Probability in a normal distribution";
@@ -228,6 +248,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "PERMUT" "number, chosen" "Ways to choose some of a number of things in order";
     "PI" "" "3.14159…";
     "PMT" "rate, periods, present_value, [future_value], [at_start]" "Payment on a loan";
+    "POISSON" "count, mean, cumulative" "Poisson probability. For example, model calls arriving in an hour.";
+    "POISSON.DIST" "count, mean, cumulative" "Poisson probability. For example, model calls arriving in an hour.";
     "POWER" "number, power" "Raises to a power";
     "PPMT" "rate, period, periods, present_value, [future_value], [at_start]" "What one payment pays back";
     "PRODUCT" "range, …" "Multiplies the numbers";
@@ -314,6 +336,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "VSTACK" "range, …" "Joins ranges above and below";
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
     "WEEKNUM" "date, [type]" "Week of the year";
+    "WEIBULL" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
+    "WEIBULL.DIST" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";
     "XIRR" "range, dates, [guess]" "Rate of return of dated cash flows";
     "XLOOKUP" "value, lookup_range, result_range, [if_missing], [match], [search]" "Finds a value and returns its match";
@@ -1672,6 +1696,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             .or_else(|| engineering::call(&a, name))
             .or_else(|| statistics::call(&a, name))
             .or_else(|| super::distributions::call(&a, name))
+            .or_else(|| super::probability::call(&a, name))
             .or_else(|| calendar::call(&a, name))
             .or_else(|| words::call(&a, name))
             .or_else(|| money::call(&a, name))

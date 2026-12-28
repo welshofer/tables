@@ -939,6 +939,92 @@ fn names_that_let_gives_are_found_while_typing() {
 }
 
 #[test]
+fn probabilities_cover_continuous_and_counting_distributions() {
+    for (formula, expected) in [
+        ("=GAMMA.DIST(2,2,2,TRUE)", 1.0 - 2.0 / std::f64::consts::E),
+        ("=GAMMA.DIST(2,2,2,FALSE)", 0.5 / std::f64::consts::E),
+        ("=GAMMA.INV(0.5,1,2)", 2.0 * 2.0_f64.ln()),
+        ("=BETA.DIST(0.5,2,2,TRUE)", 0.5),
+        ("=BETA.DIST(20,2,2,FALSE,10,30)", 0.075),
+        ("=BETA.INV(0.5,2,2,10,30)", 20.0),
+        ("=BETA.INV(1,2,2)", 1.0),
+        ("=BINOM.DIST(2,4,0.5,FALSE)", 0.375),
+        ("=BINOM.DIST(2,4,0.5,TRUE)", 0.6875),
+        ("=POISSON.DIST(2,2,TRUE)", 5.0 * (-2.0_f64).exp()),
+        ("=POISSON.DIST(0,0,FALSE)", 1.0),
+        ("=EXPON.DIST(2,0.5,TRUE)", 1.0 - 1.0 / std::f64::consts::E),
+        ("=EXPON.DIST(1e-200,1,TRUE)", 1e-200),
+        ("=LOGNORM.DIST(1,0,1,TRUE)", 0.5),
+        (
+            "=LOGNORM.DIST(1,0,1,FALSE)",
+            1.0 / std::f64::consts::TAU.sqrt(),
+        ),
+        ("=LOGNORM.INV(0.5,0,1)", 1.0),
+        ("=WEIBULL.DIST(2,2,2,TRUE)", 1.0 - 1.0 / std::f64::consts::E),
+        ("=NEGBINOM.DIST(2,3,0.5,FALSE)", 0.1875),
+        ("=NEGBINOM.DIST(2,3,0.5,TRUE)", 0.5),
+        ("=HYPGEOM.DIST(1,2,2,4,FALSE)", 2.0 / 3.0),
+        ("=HYPGEOM.DIST(1,2,2,4,TRUE)", 5.0 / 6.0),
+        ("=BETADIST(20,2,2,10,30)", 0.5),
+        ("=BETAINV(0.5,2,2,10,30)", 20.0),
+        ("=BINOMDIST(2,4,0.5,FALSE)", 0.375),
+        ("=GAMMADIST(2,2,2,FALSE)", 0.5 / std::f64::consts::E),
+        ("=GAMMAINV(0.5,1,2)", 2.0 * 2.0_f64.ln()),
+        ("=EXPONDIST(2,0.5,TRUE)", 1.0 - 1.0 / std::f64::consts::E),
+        ("=HYPGEOMDIST(1,2,2,4)", 2.0 / 3.0),
+        ("=LOGINV(0.5,0,1)", 1.0),
+        ("=LOGNORMDIST(1,0,1)", 0.5),
+        ("=NEGBINOMDIST(2,3,0.5)", 0.1875),
+        ("=POISSON(2,2,TRUE)", 5.0 * (-2.0_f64).exp()),
+        ("=WEIBULL(2,2,2,FALSE)", 1.0 / std::f64::consts::E),
+        ("=BETA.INV(BETA.DIST(0.25,0.2,2.6,TRUE),0.2,2.6)", 0.25),
+        ("=BETA.DIST(BETA.INV(1,2,2,0.3,0.9),2,2,TRUE,0.3,0.9)", 1.0),
+    ] {
+        let s = sheet(&[("A1", formula)]);
+        let Value::Num(actual) = calc(&s).value(pos("A1")) else {
+            panic!("{formula}");
+        };
+        assert!(
+            (actual - expected).abs() <= expected.abs().max(1e-300) * 2e-10,
+            "{formula}: {actual}"
+        );
+    }
+}
+
+#[test]
+fn probabilities_reject_bad_parameters_and_propagate_cell_errors() {
+    check(&[
+        ("=GAMMA.DIST(1,0,1,TRUE)", "#NUM!"),
+        ("=GAMMA.INV(1,2,2)", "#NUM!"),
+        ("=BETA.DIST(2,2,2,TRUE)", "#NUM!"),
+        ("=BETA.DIST(0.5,2,2,TRUE,1,0)", "#NUM!"),
+        ("=BETADIST(0.5,2,2)", "0.5"),
+        ("=LOGNORMDIST(1,0,1,TRUE)", "#VALUE!"),
+        ("=NEGBINOMDIST(2,3,0.5,TRUE)", "#VALUE!"),
+        ("=LOGNORM.DIST(0,0,1,TRUE)", "#NUM!"),
+        ("=BINOM.DIST(5,4,0.5,FALSE)", "#NUM!"),
+        ("=BINOM.DIST(1,2,2,TRUE)", "#NUM!"),
+        ("=BINOM.DIST(37,75,50%,TRUE)>=50%", "TRUE"),
+        ("=NEGBINOM.DIST(37,38,50%,TRUE)>=50%", "TRUE"),
+        ("=HYPGEOM.DIST(0,3,3,4,FALSE)", "#NUM!"),
+        ("=HYPGEOM.DIST(0,,3,20,TRUE)", "#NUM!"),
+        ("=HYPGEOMDIST(0,2,0,20)", "#NUM!"),
+        ("=POISSON.DIST(-1,1,TRUE)", "#NUM!"),
+        ("=NEGBINOM.DIST(2,0,0.5,TRUE)", "#NUM!"),
+        ("=NEGBINOM.DIST(2,3,0,\"no\")", "#VALUE!"),
+        ("=EXPON.DIST(1,0,TRUE)", "#NUM!"),
+        ("=WEIBULL.DIST(1,1,1,1/0)", "#DIV/0!"),
+        ("=GAMMA.DIST(\"no\",1,1,TRUE)", "#VALUE!"),
+        ("=BETA.INV(0,2,2,10,30)", "10"),
+    ]);
+    let s = sheet(&[("A1", "=HYPGEOM.DIST(0,A2,3,20,TRUE)"), ("A3", "20")]);
+    assert_eq!(
+        calc(&s).value(pos("A1")),
+        Value::Err(super::value::ErrorKind::Num)
+    );
+}
+
+#[test]
 fn distributions_chi_f_match_probabilities_densities_and_inverses() {
     for (formula, expected) in [
         ("=CHISQ.DIST(2,2,TRUE)", 0.6321205588285577),

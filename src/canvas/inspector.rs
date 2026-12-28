@@ -337,6 +337,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .flatten(),
         )
         .children(numerals::panel(current, t))
+        .children(numerals::panel(current, t))
         .children(super::number_options::controls(s, t))
         .children(custom_formats::panel(s, t))
         .children(menu.map(|own| controls::list(s, own, t)))

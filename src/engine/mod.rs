@@ -19,6 +19,7 @@ pub mod numeral;
 mod numeric;
 pub mod parse;
 pub mod pattern;
+mod probability;
 mod ranges;
 mod reference_ranges;
 pub mod refs;

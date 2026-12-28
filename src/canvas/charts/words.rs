@@ -7,8 +7,8 @@ use crate::engine::{HAlign, Pos, Rect, Style, Tint};
 use crate::theme::{Theme, font, styled_font};
 use crate::ui;
 use rune::{
-    Align, Cursor, DecorationLine, El, Key, KeyEvent, Mods, TextDecoration, TextEdit, Tx, col, el,
-    row, text, text_input,
+    Align, Cursor, DecorationLine, El, Key, KeyEvent, LiveRegion, Mods, TextDecoration, TextEdit,
+    Tx, col, el, row, text, text_input,
 };
 
 const WIDTH: f32 = 280.0;
@@ -34,9 +34,10 @@ pub(in crate::canvas) fn styles(id: &str) -> bool {
     known.contains(&id) || more.contains(&id) || id.starts_with("size:")
 }
 
-/// The text box someone is typing in.
+/// The text box or the function of a plot that someone is typing.
 pub(in crate::canvas) struct Draft {
     pub(in crate::canvas) chart: uuid::Uuid,
+    pub(in crate::canvas) function: Option<usize>,
     pub(in crate::canvas) text: TextEdit,
 }
 
@@ -110,6 +111,7 @@ impl Canvas {
         text.set_selection(0, text.text.len());
         self.wording = Some(Draft {
             chart: p.charts[chart].id,
+            function: None,
             text,
         });
         tx.focus("words", false);
@@ -118,13 +120,20 @@ impl Canvas {
 
     /// Keeps what was typed.
     pub(in crate::canvas) fn end_text(&mut self) {
-        let Some(Draft { chart, text }) = self.wording.take() else {
+        let Some(draft) = self.wording.take() else {
             return;
         };
         self.spelling.document = false;
-        if let Some(chart) = self.project_mut().charts.iter_mut().find(|c| c.id == chart) {
-            chart.title = Some(text.text.clone()).filter(|words| !words.trim().is_empty());
-            chart.fit();
+        let charts = &mut self.project_mut().charts;
+        if let Some(chart) = charts.iter_mut().find(|c| c.id == draft.chart) {
+            let words = draft.text.text.clone();
+            match (draft.function, &mut chart.plot) {
+                (Some(n), Some(plot)) => plot.set(n, words.trim()),
+                _ => {
+                    chart.title = Some(words).filter(|words| !words.trim().is_empty());
+                    chart.fit();
+                }
+            }
         }
         self.changed();
         // What comes next is a step of its own.
@@ -148,6 +157,7 @@ impl Canvas {
     /// Gives the keyboard back to a text box or note that is being typed, if there is one.
     pub(in crate::canvas) fn go_on_typing(&self, tx: &mut Tx) -> bool {
         let field = match (&self.wording, &self.noting) {
+            (Some(draft), _) if draft.function.is_some() => "function",
             (Some(_), _) => "words",
             (_, Some(_)) => "note",
             _ => return false,
@@ -174,13 +184,33 @@ impl Canvas {
         true
     }
 
-    fn done_typing(&mut self, tx: &mut Tx) {
+    pub(in crate::canvas) fn done_typing(&mut self, tx: &mut Tx) {
+        let wrong = self
+            .wording
+            .as_ref()
+            .filter(|d| d.function.is_some())
+            .and_then(|d| crate::engine::curve::Math::read(&d.text.text).err());
         self.end_text();
         tx.blur();
+        if let Some(why) = wrong {
+            tx.announce(why, LiveRegion::Polite);
+        }
         tx.instant();
     }
 
-    fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    pub(super) fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.wording.as_ref().is_some_and(|d| d.function.is_some()) {
+            // As in a cell, Return takes it and Escape doesn't.
+            match ev.key {
+                Key::Enter => self.done_typing(tx),
+                Key::Escape => {
+                    self.wording = None;
+                    self.done_typing(tx);
+                }
+                _ => return false,
+            }
+            return true;
+        }
         let style = match (&ev.key, ev.mods.alt) {
             _ if ev.mods.shift => None,
             (Key::Command('b'), false) => Some("bold"),

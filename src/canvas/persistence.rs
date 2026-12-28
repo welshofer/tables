@@ -9,7 +9,7 @@ mod save;
 #[cfg(test)]
 pub(super) use atomic::{Barrier, fail_sync, store as store_with, sync as sync_barrier};
 
-use super::charts::{self, Chart, ChartKind};
+use super::charts::{self, Chart, ChartKind, curves::Curves};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{
     Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, pivot, rows,
@@ -47,7 +47,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 27 pivot layout could not be chosen.
 // Before 30 charts had no axis titles.
 // Before 32 there were no canvas shapes.
-pub(super) const VERSION: u32 = 32;
+// Before 33 there were no plots of math functions.
+pub(super) const VERSION: u32 = 33;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -145,6 +146,8 @@ struct SavedChart {
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
     whole: [bool; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plot: Option<Curves>,
 }
 
 fn chart_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
@@ -339,6 +342,7 @@ impl SavedProject {
                     axis_titles: c.axis_titles.clone(),
                     values: c.values,
                     whole: c.whole,
+                    plot: c.plot.clone(),
                 })
                 .collect(),
             chart: p.chart,
@@ -506,6 +510,14 @@ impl SavedProject {
                 .axis_titles
                 .map(|name| name.filter(|name| !name.trim().is_empty()));
             chart.whole = c.whole;
+            chart.plot = c
+                .plot
+                .map(Curves::sound)
+                .or_else(|| (c.kind == ChartKind::Function).then(|| Curves::default().sound()));
+            if chart.plot.is_some() {
+                chart.kind = ChartKind::Function;
+                chart.unlink();
+            }
             chart.fit();
             p.charts.push(chart);
         }

@@ -984,7 +984,7 @@ impl Canvas {
         let name = match target {
             Rename::Project => self.project().name.clone(),
             Rename::Table(i) => self.project().tables[i].name.clone(),
-            Rename::Chart(i) => self.project().chart_title(i).to_owned(),
+            Rename::Chart(i) => self.project().chart_title(i),
             Rename::Axis(id, side) => self.axis_value(id, side),
             Rename::AxisTitle(id, y) => self.axis_title(id, y),
         };

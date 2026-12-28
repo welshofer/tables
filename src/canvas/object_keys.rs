@@ -14,6 +14,9 @@ impl Canvas {
             return;
         }
         if tx.focus_within("inspector-content") {
+            if self.wording.as_ref().is_some_and(|d| d.function.is_some()) {
+                self.done_typing(tx);
+            }
             tx.blur();
         } else {
             self.finish(true, tx);

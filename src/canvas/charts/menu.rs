@@ -20,12 +20,22 @@ impl Canvas {
             self.select_chart(i, tx);
         }
         let words = self.project().charts[i].kind == ChartKind::Text;
-        let edit = if words { "Edit Text" } else { "Edit Data" };
+        let plot = self.project().charts[i].plot.is_some();
+        let edit = if words {
+            "Edit Text"
+        } else if plot {
+            "Edit Function"
+        } else {
+            "Edit Data"
+        };
         let menu = PopupMenu::new().item(PopupItem::new("edit-object", edit));
         let menu = if words {
             menu
         } else {
-            menu.item(PopupItem::new("rename-chart", "Rename Chart"))
+            menu.item(PopupItem::new(
+                "rename-chart",
+                if plot { "Rename Plot" } else { "Rename Chart" },
+            ))
         };
         let menu = menu
             .separator()
@@ -39,7 +49,10 @@ impl Canvas {
                 return;
             };
             let current_words = s.projects[p].charts[i].kind == ChartKind::Text;
-            if matches!(picked, "edit-object" | "rename-chart") && words != current_words {
+            let current_plot = s.projects[p].charts[i].plot.is_some();
+            if matches!(picked, "edit-object" | "rename-chart")
+                && (words != current_words || plot != current_plot)
+            {
                 s.refuse("This object has changed. Open its menu again.", tx);
                 return;
             }

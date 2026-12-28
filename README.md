@@ -324,6 +324,12 @@ Manual checking still offers corrections when checking while typing is off, and 
 
 **Insert → Text Box**, in the toolbar or menu bar, adds a heading or an explanation beside your tables. Type, then press Escape or click elsewhere. Double-click it or press Return to go on. Drag a side to change its width; its height follows. The commands for text in the menus and the inspector set its size, style and colors, also while you type. It is moved, lined up, duplicated and deleted like a chart, and stays on this Mac.
 
+### Function plots
+
+**Insert → Function Plot** draws a function such as `sin(x)` or `x^2 - 4`. Type in the inspector and the curve follows; Return keeps it and Escape cancels. Move, resize, duplicate and rename it like a chart, or double-click the curve to edit it.
+
+Functions use math notation: `-x^2` is negative, `2x` multiplies and angles are in radians. Powers, roots, logarithms, trigonometric functions, `abs`, `sign`, `floor`, `min`, `max`, and `pi` are available; `x!` has values at whole numbers. The plot shows x from −10 to 10, with automatic vertical axes and breaks at poles or jumps. More functions in one plot and your own ranges follow in separate changes.
+
 ### Linked charts
 
 Select Revenue A1 through D5 and choose **Insert → Chart → Column** to compare sales, costs and profit by channel. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Insert → Chart** uses the table and skips a recognized closing total.

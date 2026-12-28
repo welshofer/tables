@@ -122,6 +122,7 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Donut", "add-chart-donut", ""),
                 ],
             ),
+            Do("Function Plot", "add-plot", ""),
             Do("Text Box", "add-text", ""),
             More(
                 "Shape",
@@ -1066,7 +1067,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "open" | "import" | "add-text" | "shortcuts" => true,
+            | "open" | "import" | "add-text" | "add-plot" | "shortcuts" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1293,6 +1294,7 @@ impl Canvas {
                 let i = self.styled_tables()[0];
                 self.begin_caption(self.project().tables[i].id, tx);
             }
+            "add-plot" => self.add_plot(tx),
             "copy-style" => self.copy_style(tx),
             "paste-style" => self.paste_style(tx),
             "add-chart-bar" => self.add_chart_of(ChartKind::Bar, tx),

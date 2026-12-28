@@ -4,6 +4,253 @@ use crate::engine::Value;
 const A2: Pos = Pos::new(0, 1);
 
 #[test]
+fn empty_rows_preview_keeps_notes_hidden_ids_footer_and_a_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["Name", "ID"],
+            ["A", 1],
+            [null, null],
+            [null, null],
+            [null, 7],
+            [null, null],
+            [null, null],
+            ["Total", "=SUM(B2:B7)"]
+        ]),
+        true,
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[2];
+        t.hidden_rows.insert(5);
+        t.hidden_cols.insert(1);
+        t.sheet.set_note(Pos::new(0, 3), Some("Keep this row."));
+        t.sheet
+            .restyle(Rect::cell(Pos::new(0, 6)), |style| style.bold = true);
+        p.recalculate();
+    });
+    w.run("empty-rows");
+    split_message(&mut w, "2 empty rows can be deleted.");
+    assert_eq!(w.rt.state.project().tables[2].rows, 8);
+    for _ in 0..4 {
+        let tree = w.rt.accessibility_tree();
+        if tree
+            .nodes
+            .iter()
+            .any(|(id, n)| *id == tree.focus && n.label() == Some("Delete Rows"))
+        {
+            break;
+        }
+        w.press(Key::Tab);
+    }
+    w.press(Key::Enter);
+    let p = w.rt.state.project();
+    let t = &p.tables[2];
+    assert_eq!(
+        (t.rows, t.cols, t.footer, t.sheet.header),
+        (6, 2, true, true)
+    );
+    assert_eq!(t.sheet.note(Pos::new(0, 2)), Some("Keep this row."));
+    assert_eq!(t.hidden_rows, BTreeSet::from([4]));
+    assert_eq!(p.results.value(2, Pos::new(1, 3)), Value::Num(7.0));
+    assert_eq!(p.results.value(2, Pos::new(1, 5)), Value::Num(8.0));
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .starts_with("2 empty rows deleted")
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].rows, 8);
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 6))
+            .bold
+    );
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[2].rows, 6);
+}
+
+#[test]
+fn empty_rows_keeps_one_visible_body_row_and_a_one_row_table() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["Value"], [null], [null], [null], [null]]),
+        true,
+    );
+    w.run("empty-rows");
+    split_message(&mut w, "2 empty rows can be deleted.");
+    w.rt.click("duplicates-delete");
+    assert_eq!(
+        (
+            w.rt.state.project().tables[2].rows,
+            w.rt.state.project().tables[2].footer
+        ),
+        (3, true)
+    );
+    w.run("empty-rows");
+    split_message(&mut w, "0 empty rows can be deleted.");
+    w.rt.click("duplicates-cancel");
+    let mut w = Window::open();
+    duplicate_table(&mut w, serde_json::json!([["Value"], [null]]), false);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].sheet.header = false;
+        p.tables[2].sheet.enter(Pos::new(0, 0), "");
+        p.tables[2].rows = 1;
+        p.active = (2, Pos::new(0, 0));
+        p.far = None;
+        p.recalculate();
+    });
+    w.run("empty-rows");
+    split_message(&mut w, "0 empty rows can be deleted.");
+    w.rt.click("duplicates-delete");
+    assert_eq!(w.rt.state.project().tables[2].rows, 1);
+}
+
+#[test]
+fn empty_rows_pending_table_cuts_do_not_change_a_summarys_formulas() {
+    for opened in [false, true] {
+        let mut w = Window::open();
+        w.drag(w.at("table-0-A3"), w.at("table-0-D3"));
+        w.press(Key::Backspace);
+        assert_eq!(
+            w.rt.state.project().results.value(1, B2),
+            Value::Num(8800.0)
+        );
+        if opened {
+            w.run("empty-rows");
+        }
+        w.rt.update(|s, tx| {
+            s.project_mut().selected = vec![1];
+            tx.blur();
+        });
+        w.shortcut('x');
+        assert_eq!(w.rt.state.project().tables.len(), 1);
+        assert!(w.rt.state.table_clip.is_some());
+        w.rt.update(|s, tx| s.jump_table(0, tx));
+        if !opened {
+            w.run("empty-rows");
+        }
+        if w.rt.state.duplicates.is_some() {
+            w.rt.click("duplicates-delete");
+        }
+        assert_eq!(w.rt.state.project().tables[0].rows, 6);
+        assert!(w.rt.state.notice.as_ref().unwrap().contains("copy a cell"));
+        w.shortcut('v');
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+        assert_eq!(
+            w.rt.state.project().results.value(1, B2),
+            Value::Num(8800.0)
+        );
+    }
+}
+
+#[test]
+fn empty_rows_table_copies_are_cleared_after_undo_or_redo_before_removal() {
+    for stage in ["undo-paste", "redo-paste", "undo-cut"] {
+        let mut w = Window::open();
+        w.drag(w.at("table-0-A3"), w.at("table-0-D3"));
+        w.press(Key::Backspace);
+        w.rt.update(|s, tx| {
+            s.project_mut().selected = vec![1];
+            tx.blur();
+        });
+        w.shortcut('x');
+        if stage == "undo-cut" {
+            w.shortcut('z');
+        } else {
+            w.shortcut('v');
+            w.shortcut('z');
+            if stage == "redo-paste" {
+                w.run("redo");
+            }
+        }
+        w.rt.update(|s, tx| s.jump_table(0, tx));
+        w.run("empty-rows");
+        if w.rt.state.duplicates.is_some() {
+            w.rt.click("duplicates-delete");
+        }
+        assert_eq!(w.rt.state.project().tables[0].rows, 6, "{stage}");
+        if w.rt.state.project().tables.len() == 1 {
+            w.shortcut('v');
+        }
+        assert_eq!(
+            w.rt.state.project().results.value(1, B2),
+            Value::Num(8800.0)
+        );
+        w.rt.click("table-0-A2");
+        w.shortcut('c');
+        assert!(w.rt.state.table_clip.is_none());
+        w.run("empty-rows");
+        w.rt.click("duplicates-delete");
+        assert_eq!(w.rt.state.project().tables[0].rows, 5);
+        assert_eq!(
+            w.rt.state.project().results.value(1, B2),
+            Value::Num(8800.0)
+        );
+    }
+}
+
+#[test]
+fn empty_rows_cancel_stale_previews_formulas_cuts_and_pivots_keep_data() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["Value"], ["=\"\""], [null], [null]]),
+        false,
+    );
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2]
+            .sheet
+            .set_note(Pos::new(0, 2), Some("Keep."))
+    });
+    w.run("empty-rows");
+    split_message(&mut w, "1 empty row can be deleted.");
+    w.rt.click("duplicates-cancel");
+    assert_eq!(w.rt.state.project().tables[2].rows, 4);
+    w.run("empty-rows");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].sheet.enter(Pos::new(0, 3), "New");
+        s.project_mut().recalculate();
+    });
+    w.rt.click("duplicates-delete");
+    assert!(w.rt.state.notice.is_some());
+    assert_eq!(w.rt.state.project().tables[2].rows, 4);
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(A2), "=\"\"");
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.note(Pos::new(0, 2)),
+        Some("Keep.")
+    );
+    w.shortcut('x');
+    w.run("empty-rows");
+    assert!(
+        w.rt.state.duplicates.is_none()
+            && w.rt
+                .state
+                .notice
+                .as_ref()
+                .unwrap()
+                .contains("Finish the cut-and-paste")
+    );
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("empty-rows"));
+    w.run("empty-rows");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.duplicates.is_none());
+}
+
+#[test]
 fn clean_text_trim_keeps_formulas_styles_notes_headers_and_a_saved_undo() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

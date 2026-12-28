@@ -17,6 +17,7 @@ pub(super) struct Draft {
     labels: Vec<String>,
     rows: Vec<u32>,
     skipped: usize,
+    empty: bool,
 }
 
 fn button(
@@ -58,9 +59,57 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 impl Draft {
+    fn noun(&self) -> &'static str {
+        if self.empty {
+            "empty row"
+        } else {
+            "duplicate row"
+        }
+    }
+
+    fn found(&self) -> String {
+        if self.empty {
+            format!("{} can be deleted.", count(self.rows.len(), self.noun()))
+        } else {
+            let mut found = format!(
+                "{} found. The first row stays.",
+                count(self.rows.len(), self.noun())
+            );
+            if self.skipped > 0 {
+                found.push_str(&format!(
+                    " {} with errors skipped.",
+                    count(self.skipped, "row")
+                ));
+            }
+            found
+        }
+    }
+
     fn refresh(&mut self) {
         self.rows.clear();
         self.skipped = 0;
+        if self.empty {
+            let filled: BTreeSet<_> = self
+                .before
+                .sheet
+                .cells()
+                .iter()
+                .filter(|(at, cell)| {
+                    at.col < self.before.cols && (!cell.input.is_empty() || cell.note.is_some())
+                })
+                .map(|(at, _)| at.row)
+                .collect();
+            self.rows = self
+                .values
+                .iter()
+                .map(|(r, _)| *r)
+                .filter(|r| !filled.contains(r))
+                .collect();
+            if self.rows.len() == self.values.len() && !self.rows.is_empty() {
+                self.rows.remove(0);
+            }
+            return;
+        }
         if self.columns.is_empty() {
             return;
         }
@@ -110,9 +159,30 @@ impl Draft {
 }
 
 impl Canvas {
+    fn tidy_cut_waiting(&self) -> bool {
+        self.table_clip.is_some() || (0..self.project().tables.len()).any(|i| self.cut_from(i))
+    }
+
+    fn refuse_tidy_cut(&mut self, tx: &mut Tx) {
+        let message = if self.table_clip.is_some() {
+            "Finish any table cut, then copy a cell before removing rows."
+        } else {
+            "Finish the cut-and-paste operation before removing rows."
+        };
+        self.refuse(message, tx);
+    }
+
     pub(super) fn show_duplicates(&mut self, tx: &mut Tx) {
+        self.show_rows(false, tx);
+    }
+
+    pub(super) fn show_empty_rows(&mut self, tx: &mut Tx) {
+        self.show_rows(true, tx);
+    }
+
+    fn show_rows(&mut self, empty: bool, tx: &mut Tx) {
         let Some(i) = self.transpose_choice() else {
-            self.refuse("Select one table to find duplicate rows.", tx);
+            self.refuse("Select one table to find rows to remove.", tx);
             return;
         };
         let p = self.project();
@@ -123,16 +193,13 @@ impl Canvas {
         }
         if t.sheet_id.is_some() {
             self.refuse(
-                "Duplicate this Google-linked table before deleting duplicate rows.",
+                "Duplicate this Google-linked table before removing rows.",
                 tx,
             );
             return;
         }
-        if self.cut_from(i) {
-            self.refuse(
-                "Finish the cut-and-paste operation before deleting duplicate rows.",
-                tx,
-            );
+        if self.cut_from(i) || (empty && self.tidy_cut_waiting()) {
+            self.refuse_tidy_cut(tx);
             return;
         }
         let last = t
@@ -157,7 +224,7 @@ impl Canvas {
             .map(|r| {
                 (
                     r,
-                    (0..t.cols)
+                    (0..if empty { 0 } else { t.cols })
                         .map(|c| p.results.value(i, Pos::new(c, r)))
                         .collect(),
                 )
@@ -190,8 +257,12 @@ impl Canvas {
             labels,
             rows: vec![],
             skipped: 0,
+            empty,
         };
         draft.refresh();
+        if empty {
+            tx.announce(draft.found(), LiveRegion::Polite);
+        }
         self.duplicates = Some(draft);
         tx.focus("duplicates-cancel", false);
         tx.instant();
@@ -227,6 +298,11 @@ impl Canvas {
     }
 
     fn delete_duplicates(&mut self, tx: &mut Tx) {
+        if self.duplicates.as_ref().is_some_and(|d| d.empty) && self.tidy_cut_waiting() {
+            self.dismiss_duplicates(tx);
+            self.refuse_tidy_cut(tx);
+            return;
+        }
         let Some(draft) = self.duplicates.take() else {
             return;
         };
@@ -236,6 +312,8 @@ impl Canvas {
             && i.is_some_and(|i| {
                 draft.before.same(&p.tables[i])
                     && p.tables[i].sheet_id.is_none()
+                    && p.tables[i].pivot.is_none()
+                    && draft.rows.iter().all(|&r| p.tables[i].row_visible(r))
                     && draft.values.iter().all(|(r, values)| {
                         values
                             .iter()
@@ -245,14 +323,22 @@ impl Canvas {
             });
         if !valid {
             self.refuse(
-                "The table changed while the preview was open. Find duplicate rows again.",
+                "The table changed while the preview was open. Find rows again.",
                 tx,
             );
             tx.blur();
             return;
         }
         if draft.rows.is_empty() {
-            self.say("No duplicate rows found.".into(), tx);
+            self.say(
+                if draft.empty {
+                    "No empty rows can be deleted."
+                } else {
+                    "No duplicate rows found."
+                }
+                .into(),
+                tx,
+            );
             tx.blur();
             return;
         }
@@ -296,7 +382,7 @@ impl Canvas {
         }
         tx.blur();
         self.say(
-            format!("{} deleted.", count(draft.rows.len(), "duplicate row")),
+            format!("{} deleted.", count(draft.rows.len(), draft.noun())),
             tx,
         );
         tx.instant();
@@ -306,7 +392,7 @@ impl Canvas {
 pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     let draft = s.duplicates.as_ref()?;
     let kit = ui::kit(t);
-    let boxes = (0..draft.before.cols).map(|c| {
+    let boxes = (0..draft.before.cols).filter(|_| !draft.empty).map(|c| {
         Checkbox::new(draft.columns.contains(&c))
             .label(draft.labels[c as usize].clone())
             .on_toggle_tx(move |s: &mut Canvas, tx: &mut Tx| {
@@ -317,32 +403,105 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             .h(26.0)
     });
     let width = 460.0_f32.min(w - 32.0);
-    let height = 440.0_f32.min(h - 32.0);
-    let mut found = format!(
-        "{} found. The first row stays.",
-        count(draft.rows.len(), "duplicate row")
+    let height = (if draft.empty { 280.0_f32 } else { 440.0_f32 }).min(h - 32.0);
+    let title = if draft.empty {
+        "Delete Empty Rows"
+    } else {
+        "Delete Duplicate Rows"
+    };
+    let found = draft.found();
+    let detail = if draft.empty {
+        "Only visible body rows with no typed values or notes are removed. Formatting is ignored. One visible body row stays if all are empty."
+    } else {
+        "Compare the checked columns’ values, not formatting. Only visible body rows with a checked value are compared; all columns includes hidden columns. Whole duplicate rows and their notes are deleted."
+    };
+    let numbers = draft
+        .rows
+        .iter()
+        .take(8)
+        .map(|r| (r + 1).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let numbers = format!(
+        "Rows to delete: {numbers}{}",
+        if draft.rows.len() > 8 { ", …" } else { "" }
     );
-    if draft.skipped > 0 {
-        found.push_str(&format!(
-            " {} with errors skipped.",
-            count(draft.skipped, "row")
-        ));
-    }
-    Some(col().key("duplicates-dialog").role("dialog").label("Delete Duplicate Rows")
-        .modal_tx(true, Canvas::dismiss_duplicates)
-        .absolute((w - width) / 2.0, (h - height) / 2.0).size(width, height)
-        .padding(16.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.edge)
-        .child(text("Delete Duplicate Rows").font(font(16.0, 650.0)).color(t.text))
-        .child(text(found.clone()).label(found)
-            .key("duplicates-count").role("status").font(font(13.0, 450.0)).color(t.text))
-        .child(text("Compare the checked columns’ values, not formatting. Only visible body rows with a checked value are compared; all columns includes hidden columns. Whole duplicate rows and their notes are deleted.")
-            .font(font(12.0, 400.0)).color(t.muted).max_lines(4))
-        .child(row().gap(8.0)
-            .child(button(t, "duplicates-all", "Use All Columns", |s, tx| s.duplicate_columns(None, false, tx)))
-            .child(button(t, "duplicates-selected", "Use Selected Columns", |s, tx| s.duplicate_columns(None, true, tx))
-                .disabled(draft.selected.is_empty())))
-        .child(col().key("duplicates-columns").gap(4.0).grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).children(boxes))
-        .child(row().gap(8.0)
-            .child(button(t, "duplicates-cancel", "Cancel", Canvas::dismiss_duplicates))
-            .child(button(t, "duplicates-delete", "Delete Rows", Canvas::delete_duplicates).disabled(draft.rows.is_empty()))))
+    Some(
+        col()
+            .key("duplicates-dialog")
+            .role("dialog")
+            .label(title)
+            .modal_tx(true, Canvas::dismiss_duplicates)
+            .absolute((w - width) / 2.0, (h - height) / 2.0)
+            .size(width, height)
+            .padding(16.0)
+            .gap(10.0)
+            .radius(12.0)
+            .fill(t.panel)
+            .border(1.0, t.edge)
+            .child(text(title).font(font(16.0, 650.0)).color(t.text))
+            .child(
+                text(found.clone())
+                    .label(found)
+                    .key("duplicates-count")
+                    .role("status")
+                    .font(font(13.0, 450.0))
+                    .color(t.text),
+            )
+            .child(
+                text(detail)
+                    .font(font(12.0, 400.0))
+                    .color(t.muted)
+                    .max_lines(4),
+            )
+            .children((!draft.empty).then(|| {
+                row()
+                    .gap(8.0)
+                    .child(button(t, "duplicates-all", "Use All Columns", |s, tx| {
+                        s.duplicate_columns(None, false, tx)
+                    }))
+                    .child(
+                        button(t, "duplicates-selected", "Use Selected Columns", |s, tx| {
+                            s.duplicate_columns(None, true, tx)
+                        })
+                        .disabled(draft.selected.is_empty()),
+                    )
+            }))
+            .children((draft.empty && !draft.rows.is_empty()).then(|| {
+                text(numbers.clone())
+                    .label(numbers)
+                    .font(font(13.0, 400.0))
+                    .color(t.text)
+            }))
+            .child(
+                col()
+                    .key("duplicates-columns")
+                    .gap(4.0)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .children(boxes),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button(
+                        t,
+                        "duplicates-cancel",
+                        "Cancel",
+                        Canvas::dismiss_duplicates,
+                    ))
+                    .child(
+                        button(
+                            t,
+                            "duplicates-delete",
+                            "Delete Rows",
+                            Canvas::delete_duplicates,
+                        )
+                        .disabled(draft.rows.is_empty()),
+                    ),
+            ),
+    )
 }

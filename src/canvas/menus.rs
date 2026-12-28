@@ -157,6 +157,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Rows", "delete-rows", ""),
             Do("Delete Columns", "delete-cols", ""),
             Do("Delete Duplicate Rows…", "delete-duplicates", ""),
+            Do("Find Empty Rows…", "empty-rows", ""),
             Do("Split Column…", "split-column", ""),
             More(
                 "Clean Up Text",
@@ -1042,7 +1043,7 @@ impl Canvas {
                     && self.chart_data.is_none()
             }
             "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
-            "delete-duplicates" => {
+            "delete-duplicates" | "empty-rows" => {
                 self.transpose_choice().is_some()
                     && !self.is_typing()
                     && !self.link_draft
@@ -1185,6 +1186,7 @@ impl Canvas {
             "spelling" => self.toggle_spelling(tx),
             "spelling-next" => self.check_spelling(tx),
             "delete-duplicates" => self.show_duplicates(tx),
+            "empty-rows" => self.show_empty_rows(tx),
             "split-column" => self.show_split(tx),
             "trim-text" | "upper-text" | "lower-text" | "title-text" => self.clean_text(id, tx),
             "join-space" | "join-comma" | "join-none" => self.join_columns(id, tx),

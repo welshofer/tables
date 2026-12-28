@@ -59,6 +59,7 @@ impl Canvas {
                     (from + 1) % count
                 };
                 let p = self.project_mut();
+                p.mixed.clear();
                 p.selected.clear();
                 p.chart = None;
                 let (at, size) = if next < p.tables.len() {

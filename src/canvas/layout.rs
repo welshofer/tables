@@ -382,7 +382,8 @@ impl Canvas {
     }
 
     fn dragging(&self) -> bool {
-        self.panning
+        self.mixed_gesture.is_some()
+            || self.panning
             || !self.drag_origins.is_empty()
             || self.resizing.is_some()
             || self.pull.is_some()
@@ -473,6 +474,10 @@ impl Canvas {
     }
 
     pub(super) fn drag(&mut self, table: Option<usize>, d: &mut Drag, tx: &mut Tx) {
+        let layer = table.map(|i| super::layers::Layer::Table(self.project().tables[i].id));
+        if self.mixed_drag(layer, d, tx) {
+            return;
+        }
         let extend = d.press_mods.shift || d.press_mods.cmd;
         if let Some(i) = table {
             let p = self.project();
@@ -659,6 +664,9 @@ impl Canvas {
     }
 
     pub(super) fn resize(&mut self, i: usize, axis: Option<bool>, d: &mut Drag, tx: &mut Tx) {
+        if self.unavailable_mixed(tx) {
+            return;
+        }
         if self.refuse_locked(self.project().tables[i].locked, tx) {
             self.pressing = d.phase != Phase::Up;
             return;

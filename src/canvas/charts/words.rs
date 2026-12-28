@@ -239,7 +239,10 @@ impl Canvas {
 pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     let chart = &s.project().charts[i];
     let (project, id) = (s.project().id, chart.id);
-    let selected = s.project().chart == Some(i);
+    let selected = s.project().chart == Some(i)
+        || s.project()
+            .mixed
+            .contains(&crate::canvas::layers::Layer::Chart(chart.id));
     let draft = s.wording.as_ref().filter(|draft| draft.chart == chart.id);
     let (style, [w, mut h]) = (&chart.style, chart.size);
     let ink = style

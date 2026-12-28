@@ -51,6 +51,7 @@ mod layout;
 mod links;
 mod locks;
 mod menus;
+mod mixed;
 mod moving;
 mod names;
 mod notes;
@@ -425,6 +426,7 @@ struct Project {
     tables_expanded: bool,
     order: Vec<usize>,
     stacking: Vec<layers::Layer>,
+    mixed: Vec<layers::Layer>,
     results: calc::Results,
     decimal_cache: Cell<Option<formats::DecimalCache>>,
     number_cache: std::cell::RefCell<Option<number_options::Cache>>,
@@ -464,6 +466,7 @@ impl Project {
             name,
             order: (0..tables.len()).collect(),
             stacking: tables.iter().map(|t| layers::Layer::Table(t.id)).collect(),
+            mixed: vec![],
             tables,
             tables_expanded: true,
             results: calc::Results::default(),
@@ -561,6 +564,7 @@ fn count(n: usize, what: &str) -> String {
 }
 
 struct Canvas {
+    mixed_gesture: Option<mixed::Gesture>,
     agent_staging: bool,
     agents: agent_settings::Settings,
     connections: Option<agent_connections::Connections>,
@@ -709,6 +713,7 @@ impl Canvas {
     fn with_projects(projects: Vec<Project>) -> Self {
         Self {
             agent_staging: false,
+            mixed_gesture: None,
             agents: Default::default(),
             connections: None,
             storage: None,
@@ -1302,6 +1307,24 @@ impl Canvas {
         if self.command_blocked() {
             return false;
         }
+        if !self.project().mixed.is_empty()
+            && !(ev.mods.cmd || ev.mods.ctrl)
+            && let Some((dx, dy)) = grid::arrow(&ev.key)
+        {
+            let step = if ev.mods.shift { 10.0 } else { 1.0 };
+            self.nudge_mixed([dx as f32 * step, dy as f32 * step], tx);
+            return true;
+        }
+        if !self.project().mixed.is_empty()
+            && matches!(
+                ev.key,
+                Key::Delete | Key::Backspace | Key::Enter | Key::Command('d' | 'c' | 'x' | 'v')
+            )
+        {
+            self.notice = Some("Select one object to use this command.");
+            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+            return true;
+        }
         if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
             && let Some(id) = tx
                 .focused()
@@ -1539,6 +1562,7 @@ impl Canvas {
             return false;
         }
         if ev.key == Key::Escape {
+            self.project_mut().mixed.clear();
             self.clip = None;
             self.notice = None;
             let p = self.project_mut();

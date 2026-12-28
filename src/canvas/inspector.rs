@@ -140,7 +140,10 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (key, title, description, controls) = if let Some(i) = p.chosen_pivot() {
+    let (key, title, description, controls) = if !p.mixed.is_empty() {
+        ("mixed-inspector", "Objects", format!("{} objects selected", p.object_selection().len()),
+         text("Drag a selected object to move the selection. Arrow keys move one point, or ten with Shift.").w_full().wrap().font(font(13.0, 400.0)).color(t.muted))
+    } else if let Some(i) = p.chosen_pivot() {
         let source = p.pivot_source(i).map(|i| &p.tables[i].name);
         let what = source.map_or_else(String::new, |name| format!("Summary of {name}"));
         let rule = || el().w_full().h(1.0).fill(t.edge).mt(4.0).mb(16.0);

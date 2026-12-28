@@ -877,6 +877,12 @@ pub(super) fn duplicate(source: &Project) -> Project {
         .into_iter()
         .map(|layer| layer.with_id(layers[&layer]))
         .collect();
+    copy.mixed = source
+        .object_selection()
+        .into_iter()
+        .filter(|_| !source.mixed.is_empty())
+        .filter_map(|l| layers.get(&l).map(|id| l.with_id(*id)))
+        .collect();
     copy.chart = source.chart;
     copy.recalculate();
     copy

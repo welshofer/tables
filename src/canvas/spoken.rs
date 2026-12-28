@@ -74,6 +74,12 @@ impl Project {
 
     /// What is selected, if that is more than the one thing VoiceOver goes to by itself.
     fn selection_name(&self) -> Option<String> {
+        if !self.mixed.is_empty() {
+            return Some(format!(
+                "{} objects selected",
+                self.object_selection().len()
+            ));
+        }
         let range = self.range();
         let cells = u64::from(range.rows()) * u64::from(range.cols());
         match self.selected.len() {
@@ -101,6 +107,31 @@ impl Canvas {
     /// `e` had the keyboard.
     pub(super) fn reachable(&self, e: El, at: At) -> El {
         let e = pressable(e);
+        let p = self.project();
+        let object = match at {
+            At::Table(i) => Some((
+                super::layers::Layer::Table(p.tables[i].id),
+                p.selected.contains(&i),
+            )),
+            At::Chart(i) => Some((
+                super::layers::Layer::Chart(p.charts[i].id),
+                p.chart == Some(i),
+            )),
+            _ => None,
+        };
+        let e = if let Some((layer, selected)) = object {
+            e.a11y_action(
+                "select-together",
+                if selected || p.mixed.contains(&layer) {
+                    "Remove from Selection"
+                } else {
+                    "Add to Selection"
+                },
+                move |s: &mut Canvas, tx| s.toggle_object(layer, tx),
+            )
+        } else {
+            e
+        };
         if self.is_at(at) { e.a11y_focused() } else { e }
     }
 
@@ -143,7 +174,11 @@ impl Canvas {
     /// VoiceOver presses a cell, a heading, the title of a table or a chart, which does what a
     /// click does.
     pub(super) fn press_named(&mut self, key: &str, action: Action, tx: &mut Tx) -> bool {
-        if action != Action::Click || self.moving.is_some() || self.carrying.is_some() {
+        if action != Action::Click
+            || self.moving.is_some()
+            || self.carrying.is_some()
+            || self.pressing
+        {
             return false;
         }
         let p = self.project();
@@ -160,6 +195,10 @@ impl Canvas {
         if kind != Some("table") || i >= p.tables.len() {
             return false;
         }
+        if name.is_empty() {
+            self.jump_table(i, tx);
+            return true;
+        }
         if matches!(name, "add-column" | "add-row") {
             self.add_end(i, name == "add-column", tx);
             return true;
@@ -169,7 +208,7 @@ impl Canvas {
             (Some(col), _) => Some(Target::Column(col)),
             (_, Some(row)) => Some(Target::Row(row)),
             _ if name == "corner" => Some(Target::All),
-            _ if name == "title" => None,
+            _ if matches!(name, "" | "title") => None,
             _ => match &names::references(&format!("={name}"))[..] {
                 [one] if one.name.is_none() => Some(Target::Cell(one.reference.rect().min)),
                 _ => return false,

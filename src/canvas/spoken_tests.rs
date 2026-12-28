@@ -48,6 +48,55 @@ impl Window {
 }
 
 #[test]
+fn mixed_objects_voiceover_selects_at_overview_zoom_and_tab_leaves_the_group() {
+    use rune::a11y::ActionData;
+    for shape in [false, true] {
+        let mut w = Window::listened();
+        if shape {
+            w.act("shape-rectangle");
+        } else {
+            w.rt.click("table-0-title");
+        }
+        w.act("fit");
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.zoom = 0.2;
+            p.pan_to([layout::EDGE / p.zoom; 2]);
+        });
+        w.rt.frame(FRAME);
+        let tree = w.rt.accessibility_tree();
+        let mut nodes = tree.nodes.iter();
+        let node = nodes.find(|(_, n)| n.author_id() == Some("table-1"));
+        let actions = node.unwrap().1.custom_actions();
+        let title = "Add to Selection";
+        let action = actions.iter().find(|a| a.description == title).unwrap().id;
+        let data = Some(ActionData::CustomAction(action));
+        assert!(w.rt.accessibility_action("table-1", Action::CustomAction, data));
+        assert!(w.told().contains("2 "));
+        let positions = |w: &Window| {
+            let p = w.rt.state.project();
+            let at = p.tables[0].position.get();
+            let other = p.charts.first().map_or(at, |c| c.position.get());
+            [p.tables[1].position.get(), other]
+        };
+        let before = positions(&w);
+        let from = w.at("table-1");
+        w.drag(from, (from.0 + 20.0, from.1));
+        let moved = positions(&w);
+        assert_eq!(moved, before.map(|[x, y]| [x + 100.0, y]));
+        assert_eq!(w.rt.state.project().zoom, 0.2);
+        w.press(Key::Tab);
+        assert!(w.rt.state.project().mixed.is_empty());
+        assert_eq!(w.rt.state.project().selected, [0]);
+        w.press(Key::Right);
+        assert_eq!(positions(&w)[0], moved[0]);
+        if shape {
+            assert_eq!(positions(&w)[1], moved[1]);
+        }
+    }
+}
+
+#[test]
 fn voiceover_goes_to_what_is_selected_and_can_press_it() {
     let mut w = Window::listened();
     assert_eq!(w.at_now(), "B2, $4,800.00");

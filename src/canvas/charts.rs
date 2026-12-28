@@ -366,6 +366,7 @@ impl Canvas {
     }
 
     pub(super) fn deselect_chart(&mut self) {
+        self.project_mut().mixed.clear();
         self.end_text();
         self.chart_data = None;
         if self.project().chart.is_some() {
@@ -459,6 +460,9 @@ impl Canvas {
     }
 
     pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
+        if self.unavailable_mixed(tx) {
+            return;
+        }
         if self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }
@@ -935,7 +939,8 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
             let named = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
             let named = functions.as_deref().unwrap_or(named);
             let title = chart.title.as_deref().unwrap_or(named);
-            let selected = p.chart == Some(i);
+            let selected =
+                p.chart == Some(i) || p.mixed.contains(&super::layers::Layer::Chart(chart.id));
             let card = el()
                 .key(format!("chart-{i}"))
                 .role("group")

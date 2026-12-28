@@ -984,6 +984,22 @@ impl Canvas {
         {
             return false;
         }
+        if !self.project().mixed.is_empty()
+            && !matches!(
+                id,
+                "undo"
+                    | "redo"
+                    | "fit"
+                    | "sidebar"
+                    | "inspector"
+                    | "focus-inspector"
+                    | "help"
+                    | "quick"
+                    | "duplicate-canvas"
+            )
+        {
+            return false;
+        }
         if self.agents.visible {
             return false;
         }

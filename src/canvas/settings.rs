@@ -1,8 +1,9 @@
-use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Table};
+use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Table, panel_controls};
 use crate::engine::Sheet;
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{ColorScheme, El, Key, TextEdit, Tx, col, row, text, text_input};
+use rune_kit::Checkbox;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -199,10 +200,18 @@ fn close(s: &mut Canvas, tx: &mut Tx) {
     tx.instant();
 }
 
-pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
+pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El> {
     let p = s.settings.panel.as_ref()?;
     let appearance = p.values.appearance;
     let currency = p.values.currency;
+    let label = |name: &str| {
+        row()
+            .w(92.0)
+            .h(30.0)
+            .items_center()
+            .justify_end()
+            .child(text(name.to_owned()).font(font(12.0, 400.0)).color(t.text))
+    };
     let mut body = col()
         .w_full()
         .gap(10.0)
@@ -230,36 +239,32 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
             ],
         ),
     ] {
-        let mut group = row()
-            .gap(6.0)
-            .child(text(name).font(font(12.0, 400.0)).color(t.text).w(80.0));
+        let mut group = panel_controls::segments(t, name);
         for (key, label, on) in choices {
-            group = group.child(
-                ui::button(t, key, label)
-                    .tab_always(true)
-                    .press_on_return()
-                    .role("radio")
-                    .checked(on)
-                    .px(8.0)
-                    .fill(if on { t.accent.alpha(0.15) } else { t.hover })
-                    .child(text(label).font(font(12.0, 400.0)).color(t.text))
-                    .on_press(move |s: &mut Canvas| {
-                        let Some(p) = &mut s.settings.panel else {
-                            return;
-                        };
-                        match key {
-                            "settings-system" => p.values.appearance = Appearance::System,
-                            "settings-light" => p.values.appearance = Appearance::Light,
-                            "settings-dark" => p.values.appearance = Appearance::Dark,
-                            "settings-dollar" => p.values.currency = Currency::Dollar,
-                            "settings-euro" => p.values.currency = Currency::Euro,
-                            "settings-pound" => p.values.currency = Currency::Pound,
-                            _ => p.values.currency = Currency::Yen,
-                        }
-                    }),
-            );
+            group = group.child(panel_controls::segment(t, key, label, on).on_press(
+                move |s: &mut Canvas| {
+                    let Some(p) = &mut s.settings.panel else {
+                        return;
+                    };
+                    match key {
+                        "settings-system" => p.values.appearance = Appearance::System,
+                        "settings-light" => p.values.appearance = Appearance::Light,
+                        "settings-dark" => p.values.appearance = Appearance::Dark,
+                        "settings-dollar" => p.values.currency = Currency::Dollar,
+                        "settings-euro" => p.values.currency = Currency::Euro,
+                        "settings-pound" => p.values.currency = Currency::Pound,
+                        _ => p.values.currency = Currency::Yen,
+                    }
+                },
+            ));
         }
-        body = body.child(group);
+        body = body.child(
+            row()
+                .items_center()
+                .gap(12.0)
+                .child(label(name))
+                .child(group.grow(1.0)),
+        );
     }
     let input = |key: &'static str, label: &'static str, value: &TextEdit, cols: bool| {
         text_input(value, font(12.0, 400.0))
@@ -268,6 +273,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
             .single_line()
             .size(64.0, 28.0)
             .px(6.0)
+            .radius(7.0)
+            .align_y(rune::Align::Center)
             .fill(t.field)
             .color(t.text)
             .on_edit_opt(move |s: &mut Canvas| {
@@ -285,12 +292,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
     body = body.child(
         row()
             .gap(8.0)
-            .child(
-                text("New Tables")
-                    .font(font(12.0, 400.0))
-                    .color(t.text)
-                    .w(80.0),
-            )
+            .items_center()
+            .child(label("New Tables").mr(4.0))
             .child(text("Columns").font(font(12.0, 400.0)).color(t.text))
             .child(input("settings-cols", "New Table Columns", &p.cols, true))
             .child(text("Rows").font(font(12.0, 400.0)).color(t.text))
@@ -309,19 +312,9 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
         ),
     ] {
         body = body.child(
-            ui::button(t, key, label)
-                .tab_always(true)
-                .press_on_return()
-                .role("checkbox")
-                .checked(on)
-                .px(8.0)
-                .fill(if on { t.accent.alpha(0.15) } else { t.hover })
-                .child(
-                    text(format!("{} {label}", if on { "✓" } else { "○" }))
-                        .font(font(12.0, 400.0))
-                        .color(t.text),
-                )
-                .on_press(move |s: &mut Canvas| {
+            Checkbox::new(on)
+                .label(label)
+                .on_toggle(move |s: &mut Canvas| {
                     let Some(p) = &mut s.settings.panel else {
                         return;
                     };
@@ -330,7 +323,12 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
                     } else {
                         p.values.complete = !p.values.complete;
                     }
-                }),
+                })
+                .build(&ui::kit(t))
+                .key(key)
+                .ml(104.0)
+                .tab_always(true)
+                .press_on_return(),
         );
     }
     body = body.child(
@@ -341,8 +339,10 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
             .child(
                 ui::button(t, "settings-cancel", "Cancel")
                     .tab_always(true)
-                    .press_on_return()
+                    .no_press_on_return()
                     .px(10.0)
+                    .min_w(72.0)
+                    .fill(t.field)
                     .child(text("Cancel").font(font(13.0, 400.0)).color(t.text))
                     .on_press(close),
             )
@@ -351,19 +351,27 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32) -> Option<El> {
                     .tab_always(true)
                     .press_on_return()
                     .px(10.0)
-                    .child(text("Done").font(font(13.0, 600.0)).color(t.text))
+                    .min_w(72.0)
+                    .default_button()
+                    .fill(t.accent)
+                    .child(text("Done").font(font(13.0, 600.0)).color(t.on_accent))
                     .on_press(Canvas::save_settings),
             ),
     );
     Some(
-        ui::panel(t)
-            .key("settings-panel")
-            .role("dialog")
-            .label("Settings")
-            .w(490.0_f32.min(width - 24.0))
-            .padding(16.0)
-            .anchored("toolbar", rune::Side::Bottom, rune::Align::Center, 6.0)
-            .modal_tx(true, close)
-            .child(body),
+        rune::el()
+            .absolute(0.0, 0.0)
+            .size(width, height)
+            .center()
+            .child(
+                ui::panel(t)
+                    .key("settings-panel")
+                    .role("dialog")
+                    .label("Settings")
+                    .w(490.0_f32.min(width - 24.0))
+                    .padding(16.0)
+                    .modal_tx(true, close)
+                    .child(body),
+            ),
     )
 }

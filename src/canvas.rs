@@ -66,6 +66,7 @@ mod objects;
 mod organize;
 mod overflow;
 mod painter;
+mod panel_controls;
 mod persistence;
 mod pivot;
 #[cfg(target_os = "macos")]

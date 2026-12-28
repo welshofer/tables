@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn polish_mac_panels_settings_align_and_default_done_keeps_a_draft() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("130");
+    w.shortcut(',');
+    let (r, _) = w.rt.presented("settings-panel").unwrap();
+    assert!((r[0] + r[2] / 2.0 - 665.0).abs() < 0.5 && (r[1] + r[3] / 2.0 - 370.0).abs() < 0.5);
+    let all = w.rt.elements();
+    let end = |name| {
+        let e = all
+            .iter()
+            .rev()
+            .find(|e| e.text.as_deref() == Some(name))
+            .unwrap();
+        e.rect[0] + e.rect[2]
+    };
+    assert!((end("Appearance") - end("Currency")).abs() < 0.5);
+    w.rt.update(|_, tx| tx.focus("settings-cancel", true));
+    w.press(Key::Enter);
+    assert!(w.rt.state.settings.panel.is_none());
+    w.keys("0\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "1300");
+}
+
+#[test]
+fn polish_mac_panels_inspector_popups_share_the_currency_field_background() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    let active = w.rt.state.project().active;
+    w.press(Key::Function(6));
+    let mut colors = vec![];
+    for key in ["format-style", "data-format", "cell-borders"] {
+        w.rt.update(|_, tx| tx.scroll_key_to(key, 0.0));
+        w.rt.frame(FRAME);
+        let (width, height, pixels) = w.rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap();
+        let at = ((height / 2) * width + width - 3) as usize * 4;
+        colors.push(pixels[at..at + 4].to_vec());
+    }
+    assert!(colors.iter().all(|c| c == &colors[0]));
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().active, active);
+}
+
+#[test]
 fn formula_view_keeps_copy_agent_reads_and_csv_exports_unchanged() {
     let (mut w, folder) = (Window::open(), Folder::new());
     let clipboard = rune::clipboard::memory();

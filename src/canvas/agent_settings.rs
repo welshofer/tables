@@ -1,6 +1,6 @@
 //! This Mac’s agent access is separate from the canvas library and undo.
 
-use super::Canvas;
+use super::{Canvas, panel_controls};
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{El, Tx, col, row, text};
@@ -189,28 +189,21 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         (Access::Read, "agents-read"),
         (Access::Change, "agents-change"),
     ];
-    let button = |key: &str, label: &str| {
-        ui::button(t, key, label)
-            .px(10.0)
-            .child(text(label.to_owned()).font(font(12.0, 550.0)).color(t.text))
-    };
     let width = 460.0_f32.min(w - 32.0);
     let height = 440.0_f32.min(h - 32.0);
-    Some(col().key("agents-dialog").role("dialog").label("Agents")
+    Some(rune::el().absolute(0.0, 0.0).size(w, h).center().child(ui::panel(t).key("agents-dialog").role("dialog").label("Agents")
         .modal_tx(true, Canvas::close_agents)
-        .absolute((w - width) / 2.0, (h - height) / 2.0).size(width, height)
-        .padding(16.0).gap(12.0).radius(12.0).fill(t.panel).border(1.0, t.edge)
+        .w(width).max_h(height).padding(16.0).child(col().w_full().gap(12.0)
+        .child(col().key("agents-body").w_full().max_h(height - 72.0).gap(12.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text("Agents").font(font(16.0, 650.0)).color(t.text))
         .child(text("Choose what local agents may do on this Mac. Changes take effect on their next call and do not change your canvases.")
             .font(font(13.0, 400.0)).color(t.muted).max_lines(3))
-        .child(row().gap(8.0).children(choices.map(|(access, key)| {
-            let label = if s.agents.access == access { format!("{} (Selected)", access.title()) } else { access.title().into() };
-            button(key, &label).disabled(s.agents.error.is_some()).on_press(move |s: &mut Canvas, tx: &mut Tx| s.agent_access(access, tx))
+        .child(panel_controls::segments(t, "Agent Access").children(choices.map(|(access, key)| {
+            panel_controls::segment(t, key, access.title(), s.agents.access == access).disabled(s.agents.error.is_some()).no_press_on_return().on_press(move |s: &mut Canvas, tx: &mut Tx| s.agent_access(access, tx))
         })))
         .children(s.agents.error.as_ref().or(s.agents.audit_error.as_ref()).map(|error| text(error.clone()).role("alert").color(t.danger).font(font(12.0, 400.0)).max_lines(3)))
-        .child(col().key("agents-body").grow(1.0).min_h(0.0).gap(12.0)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .children(super::agent_connections::panel(s, t))
+        .children(super::agent_connections::panel(s, t))
             .child(super::agent_changes::list(s, t)))
-        .child(button("agents-done", "Done").on_press(Canvas::close_agents)))
+        .child(row().child(rune::el().grow(1.0)).child(panel_controls::button(t, "agents-done", "Done", true).on_press(Canvas::close_agents))))))
 }

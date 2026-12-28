@@ -97,6 +97,8 @@ pub(super) fn button(s: &Canvas, t: &Theme) -> El {
         .unwrap();
     ui::button(t, "data-format", &format!("Data Format: {name}"))
         .w_full()
+        .px(10.0)
+        .fill(t.field)
         .tab_always(true)
         .press_on_return()
         .child(text(name).font(font(12.0, 500.0)).color(t.text).grow(1.0))

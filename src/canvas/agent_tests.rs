@@ -1,4 +1,42 @@
 use super::*;
+
+#[test]
+fn polish_mac_panels_agents_fit_their_contents_and_scroll_with_done_visible() {
+    let mut w = Window::open();
+    let active = w.rt.state.project().active;
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    w.script_menu("agents");
+    let (r, _) = w.rt.presented("agents-dialog").unwrap();
+    let (done, _) = w.rt.presented("agents-done").unwrap();
+    assert!(r[3] < 440.0 && done[0] > r[0] + r[2] / 2.0);
+    assert!(!w.rt.accessibility_json().to_string().contains("(Selected)"));
+    assert!(w.rt.accessibility_json().to_string().contains("radio"));
+    w.rt.update(|s, _| s.agents.changes = vec![s.agents.changes[0].clone(); 50]);
+    w.rt.frame(FRAME);
+    w.rt.update(|_, tx| tx.scroll_key_to("agents-change-49", 0.0));
+    w.rt.frame(FRAME);
+    let all = w.rt.elements();
+    for key in ["agents-change-49", "agents-done"] {
+        assert!(
+            all.iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .visible[3]
+                > 0.0
+        );
+    }
+    w.press(Key::Enter);
+    assert_eq!(
+        w.rt.state.agents.access().unwrap(),
+        super::agent_settings::Access::Change
+    );
+    assert!(!w.rt.state.agents.visible);
+    assert_eq!(w.rt.state.project().active, active);
+}
 use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
@@ -413,7 +451,8 @@ fn mcp_mc8_connects_claude_with_backups_and_preserves_classic_and_redo() {
     .unwrap();
     w.shortcut('z');
     w.script_menu("agents");
-    w.rt.click("agents-connect-claude");
+    w.rt.update(|_, tx| tx.focus("agents-connect-claude", true));
+    w.press(Key::Enter);
     let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved["mcpServers"]["tables-canvas"]["args"],

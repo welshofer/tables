@@ -212,7 +212,6 @@ fn fc2_all_menu_commands_respect_the_active_text_field() {
                 "find" | "find-replace" | "find-next" | "find-previous" => true,
                 "notices" | "agents" | "spelling" | "spelling-next" | "autocomplete" => true,
                 "zoom-in" | "zoom-out" | "zoom-reset" | "show-references" | "show-formulas" => true,
-                "settings" | "export-canvas" => true,
                 _ => false,
             };
             if !matches!(what, "cell" | "bar")

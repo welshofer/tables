@@ -1,13 +1,11 @@
 //! Only documented local configuration formats are changed; others get a command to copy.
 
-use super::Canvas;
+use super::{Canvas, panel_controls};
 use crate::{
     connect::{self, Kind},
     theme::{Theme, font},
-    ui,
 };
-use rune::{El, Tx, col, text};
-use rune_kit::Checkbox;
+use rune::{El, Tx, col, row, text};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -210,16 +208,33 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
         col()
             .gap(3.0)
             .child(
-                Checkbox::new(on)
-                    .label(title(kind))
-                    .on_toggle_tx(move |s: &mut Canvas, tx: &mut Tx| set(s, kind, !on, tx))
-                    .build(&ui::kit(t))
-                    .key(if kind == Kind::Claude {
-                        "agents-connect-claude"
-                    } else {
-                        "agents-connect-codex"
-                    })
-                    .disabled(a.state.is_err()),
+                row()
+                    .items_center()
+                    .child(
+                        text(title(kind))
+                            .font(font(12.0, 400.0))
+                            .color(t.text)
+                            .grow(1.0),
+                    )
+                    .child(
+                        panel_controls::button(
+                            t,
+                            if kind == Kind::Claude {
+                                "agents-connect-claude"
+                            } else {
+                                "agents-connect-codex"
+                            },
+                            if on { "Disconnect" } else { "Connect" },
+                            false,
+                        )
+                        .label(format!(
+                            "{} {}",
+                            if on { "Disconnect" } else { "Connect" },
+                            title(kind)
+                        ))
+                        .on_press(move |s: &mut Canvas, tx: &mut Tx| set(s, kind, !on, tx))
+                        .disabled(a.state.is_err()),
+                    ),
             )
             .children(a.state.as_ref().err().map(|why| {
                 text(why.clone())
@@ -233,12 +248,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
         .children(rows)
         .child(text("For other assistants, copy this command into their local MCP setup. Restart an assistant after changing its connection.")
             .font(font(12.0, 400.0)).color(t.muted).max_lines(2))
-        .child(ui::button(t, "agents-copy-command", "Copy Command")
-            .child(text("Copy Command").font(font(12.0, 550.0)).color(t.text))
+        .child(row().child(panel_controls::button(t, "agents-copy-command", "Copy Command", false)
             .on_press(|s: &mut Canvas, tx: &mut Tx| {
                 if s.agents.visible && let Some(c) = &s.connections {
                     tx.copy(c.command());
                     s.say("Copied the local MCP command.".into(), tx);
                 }
-            })))
+            }))))
 }

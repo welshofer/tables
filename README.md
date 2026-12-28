@@ -298,7 +298,7 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 - **Format → Highlight Cells…** colors cells by their value, such as amounts below zero, dates before a day, or text that contains a word. The first rule that fits wins. Rules from Google Sheets come along. Rules you make here stay here.
 
   Large tables draw only the cells near the window. Scrolling reuses how unchanged values are shown, and numeric highlighting rules prepare their comparisons once per table rather than for every cell.
-- **Insert → Note…** (Option-Command-M) writes a note beside a cell. A cell with a note has a mark in its corner; rest the pointer on it to read. Notes stay with their cell when you sort. Those from Google Sheets come along, and yours go there with your edits.
+- **Insert → Note…** (Option-Command-M) writes a note beside a cell. Press Command-Return or click **Done** to keep it. A cell with a note has a mark in its corner; rest the pointer on it to read. Notes stay with their cell when you sort. Those from Google Sheets come along, and yours go there with your edits.
 - Click a table title to finish a note, then use Tab to visit objects. Clicking a checkbox or star after typing in a text box returns the keyboard to the cells, so Tab and Space keep working there.
 - Escape ends one thing at a time: first a waiting copy or cut, or a message, then the cell selection. From an inspector button, Escape returns to the canvas without changing your selection, as F6 does.
 - Right-click a selection to copy it as CSV or paste just the values (Shift-Command-V). Regular paste carries formulas and styles. A cut pasted into another canvas leaves the original cells intact.
@@ -322,7 +322,7 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 **Edit → Spelling and Grammar → Check Spelling While Typing** remembers your choice and marks words in text boxes, notes and the cell being edited using your Mac’s dictionary. Open a marked word’s menu for up to five suggestions, **Learn Spelling**, or **Ignore** for this session. Codes, capitals, numbers, web and mail addresses, and formulas are left alone. **Check Document Now** (Command-;) selects the next misspelled word in visible plain-text cells, table titles, text boxes and chart titles.
 Manual checking still offers corrections when checking while typing is off, and leaves generated pivot results alone.
 
-**Insert → Text Box**, in the toolbar or menu bar, adds a heading or an explanation beside your tables. Type, then press Escape or click elsewhere. Double-click it or press Return to go on. Drag a side to change its width; its height follows. The commands for text in the menus and the inspector set its size, style and colors, also while you type. It is moved, lined up, duplicated and deleted like a chart, and stays on this Mac.
+**Insert → Text Box**, in the toolbar or menu bar, adds a heading or an explanation beside your tables. Type, then press Command-Return or Escape, or click elsewhere, to keep it. Double-click it or press Return to go on. Drag a side to change its width; its height follows. The commands for text in the menus and the inspector set its size, style and colors, also while you type. It is moved, lined up, duplicated and deleted like a chart, and stays on this Mac.
 
 ### Function plots
 

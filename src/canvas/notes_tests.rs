@@ -3,6 +3,63 @@ use super::*;
 const B3: Pos = Pos::new(1, 2);
 
 #[test]
+fn fc1_mac_command_return_finishes_a_note_and_plain_return_keeps_typing() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.act("note");
+    w.keys("First line");
+    w.press(Key::Enter);
+    assert!(w.rt.state.noting.is_some());
+    w.keys(" Second line");
+    assert_eq!(
+        w.rt.state.noting.as_ref().unwrap().text.text,
+        "First line Second line"
+    );
+    for extra in [Mods::CTRL, Mods::SHIFT, Mods::ALT] {
+        let mut ev = KeyEvent::from(Key::Enter);
+        ev.mods = Mods {
+            logo: true,
+            ..Mods::CMD | extra
+        };
+        w.rt.key(ev);
+        w.rt.frame(FRAME);
+        assert!(w.rt.state.noting.is_some());
+    }
+    let expected =
+        w.rt.state
+            .noting
+            .as_ref()
+            .unwrap()
+            .text
+            .text
+            .trim_end()
+            .to_owned();
+    let mut ev = KeyEvent::from(Key::Enter);
+    ev.mods = Mods {
+        logo: true,
+        ..Mods::CMD
+    };
+    w.rt.key(ev);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.noting.is_none());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(B2),
+        Some(expected.as_str())
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.note(B2), None);
+    w.act("redo");
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(B2),
+        Some(expected.as_str())
+    );
+}
+
+#[test]
 fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
     let workspace = persistence_tests::Workspace::new();
     let mut w = workspace.open();

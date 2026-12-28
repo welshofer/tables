@@ -1,6 +1,51 @@
 use super::*;
 use crate::engine::Value;
 
+#[test]
+fn fc1_mac_shortcuts_move_rows_and_columns_instead_of_jumping() {
+    for (key, heading, from, to) in [
+        (Key::Left, "col-2", Pos::new(2, 2), Pos::new(1, 2)),
+        (Key::Right, "col-2", Pos::new(2, 2), Pos::new(3, 2)),
+        (Key::Up, "row-2", Pos::new(1, 2), Pos::new(1, 1)),
+        (Key::Down, "row-2", Pos::new(1, 2), Pos::new(1, 3)),
+    ] {
+        for logo in [false, true] {
+            let mut w = Window::open();
+            let before = w.rt.state.project().tables[0].sheet.input(from).to_owned();
+            let other = w.rt.state.project().results.value(0, to);
+            w.rt.click(&format!("table-0-{heading}"));
+            let mut ev = KeyEvent::from(key.clone());
+            ev.mods = Mods {
+                logo,
+                ..Mods::CMD | Mods::CTRL
+            };
+            w.rt.key(ev);
+            w.rt.frame(FRAME);
+            let p = w.rt.state.project();
+            assert_eq!(p.tables[0].sheet.input(to), before, "{key:?}, logo={logo}");
+            assert_eq!(p.results.value(0, from), other);
+            assert!(p.range().contains(to));
+            w.shortcut('z');
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(from), before);
+            w.act("redo");
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(to), before);
+        }
+    }
+    for extra in [Mods::SHIFT, Mods::ALT] {
+        let mut w = Window::open();
+        w.rt.click("table-0-row-2");
+        let before = w.rt.state.project().tables[0].sheet.cells().clone();
+        let mut ev = KeyEvent::from(Key::Down);
+        ev.mods = Mods {
+            logo: true,
+            ..Mods::CMD | Mods::CTRL | extra
+        };
+        w.rt.key(ev);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().tables[0].sheet.cells(), &before);
+    }
+}
+
 impl Window {
     fn size_field(&mut self, key: &str, input: &str) {
         self.reveal_control(key);

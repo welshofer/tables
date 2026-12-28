@@ -138,7 +138,7 @@ impl Canvas {
             return;
         };
         let last = visible().last().unwrap_or(at);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.raise(i);
         let p = self.project_mut();
         p.selected.clear();

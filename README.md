@@ -346,7 +346,9 @@ Manual checking still offers corrections when checking while typing is off, and 
 
 Curves stay above axis labels, and a number that would cross a curve is left out so the line stays unbroken.
 
-Functions use math notation: `-x^2` is negative, `2x` multiplies and angles are in radians. Powers, roots, logarithms, trigonometric functions, `abs`, `sign`, `floor`, `min`, `max`, and `pi` are available; `x!` has values at whole numbers. The plot shows x from −10 to 10, with automatic vertical axes and breaks at poles or jumps. Choosing your own ranges follows next.
+Functions use math notation: `-x^2` is negative, `2x` multiplies and angles are in radians. Powers, roots, logarithms, trigonometric functions, `abs`, `sign`, `floor`, `min`, `max`, and `pi` are available; `x!` has values at whole numbers. A new plot shows x from −10 to 10, with automatic vertical axes and breaks at poles or jumps.
+
+Under **Axes**, choose where x and y begin and end with numbers such as `0`, `2pi` or `1/3`. Tab goes to the next end, and each change is one Undo. An empty x field returns to its default; an empty y field is automatic. If one end passes the other, the opposite end moves along. **Reset Axes** restores the original range.
 
 ### Linked charts
 

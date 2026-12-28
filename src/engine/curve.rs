@@ -217,6 +217,11 @@ impl Math {
         }
     }
 
+    pub fn number(text: &str) -> Option<f64> {
+        let math = Self::read(text).ok().filter(Self::is_constant)?;
+        Some(math.at(0.0)).filter(|n| n.is_finite())
+    }
+
     /// Whether it is the same for every `x`.
     fn is_constant(&self) -> bool {
         match self {

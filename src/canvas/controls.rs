@@ -141,7 +141,7 @@ impl Canvas {
         self.finish(true, tx);
         tx.blur();
         self.raise(i);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         let p = self.project_mut();
         p.selected.clear();
         (p.active, p.far) = ((i, at), None);

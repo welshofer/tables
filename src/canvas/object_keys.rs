@@ -14,7 +14,11 @@ impl Canvas {
             return;
         }
         if tx.focus_within("inspector-content") {
-            if self.wording.as_ref().is_some_and(|d| d.function.is_some()) {
+            if self
+                .wording
+                .as_ref()
+                .is_some_and(|d| d.part != super::charts::words::Part::Words)
+            {
                 self.done_typing(tx);
             }
             tx.blur();
@@ -45,7 +49,7 @@ impl Canvas {
                 self.project_mut().selected = vec![i];
             }
             Key::Escape if selected.is_some() && self.chart_data.is_none() => {
-                self.deselect_chart();
+                self.deselect_chart(tx);
                 self.project_mut().selected.clear();
                 let (i, at) = self.project().active;
                 self.keep_in_view(i, at);

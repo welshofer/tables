@@ -756,7 +756,7 @@ impl Canvas {
     pub(super) fn jump_table(&mut self, index: usize, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.raise(index);
         self.project_mut().leave_overview();
         let [w, h] = self.world_viewport();

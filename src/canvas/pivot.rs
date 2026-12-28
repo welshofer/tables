@@ -2106,7 +2106,7 @@ impl Canvas {
         let table = p.tables.pop().expect("the new table");
         table.position.set(p.place_object(table.size(), viewport));
         p.tables.push(table);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         tx.blur();
         self.project_mut().selected = vec![i];
         // Its fields are there to be changed.

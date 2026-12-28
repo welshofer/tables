@@ -54,7 +54,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 36 charts with axes always placed their legends at the top.
 // Before 37 individual cells had no borders.
 // Before 40 charts could not show linear trend lines.
-pub(super) const VERSION: u32 = 40;
+// Before 41 function plots had no chosen axis ranges.
+pub(super) const VERSION: u32 = 41;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;

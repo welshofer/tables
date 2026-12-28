@@ -98,7 +98,7 @@ impl Canvas {
         if self.command_blocked() || self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }
-        self.end_text();
+        self.end_text(tx);
         let p = self.project_mut();
         if let Some(i) = p.chart {
             p.charts[i].title = None;

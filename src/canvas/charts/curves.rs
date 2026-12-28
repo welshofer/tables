@@ -1,6 +1,9 @@
 //! Function plots use chart placement, selection, saving and undo.
 
-use super::{Canvas, Chart, ChartKind, button, message, picker, swatch, words::Draft};
+use super::{
+    Canvas, Chart, ChartKind, button, message, picker, swatch,
+    words::{Draft, Part},
+};
 use crate::canvas::Project;
 use crate::canvas::rules::remove;
 use crate::engine::curve::Math;
@@ -15,11 +18,40 @@ use serde::{Deserialize, Serialize};
 const SIZE: [f32; 2] = [424.0, 340.0];
 const MOST: usize = 6;
 const X: [f64; 2] = [-10.0, 10.0];
+const LARGEST: f64 = 1e100;
+pub(super) const BAD_AXIS: &str =
+    "Type a number for the axis, such as 5 or 2pi, between -1e100 and 1e100.";
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(in crate::canvas) struct Curves {
     pub(in crate::canvas) functions: Vec<Function>,
+    #[serde(deserialize_with = "read_x")]
+    x: [f64; 2],
+    #[serde(deserialize_with = "read_ends")]
+    y: [Option<f64>; 2],
+}
+
+fn read_ends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<f64>; 2], D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let Some(ends) = value.as_array().filter(|ends| ends.len() == 2) else {
+        return Ok([None; 2]);
+    };
+    Ok([ends[0].as_f64(), ends[1].as_f64()].map(|n| n.filter(|n| n.is_finite())))
+}
+
+fn read_x<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 2], D::Error> {
+    read_ends(d).map(|ends| std::array::from_fn(|i| ends[i].unwrap_or(X[i])))
+}
+
+impl Default for Curves {
+    fn default() -> Self {
+        Self {
+            functions: vec![],
+            x: X,
+            y: [None; 2],
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -96,8 +128,83 @@ impl Curves {
         }
     }
 
+    fn end(&self, n: usize) -> Option<f64> {
+        [Some(self.x[0]), Some(self.x[1]), self.y[0], self.y[1]][n]
+    }
+    pub(super) fn set_end(&mut self, n: usize, text: &str, size: [f32; 2]) -> bool {
+        let number = Math::number(text).filter(|n| n.abs() <= LARGEST);
+        if number.is_none() && !text.trim().is_empty() {
+            return false;
+        }
+        let [low, high] = if n < 2 {
+            self.x
+        } else {
+            let known: Vec<_> = self
+                .functions
+                .iter()
+                .filter_map(|f| Math::read(&f.text).ok())
+                .collect();
+            self.heights(&known, size)
+        };
+        self.put_end(n, number);
+        let other = n ^ 1;
+        if let Some((this, that)) = self.end(n).zip(self.end(other)) {
+            let up = if n < other { 1.0 } else { -1.0 };
+            let least = 1e-9 * this.abs().max(that.abs());
+            if (that - this) * up <= least {
+                let moved = this + up * (high - low).max(least);
+                self.put_end(other, Some(moved.clamp(-2.0 * LARGEST, 2.0 * LARGEST)));
+            }
+        }
+        true
+    }
+
+    fn put_end(&mut self, n: usize, number: Option<f64>) {
+        if n < 2 {
+            self.x[n] = number.unwrap_or(X[n]);
+        } else {
+            self.y[n - 2] = number;
+        }
+    }
+
+    fn scale(&self, [w, h]: [f32; 2]) -> (usize, f64) {
+        let top = if self.functions.len() > 1 { 66.0 } else { 44.0 };
+        (
+            (w - 28.0).round().clamp(200.0, 700.0) as usize,
+            f64::from((h - 14.0 - top) / (w - 28.0)),
+        )
+    }
+
+    fn heights(&self, known: &[Math], size: [f32; 2]) -> [f64; 2] {
+        let (columns, aspect) = self.scale(size);
+        let [low, high] = heights(known, self.x, columns, aspect);
+        match self.y {
+            [None, None] => [low, high],
+            [Some(from), None] if high > from => [from, high],
+            [Some(from), None] => [from, from + (high - low).max(1e-9 * from.abs())],
+            [None, Some(to)] if low < to => [low, to],
+            [None, Some(to)] => [to - (high - low).max(1e-9 * to.abs()), to],
+            [Some(from), Some(to)] => [from, to],
+        }
+    }
+
     /// The same without what can't be right. A file is no reason to lose all canvases.
     pub(in crate::canvas) fn sound(mut self) -> Self {
+        let fits = |[from, to]: [f64; 2]| {
+            let largest = from.abs().max(to.abs());
+            largest <= 2.0 * LARGEST && to - from > 1e-12 * largest
+        };
+        if !fits(self.x) {
+            self.x = X;
+        }
+        self.y = self
+            .y
+            .map(|n| n.filter(|n| n.is_finite() && n.abs() <= 2.0 * LARGEST));
+        if let [Some(from), Some(to)] = self.y
+            && !fits([from, to])
+        {
+            self.y = [None; 2];
+        }
         self.functions.truncate(MOST);
         if self.functions.is_empty() {
             self.functions.push(Function::default());
@@ -114,6 +221,7 @@ impl Chart {
         let text = "sin(x)".into();
         chart.plot = Some(Curves {
             functions: vec![Function { text }],
+            ..Curves::default()
         });
         chart
     }
@@ -175,7 +283,10 @@ impl Canvas {
     fn settle_function(&mut self, n: usize, tx: &mut Tx) -> Option<usize> {
         // An empty draft can remove an earlier row before this action runs.
         let before = self.count_functions();
-        let edited = self.wording.as_ref().and_then(|d| d.function);
+        let edited = self.wording.as_ref().and_then(|d| match d.part {
+            Part::Function(n) => Some(n),
+            _ => None,
+        });
         self.finish(true, tx);
         let count = self.count_functions();
         let gone = edited.filter(|_| count < before);
@@ -201,22 +312,52 @@ impl Canvas {
         if n >= MOST {
             return;
         }
+        self.edit_part(Part::Function(n), tx);
+    }
+
+    pub(super) fn edit_part(&mut self, part: Part, tx: &mut Tx) {
+        if self.pressing
+            || self.panning
+            || !self.drag_origins.is_empty()
+            || self.refuse_locked(self.project().locked_selection(), tx)
+        {
+            return;
+        }
+        self.end_rename(true);
+        self.finish(true, tx);
         let p = self.project();
         let (Some(i), Some(plot)) = (p.chart, p.curves()) else {
             return;
         };
         let chart = p.charts[i].id;
-        let function = plot.functions.get(n).cloned().unwrap_or_default();
-        let mut text = TextEdit::new(function.text);
+        let value = match part {
+            Part::Function(n) => plot.functions.get(n).map(|f| f.text.clone()),
+            Part::End(n) => plot.end(n).map(|n| n.to_string()),
+            Part::Words => None,
+        };
+        let mut text = TextEdit::new(value.unwrap_or_default());
         text.set_selection(0, text.text.len());
-        self.wording = Some(Draft {
-            chart,
-            function: Some(n),
-            text,
-        });
+        self.wording = Some(Draft { chart, part, text });
         self.inspector = true;
-        tx.scroll_into_view("function");
-        tx.focus("function", false);
+        tx.scroll_into_view(part.key());
+        tx.focus(part.key(), false);
+        tx.instant();
+    }
+
+    fn reset_axes(&mut self, tx: &mut Tx) {
+        if self.pressing
+            || self.panning
+            || !self.drag_origins.is_empty()
+            || self.refuse_locked(self.project().locked_selection(), tx)
+        {
+            return;
+        }
+        self.finish(true, tx);
+        let p = self.project_mut();
+        if let Some(plot) = p.chart.and_then(|i| p.charts[i].plot.as_mut()) {
+            (plot.x, plot.y) = (X, [None; 2]);
+        }
+        self.changed();
         tx.instant();
     }
 
@@ -256,12 +397,16 @@ impl Canvas {
         let chart = &self.project().charts[i];
         let mut plot = chart.plot.clone()?;
         let draft = self.wording.as_ref().filter(|d| d.chart == chart.id);
-        if let Some((n, text)) = draft.and_then(|d| Some((d.function?, &d.text.text))) {
-            if n < MOST {
+        match draft.map(|d| (d.part, &d.text.text)) {
+            Some((Part::Function(n), text)) if n < MOST => {
                 plot.functions
                     .resize(plot.functions.len().max(n + 1), Function::default());
                 plot.functions[n].text.clone_from(text);
             }
+            Some((Part::End(n), text)) => {
+                _ = plot.set_end(n, text, chart.size);
+            }
+            _ => {}
         }
         Some(plot)
     }
@@ -309,10 +454,9 @@ pub(super) fn draw(mut card: El, t: &Theme, [w, h]: [f32; 2], plot: &Curves, i: 
         top = 66.0;
     }
     let [left, right, bottom] = [14.0, w - 14.0, h - 14.0];
-    let columns = (right - left).round().clamp(200.0, 700.0) as usize;
-    let aspect = f64::from((bottom - top) / (right - left));
-    let y = heights(&known, X, columns, aspect);
-    let across = |x: f64| left + ((x - X[0]) / (X[1] - X[0])) as f32 * (right - left);
+    let (columns, _) = plot.scale([w, h]);
+    let (x, y) = (plot.x, plot.heights(&known, [w, h]));
+    let across = |n: f64| left + ((n - x[0]) / (x[1] - x[0])) as f32 * (right - left);
     let up = |n: f64| bottom - ((n - y[0]) / (y[1] - y[0])) as f32 * (bottom - top);
     // The axes stay at the edge when zero is beyond it, so that their numbers can be read.
     let (axis_x, axis_y) = (across(0.0).clamp(left, right), up(0.0).clamp(top, bottom));
@@ -325,19 +469,22 @@ pub(super) fn draw(mut card: El, t: &Theme, [w, h]: [f32; 2], plot: &Curves, i: 
     };
     let ink = |n: f64| if n == 0.0 { t.faint } else { t.line };
     let mut numbers = vec![];
-    for x in ticks(X, (right - left) / 64.0) {
-        let at = across(x);
+    let xticks = ticks(x, (right - left) / 64.0);
+    let precise = digits(&xticks);
+    for n in xticks {
+        let at = across(n);
         let line = el().absolute(at, top).size(1.0, bottom - top);
-        card = card.child(line.fill(ink(x)));
-        let (label, wide) = label(x, 6);
+        card = card.child(line.fill(ink(n)));
+        let (label, wide) = label(n, precise);
         let below = match axis_y + 18.0 > bottom {
             true => axis_y - 17.0,
             false => axis_y + 3.0,
         };
         // Zero is where the axes meet, and the number of the other axis is enough.
-        if x != 0.0 && at - wide / 2.0 > left && at + wide / 2.0 < right {
+        let zero = n == 0.0 && (y[0]..=y[1]).contains(&0.0);
+        if !zero && at - wide / 2.0 > left && at + wide / 2.0 < right {
             let rect = [at - wide / 2.0, below, wide, 14.0];
-            let key = format!("chart-{i}-x-tick-{}", value::general(x, 6));
+            let key = format!("chart-{i}-x-tick-{}", value::general(n, precise));
             numbers.push((
                 label.key(key).absolute(rect[0], rect[1]).size(wide, 14.0),
                 rect,
@@ -370,7 +517,7 @@ pub(super) fn draw(mut card: El, t: &Theme, [w, h]: [f32; 2], plot: &Curves, i: 
     let mut segments = Vec::new();
     for (n, math) in read.iter().enumerate() {
         let Ok(math) = math else { continue };
-        for piece in pieces(math, X, columns, y, unseen) {
+        for piece in pieces(math, x, columns, y, unseen) {
             if let [[x, value]] = piece[..]
                 && (y[0]..=y[1]).contains(&value)
             {
@@ -404,6 +551,90 @@ pub(super) fn draw(mut card: El, t: &Theme, [w, h]: [f32; 2], plot: &Curves, i: 
     card.children(numbers).child(lines.inert().a11y_hidden())
 }
 
+fn end_field(s: &Canvas, t: &Theme, n: usize, name: &str, about: String, shown: String) -> El {
+    let id = s.project().charts[s.project().chart.unwrap()].id;
+    let part = Part::End(n);
+    let face = font(13.0, 450.0);
+    let field = match s
+        .wording
+        .as_ref()
+        .filter(|d| d.part == part && d.chart == id)
+    {
+        Some(draft) => text_input(&draft.text, face)
+            .key(part.key())
+            .label(name)
+            .placeholder("Auto", t.muted)
+            .single_line()
+            .align_y(Align::Center)
+            .color(t.text)
+            .on_edit_opt(|s: &mut Canvas| s.wording.as_mut().map(|d| &mut d.text))
+            .on_input_key(Canvas::words_key),
+        None => {
+            let (shown, ink) = if shown.is_empty() {
+                ("Auto".into(), t.muted)
+            } else {
+                (shown, t.text)
+            };
+            row()
+                .role("button")
+                .label(about)
+                .focusable(true)
+                .cursor(Cursor::Text)
+                .items_center()
+                .child(text(shown).font(face).color(ink).truncate())
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.edit_part(part, tx))
+        }
+    };
+    field
+        .grow(1.0)
+        .min_w(0.0)
+        .h(28.0)
+        .px(8.0)
+        .radius(6.0)
+        .fill(t.field)
+}
+
+fn axes(s: &Canvas, t: &Theme, plot: &Curves) -> El {
+    let small = |words: &'static str| text(words).font(font(12.0, 450.0)).color(t.muted);
+    let end = |n: usize, name: &str| {
+        let shown = plot.end(n).map(|n| value::general(n, 6));
+        let about = format!("{name} {}", shown.as_deref().unwrap_or("automatic"));
+        let field = end_field(s, t, n, name, about, shown.unwrap_or_default());
+        if s.wording.as_ref().is_some_and(|d| d.part == Part::End(n)) {
+            field
+        } else {
+            field.key(format!("plot-end-{n}"))
+        }
+    };
+    let axis = |name: &'static str, from: El, to: El| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(small(name).w(10.0))
+            .child(from)
+            .child(small("to"))
+            .child(to)
+    };
+    let reset = (plot.x != X || plot.y != [None; 2])
+        .then(|| button(t, "plot-axes-reset", "Reset Axes", t.text).on_press(Canvas::reset_axes));
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(text("Axes").font(font(12.0, 550.0)).color(t.muted))
+        .child(axis(
+            "x",
+            end(0, "x axis begins at"),
+            end(1, "x axis ends at"),
+        ))
+        .child(axis(
+            "y",
+            end(2, "y axis begins at"),
+            end(3, "y axis ends at"),
+        ))
+        .children(reset)
+}
+
 pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     let plot = s.project().chart.and_then(|chart| s.curves_now(chart));
     let Some(plot) = plot else { return col() };
@@ -413,7 +644,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         let draft = s
             .wording
             .as_ref()
-            .filter(|d| d.function == Some(n) && d.chart == id);
+            .filter(|d| d.part == Part::Function(n) && d.chart == id);
         let shown = function.text.as_str();
         let wrong = Math::read(shown).err();
         let name = if count == 1 {
@@ -480,6 +711,8 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         .gap(10.0)
         .children(fields)
         .children(add)
+        .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
+        .child(axes(s, t, &plot))
         .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
         .child(picker::edit_title(t))
         .child(button(t, "plot-delete", "Remove Plot", t.danger).on_press(Canvas::remove_chart))

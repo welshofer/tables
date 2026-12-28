@@ -83,7 +83,7 @@ impl Canvas {
             at,
             error.explain()
         );
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.raise(i);
         let p = self.project_mut();
         p.active = (i, at);

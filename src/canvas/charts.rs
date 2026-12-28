@@ -373,9 +373,9 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn deselect_chart(&mut self) {
+    pub(super) fn deselect_chart(&mut self, tx: &mut Tx) {
         self.project_mut().mixed.clear();
-        self.end_text();
+        self.end_text(tx);
         self.chart_data = None;
         if self.project().chart.is_some() {
             self.project_mut().chart = None;
@@ -429,7 +429,7 @@ impl Canvas {
     ) -> bool {
         if self.chart_data.is_none() {
             if d.phase == Phase::Down {
-                self.deselect_chart();
+                self.deselect_chart(tx);
             }
             return false;
         }
@@ -476,7 +476,7 @@ impl Canvas {
         }
         // Axis titles are canceled; other edits are kept for Undo.
         self.end_rename(!matches!(self.renaming, Some(Rename::AxisTitle(..))));
-        self.end_text();
+        self.end_text(tx);
         self.chart_data = None;
         let p = self.project_mut();
         if let Some(i) = p.chart.take() {
@@ -499,7 +499,7 @@ impl Canvas {
             Key::Enter if self.project().words().is_some() => self.edit_text(tx),
             Key::Enter if self.project().curves().is_some() => self.edit_plot(tx),
             Key::Escape if self.chart_data.is_some() => self.cancel_chart_preview(tx),
-            Key::Escape => self.deselect_chart(),
+            Key::Escape => self.deselect_chart(tx),
             Key::Enter if self.chart_data.is_some() => self.apply_chart(tx),
             Key::Enter => self.edit_chart(tx),
             Key::Backspace | Key::Delete if self.chart_data.is_none() => self.remove_chart(tx),

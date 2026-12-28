@@ -34,10 +34,26 @@ pub(in crate::canvas) fn styles(id: &str) -> bool {
     known.contains(&id) || more.contains(&id) || id.starts_with("size:")
 }
 
-/// The text box or the function of a plot that someone is typing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::canvas) enum Part {
+    Words,
+    Function(usize),
+    End(usize),
+}
+
+impl Part {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Words => "words",
+            Self::Function(_) => "function",
+            Self::End(_) => "plot-end",
+        }
+    }
+}
+
 pub(in crate::canvas) struct Draft {
     pub(in crate::canvas) chart: uuid::Uuid,
-    pub(in crate::canvas) function: Option<usize>,
+    pub(in crate::canvas) part: Part,
     pub(in crate::canvas) text: TextEdit,
 }
 
@@ -111,7 +127,7 @@ impl Canvas {
         text.set_selection(0, text.text.len());
         self.wording = Some(Draft {
             chart: p.charts[chart].id,
-            function: None,
+            part: Part::Words,
             text,
         });
         tx.focus("words", false);
@@ -119,16 +135,22 @@ impl Canvas {
     }
 
     /// Keeps what was typed.
-    pub(in crate::canvas) fn end_text(&mut self) {
+    pub(in crate::canvas) fn end_text(&mut self, tx: &mut Tx) -> bool {
         let Some(draft) = self.wording.take() else {
-            return;
+            return true;
         };
+        let mut wrong = None;
         self.spelling.document = false;
         let charts = &mut self.project_mut().charts;
         if let Some(chart) = charts.iter_mut().find(|c| c.id == draft.chart) {
             let words = draft.text.text.clone();
-            match (draft.function, &mut chart.plot) {
-                (Some(n), Some(plot)) => plot.set(n, words.trim()),
+            match (draft.part, &mut chart.plot) {
+                (Part::Function(n), Some(plot)) => plot.set(n, words.trim()),
+                (Part::End(n), Some(plot)) => {
+                    if !plot.set_end(n, &words, chart.size) {
+                        wrong = Some(super::curves::BAD_AXIS);
+                    }
+                }
                 _ => {
                     chart.title = Some(words).filter(|words| !words.trim().is_empty());
                     chart.fit();
@@ -138,6 +160,11 @@ impl Canvas {
         self.changed();
         // What comes next is a step of its own.
         self.record();
+        if let Some(why) = wrong {
+            self.say(why.into(), tx);
+            self.said.as_mut().expect("just said").waits = true;
+        }
+        wrong.is_none()
     }
 
     /// Changes how the selected text box looks. Whoever is typing in it can go on.
@@ -157,8 +184,7 @@ impl Canvas {
     /// Gives the keyboard back to a text box or note that is being typed, if there is one.
     pub(in crate::canvas) fn go_on_typing(&self, tx: &mut Tx) -> bool {
         let field = match (&self.wording, &self.noting) {
-            (Some(draft), _) if draft.function.is_some() => "function",
-            (Some(_), _) => "words",
+            (Some(draft), _) => draft.part.key(),
             (_, Some(_)) => "note",
             _ => return false,
         };
@@ -188,9 +214,9 @@ impl Canvas {
         let wrong = self
             .wording
             .as_ref()
-            .filter(|d| d.function.is_some())
-            .and_then(|d| crate::engine::curve::Math::read(&d.text.text).err());
-        self.end_text();
+            .filter(|d| matches!(d.part, Part::Function(_)))
+            .and_then(|d| crate::engine::curve::Math::read(d.text.text.trim()).err());
+        self.end_text(tx);
         tx.blur();
         if let Some(why) = wrong {
             tx.announce(why, LiveRegion::Polite);
@@ -199,13 +225,28 @@ impl Canvas {
     }
 
     pub(super) fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.wording.as_ref().is_some_and(|d| d.function.is_some()) {
+        if let Some(part) = self.wording.as_ref().map(|d| d.part)
+            && part != Part::Words
+        {
             // As in a cell, Return takes it and Escape doesn't.
             match ev.key {
                 Key::Enter => self.done_typing(tx),
                 Key::Escape => {
                     self.wording = None;
                     self.done_typing(tx);
+                }
+                Key::Tab if let Part::End(n) = part => {
+                    let valid = self.end_text(tx);
+                    tx.blur();
+                    let next = if ev.mods.shift {
+                        n.checked_sub(1)
+                    } else {
+                        (n < 3).then_some(n + 1)
+                    };
+                    if let Some(next) = next.filter(|_| valid) {
+                        self.edit_part(Part::End(next), tx);
+                    }
+                    tx.instant();
                 }
                 _ => return false,
             }

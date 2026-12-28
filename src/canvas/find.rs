@@ -162,7 +162,7 @@ impl Canvas {
             Err(i) => i % n,
         };
         let (table, at) = hits[i];
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.raise(table);
         let p = self.project_mut();
         p.selected.clear();

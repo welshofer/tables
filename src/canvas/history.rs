@@ -652,7 +652,7 @@ impl Canvas {
         self.ranging = None;
         self.end_caption(true);
         self.end_note();
-        self.end_text();
+        self.end_text(tx);
         self.record();
         let pending = if redo {
             self.history.redo.last()

@@ -240,6 +240,153 @@ fn opening_a_multi_function_plot_never_guesses_which_expression_to_replace() {
     }
 }
 
+fn plot_axes(w: &mut Window) -> [String; 4] {
+    let tree = w.rt.accessibility_tree();
+    [
+        "x axis begins at ",
+        "x axis ends at ",
+        "y axis begins at ",
+        "y axis ends at ",
+    ]
+    .map(|prefix| {
+        tree.nodes
+            .iter()
+            .find_map(|(_, node)| node.label()?.strip_prefix(prefix))
+            .unwrap()
+            .to_owned()
+    })
+}
+
+#[test]
+fn plot_axes_accept_math_numbers_tab_undo_reset_and_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-plot");
+    w.keys("\n");
+    w.rt.click("plot-end-0");
+    w.keys("0");
+    w.press(Key::Tab);
+    w.keys("2pi");
+    w.press(Key::Tab);
+    w.keys("-2\n");
+    assert_eq!(plot_axes(&mut w), ["0", "6.28319", "-2", "automatic"]);
+    w.shortcut('z');
+    assert_eq!(plot_axes(&mut w)[2], "automatic");
+    w.rt.click("plot-end-0");
+    w.keys("20\n");
+    assert_eq!(plot_axes(&mut w)[..2], ["20", "26.2832"]);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    w.rt.update(|s, tx| s.select_chart(0, tx));
+    w.rt.frame(FRAME);
+    assert_eq!(plot_axes(&mut w)[..2], ["20", "26.2832"]);
+    w.rt.click("plot-axes-reset");
+    assert_eq!(plot_axes(&mut w), ["-10", "10", "automatic", "automatic"]);
+    w.shortcut('z');
+    assert_eq!(plot_axes(&mut w)[..2], ["20", "26.2832"]);
+}
+
+#[test]
+fn invalid_plot_axes_keep_the_range_and_explain_each_way_out() {
+    let mut w = Window::open();
+    w.act("add-plot");
+    w.keys("\n");
+    w.rt.set_system_screen_reader(true);
+    for (typed, next) in [
+        ("2x\n", "chart-0"),
+        ("wide", "table-0-B2"),
+        ("1e200", "table-0-col-1"),
+        ("2x", "table-0-title"),
+    ] {
+        w.rt.update(|s, tx| s.select_chart(0, tx));
+        w.rt.state.said = None;
+        w.rt.take_announcements();
+        w.rt.click("plot-end-3");
+        w.keys(typed);
+        w.rt.update(|s, _| s.project().pan_to([0.0; 2]));
+        w.rt.frame(FRAME);
+        if next == "table-0-title" {
+            let (x, y) = w.at(next);
+            w.rt.pointer_down(x, y);
+            w.rt.frame(FRAME);
+            w.rt.pointer_up(x, y);
+        } else {
+            w.rt.click(next);
+        }
+        w.rt.frame(FRAME);
+        let explanation = "such as 5 or 2pi";
+        assert!(
+            w.rt.state
+                .said
+                .as_ref()
+                .unwrap()
+                .message
+                .contains(explanation)
+        );
+        assert!(
+            w.rt.take_announcements()
+                .iter()
+                .any(|(text, _)| text.contains(explanation))
+        );
+        w.rt.update(|s, tx| s.select_chart(0, tx));
+        w.rt.frame(FRAME);
+        assert_eq!(plot_axes(&mut w)[3], "automatic");
+    }
+}
+
+#[test]
+fn plot_axes_keep_exact_drafts_and_repair_older_or_invalid_saved_ranges() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-plot");
+    w.keys("\n");
+    w.rt.click("plot-end-0");
+    w.keys("1/3\n");
+    let before = w.plot().plot.clone();
+    w.rt.click("plot-end-0");
+    w.keys("\n");
+    assert_eq!(w.plot().plot, before);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = serde_json::json!(persistence::VERSION - 1);
+    for axis in ["x", "y"] {
+        saved["projects"][0]["charts"][0]["plot"]
+            .as_object_mut()
+            .unwrap()
+            .remove(axis);
+    }
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let mut w = file.open();
+    assert_eq!(plot_axes(&mut w), ["-10", "10", "automatic", "automatic"]);
+    drop(w);
+    saved["version"] = serde_json::json!(persistence::VERSION);
+    for (x, y) in [
+        (serde_json::json!([5, 1]), serde_json::json!([1e200, null])),
+        (
+            serde_json::json!([null, 10]),
+            serde_json::json!(["broken", null]),
+        ),
+    ] {
+        saved["projects"][0]["charts"][0]["plot"]["x"] = x;
+        saved["projects"][0]["charts"][0]["plot"]["y"] = y;
+        std::fs::write(file.path(), saved.to_string()).unwrap();
+        let mut w = file.open();
+        assert_eq!(w.functions(), "sin(x)");
+        assert_eq!(plot_axes(&mut w), ["-10", "10", "automatic", "automatic"]);
+    }
+    let mut portable =
+        serde_json::json!({"version": persistence::VERSION, "canvas": saved["projects"][0]});
+    portable["canvas"]["charts"][0]["plot"]["y"] = serde_json::json!("broken");
+    let opened = persistence::document::read(portable.to_string().as_bytes()).unwrap();
+    assert_eq!(
+        opened.charts[0].plot.as_ref().unwrap().functions[0].text,
+        "sin(x)"
+    );
+}
+
 #[test]
 fn numbers_never_cover_the_function_curve() {
     for (function, hidden) in [

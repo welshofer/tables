@@ -1,6 +1,7 @@
 //! Pivot tables group the rows of another table and summarize them. A pivot table is a table whose
 //! cells are worked out again with every change to the canvas, so nobody types over them.
 
+pub(super) mod drill;
 mod layout;
 pub(super) mod options;
 pub(super) use layout::Layout;
@@ -690,6 +691,7 @@ pub(super) struct Made {
     header_col: bool,
     footer: bool,
     grouped: [[u32; 3]; 2],
+    basis: Option<drill::Basis>,
 }
 
 impl Made {
@@ -713,6 +715,7 @@ impl Made {
             header_col: t.header_col,
             footer: t.footer,
             grouped: t.groups(),
+            basis: None,
         }
     }
 }
@@ -1414,6 +1417,17 @@ impl Pivot {
                     rows,
                 ],
             ],
+            basis: Some(drill::Basis::new(
+                lines
+                    .iter()
+                    .cloned()
+                    .map(Some)
+                    .chain(summary.then_some(None))
+                    .collect(),
+                stacks.iter().map(|stack| stack.cloned()).collect(),
+                left,
+                values.len(),
+            )),
         })
     }
 }
@@ -1474,6 +1488,7 @@ impl Table {
     /// Makes an ordinary table of a pivot table, with what it shows. Values that were missing for
     /// others weren't shown.
     fn detach(&mut self) {
+        self.basis = None;
         self.footer &= self.pivot.is_none() || self.header_col;
         (self.pivot, self.grouped) = (None, None);
         if std::mem::take(&mut self.failed) {
@@ -1492,6 +1507,7 @@ impl Table {
 
     /// Takes on new cells and says whether anything is different.
     fn refill(&mut self, mut made: Made) -> bool {
+        self.basis = made.basis;
         self.grouped = Some(made.grouped);
         made.cells
             .retain(|at, _| at.col < made.cols && at.row < made.rows);

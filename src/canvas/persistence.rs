@@ -443,6 +443,7 @@ impl SavedProject {
                 pivot: t.pivot,
                 failed: false,
                 grouped,
+                basis: None,
             });
         }
         // Everything was saved for pivot tables as they were then. They may have fewer rows today,

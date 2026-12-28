@@ -253,6 +253,18 @@ impl Canvas {
         if self.link_pointer(i, target, d, tx) {
             return;
         }
+        if d.cancelled || d.phase == Phase::Move {
+            self.drilling = None;
+        }
+        if self.drilling.is_some() {
+            if d.phase == Phase::Up {
+                let was = self.drilling.take().unwrap();
+                if !d.cancelled {
+                    self.show_source(was, tx);
+                }
+            }
+            return;
+        }
         let p = self.project();
         let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
         if self.pick_chart_data(i, start, end, d, tx) {
@@ -269,6 +281,12 @@ impl Canvas {
                 self.picking = Some((i, Rect::cell(start), a));
                 self.input.set_selection(a, b);
             } else {
+                if self.editing.is_some()
+                    && d.clicks == 2
+                    && self.project().tables[i].pivot.is_some()
+                {
+                    return;
+                }
                 self.finish(true, tx);
                 tx.blur();
                 self.raise(i);
@@ -289,7 +307,11 @@ impl Canvas {
                 p.active = (i, at);
                 p.far = target.far(at, end);
                 if d.clicks == 2 && matches!(target, Target::Cell(_)) {
-                    self.begin(Place::Cell, None, tx);
+                    if let Some(was) = self.source_target(i, start) {
+                        self.drilling = Some(was);
+                    } else {
+                        self.begin(Place::Cell, None, tx);
+                    }
                 }
                 return;
             }
@@ -393,20 +415,27 @@ impl Canvas {
             menu
         };
         if p.in_pivot() {
+            let source = match target {
+                Target::Cell(at) => self.source_target(i, at),
+                _ => None,
+            };
+            let mut menu = pivot::options::allowed(&menu);
+            if source.is_some() {
+                menu = menu
+                    .separator()
+                    .item(PopupItem::new("pivot-source-rows", "Show Source Rows"));
+            }
             self.changed();
-            return tx.popup_menu(
-                pivot::options::allowed(&menu),
-                at,
-                move |s: &mut Canvas, id, tx| {
-                    if let Some(id) = id {
-                        if matches!(id, "open-link" | "copy-link") {
-                            s.use_link(link.as_ref(), id, tx);
-                        } else {
-                            s.command(id, tx);
-                        }
+            return tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| match id {
+                Some("pivot-source-rows") => {
+                    if let Some(was) = source {
+                        s.show_source(was, tx);
                     }
-                },
-            );
+                }
+                Some(id @ ("open-link" | "copy-link")) => s.use_link(link.as_ref(), id, tx),
+                Some(id) => s.command(id, tx),
+                None => {}
+            });
         }
         let sheet = &p.tables[i].sheet;
         let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.active.1).is_some());

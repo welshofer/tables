@@ -109,7 +109,7 @@ impl Window {
         rows.map(|cells| row(cells).join(" | ")).collect()
     }
 
-    fn choose_group(&mut self, key: &str, choice: &str) {
+    pub(super) fn choose_group(&mut self, key: &str, choice: &str) {
         self.rt.click(key);
         self.rt.frame(FRAME);
         self.pick(choice);

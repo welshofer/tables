@@ -71,7 +71,7 @@ fn checked(menu: PopupMenu, id: String, title: String, on: bool) -> PopupMenu {
 }
 
 impl Pivot {
-    fn same_definition(&self, was: &Self) -> bool {
+    pub(in crate::canvas) fn same_definition(&self, was: &Self) -> bool {
         self.source == was.source
             && self.rows == was.rows
             && self.cols == was.cols

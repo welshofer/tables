@@ -4,6 +4,7 @@
 
 use super::{Project, Table, names};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
+use crate::engine::value::ErrorKind;
 use crate::engine::{Cell, Pos, Style};
 use std::ops::Range;
 use std::rc::Rc;
@@ -141,6 +142,13 @@ impl Table {
         let formula = |col| {
             let at = Pos::new(col, nearest);
             let cell = self.sheet.cell(at).filter(|cell| cell.is_formula())?;
+            if cell
+                .input
+                .strip_prefix('=')
+                .is_some_and(|text| ErrorKind::ALL.iter().any(|kind| kind.text() == text))
+            {
+                return None;
+            }
             let shared = match rows.get(1) {
                 Some(&other) => {
                     let down = i64::from(other) - i64::from(nearest);

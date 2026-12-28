@@ -329,6 +329,85 @@ fn a_cell_that_holds_plain_text_keeps_what_was_typed() {
 }
 
 #[test]
+fn fx6_apostrophe_sources_do_not_supply_completions() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 1), "'Onsite");
+        p.tables[0].sheet.enter(Pos::new(0, 3), "Online");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A3");
+    w.keys("On");
+    assert_eq!(w.formula(), "Online");
+    w.press(Key::Tab);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Online"
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+        "Retail"
+    );
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 1)),
+        "'Onsite"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn fx6_canonical_accents_keep_the_typed_prefix_and_byte_selection() {
+    for (source, typed, ending) in [
+        ("e\u{301}clair", "é", "clair"),
+        ("Éclair", "e\u{301}", "clair"),
+        ("É😊clair", "e\u{301}😊", "clair"),
+    ] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            s.project_mut().tables[0]
+                .sheet
+                .enter(Pos::new(0, 1), source);
+            s.project_mut().recalculate();
+        });
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-A3");
+        w.keys(typed);
+        let expected = format!("{typed}{ending}");
+        assert_eq!(w.formula(), expected, "{source}: {typed}");
+        assert_eq!(w.rt.state.input.range(), (typed.len(), expected.len()));
+        w.press(Key::Tab);
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(0, 2)),
+            expected
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn fx6_distinct_accents_are_not_accepted_as_the_same_prefix() {
+    for source in ["éclair", "e\u{301}clair"] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            s.project_mut().tables[0]
+                .sheet
+                .clear(Rect::new(Pos::new(0, 1), Pos::new(0, 5)));
+            s.project_mut().tables[0]
+                .sheet
+                .enter(Pos::new(0, 1), source);
+            s.project_mut().recalculate();
+        });
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-A3");
+        w.keys("e");
+        assert_eq!(w.formula(), "e", "{source}");
+    }
+}
+
+#[test]
 fn text_completion_accepts_replaces_declines_and_undoes_one_entry() {
     let mut w = Window::open();
     w.rt.set_system_screen_reader(true);

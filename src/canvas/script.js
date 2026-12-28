@@ -159,7 +159,20 @@
                 const keys = headings(read(this.id, "A1"));
                 for (const key of Object.keys(rows))
                     if (!keys.includes(key)) throw new Error(`“${this.name}” has no heading named “${key}”. Choose ${keys.map(k => `“${k}”`).join(", ")}.`);
-                rows = [keys.map(key => Object.hasOwn(rows, key) ? rows[key] : "")];
+                rows = [keys.map(key => {
+                    if (!Object.hasOwn(rows, key)) return null;
+                    const value = rows[key];
+                    return value === null ? "" : value;
+                })];
+                if (rows[0].every(v => v === null)) rows[0].fill("");
+                const added = tool("add_rows", {table: this.id, rows: cells(rows)});
+                const area = bounds(added.range);
+                if (area.cols < keys.length) {
+                    added.range = `${area.start}:${letter(keys.length - 1)}${area.row}`;
+                    const data = read(this.id, added.range, "");
+                    if (data.hidden_columns) added.hidden_columns = data.hidden_columns;
+                }
+                return added;
             }
             return tool("add_rows", {table: this.id, rows: cells(rows).map(row => row.map(v => v ?? ""))});
         }

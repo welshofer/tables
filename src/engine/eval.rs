@@ -535,11 +535,19 @@ impl Env<'_> {
             Expr::Percent(_) => Percent,
             Expr::Binary(op, a, b) => {
                 let (a, b) = (self.format_of(a), self.format_of(b));
+                let [a_time, b_time] = [a, b].map(time_kind);
+                use TimeKind::{Clock, Duration};
                 match op {
+                    Op::Sub if a_time == Clock && b_time == Clock => {
+                        Format::Custom(Pattern::new("[h]:mm:ss.000"))
+                    }
+                    Op::Sub if b_time == Duration && a.kind() == Date => a,
                     Op::Sub if a.kind() == Date && b.kind() == Date => Auto,
+                    Op::Add if a_time == Duration && b.kind() == Date && b_time != Duration => b,
                     Op::Add | Op::Sub => or(a, b),
                     Op::Mul if a.kind() == Currency => a,
                     Op::Mul if b.kind() == Currency => b,
+                    Op::Mul if a_time == Clock || b_time == Clock => Auto,
                     Op::Mul if a.kind() == Percent => b,
                     Op::Mul if b.kind() == Percent => a,
                     Op::Mul => or(a, b),
@@ -606,7 +614,7 @@ impl Env<'_> {
             }
             _ => Auto,
         }
-        .pipe(|f| if f == Text { Auto } else { f })
+        .pipe(|f| if f == Text || f.is_general() { Auto } else { f })
     }
 
     /// The first format found near the top of a range, which is enough for a column of like values.
@@ -616,8 +624,26 @@ impl Env<'_> {
             .filter_map(|(p, _)| self.values.get(&p))
             .filter(|c| matches!(c.value, Value::Num(_)))
             .map(|c| c.format)
-            .find(|f| *f != Format::Auto)
+            .find(|f| *f != Format::Auto && !f.is_general())
             .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TimeKind {
+    Clock,
+    Duration,
+    Other,
+}
+
+fn time_kind(format: Format) -> TimeKind {
+    if format.kind() != Format::Date {
+        return TimeKind::Other;
+    }
+    match format {
+        Format::Custom(p) if super::date::elapsed(p.text()) => TimeKind::Duration,
+        Format::Custom(p) if super::date::hours_only(p.text()) => TimeKind::Clock,
+        _ => TimeKind::Other,
     }
 }
 

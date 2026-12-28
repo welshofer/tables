@@ -1378,6 +1378,80 @@ fn fa3_search_rejects_partial_uppercase_expansions() {
 }
 
 #[test]
+fn fa4_clock_rates_are_numbers() {
+    check(&[
+        ("=TIME(1,30,0)*24*50", "75"),
+        ("=24*TIME(1,30,0)*50", "75"),
+        ("=DURATION(0,0,1)*2", "2:00:00.000"),
+        ("=DURATION(0,0,1)/2", "0:30:00.000"),
+    ]);
+}
+
+#[test]
+fn fa4_clock_and_duration_arithmetic_keep_the_right_units() {
+    check(&[
+        ("=TIME(2,30,0)-TIME(1,30,0)", "1:00:00.000"),
+        ("=TIME(1,30,0)-TIME(2,30,0)", "-1:00:00.000"),
+        ("=DURATION(0,0,2)-DURATION(0,0,1)", "1:00:00.000"),
+        ("=TIME(2,30,0)-DURATION(0,0,1)", "1:30 AM"),
+        ("=DURATION(0,0,2)+TIME(1,30,0)", "3:30 AM"),
+        ("=TIME(1,30,0)+DURATION(0,0,2)", "3:30 AM"),
+        ("=TIME(1,30,0)+0.5", "1:30 PM"),
+    ]);
+}
+
+#[test]
+fn fa4_calendar_appointments_follow_clock_delays_and_durations() {
+    let s = sheet(&[
+        ("A2", "09:00"),
+        ("B2", "10:30"),
+        ("C2", "1/5/2026 12:00"),
+        ("D2", "=C2-(B2-A2)"),
+        ("E2", "=(B2-A2)+C2"),
+        ("F2", "=C2+(B2-A2)"),
+    ]);
+    let c = calc(&s);
+    assert_eq!(c.display(&s, pos("D2")), "Jan 5, 2026 10:30 AM");
+    assert_eq!(c.display(&s, pos("E2")), "Jan 5, 2026 1:30 PM");
+    assert_eq!(c.display(&s, pos("F2")), "Jan 5, 2026 1:30 PM");
+}
+
+#[test]
+fn fa4_general_ranges_keep_the_units_of_later_amounts() {
+    let mut s = sheet(&[("A1", "2"), ("A2", "$3"), ("B1", "=SUM(A1:A2)")]);
+    s.restyle(Rect::cell(pos("A1")), |s| {
+        s.format = Format::Custom(pattern::Pattern::new("General"))
+    });
+    assert_eq!(calc(&s).display(&s, pos("B1")), "$5.00");
+}
+
+#[test]
+fn fa4_general_is_neutral_in_conditional_and_selection_totals() {
+    let mut s = sheet(&[
+        ("A2", "Lee"),
+        ("A3", "Lee"),
+        ("B2", "0"),
+        ("B3", "1:30:00"),
+        ("C1", "=IFERROR(AVERAGEIF(A2:A3,\"Lee\",B2:B3),0)"),
+    ]);
+    s.restyle(Rect::cell(pos("B2")), |s| {
+        s.format = Format::Custom(pattern::Pattern::new("General"))
+    });
+    s.restyle(Rect::cell(pos("B3")), |s| {
+        s.format = Format::Custom(pattern::Pattern::new("[h]:mm:ss"))
+    });
+    let c = calc(&s);
+    let selected = c.summary(rect("B2:B3"));
+    assert_eq!(
+        [
+            c.display(&s, pos("C1")),
+            value::display(&Value::Num(selected.sum), selected.format, None)
+        ],
+        ["0:45:00", "1:30:00"]
+    );
+}
+
+#[test]
 fn loan_functions_match_published_figures() {
     // A 30-year, $400,000 mortgage at 6.5%.
     check(&[

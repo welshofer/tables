@@ -1,7 +1,7 @@
 //! Independent worksheet regions become tables without changing their references.
 
 use super::{Project, Table, names};
-use crate::engine::{Pos, Rect, Sheet, Style, parse::Tok, refs::MAX_COLS};
+use crate::engine::{Format, Pos, Rect, Sheet, Style, parse::Tok, refs::MAX_COLS};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn full(t: &Table) -> Rect {
@@ -25,6 +25,10 @@ fn regions(t: &Table) -> Vec<Rect> {
         .iter()
         .filter(|(_, c)| {
             let mut style = c.style;
+            // General is Excel’s default, not a visible style for an empty cell.
+            if style.format.is_general() {
+                style.format = Format::Auto;
+            }
             if style.size == Some(11) {
                 style.size = None;
             }

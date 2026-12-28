@@ -194,6 +194,10 @@ impl Format {
         }
     }
 
+    pub(crate) fn is_general(self) -> bool {
+        matches!(self, Self::Custom(p) if p.text().eq_ignore_ascii_case("General"))
+    }
+
     /// The sign or letters of its currency, or nothing.
     pub fn currency(self) -> String {
         match self {

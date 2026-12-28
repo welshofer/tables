@@ -366,6 +366,7 @@ impl Sheet {
                 input.push('%');
             }
             if cell.style.format == Format::Auto
+                || (cell.style.format.is_general() && format != Format::Auto)
                 || (format.kind() == Format::Date && !fits(cell.style.format, format))
             {
                 cell.style.format = format;
@@ -790,7 +791,7 @@ fn hours_only(format: Format) -> bool {
 }
 
 /// Whether a date or time someone types can keep the format its cell has.
-fn fits(held: Format, typed: Format) -> bool {
+pub(crate) fn fits(held: Format, typed: Format) -> bool {
     held.kind() == Format::Date && hours_only(held) == hours_only(typed)
 }
 
@@ -1376,7 +1377,7 @@ impl Calc {
                         }
                         s.sum += n;
                         s.numbers += 1;
-                        if s.format == Format::Auto {
+                        if s.format == Format::Auto && !v.format.is_general() {
                             s.format = v.format;
                         }
                     }

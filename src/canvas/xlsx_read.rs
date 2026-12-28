@@ -455,7 +455,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::Rect;
+    use crate::engine::{Format, Rect, pattern::Pattern};
 
     fn changed(path: &str, change: impl FnOnce(String) -> String) -> Vec<u8> {
         let mut p = zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();
@@ -509,6 +509,114 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::num(1462.0));
+    }
+
+    #[test]
+    fn fa4_excel_general_keeps_shared_formulas_out_of_percent_format() {
+        let (mut p, _) = read(
+            include_bytes!("../../tests/fixtures/open-1900.xlsx"),
+            "Orders",
+        )
+        .unwrap();
+        let at = Pos::new(1, 2);
+        assert_eq!(p.results.display(0, at), "4.125");
+        assert_eq!(p.results.display(0, Pos::new(1, 3)), "8.125");
+        assert_eq!(p.results.display(0, Pos::new(1, 1)), "12.50%");
+        assert_eq!(
+            p.tables[0].sheet.style(at).format,
+            Format::Custom(Pattern::new("General"))
+        );
+        p.tables[0].sheet.enter(Pos::new(1, 1), "200%");
+        p.recalculate();
+        assert_eq!(p.results.display(0, at), "6");
+    }
+
+    #[test]
+    fn fa4_general_blanks_do_not_join_independent_excel_regions() {
+        for (style, count) in [("", 3), (" s=\"1\"", 2)] {
+            let bytes = changed("xl/worksheets/data.xml", |_| {
+                format!(
+                    "<worksheet><sheetData><row r=\"1\">\
+                 <c r=\"A1\" t=\"inlineStr\"><is><t>First</t></is></c>\
+                 <c r=\"B1\" t=\"inlineStr\"><is><t>Amount</t></is></c>\
+                 <c r=\"C1\"{style}/>\
+                 <c r=\"D1\" t=\"inlineStr\"><is><t>Second</t></is></c>\
+                 <c r=\"E1\" t=\"inlineStr\"><is><t>Amount</t></is></c>\
+                 </row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>Ali</t></is></c>\
+                 <c r=\"B2\"><v>2</v></c><c r=\"D2\" t=\"inlineStr\"><is><t>Bo</t></is></c>\
+                 <c r=\"E2\"><v>3</v></c></row></sheetData></worksheet>"
+                )
+            });
+            let mut parts = zipped::read(&bytes).unwrap();
+            parts.insert("xl/worksheets/summary.xml".into(), b"<worksheet/>".to_vec());
+            let bytes = super::super::xlsx::zip(
+                parts
+                    .into_iter()
+                    .map(|(p, v)| (p, String::from_utf8(v).unwrap()))
+                    .collect(),
+            )
+            .unwrap();
+            let (p, _) = read(&bytes, "Regions").unwrap();
+            assert_eq!(p.tables.len(), count, "{style}");
+            assert_eq!(
+                p.tables[0].sheet.style(Pos::new(1, 1)).format,
+                Format::Custom(Pattern::new("General"))
+            );
+            if style.is_empty() {
+                assert_eq!(p.tables[0].cols, 2);
+                assert_eq!(p.results.value(1, Pos::new(1, 1)), Value::num(3.0));
+            } else {
+                assert_eq!(p.tables[0].cols, 5);
+            }
+        }
+    }
+
+    #[test]
+    fn fa4_general_source_quantities_do_not_override_other_units() {
+        let (mut p, _) = read(
+            include_bytes!("../../tests/fixtures/open-1900.xlsx"),
+            "Orders",
+        )
+        .unwrap();
+        let t = &mut p.tables[0];
+        t.sheet.enter(Pos::new(0, 2), "2");
+        t.sheet.enter(Pos::new(0, 3), "1:30");
+        t.sheet.restyle(Rect::cell(Pos::new(0, 3)), |s| {
+            s.format = Format::Custom(Pattern::new("[h]:mm"))
+        });
+        for (col, formula) in [
+            (1, "=A3*A4"),
+            (2, "=A3*A4"),
+            (3, "=A4*A3"),
+            (4, "=A3+DATE(2026,1,5)"),
+            (5, "=DATE(2026,1,5)+A3"),
+        ] {
+            t.sheet.enter(Pos::new(col, 3), formula);
+        }
+        p.recalculate();
+        let got: Vec<_> = (1..=5)
+            .map(|col| p.results.display(0, Pos::new(col, 3)))
+            .collect();
+        assert_eq!(got, ["0.125", "3:00", "3:00", "Jan 7, 2026", "Jan 7, 2026"]);
+    }
+
+    #[test]
+    fn fa4_typing_literal_units_into_general_keeps_rates_and_percentages() {
+        let (mut p, _) = read(
+            include_bytes!("../../tests/fixtures/open-1900.xlsx"),
+            "Orders",
+        )
+        .unwrap();
+        p.tables[0].sheet.enter(Pos::new(0, 2), "$50");
+        p.tables[0].sheet.enter(Pos::new(0, 0), "25%");
+        p.tables[0]
+            .sheet
+            .enter(Pos::new(2, 3), "=TIME(1,30,0)*24*A3");
+        p.recalculate();
+        assert_eq!(p.results.display(0, Pos::new(0, 2)), "$50.00");
+        assert_eq!(p.results.display(0, Pos::new(0, 0)), "25%");
+        assert_eq!(p.results.display(0, Pos::new(2, 3)), "$75.00");
+        assert_eq!(p.results.display(0, Pos::new(1, 2)), "4.125");
     }
 
     #[test]

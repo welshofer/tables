@@ -754,6 +754,336 @@ fn printing_preserves_overflowing_delivery_words_and_never_loses_numeric_digits(
 }
 
 #[test]
+fn canvas_file_export_open_preserves_objects_and_creates_independent_ids() {
+    let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        google_tests::linked(s.project_mut());
+    });
+    w.drag(w.at("table-0-B2"), w.at("table-0-D5"));
+    w.run("add-chart");
+    w.run("add-text");
+    w.keys("A note about the data\x1b");
+    w.rt.click("table-0-B2");
+    w.run("add-pivot");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.zoom = 1.5;
+        p.pan_to([20.0, 30.0]);
+        let t = &mut p.tables[0];
+        t.position.set([40.0, 60.0]);
+        t.caption = "Quarterly sales".into();
+        t.show_caption = true;
+        t.sheet.set_note(B2, Some("Ask Ada"));
+        t.sheet.set_width(1, 180.0);
+        t.heights.insert(1, 45.0);
+        t.hidden_rows.insert(3);
+        t.freeze_col = true;
+        t.sheet.restyle(Rect::cell(B2), |st| {
+            st.bold = true;
+            st.fill = Some(Tint::Green);
+            st.format = Format::Menu(crate::engine::pattern::Pattern::new("3200\n5000"));
+        });
+        t.rules.push(
+            serde_json::from_str(
+                r#"{"area":[1,1,1,4],"test":"More","values":["100"],"fill":"Red"}"#,
+            )
+            .unwrap(),
+        );
+        p.recalculate();
+    });
+    let original = w.rt.state.project().id;
+    let view = (
+        w.rt.state.project().zoom,
+        w.rt.state.project().pan.get(),
+        w.rt.state.project().tables[0].position.get(),
+    );
+    let ids: Vec<_> =
+        w.rt.state
+            .project()
+            .tables
+            .iter()
+            .map(|t| t.id)
+            .chain(w.rt.state.project().charts.iter().map(|c| c.id))
+            .collect();
+    let path = folder.file("Portfolio.tablescanvas", "Old file");
+    w.rt.set_system_screen_reader(true);
+    w.shortcut('k');
+    w.keys("export as canvas\n");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(said(&w), "Exported Portfolio.tablescanvas.");
+    let bytes = std::fs::read(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(json["canvas"]["google"].is_null());
+    let raw = String::from_utf8(bytes.clone()).unwrap();
+    assert!(
+        !raw.contains(&original.to_string()) && ids.iter().all(|id| !raw.contains(&id.to_string()))
+    );
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
+        .unwrap();
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let imported = p.id;
+    assert_ne!(imported, original);
+    assert_eq!((p.tables.len(), p.charts.len()), (3, 2));
+    assert!(p.google.is_none() && p.tables.iter().all(|t| t.sheet_id.is_none()));
+    assert_eq!((p.zoom, p.pan.get(), p.tables[0].position.get()), view);
+    let t = &p.tables[0];
+    assert_eq!(t.caption, "Quarterly sales");
+    assert_eq!(t.sheet.cell(B2).unwrap().note.as_deref(), Some("Ask Ada"));
+    assert_eq!(t.sheet.width(1), 180.0);
+    assert!(t.hidden_rows.contains(&3) && t.freeze_col && t.sheet.style(B2).bold);
+    assert_eq!(t.rules.len(), 1);
+    assert_eq!(p.tables[2].pivot.as_ref().unwrap().source, t.id);
+    assert!(w.rt.state.projects[0].google.is_some());
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().id, original);
+    w.rt.update(|s, tx| s.undo(true, tx));
+    assert_eq!(w.rt.state.project().id, imported);
+    w.rt.frame(1.0);
+    w.wait_save();
+    w.rt.frame(1.0);
+    w.wait_save();
+    assert!(w.rt.state.settled(), "unfinished imported state");
+    assert!(
+        !w.rt.state.save_status().2,
+        "{:?}",
+        w.rt.state.save_status()
+    );
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().id, imported);
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .cell(B2)
+            .unwrap()
+            .note
+            .as_deref(),
+        Some("Ask Ada")
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn canvas_file_drop_and_system_open_preserve_layout_and_values() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    let expected = w.rt.state.project().results.value(0, B2);
+    let bytes = persistence::document::write(w.rt.state.project()).unwrap();
+    let path = folder.0.join("Snapshot.TABLESCANVAS");
+    std::fs::write(&path, bytes).unwrap();
+    let (x, y) = w.at("canvas");
+    w.rt.drop_files(vec![path.clone()], Some((x, y)));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.projects.len(), 2);
+    let hook = build().on_open_files.unwrap();
+    w.rt.update(|s, tx| hook(s, &[path], tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.projects.len(), 3);
+    assert_eq!(w.rt.state.project().results.value(0, B2), expected);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].sheet.enter(B2, "4000");
+        s.project_mut().recalculate();
+    });
+    assert_eq!(w.rt.state.projects[0].results.value(0, B2), expected);
+}
+
+#[test]
+fn canvas_file_system_launch_before_first_frame_preserves_layout_and_undo() {
+    let folder = Folder::new();
+    let mut t = Table::new("Table", Sheet::default());
+    t.position.set([40.0, 60.0]);
+    t.sheet.enter(B2, "5");
+    let bytes = persistence::document::write(&Project::new("Source".into(), vec![t])).unwrap();
+    let path = folder.0.join("Source.tablescanvas");
+    std::fs::write(&path, bytes).unwrap();
+    let mut rt = build().headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
+    let hook = build().on_open_files.unwrap();
+    rt.update(|s, tx| hook(s, &[path], tx));
+    rt.frame(FRAME);
+    assert_eq!(rt.state.project().tables[0].position.get(), [40.0, 60.0]);
+    let mut w = Window { rt };
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 1);
+}
+
+#[test]
+fn canvas_file_export_snapshot_keeps_live_drafts_on_cancel_failure_and_success() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.keys("5000");
+    let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    let undo = w.rt.state.history.can_undo();
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "5000");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+    assert_eq!(w.rt.state.history.can_undo(), undo);
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(Some(folder.0.join("missing/Source.tablescanvas")))
+        .unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "5000");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+    let path = folder.0.join("Source.tablescanvas");
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "5000");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+    assert_eq!(w.rt.state.history.can_undo(), undo);
+    let saved = std::fs::read(&path).unwrap();
+    let p = persistence::document::read(&saved).unwrap();
+    assert_eq!(p.results.value(0, B2), Value::num(5000.0));
+    w.keys("\x1b");
+    w.run("note");
+    w.keys("A draft note");
+    w.run("export-canvas");
+    assert_eq!(
+        w.rt.state.notice,
+        Some("Finish editing before exporting the canvas.")
+    );
+    assert!(w.rt.state.noting.is_some());
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+}
+
+#[test]
+fn canvas_file_rejects_missing_and_self_referencing_pivot_sources() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.run("add-pivot");
+    let bytes = persistence::document::write(w.rt.state.project()).unwrap();
+    for self_reference in [false, true] {
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        json["canvas"]["tables"][2]["pivot"]["source"] = if self_reference {
+            json["canvas"]["tables"][2]["id"].clone()
+        } else {
+            Uuid::new_v4().to_string().into()
+        };
+        assert!(persistence::document::read(&serde_json::to_vec(&json).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn canvas_file_snapshot_continues_number_formats_and_formulas_like_normal_entry() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let i = w.with_table(
+        "Discounts",
+        &[
+            ["Item", "Discount", "Double"],
+            ["Tea", "10%", "=B2*2"],
+            ["Coffee", "20%", "=B3*2"],
+            ["", "", ""],
+        ],
+    );
+    let at = Pos::new(1, 3);
+    w.go(i, at.col, at.row);
+    w.keys("5");
+    let path = folder.0.join("Discounts.tablescanvas");
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let p = persistence::document::read(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(p.results.value(i, at), Value::num(0.05));
+    assert_eq!(p.tables[i].sheet.input(Pos::new(2, 3)), "=B4*2");
+    assert_eq!(p.results.value(i, Pos::new(2, 3)), Value::num(0.1));
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.project().tables[i].sheet.input(at), "");
+    w.keys("\n");
+    assert_eq!(
+        w.rt.state.project().results.value(i, at),
+        p.results.value(i, at)
+    );
+}
+
+#[test]
+fn canvas_file_export_refuses_chart_data_and_name_drafts_without_losing_them() {
+    for editor in ["chart-data", "rename-table", "rename-chart"] {
+        let mut w = Window::open();
+        w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+        w.tool("add-chart");
+        w.rt.frame(FRAME);
+        if editor == "chart-data" {
+            w.rt.click("chart-edit");
+            w.rt.frame(FRAME);
+            w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+        } else {
+            w.menu(
+                if editor == "rename-table" {
+                    "table-0-title"
+                } else {
+                    "chart-0-title"
+                },
+                editor,
+            );
+            w.keys("Draft");
+        }
+        let (data, rename) = (w.rt.state.chart_data, w.rt.state.renaming);
+        w.run("export-canvas");
+        assert_eq!(
+            w.rt.state.notice,
+            Some("Finish editing before exporting the canvas.")
+        );
+        assert!((w.rt.state.chart_data, w.rt.state.renaming) == (data, rename));
+        if editor != "chart-data" {
+            assert_eq!(w.rt.state.title.text, "Draft");
+        }
+    }
+}
+
+#[test]
+fn canvas_file_cancel_failure_and_damaged_or_newer_documents_change_nothing() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let path = folder.file("Snapshot.tablescanvas", "Keep this");
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Keep this");
+    w.run("export-canvas");
+    w.rt.resolve_file_dialog(Some(folder.0.join("missing/file.tablescanvas")))
+        .unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("Couldn’t save the file. Check the destination.")
+    );
+    let bytes = persistence::document::write(w.rt.state.project()).unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    json["version"] = (persistence::VERSION + 1).into();
+    assert!(persistence::document::read(&serde_json::to_vec(&json).unwrap()).is_err());
+    json["version"] = (persistence::VERSION - 1).into();
+    assert!(persistence::document::read(&serde_json::to_vec(&json).unwrap()).is_ok());
+    json["version"] = persistence::VERSION.into();
+    json["canvas"]["tables"][0]["cols"] = 0.into();
+    assert!(persistence::document::read(&serde_json::to_vec(&json).unwrap()).is_err());
+    w.rt.click("table-0-B2");
+    w.keys("Unfinished");
+    let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+    let large = folder.file("Large.tablescanvas", "");
+    std::fs::File::options()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    w.rt.update(|s, tx| s.receive_files(&[large], None, tx));
+    assert!(said(&w).ends_with("Canvas files must be smaller than 64 MB."));
+}
+
+#[test]
 fn excel_regions_open_as_tables_and_undo_and_reopen_together() {
     let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
     let mut source = Table::new("North", Sheet::default());

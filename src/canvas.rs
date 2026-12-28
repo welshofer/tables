@@ -375,6 +375,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
     })
     .on_key_capture(Canvas::cancel_copy_key)
     .tab_visits_controls(true)
+    .on_open_files(Canvas::open_documents)
     .in_window_popup_menus(rune::is_headless())
     .transparent(cfg!(target_os = "macos"))
     .titlebar(Titlebar::new(view::BAR))
@@ -1144,7 +1145,10 @@ impl Canvas {
             self.notice = Some(locks::LOCKED);
             return;
         }
-        let project = self.project_mut();
+        Self::write_in(self.project_mut(), text);
+    }
+
+    fn write_in(project: &mut Project, text: &str) {
         let (i, p) = project.active;
         let range = project.range();
         let table = &mut project.tables[i];

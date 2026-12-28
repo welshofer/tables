@@ -44,6 +44,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Import CSV…", "import", ""),
             Do("Export Table as CSV…", "export", ""),
             Do("Export to Excel…", "export-excel", ""),
+            Do("Export as Canvas…", "export-canvas", ""),
             #[cfg(target_os = "macos")]
             Do("Export as PDF…", "export-pdf", ""),
             #[cfg(target_os = "macos")]
@@ -1121,7 +1122,7 @@ impl Canvas {
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
-            "export-excel" => !p.tables.is_empty(),
+            "export-excel" | "export-canvas" => !p.tables.is_empty(),
             #[cfg(target_os = "macos")]
             "print" | "export-pdf" => true,
             #[cfg(target_os = "macos")]
@@ -1201,6 +1202,7 @@ impl Canvas {
             id,
             "function"
                 | "open"
+                | "export-canvas"
                 | "sidebar"
                 | "inspector"
                 | "focus-inspector"
@@ -1358,6 +1360,7 @@ impl Canvas {
             "export-excel" => self.export_excel(tx),
             #[cfg(target_os = "macos")]
             "print" | "export-pdf" => self.show_print(id == "print", tx),
+            "export-canvas" => self.export_canvas(tx),
             "zoom-in" => self.zoom(Zoom::In, tx),
             "zoom-out" => self.zoom(Zoom::Out, tx),
             "zoom-reset" => self.zoom(Zoom::Actual, tx),

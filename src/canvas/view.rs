@@ -302,10 +302,13 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         .and_then(|i| s.footer_preview(i))
         .map(|preview| preview.message());
     let p = s.project();
+    let (status, detail, failed) = s.save_status();
     let error = s.name_error().or(s.notice);
     let said = s.said.as_ref().filter(|_| !s.footer_taken());
     let said = said.map(|said| said.message.as_str());
-    let help = if let Some(msg) = error {
+    let help = if failed {
+        super::persistence::SAVE_FAILED
+    } else if let Some(msg) = error {
         msg
     } else if s.renaming == Some(Rename::Project) {
         "Return to name the canvas    ·    Esc to cancel"
@@ -346,8 +349,11 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Shift-click titles to select tables    ·    Drag a column divider to resize    ·    Scroll or drag the canvas to pan    ·    Option-scroll to zoom"
     };
     let p = s.project();
-    let show_totals =
-        said.is_none() && p.cells_selected() && !p.range().is_single() && !s.footer_taken();
+    let show_totals = !failed
+        && said.is_none()
+        && p.cells_selected()
+        && !p.range().is_single()
+        && !s.footer_taken();
     let leading = if show_totals {
         row()
             .key("selection-totals")
@@ -360,15 +366,19 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         text(help)
             .label(help)
             .help(help)
+            .key(if failed { "save-error" } else { "canvas-help" })
             .font(font(12.0, 400.0))
-            .color(match (error, said) {
-                (Some(_), _) => t.danger,
-                (_, Some(_)) => t.text,
-                _ => t.muted,
+            .color(if failed {
+                t.danger
+            } else {
+                match (error, said) {
+                    (Some(_), _) => t.danger,
+                    (_, Some(_)) => t.text,
+                    _ => t.muted,
+                }
             })
             .truncate_fade()
     };
-    let (status, detail, failed) = s.save_status();
     #[cfg(target_os = "macos")]
     let live = s.live_status();
     #[cfg(not(target_os = "macos"))]

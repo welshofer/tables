@@ -2766,7 +2766,7 @@ fn command_line_scripts_read_edit_undo_and_reopen() {
         "[\"March\",\"2026\"] 8000 $4,800.00 8000\n"
     );
     assert_eq!(w.input(0, 0, 6), "March");
-    assert_eq!((w.input(0, 2, 6), w.input(0, 3, 6)), ("", ""));
+    assert_eq!((w.input(0, 2, 6), w.input(0, 3, 6)), ("", "=B7-C7"));
     let edit = "const s = canvas.table('Revenue'); s.cell('B2').value = 5000; s.range('A3:B4').values = [['Tea',4],['Milk',2]]; print(s.cell('D2').input, s.range('A3:B4').values);";
     assert_eq!(
         w.cli(&["run", "--eval", edit], None).unwrap(),
@@ -3113,6 +3113,115 @@ fn command_line_scripts_dates_accept_iso_times_and_growing_writes() {
             crate::engine::Value::Num(_)
         ));
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa1_omitted_values_keep_formulas_and_footer() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let source = concat!(
+        "const t = canvas.addTable('Orders', ",
+        "[['Client','Qty','Unit price','Total'],",
+        "['Tea',1,'$190','=B2*C2'],['Coffee',2,'$190','=B3*C3'],",
+        "['Total','','','=SUM(D2:D3)']], {footer:true}); ",
+        "t.add({Client:'Ali', Qty:2, 'Unit price':190}); ",
+        "print(t.cell('D4').value, t.cell('D5').value, t.cell('D4').text);",
+    );
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "380 950 $380.00\n"
+    );
+    assert_eq!(w.input(2, 3, 3), "=B4*C4");
+    assert_eq!(w.input(2, 3, 4), "=SUM(D2:D4)");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].rows, 4);
+    assert_eq!(w.input(2, 3, 3), "=SUM(D2:D3)");
+    w.run("redo");
+    assert_eq!(w.input(2, 3, 3), "=B4*C4");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(2, Pos::new(3, 3)), Value::Num(380.0));
+    assert_eq!(p.results.value(2, Pos::new(3, 4)), Value::Num(950.0));
+    assert_eq!(w.input(2, 3, 4), "=SUM(D2:D4)");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa1_middle_omissions_differ_from_explicit_blanks() {
+    for (total, expected) in [
+        (", Total:null", "null"),
+        (", Total:''", "null"),
+        ("", "380"),
+    ] {
+        let mut w = Window::open();
+        let source = format!(
+            "const t = canvas.addTable('Orders', \
+             [['Client','Total','Qty','Unit price'],\
+             ['Tea','=C2*D2',1,190],['Coffee','=C3*D3',2,190]]); \
+             t.add({{Client:'Ali', Qty:2, 'Unit price':190{total}}}); \
+             t.add({{}}); \
+             print(t.cell('B4').value, t.cell('C4').value, t.cell('D4').value, \
+             t.cell('B5').value, t.size);"
+        );
+        assert_eq!(
+            w.cli(&["run", "--eval", &source], None).unwrap(),
+            format!("{expected} 2 190 null A1:D5\n"),
+            "{total}"
+        );
+        assert_eq!(
+            w.input(2, 1, 3),
+            if total.is_empty() { "=C4*D4" } else { "" }
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa1_reply_covers_omitted_columns() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[
+            ["Client", "Qty", "Unit price", "Total"],
+            ["Tea", "1", "190", "=B2*C2"],
+            ["Coffee", "2", "190", "=B3*C3"],
+        ],
+    );
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i].hidden_cols.insert(3);
+    });
+    let source = concat!(
+        "const t = canvas.table('Orders'); ",
+        "const added = t.add({Client:'Ali', Qty:2, 'Unit price':190}); ",
+        "print(added.range, added.hidden_columns, ",
+        "t.range(added.range).values, added.results); ",
+        "print(t.add([['Bob',2,190]]).range);",
+    );
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "A4:D4 [\"D\"] [[\"Ali\",2,190,380]] {\"D4\":\"380\"}\nA5:C5\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa1_heading_getters_are_read_once() {
+    let mut w = Window::open();
+    let source = concat!(
+        "const t = canvas.addTable('Orders', ",
+        "[['Client','Qty','Unit price','Total'],",
+        "['Tea',1,190,'=B2*C2'],['Coffee',2,190,'=B3*C3']]); ",
+        "const quantities = [2,3]; ",
+        "t.add({Client:'Ali', get Qty() {return quantities.shift();}, 'Unit price':190}); ",
+        "print(t.cell('B4').value, t.cell('D4').value, quantities);",
+    );
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "2 380 [3]\n"
+    );
 }
 
 #[cfg(target_os = "macos")]

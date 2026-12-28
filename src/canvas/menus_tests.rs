@@ -1233,6 +1233,11 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             }
         }
     }
+    let mut w = Window::selecting("cells");
+    w.choose("add-pivot");
+    w.choose("plain-table");
+    assert!(w.rt.state.notice.is_none());
+    assert!(missed.remove("plain-table"));
     let missed: Vec<_> = missed.iter().map(String::as_str).collect();
     let linked = [
         "google",

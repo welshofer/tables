@@ -1,6 +1,6 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
-use super::{Canvas, Project, Rename, Table, count, files, layout::held, names, pivot};
+use super::{Canvas, Project, Rename, Table, clipboard, count, files, layout::held, names, pivot};
 use crate::engine::{Pos, delimited};
 use rune::{Live, PopupItem, PopupMenu, Tx};
 use std::collections::BTreeSet;
@@ -20,6 +20,15 @@ pub(super) struct Tables {
     /// The headings of what the pivot tables among them read, at this time.
     sources: Vec<(Uuid, Vec<String>)>,
     reshaped: u64,
+    values: Option<clipboard::Clipboard>,
+}
+
+impl Tables {
+    pub(super) fn values(&self, text: &str) -> Option<&clipboard::Clipboard> {
+        clipboard::same_text(&self.text, text)
+            .then(|| self.values.as_ref())
+            .flatten()
+    }
 }
 
 impl Project {
@@ -271,6 +280,8 @@ impl Canvas {
         let sources = sources.iter().map(|&i| (p.tables[i].id, p.headings(i)));
         let sources = sources.collect();
         let (project, reshaped) = (p.id, p.reshaped);
+        let values = (p.selected.len() == 1 && p.tables[p.selected[0]].pivot.is_some())
+            .then(|| self.copied_pivot_values(p.selected[0]));
         tx.copy_text_or_html(text.clone(), p.tables_html(&selected));
         if cut {
             self.end_rename(true);
@@ -287,6 +298,7 @@ impl Canvas {
             step: if cut { 0.0 } else { OFFSET },
             sources,
             reshaped,
+            values,
         });
     }
 

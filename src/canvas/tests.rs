@@ -53,6 +53,8 @@ mod pivot_data_tests;
 mod pivot_drag_tests;
 #[path = "pivot_drill_tests.rs"]
 mod pivot_drill_tests;
+#[path = "pivot_plain_tests.rs"]
+mod pivot_plain_tests;
 #[cfg(unix)]
 #[path = "pivot_tests.rs"]
 mod pivot_tests;

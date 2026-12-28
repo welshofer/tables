@@ -255,6 +255,9 @@ impl Project {
         }
         for chart in self.charts.iter().filter(|c| c.table == i && !c.unlinked) {
             cols = cols.max(chart.range.max.col + 1);
+            if let Some(col) = chart.pivot_labels.as_ref().and_then(|c| c.iter().max()) {
+                cols = cols.max(col + 1);
+            }
             rows = rows.max(chart.range.max.row + 1);
         }
         for (p, cell) in target.sheet.cells() {

@@ -883,6 +883,7 @@ pub(crate) fn constant(v: Value, sheet: &Sheet, p: Pos) -> Cell {
     let input = match v {
         Value::Text(s) if style.format != Format::Text => value::literal_text(&s),
         Value::Num(n) => n.to_string(),
+        Value::Err(error) if style.format != Format::Text => format!("={}", error.text()),
         _ => value::display(&v, Format::Auto, None),
     };
     cell.input = input.into();

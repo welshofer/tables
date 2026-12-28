@@ -200,6 +200,12 @@ impl Basis {
         }
         Some((self.rows.get(row)?, self.cols.get(col / self.each)?))
     }
+
+    pub(super) fn repeated(&self, at: Pos) -> bool {
+        let row = at.row as usize;
+        let key = |n: usize| self.rows.get(n)?.as_ref()?.get(..=at.col as usize);
+        row > 1 && key(row - 1).is_some_and(|now| Some(now) == key(row - 2))
+    }
 }
 
 pub(in crate::canvas) struct Target {

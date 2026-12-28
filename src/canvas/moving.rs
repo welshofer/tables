@@ -331,6 +331,9 @@ impl Project {
                 let series = chart.series.map(|n| order.axis(n));
                 chart.series =
                     series.filter(|n| (chart.range.min.col..=chart.range.max.col).contains(n));
+                if let Some(labels) = &mut chart.pivot_labels {
+                    labels.iter_mut().for_each(|n| *n = order.axis(*n));
+                }
             }
         }
         let r = order.rect(r);

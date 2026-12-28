@@ -440,7 +440,7 @@ Google keeps its calculated values for these selection functions and for `INDEX`
 
 Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
 
-Edits recalculate the cells that depend on them, including in other tables, without working out unrelated formulas again. Random numbers, the current date and time, conditional totals and lookups still update on every edit; changing table names or dimensions rebuilds the calculation.
+While every formula on a canvas can only give one value, as arithmetic, `SUM` and `SUMIFS` do, an edit recalculates just the cells that depend on it, including in other tables. Random numbers, the current date and time, conditional totals and lookups still update on every edit; changing table names or dimensions rebuilds the calculation. Functions whose results could fill neighboring cells, such as `IF`, `INDEX`, `XLOOKUP`, `LET` and `FILTER`, make each edit recalculate the whole canvas. That takes hundredths of a second for a few thousand formulas, and about a quarter of a second for 100,000.
 
 Every formula in a circular reference shows `#CIRC!`, whether you just edited the cells or reopened the canvas. Other cells that read the circle follow the usual error rules, so `IFERROR` can catch it.
 

@@ -1743,6 +1743,7 @@ pub(super) fn changes_cells(id: &str) -> bool {
         return true;
     }
     CHANGES.split(' ').any(|change| change == id)
+        || id.starts_with("total-")
         || [
             "size:",
             "pattern:",

@@ -201,6 +201,9 @@ impl Canvas {
     pub(super) fn quick_action(&mut self, id: Option<&str>, tx: &mut Tx) {
         self.quick = None;
         let Some(id) = id else { return };
+        if id.starts_with("total-") {
+            tx.blur();
+        }
         match id.split_once(':') {
             Some(("go", address)) => self.go_to_place(address, tx),
             Some((kind @ ("table" | "chart"), ids)) => {

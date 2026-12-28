@@ -1,0 +1,313 @@
+//! Totals are ordinary formulas, entered together without replacing any cells.
+
+use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::{Canvas, Project};
+use crate::engine::{Format, Pos, Rect, Value};
+use rune::{LiveRegion, Tx};
+
+const NO_NUMBERS: &str =
+    "Select numbers, or empty cells below or beside numbers, to insert a total.";
+const NO_ROOM: &str = "There’s no room for an empty total cell in this table.";
+const FOOTER_FULL: &str = "This row already has a total. Clear it or choose another column.";
+
+impl Project {
+    fn total_number(&self, at: Pos) -> bool {
+        let (i, _) = self.active;
+        let t = &self.tables[i];
+        t.visible(at)
+            && !(t.sheet.header && at.row == 0)
+            && !(t.header_col && at.col == 0)
+            && !t.is_footer(at.row)
+            && matches!(self.results.value(i, at), Value::Num(_))
+    }
+
+    fn total_empty(&self, at: Pos) -> bool {
+        let (i, _) = self.active;
+        let t = &self.tables[i];
+        t.sheet.input(at).is_empty()
+            && t.sheet.note(at).is_none()
+            && (at.col >= t.cols || at.row >= t.rows || self.results.value(i, at) == Value::Empty)
+    }
+
+    fn total_run(&self, at: Pos, across: bool) -> Option<Rect> {
+        let (mut first, mut cursor) = (at, at);
+        let t = &self.tables[self.active.0];
+        let closed = t.total_row(&self.results, self.active.0);
+        loop {
+            let prior = if across {
+                Pos::new(t.next_col(cursor.col, -1), cursor.row)
+            } else {
+                Pos::new(cursor.col, t.next_row(cursor.row, -1))
+            };
+            if prior == cursor {
+                break;
+            }
+            cursor = prior;
+            if closed == Some(prior.row) {
+                continue;
+            }
+            if !self.total_number(prior) {
+                break;
+            }
+            first = prior;
+            if (across && first.col == 0) || (!across && first.row == 0) {
+                break;
+            }
+        }
+        if first == at {
+            return None;
+        }
+        let last = if across {
+            Pos::new(at.col - 1, at.row)
+        } else {
+            Pos::new(at.col, at.row - 1)
+        };
+        Some(Rect::new(first, last))
+    }
+
+    fn total_targets(&self, function: &str) -> Result<Vec<(Pos, Rect)>, &'static str> {
+        let (i, _) = self.active;
+        let t = &self.tables[i];
+        let r = self.range();
+        let closed = t.total_row(&self.results, i);
+        let empty = r.iter().all(|at| !t.visible(at) || self.total_empty(at));
+        let mut targets = Vec::new();
+        if empty {
+            for col in r.min.col..=r.max.col {
+                let at = Pos::new(col, r.min.row);
+                if !t.visible(at) {
+                    continue;
+                }
+                let source = self
+                    .total_run(at, false)
+                    .or_else(|| r.is_single().then(|| self.total_run(at, true)).flatten());
+                if let Some(source) = source {
+                    targets.push((at, source));
+                }
+            }
+        } else {
+            let top = r.min.row.max(u32::from(t.sheet.header));
+            let bottom = r.max.row.min(closed.unwrap_or(t.rows).saturating_sub(1));
+            if top > bottom {
+                return Err(NO_NUMBERS);
+            }
+            if r.rows() == 1 {
+                let limit = MAX_TABLE_COLS.min(t.cols + self.free_columns());
+                let col = (r.max.col + 1..limit)
+                    .find(|&col| {
+                        (col >= t.cols || t.col_visible(col))
+                            && self.total_empty(Pos::new(col, top))
+                    })
+                    .ok_or(NO_ROOM)?;
+                targets.push((
+                    Pos::new(col, top),
+                    Rect::new(Pos::new(r.min.col, top), Pos::new(r.max.col, bottom)),
+                ));
+            } else {
+                let row = closed.unwrap_or(r.max.row + 1);
+                for col in r.min.col..=r.max.col {
+                    let source = Rect::new(Pos::new(col, top), Pos::new(col, bottom));
+                    if source.iter().any(|at| self.total_number(at)) {
+                        targets.push((Pos::new(col, row), source));
+                    }
+                }
+            }
+            if targets.iter().any(|(at, _)| {
+                at.col >= MAX_TABLE_COLS || at.col.saturating_sub(t.cols - 1) > self.free_columns()
+            }) {
+                return Err(NO_ROOM);
+            }
+        }
+        for (at, source) in &mut targets {
+            if let Some(row) = closed.filter(|_| source.cols() == 1 && at.col == source.min.col) {
+                at.row = row;
+                if !t.row_visible(row) {
+                    return Err("Show the closing row before inserting a total.");
+                }
+                if !self.total_empty(*at)
+                    && super::names::tidy(t.sheet.input(*at))
+                        != format!("={function}({})", self.total_source(*source).0)
+                {
+                    return Err(FOOTER_FULL);
+                }
+            }
+        }
+        let vertical = |(at, source): &(Pos, Rect)| source.cols() == 1 && at.col == source.min.col;
+        if closed.is_none() && targets.iter().any(vertical) {
+            let first = t
+                .sheet
+                .cells()
+                .iter()
+                .filter(|(at, cell)| at.col < t.cols && at.row < t.rows && !cell.input.is_empty())
+                .map(|(at, _)| at.row + 1)
+                .max()
+                .unwrap_or(0);
+            let row = (first..MAX_TABLE_ROWS)
+                .find(|&row| {
+                    !t.hidden_rows.contains(&row)
+                        && (0..t.cols).all(|col| self.total_empty(Pos::new(col, row)))
+                })
+                .ok_or(NO_ROOM)?;
+            targets
+                .iter_mut()
+                .filter(|target| vertical(target))
+                .for_each(|(at, _)| at.row = row);
+        }
+        if targets.is_empty()
+            || targets
+                .iter()
+                .any(|(_, source)| !source.iter().any(|at| self.total_number(at)))
+        {
+            return Err(NO_NUMBERS);
+        }
+        for (at, source) in targets.iter_mut().filter(|target| vertical(target)) {
+            source.max.row = source.max.row.min(at.row - 1);
+        }
+        Ok(targets)
+    }
+
+    fn total_source(&self, source: Rect) -> (String, Format, Option<u8>) {
+        let (i, _) = self.active;
+        let t = &self.tables[i];
+        let closed = t.total_row(&self.results, i);
+        let number = source
+            .iter()
+            .find(|&at| closed != Some(at.row) && self.total_number(at))
+            .unwrap();
+        let mut runs: Vec<Rect> = Vec::new();
+        for at in source
+            .iter()
+            .filter(|&at| t.visible(at) && closed != Some(at.row) && !(t.header_col && at.col == 0))
+        {
+            match runs.last_mut() {
+                Some(run)
+                    if (at.col == run.max.col && at.row == run.max.row + 1)
+                        || (at.row == run.max.row && at.col == run.max.col + 1) =>
+                {
+                    run.max = at
+                }
+                _ => runs.push(Rect::cell(at)),
+            }
+        }
+        let references = runs
+            .iter()
+            .map(|run| {
+                if t.footer && source.cols() == 1 {
+                    format!("{}:{}", run.min, run.max)
+                } else {
+                    run.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        (
+            references,
+            self.results.format(i, number),
+            t.sheet.style(number).decimals,
+        )
+    }
+}
+
+impl Canvas {
+    pub(super) fn insert_total(&mut self, id: &str, tx: &mut Tx) {
+        let function = match id {
+            "total-sum" => "SUM",
+            "total-average" => "AVERAGE",
+            "total-min" => "MIN",
+            "total-max" => "MAX",
+            "total-count" => "COUNT",
+            _ => return,
+        };
+        let targets = match self.project().total_targets(function) {
+            Ok(targets) => targets,
+            Err(why) => {
+                self.notice = Some(why);
+                tx.announce(why, LiveRegion::Assertive);
+                return;
+            }
+        };
+        let p = self.project();
+        let i = p.active.0;
+        let entries: Vec<_> = targets
+            .iter()
+            .map(|&(at, source)| {
+                let (references, format, decimals) = p.total_source(source);
+                let mut cell = p.tables[i].sheet.cell(at).cloned().unwrap_or_default();
+                cell.input = format!("={function}({references})").into();
+                cell.style.format =
+                    if function == "COUNT" || matches!(format, Format::Checkbox | Format::Rating) {
+                        Format::Number
+                    } else {
+                        format
+                    };
+                cell.style.decimals = (function == "COUNT").then_some(0).or(decimals);
+                (at, cell)
+            })
+            .collect();
+        if let Some(filter) = &p.tables[i].filter {
+            let mut tables = p.tables.clone();
+            for (at, cell) in &entries {
+                tables[i].rows = tables[i].rows.max(at.row + 1);
+                tables[i].cols = tables[i].cols.max(at.col + 1);
+                if tables[i].sheet.input(*at).is_empty() {
+                    tables[i].sheet.put(*at, cell.clone());
+                }
+            }
+            let mut results = super::calc::Results::default();
+            results.at(p.results.moment(), &tables);
+            if entries.iter().any(|(at, _)| {
+                !tables[i].is_footer(at.row)
+                    && !(at.row == 0 && (tables[i].sheet.header || tables[i].freeze_row))
+                    && filter.columns().iter().any(|(col, keep)| {
+                        let at = Pos::new(*col, at.row);
+                        !keep.passes(&results.value(i, at), &results.display(i, at))
+                    })
+            }) {
+                let why = "This filter would hide the total. Change or clear the filter first.";
+                self.notice = Some(why);
+                tx.announce(why, LiveRegion::Assertive);
+                return;
+            }
+        }
+        let p = self.project_mut();
+        let i = p.active.0;
+        let mut existing = true;
+        let rows = entries.iter().map(|(at, ..)| at.row + 1).max().unwrap();
+        if rows > p.tables[i].rows {
+            p.make_rows(i, rows - p.tables[i].rows);
+        }
+        let cols = entries.iter().map(|(at, ..)| at.col + 1).max().unwrap();
+        if cols > p.tables[i].cols {
+            p.tables[i].cols = cols;
+            p.reshaped += 1;
+        }
+        for (at, cell) in entries {
+            if !p.tables[i].sheet.input(at).is_empty() {
+                continue;
+            }
+            existing = false;
+            p.tables[i].sheet.put(at, cell);
+        }
+        p.active.1 = targets[0].0;
+        if !existing {
+            p.recalculate();
+        }
+        let last = targets.last().unwrap().0;
+        p.far = (targets.len() > 1
+            && Rect::new(p.active.1, last)
+                .iter()
+                .all(|at| targets.iter().any(|(target, _)| *target == at) || p.total_empty(at)))
+        .then_some(last);
+        let partial = targets.len() > 1 && p.far.is_none();
+        let at = p.active.1;
+        self.keep_in_view(i, at);
+        self.changed();
+        tx.blur();
+        tx.instant();
+        if existing {
+            self.say("These cells already contain the same totals.".into(), tx);
+        } else if partial {
+            self.say("Totals inserted. Only the first is selected.".into(), tx);
+        }
+    }
+}

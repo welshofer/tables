@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Filter {
     columns: Vec<(u32, Keep)>,
     #[serde(skip)]
-    hidden: Vec<bool>,
+    pub(super) hidden: Vec<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -273,9 +273,20 @@ impl Project {
         if columns {
             self.active.1.row = self.tables[i].first_row();
         }
+        self.refresh_filters();
     }
 
     pub(super) fn refresh_filters(&mut self) {
+        for _ in 0..=self.tables.len() {
+            self.filter_pass();
+            if !self.results.ready() || self.results.rows_match(&self.tables) {
+                break;
+            }
+            self.results.again(&self.tables);
+        }
+    }
+
+    fn filter_pass(&mut self) {
         self.decimal_cache.set(None);
         let columns = self.whole_columns();
         for (i, t) in self.tables.iter_mut().enumerate() {

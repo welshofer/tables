@@ -1507,6 +1507,98 @@ fn everyday_math_reciprocal_angles_have_values_and_domain_errors() {
 }
 
 #[test]
+fn reference_totals_reuse_statistics_and_check_options_and_errors() {
+    check(&[
+        ("=AGGREGATE(1,6,SEQUENCE(3))", "2"),
+        ("=AGGREGATE(2,6,SEQUENCE(3))", "3"),
+        ("=AGGREGATE(4,6,SEQUENCE(3))", "3"),
+        ("=AGGREGATE(5,6,SEQUENCE(3))", "1"),
+        ("=AGGREGATE(6,6,SEQUENCE(3))", "6"),
+        ("=AGGREGATE(7,6,SEQUENCE(3))", "1"),
+        ("=AGGREGATE(9,6,SEQUENCE(3))", "6"),
+        ("=AGGREGATE(10,6,SEQUENCE(3))", "1"),
+        ("=AGGREGATE(12,6,SEQUENCE(3))", "2"),
+        ("=AGGREGATE(13,6,SEQUENCE(3))", "#N/A"),
+        ("=AGGREGATE(14,6,SEQUENCE(3),2)", "2"),
+        ("=AGGREGATE(15,6,SEQUENCE(3),2)", "2"),
+        ("=AGGREGATE(16,6,SEQUENCE(3),0.5)", "2"),
+        ("=AGGREGATE(17,6,SEQUENCE(3),3)", "2.5"),
+        ("=AGGREGATE(18,6,SEQUENCE(3),0.5)", "2"),
+        ("=AGGREGATE(19,6,SEQUENCE(3),2)", "2"),
+        ("=SUBTOTAL(99,A2:A3)", "#VALUE!"),
+        ("=SUBTOTAL(9,SEQUENCE(3))", "#VALUE!"),
+        ("=SUBTOTAL(9,#REF!)", "#REF!"),
+        ("=AGGREGATE(9,8,1)", "#VALUE!"),
+        ("=AGGREGATE(14,6,SEQUENCE(3))", "#VALUE!"),
+    ]);
+    let s = sheet(&[
+        ("A1", "1"),
+        ("A2", "=NA()"),
+        ("A3", "3"),
+        ("B1", "=AGGREGATE(9,6,A1:A3)"),
+        ("B2", "=AGGREGATE(9,4,A1:A3)"),
+        ("B3", "=AGGREGATE(2,4,A1:A3)"),
+        ("B4", "=AGGREGATE(3,4,A1:A3)"),
+    ]);
+    let c = calc(&s);
+    for (at, n) in [("B1", 4.0), ("B3", 2.0), ("B4", 3.0)] {
+        assert_eq!(c.value(pos(at)), Value::Num(n));
+    }
+    assert_eq!(c.value(pos("B2")), Value::Err(super::value::ErrorKind::NA));
+    let s = sheet(&[
+        ("A1", "Sales"),
+        ("A2", "$2"),
+        ("A3", "$3"),
+        ("B1", "=SUBTOTAL(109,A1:A3)"),
+        ("B2", "=SUBTOTAL(102,A1:A3)"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.display(&s, pos("B1")), "$5.00");
+    assert_eq!(c.display(&s, pos("B2")), "2");
+    c.references.rows = vec![(rect("A1:A3"), Default::default(), vec![false, true, true])];
+    c.update(&s, &[], 46000.0);
+    assert_eq!(c.display(&s, pos("B1")), "$0.00");
+}
+
+#[test]
+fn reference_totals_exclude_filtered_hidden_and_nested_cells_in_partial_calculation() {
+    let mut s = sheet(&[
+        ("A1", "2"),
+        ("A2", "4"),
+        ("A5", "6"),
+        ("A6", "=SUBTOTAL(9,A1:A2)"),
+        ("B1", "=SUBTOTAL(9,A1:A6)"),
+        ("B2", "=SUBTOTAL(109,A1:A6)"),
+        ("B3", "=AGGREGATE(9,4,A1:A6)"),
+        ("B4", "=AGGREGATE(9,0,A1:A6)"),
+        ("B5", "=AGGREGATE(9,5,A1:A6)"),
+    ]);
+    let mut c = Calc::default();
+    c.references.rows = vec![(
+        rect("A1:A6"),
+        [1].into_iter().collect(),
+        vec![false, false, false, false, true, false],
+    )];
+    c.run(&s, 46000.0);
+    for (at, n) in [
+        ("B1", 6.0),
+        ("B2", 2.0),
+        ("B3", 12.0),
+        ("B4", 6.0),
+        ("B5", 8.0),
+    ] {
+        assert_eq!(c.value(pos(at)), Value::Num(n), "{at}");
+    }
+    s.enter(pos("A2"), "10");
+    c.update(&s, &[pos("A2")], 46000.0);
+    assert_eq!(c.value(pos("B1")), Value::Num(12.0));
+    assert_eq!(c.value(pos("B2")), Value::Num(2.0));
+    c.references.rows[0].1.insert(0);
+    c.update(&s, &[], 46000.0);
+    assert_eq!(c.value(pos("B2")), Value::Num(0.0));
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

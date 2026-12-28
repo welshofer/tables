@@ -386,6 +386,10 @@ Functions for statistics cover correlation and regression, covariance, percentil
 
 Excel receives calculated values for unsupported inverse names and undefined reciprocal angles. SEC, CSC, COT and the unsupported inverse names stay local when sending changes to Google Sheets.
 
+**SUBTOTAL(109, B2:B50)** adds visible sales, leaving out filtered and hidden rows and other totals; function numbers 1–11 include manually hidden rows, while 101–111 skip them. **AGGREGATE** adds median, rank and percentile calculations with options to leave out hidden rows, errors and other totals. These totals stay local for Google and export to Excel as calculated values.
+
+Both use function numbers 1 average, 2 count numbers, 3 count filled cells, 4 maximum, 5 minimum, 6 product, 7–8 sample/population standard deviation, 9 sum and 10–11 sample/population variance. AGGREGATE adds 12 median, 13 mode, 14 large, 15 small, 16 percentile, 17 quartile and 18–19 exclusive percentile/quartile; the last six also need a position or share. Its options are 0 skip other totals, 1 skip hidden rows and totals, 2 skip errors and totals, 3 skip all three, 4 keep them, 5 skip hidden rows, 6 skip errors and 7 skip hidden rows and errors; filtered rows are always left out for written references.
+
 **CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.
 
 Unit names include `day`, `bushel`, `Pica2` and `Pica3` (also with `^`), and `u` uses the CODATA 2022 atomic mass. Bit shifts require a whole-number shift from −53 to 53.

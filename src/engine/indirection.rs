@@ -1,6 +1,9 @@
 //! Address text and the original text of formulas.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use super::{
     eval::{Env, Res},
@@ -16,6 +19,7 @@ pub(crate) struct References {
     pub bands: Vec<Rect>,
     pub tables: Vec<(String, Rect)>,
     pub reads: BTreeMap<Pos, Vec<Rect>>,
+    pub rows: Vec<(Rect, BTreeSet<u32>, Vec<bool>)>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {

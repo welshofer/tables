@@ -44,6 +44,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ACSC" "number" "Angle in radians with this cosecant. For example, recover an angle from a reciprocal sine.";
     "ACSCH" "number" "Inverse hyperbolic cosecant. For example, reverse a hyperbolic reciprocal.";
     "ADDRESS" "row, column, [absolute], [a1], [table]" "Makes a cell address. ADDRESS(2, 2) gives “$B$2”.";
+    "AGGREGATE" "function, options, range, [range_or_position], …" "A total that can leave out hidden rows, errors and other totals. For example, add visible sales.";
     "AND" "condition, …" "True when every condition is true";
     "ARABIC" "text" "Turns a Roman numeral into a number";
     "ASEC" "number" "Angle in radians with this secant. For example, recover an angle from a reciprocal cosine.";
@@ -318,6 +319,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "STDEVP" "range, …" "Standard deviation of everything there is";
     "STEYX" "y_range, x_range" "Typical distance from the closest straight line";
     "SUBSTITUTE" "text, search, replacement, [occurrence]" "Replaces text";
+    "SUBTOTAL" "function, range, …" "A total that leaves out filtered rows and other totals. Add 100 to the function number to skip hidden rows. For example, use SUBTOTAL(109,B2:B50) for visible sales.";
     "SUM" "range, …" "Adds the numbers";
     "SUMIF" "range, criterion, [sum_range]" "Adds the cells that match";
     "SUMIFS" "sum_range, range, criterion, …" "Adds the cells that match every criterion";
@@ -1203,6 +1205,9 @@ pub(super) fn check_len(n: usize) -> Res<()> {
 }
 
 pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed> {
+    if matches!(name, "SUBTOTAL" | "AGGREGATE") {
+        return super::totals::compute(env, name, args);
+    }
     if find(name).is_none() {
         return Err(ErrorKind::Name);
     }
@@ -1767,6 +1772,10 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
             .or_else(|| super::everyday::call(&a, name))
+            .or_else(|| {
+                matches!(name, "SUBTOTAL" | "AGGREGATE")
+                    .then(|| super::totals::compute(env, name, args).map(|c| c.value))
+            })
             .or_else(|| engineering::call(&a, name))
             .or_else(|| statistics::call(&a, name))
             .or_else(|| super::distributions::call(&a, name))

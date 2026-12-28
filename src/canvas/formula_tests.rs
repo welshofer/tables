@@ -215,6 +215,90 @@ impl Window {
 }
 
 #[test]
+fn reference_totals_follow_keyboard_visibility_undo_filters_and_reopening() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-1-D5");
+    w.keys("=SUBT");
+    w.press(Key::Tab);
+    w.keys("109,Revenue::B2:B5\n");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    w.rt.click("table-0-row-2");
+    w.menu("table-0-row-2", "hide-rows");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$8,800.00");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    w.menu("table-0-col-1", "filter:1:2");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$3,200.00");
+    w.rt.click("table-0-clear-filter");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    w.menu("table-0-col-1", "filter:1:2");
+    w.menu("table-0-col-1", "filter-clear");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$12,000.00");
+    w.menu("table-0-col-1", "filter:1:2");
+    w.rt.click("table-0-B3");
+    w.keys("9999\n");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$0.00");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$3,200.00");
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().results.display(1, D5), "$3,200.00");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|s| s.contains("3,200")))
+    );
+}
+
+#[test]
+fn reference_totals_after_qualified_references_follow_filtering_and_clearing() {
+    for total in [
+        "SUBTOTAL(109,Revenue::B2:B5)",
+        "AGGREGATE(9,1,Revenue::B2:B5)",
+    ] {
+        let mut w = Window::open();
+        w.rt.click("table-1-D5");
+        w.keys(&format!("=SUM(Revenue::B2:B5)-{total}\n"));
+        assert_eq!(w.rt.state.project().results.display(1, D5), "$0.00");
+        w.menu("table-0-col-1", "filter:1:2");
+        assert_eq!(w.rt.state.project().results.display(1, D5), "$8,800.00");
+        w.rt.click("table-0-clear-filter");
+        assert_eq!(w.rt.state.project().results.display(1, D5), "$0.00");
+    }
+}
+
+#[test]
+fn reference_totals_update_one_way_dependent_filters() {
+    let mut a = Sheet::default();
+    for (at, s) in [
+        (B2, "$4800"),
+        (Pos::new(1, 2), "$3200"),
+        (Pos::new(1, 3), "$2400"),
+        (Pos::new(1, 4), "$1600"),
+    ] {
+        a.enter(at, s);
+    }
+    let mut b = Sheet::default();
+    b.enter(B2, "=SUBTOTAL(109,Revenue::B2:B5)");
+    b.enter(Pos::new(1, 2), "$7000");
+    let mut p = Project::new(
+        "Totals".into(),
+        vec![Table::new("Revenue", a), Table::new("Summary", b)],
+    );
+    p.recalculate();
+    p.active = (1, B2);
+    p.filter_command("filter:1:1");
+    assert!(p.tables[1].row_visible(1));
+    p.active = (0, Pos::new(1, 2));
+    p.filter_command("filter:1:2");
+    assert_eq!(p.results.display(1, B2), "$3,200.00");
+    assert!(!p.tables[1].row_visible(1));
+}
+
+#[test]
 fn cell_links_follow_formulas_copy_open_undo_and_reopen() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

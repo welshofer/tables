@@ -970,7 +970,7 @@ impl Formula {
         let volatile = dynamic || tokens.array_windows().any(|[a, b]| {
             matches!(&a.tok, parse::Tok::Name(n) if matches!(&**n, "RAND" | "RANDBETWEEN" | "NOW" | "TODAY"
                 | "SUMIF" | "SUMIFS" | "AVERAGEIF" | "AVERAGEIFS" | "MINIFS" | "MAXIFS"
-                | "LOOKUP" | "COUNTIF" | "COUNTIFS"))
+                | "LOOKUP" | "COUNTIF" | "COUNTIFS" | "SUBTOTAL" | "AGGREGATE"))
                 && b.tok == parse::Tok::Open
         });
         Self {

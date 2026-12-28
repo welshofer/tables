@@ -40,7 +40,9 @@ impl Results {
     pub(super) fn run(&mut self, tables: &[Table]) {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
-        match self.prepare(tables) {
+        let changed = self.prepare(tables);
+        self.rows(tables);
+        match changed {
             Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
             None => self.calc.run(&self.sheet, now_serial()),
         }
@@ -56,7 +58,9 @@ impl Results {
     pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
-        match self.prepare(tables) {
+        let changed = self.prepare(tables);
+        self.rows(tables);
+        match changed {
             Some(changed) => self.calc.changed(&self.sheet, &changed, moment),
             None => self.calc.again(&self.sheet, moment),
         }
@@ -65,6 +69,47 @@ impl Results {
 
     pub(super) fn moment(&self) -> (u64, f64) {
         self.calc.moment()
+    }
+
+    fn rows(&mut self, tables: &[Table]) {
+        self.calc.references.rows = self
+            .bands
+            .iter()
+            .zip(tables)
+            .map(|(band, t)| {
+                (
+                    *band,
+                    t.hidden_rows.clone(),
+                    t.filter
+                        .as_ref()
+                        .map(|f| f.hidden.clone())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+    }
+
+    pub(super) fn rows_match(&self, tables: &[Table]) -> bool {
+        if !self.calc.references.inputs.values().any(|s| {
+            parse::tokenize(&names::masked(s)).0.windows(2).any(|w| {
+                matches!(&w[0].tok,Tok::Name(n) if n == "SUBTOTAL" || n == "AGGREGATE")
+                    && w[1].tok == Tok::Open
+            })
+        }) {
+            return true;
+        }
+        self.calc.references.rows.len() == tables.len()
+            && self
+                .calc
+                .references
+                .rows
+                .iter()
+                .zip(tables)
+                .all(|((_, h, f), t)| {
+                    h == &t.hidden_rows
+                        && f.as_slice()
+                            == t.filter.as_ref().map_or(&[][..], |f| f.hidden.as_slice())
+                })
     }
 
     fn prepare(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {

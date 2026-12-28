@@ -367,6 +367,11 @@ impl Canvas {
         }
         drop(highlight);
         let mut table = Table::new(&name, sheet);
+        table.show_caption = true;
+        table.caption = format!(
+            "A copy from when this table was created: “{}” source rows.",
+            t.name
+        );
         (table.cols, table.rows) = (t.cols, rows.len() as u32 + 1);
         (
             table.tint,

@@ -409,6 +409,19 @@ impl Results {
             .is_some_and(|input| parse::parse(input).is_ok_and(|expr| check(&expr, &env)))
     }
 
+    pub(super) fn implicit(&self, tables: &[Table], at: (usize, usize), input: &str) -> Vec<Rect> {
+        let mut reads = vec![];
+        if let Ok(expr) = parse::parse(&self.formula(tables, at.0, input)[1..]) {
+            crate::engine::sheet::implicit_targets(&expr, &BTreeMap::new(), &mut reads);
+        }
+        let band = self.bands[at.1];
+        reads.retain(|r| band.contains(r.min));
+        for r in &mut reads {
+            (r.min.col, r.max.col) = (r.min.col - band.min.col, r.max.col - band.min.col);
+        }
+        reads
+    }
+
     fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {
         let mut out = String::new();
         let mut last = 0;

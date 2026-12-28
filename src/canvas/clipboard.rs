@@ -2,7 +2,7 @@
 //! preserve the original inputs, formulas and styles.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, names};
+use super::{Canvas, Project, names};
 use crate::actions;
 use crate::engine::{Cell, Format, Pos, Rect, Sheet, Splice, Value, delimited, value};
 use rune::Tx;
@@ -34,6 +34,37 @@ pub(super) enum Paste {
     Values,
     Transposed,
     Formats,
+}
+
+const RANGE: &str = "Adjust the formula ranges before moving these cells.";
+type Rects = Result<Option<Vec<Rect>>, &'static str>;
+type Prepared = Result<(Project, [Vec<u32>; 2], Pos), &'static str>;
+
+fn accepts_list(input: &str, span: &std::ops::Range<usize>) -> bool {
+    matches!(
+        input[..span.start].trim().to_ascii_uppercase().as_str(),
+        "=SUM(" | "=AVERAGE(" | "=MIN(" | "=MAX(" | "=COUNT(" | "=COUNTA(" | "=PRODUCT("
+    ) && input[span.end..].trim() == ")"
+}
+
+fn moved_ref(mut r: crate::engine::refs::Reference, rect: Rect) -> String {
+    use crate::engine::refs::{Axis, Corner};
+    let end = r.end.unwrap_or(r.start);
+    let axis = |a: Option<Axis>, b: Option<Axis>, mut low, mut high| {
+        if a.zip(b).is_some_and(|(a, b)| a.at > b.at) {
+            (low, high) = (high, low);
+        }
+        let put = |old: Option<Axis>, at| {
+            let abs = old.is_none_or(|a| a.abs);
+            Some(Axis { at, abs })
+        };
+        (put(a, low), put(b, high))
+    };
+    let (a, b) = axis(r.start.col, end.col, rect.min.col, rect.max.col);
+    let (c, d) = axis(r.start.row, end.row, rect.min.row, rect.max.row);
+    r.start = Corner { col: a, row: c };
+    r.end = Some(Corner { col: b, row: d }).filter(|end| *end != r.start);
+    r.to_string()
 }
 
 pub(super) struct Clipboard {
@@ -84,6 +115,155 @@ pub(super) fn same_text(saved: &str, text: &str) -> bool {
 }
 
 impl Clipboard {
+    fn mapped(&self, rect: Rect, [cols, rows]: [&[u32]; 2], size: [usize; 2]) -> Rects {
+        let bounds = |old: &[u32], low, high| {
+            old.partition_point(|n| *n < low)..old.partition_point(|n| *n <= high)
+        };
+        let xs = &cols[bounds(&self.cols, rect.min.col, rect.max.col)];
+        let ys = &rows[bounds(&self.rows, rect.min.row, rect.max.row)];
+        if xs.is_empty() || ys.is_empty() {
+            return Ok(None);
+        }
+        if xs.len() != size[0] || ys.len() != size[1] {
+            return Err(RANGE);
+        }
+        let mut out = vec![];
+        for y in ys.chunk_by(|a, b| *a + 1 == *b) {
+            for x in xs.chunk_by(|a, b| *a + 1 == *b) {
+                out.push(Rect::new(
+                    Pos::new(x[0], y[0]),
+                    Pos::new(*x.last().unwrap(), *y.last().unwrap()),
+                ));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    fn following(
+        &self,
+        p: &Project,
+        draft: &mut Project,
+        to: (usize, [&[u32]; 2]),
+    ) -> Result<(), &'static str> {
+        let (target, [cols, rows]) = to;
+        let name = draft.tables[target].name.clone();
+        for (owner, table) in draft.tables.iter_mut().enumerate() {
+            let prefix = if owner == target {
+                String::new()
+            } else {
+                names::qualifier(&name)
+            };
+            let before = table.sheet.clone();
+            for (&at, cell) in before.cells().iter().filter(|(_, c)| c.is_formula()) {
+                let input: &str = &cell.input;
+                let mut out = input.to_owned();
+                let hits = |axis: &[u32], low, high| axis.iter().any(|n| (low..=high).contains(n));
+                let reads = p.results.implicit(&p.tables, (owner, self.table), input);
+                if reads.iter().any(|r| {
+                    hits(&self.cols, r.min.col, r.max.col) && hits(&self.rows, r.min.row, r.max.row)
+                }) {
+                    return Err("This move needs different formulas for a total or lookup.");
+                }
+                for r in names::references(input).into_iter().rev() {
+                    if r.source(&p.tables, owner) != Some(self.table) {
+                        continue;
+                    }
+                    let raw = r.reference.rect();
+                    if !hits(&self.cols, raw.min.col, raw.max.col)
+                        || !hits(&self.rows, raw.min.row, raw.max.row)
+                    {
+                        continue;
+                    }
+                    let (_, rect) = r.target(&p.tables, owner).ok_or(RANGE)?;
+                    let size = [rect.cols() as usize, rect.rows() as usize];
+                    let Some(mapped) = self.mapped(rect, [cols, rows], size)? else {
+                        continue;
+                    };
+                    if mapped.len() > 1 && !accepts_list(input, &r.span) {
+                        return Err(RANGE);
+                    }
+                    let list = mapped
+                        .into_iter()
+                        .map(|rect| format!("{prefix}{}", moved_ref(r.reference, rect)))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    out.replace_range(r.span, &list);
+                }
+                let mut cell = cell.clone();
+                cell.input = out.into();
+                table.sheet.put(at, cell);
+            }
+        }
+        let shadow = &draft.tables[target];
+        let source = &p.tables[self.table];
+        for c in draft
+            .charts
+            .iter_mut()
+            .filter(|c| c.table == self.table && !c.unlinked)
+        {
+            let [xs, ys] = source.axes(c.range);
+            let Some(mapped) = self
+                .mapped(c.range, [cols, rows], [xs.len(), ys.len()])
+                .map_err(|_| "Move the chart’s whole plotted range together.")?
+            else {
+                continue;
+            };
+            let rect = Rect::new(mapped[0].min, mapped.last().unwrap().max);
+            let (first, last) = (ys[0], *ys.last().unwrap());
+            let header = first == 0 && source.sheet.header;
+            let footer = c.range.rows() > 1 && source.is_footer(last);
+            if header != (rect.min.row == 0 && shadow.sheet.header)
+                || footer != (rect.rows() > 1 && shadow.is_footer(rect.max.row))
+            {
+                return Err("Keep chart data in the same kind of rows: headers, body, or footer.");
+            }
+            let series = c
+                .series
+                .and_then(|n| self.cols.binary_search(&n).ok().map(|i| cols[i]));
+            (c.table, c.range, c.series, c.whole) = (target, rect, series, [false; 2]);
+        }
+        Ok(())
+    }
+
+    fn prepare(&self, p: &Project, to: (usize, Pos), copy: bool) -> Prepared {
+        let (i, at) = to;
+        let t = &p.tables[i];
+        if t.pivot.is_some() || t.filter.is_some() {
+            return Err("Choose an editable table without a filter for these cells.");
+        }
+        let limit = MAX_TABLE_COLS.min(t.cols + p.free_columns());
+        let cols = t.landing(at.col, limit, self.cols.len(), true);
+        let rows = t.landing(at.row, MAX_TABLE_ROWS, self.rows.len(), false);
+        if cols.len() != self.cols.len() || rows.len() != self.rows.len() {
+            return Err("The pasted cells would exceed the table size limit.");
+        }
+        let last = Pos::new(*cols.last().unwrap(), *rows.last().unwrap());
+        if t.is_footer(t.rows - 1) && rows.len() > 1 && last.row >= t.rows - 1 {
+            return Err("There isn’t enough room above the footer. Add rows first.");
+        }
+        let mut draft = Project::bare(p.id, p.name.clone(), p.tables.clone());
+        draft.charts = p.charts.clone();
+        draft.grow(i, last.col + 1, last.row + 1);
+        let blank = draft.tables[i].before_entry(rows.iter().copied());
+        if !copy {
+            for pos in positions(&self.cols, &self.rows) {
+                draft.tables[self.table].sheet.put(pos, Cell::default());
+            }
+        }
+        let qualifier =
+            (!copy && self.table != i).then(|| names::qualifier(&p.tables[self.table].name));
+        let axes = [cols.as_slice(), rows.as_slice()];
+        let sheet = &mut draft.tables[i].sheet;
+        self.write(sheet, axes, !copy, qualifier.as_deref(), Paste::Cells);
+        draft.tables[i].after_entry(blank, |at| {
+            cols.binary_search(&at.col).is_ok() && rows.binary_search(&at.row).is_ok()
+        });
+        if !copy {
+            self.following(p, &mut draft, (i, axes))?;
+        }
+        Ok((draft, [cols, rows], last))
+    }
+
     /// Whether copied cells changed places.
     fn check(&mut self, change: CellMove) {
         match change {
@@ -331,6 +511,10 @@ impl Canvas {
     }
 
     pub(super) fn copy(&mut self, cut: bool, tx: &mut Tx) {
+        self.copy_cells(cut, true, tx);
+    }
+
+    fn copy_cells(&mut self, cut: bool, system: bool, tx: &mut Tx) {
         if !self.cell_clipboard_active(tx) {
             return;
         }
@@ -346,7 +530,9 @@ impl Canvas {
         if rows.is_empty() || cols.is_empty() {
             return;
         }
-        tx.copy(text.clone());
+        if system {
+            tx.copy(text.clone());
+        }
         self.clip = Some(Clipboard {
             text,
             project: self.current,
@@ -366,6 +552,51 @@ impl Canvas {
             moved: false,
         });
         self.table_clip = None;
+    }
+
+    pub(super) fn transfer_cells(&mut self, to: (usize, Pos), copy: bool, tx: &mut Tx) {
+        if !self.can_carry() {
+            return self.refuse(
+                "Clear filters and use a local editable table to move cells.",
+                tx,
+            );
+        }
+        let (source, from) = (self.project().active.0, self.project().range());
+        if to == (source, from.min) {
+            return;
+        }
+        self.record();
+        let (clip, tables) = (self.clip.take(), self.table_clip.take());
+        self.copy_cells(!copy, false, tx);
+        let captured = self.clip.take();
+        (self.clip, self.table_clip) = (clip, tables);
+        let Some(c) = captured else {
+            return;
+        };
+        let (i, at) = to;
+        let (draft, [cols, rows], last) = match c.prepare(self.project(), to, copy) {
+            Ok(plan) => plan,
+            Err(message) => return self.refuse(message, tx),
+        };
+        let p = self.project_mut();
+        (p.tables, p.charts) = (draft.tables, draft.charts);
+        (p.active, p.far) = ((i, at), (at != last).then_some(last));
+        p.recalculate();
+        if let Some(pending) = &mut self.clip
+            && pending.cut
+            && pending.project == self.current
+        {
+            let hits = |table, cols: &[u32], rows: &[u32]| {
+                pending.table == table
+                    && pending.cols.iter().any(|n| cols.contains(n))
+                    && pending.rows.iter().any(|n| rows.contains(n))
+            };
+            pending.moved |= hits(i, &cols, &rows) || !copy && hits(source, &c.cols, &c.rows);
+        }
+        self.history.reorder = true;
+        self.record();
+        self.notice = None;
+        tx.instant();
     }
 
     pub(super) fn paste_values(&mut self, tx: &mut Tx) {

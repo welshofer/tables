@@ -11,7 +11,7 @@ use std::{
     rc::Rc,
 };
 
-pub(super) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut Vec<Rect>) {
+pub(crate) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut Vec<Rect>) {
     match expr {
         Expr::Apply(callee, args) => {
             targets(callee, names, reads);

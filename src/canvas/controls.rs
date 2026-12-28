@@ -133,7 +133,7 @@ impl Canvas {
         if self.refuse_locked(self.project().tables[i].locked, tx) {
             return;
         }
-        if self.moving.is_some() {
+        if self.moving.is_some() || self.carrying.is_some() {
             return;
         }
         self.finish(true, tx);
@@ -166,7 +166,7 @@ impl Canvas {
         if self.refuse_locked(self.project().tables[i].locked, tx) {
             return;
         }
-        if self.moving.is_some() {
+        if self.moving.is_some() || self.carrying.is_some() {
             return;
         }
         self.finish(true, tx);

@@ -29,7 +29,10 @@ impl Table {
     pub(super) fn axis_at(&self, cols: bool, n: u32) -> (f32, f32) {
         match cols {
             true => (self.x(n), self.width(n)),
-            false => (self.y(n), self.height(n)),
+            false => (
+                self.y(n.min(self.rows)) + n.saturating_sub(self.rows) as f32 * super::view::CELL_H,
+                self.height(n),
+            ),
         }
     }
 }

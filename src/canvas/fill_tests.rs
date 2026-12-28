@@ -1,6 +1,266 @@
 use super::*;
+use crate::engine::Value;
 
 const A1: Pos = Pos::new(0, 0);
+const B1: Pos = Pos::new(1, 0);
+
+fn border_update(w: &mut Window, change: impl FnOnce(&mut Project)) {
+    w.rt.update(|s, _| {
+        change(s.project_mut());
+        s.project_mut().recalculate();
+    });
+    w.rt.frame(FRAME);
+}
+
+fn border_window(mut w: Window) -> Window {
+    w.rt.set_viewport((2300.0, 1500.0), 2.0);
+    w.rt.click("add-table");
+    border_update(&mut w, |p| {
+        p.tables[0].position.set([560.0, 0.0]);
+        p.tables[1].position.set([5000.0, 0.0]);
+        p.tables[2].position.set([0.0; 2]);
+        (p.tables[2].rows, p.tables[2].sheet) = (8, Sheet::default());
+        p.tables[2].sheet.enter(Pos::new(1, 5), "11");
+        p.pan.set([18.0; 2]);
+    });
+    w
+}
+
+fn border_start(w: &Window, zoom: f32) -> (f32, f32) {
+    let [x, y, wide, _] = w.rt.presented("table-2-move-cells-left").unwrap().0;
+    (x + wide / 2.0, y + 6.0 * zoom)
+}
+
+fn border_number(w: &Window, table: usize, at: Pos, number: f64) {
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(table, at), Value::Num(number));
+}
+
+fn border_data(w: Window, text: &str, reference: &str, zoom: f32) -> Window {
+    let mut w = border_window(w);
+    let first = if text.contains('\t') { "A2" } else { "B1" };
+    w.rt.click(&format!("table-2-{first}"));
+    w.rt.update(|s, tx| s.paste(text, tx));
+    border_update(&mut w, |p| {
+        let t = &mut p.tables[2];
+        t.name = "Lookup".into();
+        t.sheet.enter(Pos::new(3, 5), &format!("=SUM({reference})"));
+        let formula = format!("=SUM({}{reference})", names::qualifier(&t.name));
+        p.tables[1].sheet.enter(B2, &formula);
+        p.zoom = zoom;
+    });
+    w
+}
+
+#[test]
+fn selection_border_dragging_follows_exact_and_whole_ranges_and_saves() {
+    for (reference, text, hidden, copy, zoom) in [
+        ("B1:B4", "1\n2\n3\n4", true, false, 1.0),
+        ("A2:D2", "1\t2\t3\t4", true, false, 1.0),
+        ("B:B", "1\n2\n3\n4\n5\n6\n7\n8", false, false, 0.5),
+        ("2:2", "1\t2\t3\t4", false, false, 2.0),
+        ("2:2", "1\t2\t3\t4", false, true, 2.0),
+    ] {
+        let file = persistence_tests::Workspace::new();
+        let mut w = border_data(file.open(), text, reference, zoom);
+        let from = w.rt.state.project().range();
+        border_update(&mut w, |p| {
+            let t = &mut p.tables[2];
+            t.sheet.restyle(from, |s| s.italic = true);
+            t.sheet.set_note(from.min, Some("Follow me.".into()));
+            if !hidden {
+                return;
+            }
+            let cols = reference == "A2:D2";
+            match cols {
+                true => p.tables[0].hidden_cols.insert(2),
+                false => p.tables[0].hidden_rows.insert(2),
+            };
+            let hidden = if cols { Pos::new(2, 1) } else { Pos::new(1, 2) };
+            p.tables[0].sheet.enter(hidden, "999");
+            p.charts.push(charts::Chart::new(2, from, [1800.0, 800.0]));
+            p.charts[0].series = Some(from.min.col);
+        });
+        let before = w.rt.state.project().tables[..].to_vec();
+        let value = if reference == "B:B" { 36.0 } else { 10.0 };
+        border_number(&w, 1, B2, value);
+        let (x, y) = border_start(&w, zoom);
+        let to = w.at("table-0-B2");
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(to.0, to.1);
+        w.rt.frame(FRAME);
+        let held = if copy { Mods::ALT } else { Mods::NONE };
+        w.rt.physical_input(rune::PhysicalInput::Modifiers(held));
+        w.rt.pointer_up(to.0, to.1);
+        w.rt.frame(FRAME);
+        w.rt.physical_input(rune::PhysicalInput::Modifiers(Mods::NONE));
+        let p = w.rt.state.project();
+        border_number(&w, 1, B2, value);
+        border_number(&w, 2, Pos::new(3, 5), value);
+        assert_eq!(p.tables[0].sheet.cell(B2), before[2].sheet.cell(from.min));
+        if hidden {
+            assert!(p.tables[1].sheet.input(B2).contains(','));
+            assert_eq!(p.charts[0].table, 0);
+        }
+        let expected = if copy { "1" } else { "" };
+        assert_eq!(w.input(2, from.min.col, from.min.row), expected);
+        w.shortcut('z');
+        let p = w.rt.state.project();
+        assert!(p.tables.iter().zip(&before).all(|(a, b)| a.same(b)));
+        w.run("redo");
+        w.rt.frame(1.0);
+        drop(w);
+        border_number(&file.open(), 1, B2, value);
+    }
+}
+
+#[test]
+fn selection_border_dragging_refuses_implicit_or_partial_ranges() {
+    for (formula, value, first, last) in [
+        ("SUMIF(A2:A3,\">0\",B2)", 30.0, "B2", "B3"),
+        ("ROWS(B2:B3)", 2.0, "B2", "B3"),
+        ("LOOKUP(10,A2:B2,A3)", 20.0, "A4", "A4"),
+        ("SUMIF(Revenue::A:A,B2,Revenue::C:C)", 1900.0, "B6", "B6"),
+    ] {
+        let mut w = border_window(Window::open());
+        w.rt.click("table-2-A2");
+        w.rt.update(|s, tx| s.paste("1\t10\n2\t20\n20", tx));
+        if first == "B6" {
+            w.enter("B2", "Online");
+        }
+        w.enter("C2", &format!("={formula}"));
+        w.select(first, last);
+        border_update(&mut w, |p| {
+            p.tables[0].hidden_rows.insert(2);
+        });
+        w.drag(border_start(&w, 1.0), w.at("table-0-B2"));
+        border_number(&w, 2, Pos::new(2, 1), value);
+        assert_eq!(w.input(2, 1, 2), "20");
+        let landed = if first == "B6" { 11.0 } else { 4800.0 };
+        border_number(&w, 0, B2, landed);
+    }
+}
+
+#[test]
+fn selection_border_dragging_drops_only_on_visible_cells() {
+    let mut w = border_window(Window::open());
+    w.rt.update(|s, _| {
+        s.inspector = true;
+        let p = s.project_mut();
+        p.tables[0].show_caption = true;
+        p.tables[1].position.set([960.0, 50.0]);
+        p.order.swap(0, 1);
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-2-B6");
+    let [left, top, width, height] = w.rt.presented("canvas").unwrap().0;
+    for where_to in 0..10 {
+        if where_to == 1 {
+            border_update(&mut w, |p| {
+                (p.tables[0].freeze_col, p.tables[0].freeze_row) = (true, true);
+                p.pan.set([-40.0, -120.0]);
+            });
+        }
+        if where_to >= 8 {
+            border_update(&mut w, |p| {
+                p.tables[0].show_caption = false;
+                let position = [[520.0, 170.0], [960.0, 50.0]][where_to - 8];
+                p.tables[1].position.set(position);
+            });
+        }
+        let before = w.rt.state.project().tables[..].to_vec();
+        let to = match where_to {
+            0 | 1 => w.at("table-0-col-1"),
+            2 => (left - 20.0, top + 100.0),
+            3 => (left + width + 100.0, top + 100.0),
+            5 => w.at("table-0-caption"),
+            6 | 7 => {
+                let [x, y, _, _] = w.rt.presented("table-0-resize").unwrap().0;
+                let offset = [(8.0, 8.0), (16.0, 12.0)][where_to - 6];
+                (x + offset.0, y + offset.1)
+            }
+            8 => w.at("table-0-add-row"),
+            9 => w.at("table-0-add-column"),
+            _ => (left + 100.0, top + height + 20.0),
+        };
+        w.drag(border_start(&w, 1.0), to);
+        let p = w.rt.state.project();
+        assert!(p.tables.iter().zip(&before).all(|(a, b)| a.same(b)));
+    }
+}
+
+#[test]
+fn selection_border_dragging_returns_from_two_points_outside_without_overwriting() {
+    let mut w = border_window(Window::open());
+    w.rt.click("table-2-B2");
+    w.rt.update(|s, tx| s.paste("1\t2\n3\t4", tx));
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().tables[2].clone();
+    let (x, y) = border_start(&w, 1.0);
+    let from = (x - 2.0, y);
+    w.rt.pointer_down(from.0, from.1);
+    w.rt.pointer_move(from.0 + 150.0, from.1 + 60.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-2-fill").is_none());
+    w.rt.pointer_move(from.0, from.1);
+    w.rt.pointer_up(from.0, from.1);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[2].same(&before));
+}
+
+#[test]
+fn selection_border_dragging_follows_after_formula_continuation() {
+    let mut w = border_window(Window::open());
+    border_update(&mut w, |p| {
+        p.tables[2].sheet.enter(Pos::new(0, 1), "5");
+        for row in [0, 1] {
+            p.tables[2].sheet.enter(Pos::new(3, row), "=$A$2");
+        }
+    });
+    w.rt.click("table-2-A2");
+    w.drag(border_start(&w, 1.0), w.at("table-2-B3"));
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[2].sheet.input(Pos::new(3, 2)), "=$B$3");
+    border_number(&w, 2, Pos::new(3, 2), 5.0);
+    w.shortcut('z');
+    assert_eq!(w.input(2, 0, 1), "5");
+}
+
+#[test]
+fn selection_border_dragging_preserves_refused_cuts_and_moves_hidden_chart_data() {
+    let mut w = border_window(Window::open());
+    w.rt.click("table-2-B1");
+    w.rt.update(|s, tx| s.paste("1\n2\n3\n4", tx));
+    w.rt.click("table-0-A2");
+    w.shortcut('x');
+    border_update(&mut w, |p| p.tables[0].footer = true);
+    w.drag(w.at("table-2-B1"), w.at("table-2-B4"));
+    for target in ["table-0-B4", "table-0-B6"] {
+        w.drag(border_start(&w, 1.0), w.at(target));
+        assert!(w.rt.state.notice.is_some());
+    }
+    w.rt.click("table-2-D7");
+    w.shortcut('v');
+    assert_eq!(w.input(2, 3, 6), "Online");
+    w.drag(w.at("table-2-B1"), w.at("table-2-B3"));
+    border_update(&mut w, |p| {
+        p.tables[0].footer = false;
+        p.tables[2].hidden_rows.insert(1);
+        p.tables[2].freeze_row = true;
+        let range = Rect::new(B1, Pos::new(1, 2));
+        p.charts.push(charts::Chart::new(2, range, [1800.0, 800.0]));
+        p.pan.set([18.0, -120.0]);
+    });
+    assert!(w.rt.find("table-2-move-cells-left").is_some());
+    w.drag(border_start(&w, 1.0), w.at("table-0-B3"));
+    let p = w.rt.state.project();
+    assert_eq!(p.charts[0].table, 0);
+    assert_eq!(p.charts[0].range, Rect::new(Pos::new(1, 2), Pos::new(1, 3)));
+    assert_eq!(p.tables[2].sheet.input(B2), "2");
+    for (row, value) in [(2, 1.0), (3, 3.0)] {
+        border_number(&w, 0, Pos::new(1, row), value);
+    }
+}
 
 impl Window {
     /// A blank third table with these cells down its first column.

@@ -1,6 +1,6 @@
 use super::overflow::{self, Fit};
 use super::{
-    Canvas, INITIAL_COLS, Rename, captions, charts,
+    Canvas, INITIAL_COLS, Rename, captions, carrying, charts,
     commands::Target,
     controls, files, fill, find, formulas, guides, hidden, inspector,
     layout::{GRID_ZOOM, Zoom},
@@ -19,7 +19,7 @@ use rune::{
 use rune_kit::Menu;
 
 pub(super) const BAR: f32 = 52.0;
-const FORMULA: f32 = 36.0;
+pub(super) const FORMULA: f32 = 36.0;
 pub(super) const CELL_H: f32 = 34.0;
 pub(super) const GUTTER: f32 = 34.0;
 pub(super) const TITLE: f32 = 42.0;
@@ -132,6 +132,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         };
         world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
     }
+    world = world.children(carrying::landing(s, &t));
     world = world.children(cell_editor(s, &t, &links));
     world = world.children(notes::card(s, &t));
     world = world.children(super::sliders::view(s, &t, viewport));
@@ -337,6 +338,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         && s.number_open == Some((p.id, p.tables[p.active.0].id, p.active.1))
     {
         "Up and Down to change the number    ·    Esc to return to the cells"
+    } else if s.carrying.is_some() {
+        "Drag to move cells    ·    Hold Option to copy    ·    Esc to cancel"
     } else if s.editing.is_some() && !s.input.text.starts_with('=') {
         "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {
@@ -1535,6 +1538,9 @@ fn table(
                     .inert(),
             );
         }
+    }
+    if let Some(r) = range {
+        body = body.children(carrying::grips(s, i, r));
     }
     if let Some(r) = range.filter(|_| s.can_fill()) {
         let (at, shows) = fill::corner(table, r.max, [dx, dy]);

@@ -89,7 +89,7 @@ impl Canvas {
         {
             // Other cells are under the pointer now.
             pull.go([x - left, y - top], zoom);
-        } else if !redraw && self.moving.is_none() {
+        } else if !redraw && self.moving.is_none() && self.carrying.is_none() {
             tx.live_only();
         }
         true

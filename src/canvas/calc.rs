@@ -362,6 +362,23 @@ impl Results {
         )
     }
 
+    pub(super) fn uses_tables(&self, owner: usize, at: Pos, tables: &[usize]) -> bool {
+        let at = self.address(owner, at);
+        let references = &self.calc.references;
+        references
+            .reads
+            .get(&at)
+            .into_iter()
+            .chain(references.addresses.get(&at))
+            .flatten()
+            .any(|r| {
+                tables.iter().any(|&i| {
+                    let band = self.bands[i];
+                    r.min.col <= band.max.col && r.max.col >= band.min.col
+                })
+            })
+    }
+
     pub(super) fn inspect(
         &self,
         tables: &[Table],

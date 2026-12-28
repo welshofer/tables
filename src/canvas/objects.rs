@@ -72,8 +72,17 @@ impl Project {
         };
         let formulas = (0..self.tables.len())
             .filter(|i| !gone.contains(i))
-            .flat_map(|i| self.tables[i].sheet.cells().values().map(move |c| (i, c)))
-            .filter(|(i, cell)| cell.is_formula() && reads(*i, &cell.input))
+            .flat_map(|i| {
+                self.tables[i]
+                    .sheet
+                    .cells()
+                    .iter()
+                    .map(move |(&at, c)| (i, at, c))
+            })
+            .filter(|(i, at, cell)| {
+                cell.is_formula()
+                    && (reads(*i, &cell.input) || self.results.uses_tables(*i, *at, gone))
+            })
             .count();
         let charts = self.charts.iter().filter(|c| !c.unlinked);
         let charts = charts.filter(|c| gone.contains(&c.table)).count();

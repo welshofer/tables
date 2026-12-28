@@ -20,6 +20,8 @@ pub(crate) struct References {
     pub tables: Vec<(String, Rect)>,
     pub reads: BTreeMap<Pos, Vec<Rect>>,
     pub rows: Vec<(Rect, BTreeSet<u32>, Vec<bool>)>,
+    /// Address-only reads do not participate in calculation order.
+    pub addresses: BTreeMap<Pos, Vec<Rect>>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {
@@ -91,7 +93,11 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             if a.len() != 1 {
                 return Err(ErrorKind::Value);
             }
-            let p = a.range(0)?.min;
+            let range = a.range(0)?;
+            if let Some(trace) = env.trace {
+                trace.address(range);
+            }
+            let p = range.min;
             let input = env
                 .references
                 .inputs

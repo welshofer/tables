@@ -506,9 +506,24 @@ mod tests {
     }
 
     #[test]
-    fn excel_workbooks_keep_cached_differences_and_refuse_missing_results() {
+    fn fa3_excel_import_keeps_matching_wildcard_search_live() {
         let bytes = changed("xl/worksheets/data.xml", |s| {
             s.replace("SUM(B2,4)", "SEARCH(\"?\",\"cat?\")")
+                .replace("<v>4.125</v>", "<v>1</v>")
+        });
+        let (mut p, _) = read(&bytes, "Orders").unwrap();
+        let at = Pos::new(1, 2);
+        assert_eq!(p.tables[0].sheet.input(at), "=SEARCH(\"?\",\"cat?\")");
+        assert_eq!(p.results.value(0, at), Value::num(1.0));
+        p.tables[0].sheet.enter(at, "=SEARCH(\"~?\",\"cat?\")");
+        p.recalculate();
+        assert_eq!(p.results.value(0, at), Value::num(4.0));
+    }
+
+    #[test]
+    fn excel_workbooks_keep_cached_differences_and_refuse_missing_results() {
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace("SUM(B2,4)", "FIND(\"?\",\"cat?\")")
                 .replace("<v>4.125</v>", "<v>1</v>")
         });
         let (p, n) = read(&bytes, "Orders").unwrap();

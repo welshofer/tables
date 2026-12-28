@@ -1761,22 +1761,24 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             text(s.repeat(n))
         }
         "FIND" | "SEARCH" => {
-            let fold = |s: String| {
-                if name == "SEARCH" {
-                    s.to_lowercase()
-                } else {
-                    s
-                }
-            };
-            let (what, s) = (fold(a.text(0)?), fold(a.text(1)?));
+            let (what, s) = (a.text(0)?, a.text(1)?);
             let start = if a.has(2) { a.int(2)? } else { 1 };
             if start < 1 {
                 return Err(BAD);
             }
             let skip = start as usize - 1;
-            let rest: String = s.chars().skip(skip).collect();
-            let at = rest.find(&what).ok_or(BAD)?;
-            count(skip + rest[..at].chars().count() + 1)
+            let rest: Vec<_> = s.chars().skip(skip).collect();
+            if rest.is_empty() && !(skip == 0 && s.is_empty()) {
+                return Err(BAD);
+            }
+            let at = if name == "SEARCH" {
+                super::search::find(&pattern(&what), &rest).ok_or(BAD)?
+            } else {
+                let rest: String = rest.iter().collect();
+                let at = rest.find(&what).ok_or(BAD)?;
+                rest[..at].chars().count()
+            };
+            count(skip + at + 1)
         }
         "EXACT" => Ok(Value::Bool(a.text(0)? == a.text(1)?)),
         "VALUE" => num(a.val(0)?.as_num()?),

@@ -332,6 +332,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "RANK.AVG" "number, range, [ascending]" "Position when sorted, averaging tied positions";
     "RATE" "periods, payment, present_value, [future_value], [at_start], [guess]" "Interest rate per period";
     "REDUCE" "initial, array, lambda" "Combines cells into one result";
+    "REGEXEXTRACT" "text, pattern" "Extracts the first match or a single capture group. For example, get an order number with -(\\d+).";
+    "REGEXMATCH" "text, pattern" "True when text matches a regular expression. For example, check an order code with ^ID-\\d+$; use (?i) to ignore case.";
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";
@@ -1834,6 +1836,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             .or_else(|| super::durations::call(&a, name))
             .or_else(|| super::workdays::call(&a, name))
             .or_else(|| words::call(&a, name))
+            .or_else(|| super::regex::call(&a, name))
             .or_else(|| money::call(&a, name))
             .unwrap_or(Err(ErrorKind::Name)),
     }

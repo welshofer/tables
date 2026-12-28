@@ -78,7 +78,7 @@ pub(super) fn sheet_names(tables: &[Table]) -> Vec<String> {
 fn function(name: &str) -> Option<String> {
     let name = match functions::find(name)?.name {
         "COUNTUNIQUE" | "JOIN" | "SPARK" | "COLUMN" | "FORMULATEXT" | "ASEC" | "ASECH" | "ACSC"
-        | "ACSCH" | "SUBTOTAL" | "AGGREGATE" => {
+        | "ACSCH" | "SUBTOTAL" | "AGGREGATE" | "REGEXMATCH" | "REGEXEXTRACT" => {
             return None;
         }
         "CHAR" => "UNICHAR",

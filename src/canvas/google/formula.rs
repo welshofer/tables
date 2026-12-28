@@ -117,6 +117,7 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ) => return None,
                 ("ASEC" | "ASECH" | "ACSC" | "ACSCH" | "SEC" | "CSC" | "COT", _) => return None,
                 ("SUBTOTAL" | "AGGREGATE", _) => return None,
+                ("REGEXMATCH" | "REGEXEXTRACT", _) => return None,
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
                 ("INDIRECT", _) => return None,
@@ -319,6 +320,16 @@ pub(super) fn include_references(tabs: &mut [Tab]) {
 mod tests {
     use super::*;
     use crate::engine::Style;
+
+    #[test]
+    fn regex_functions_canvas_google_uses_cached_values() {
+        for formula in [
+            r#"=REGEXMATCH("ID-42","ID-\d+")"#,
+            r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#,
+        ] {
+            assert_eq!(translate(formula, &[]), None);
+        }
+    }
 
     #[test]
     fn maps_only_real_references_and_preserves_dollars_and_quoted_text() {

@@ -14,6 +14,32 @@ pub(super) struct Preview {
     index: usize,
 }
 
+fn local_regex(input: &str) -> bool {
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '"' | '\'') {
+            for end in chars.by_ref() {
+                if end == c {
+                    break;
+                }
+            }
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let mut name = c.to_ascii_uppercase().to_string();
+            while let Some(c) =
+                chars.next_if(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '.'))
+            {
+                name.push(c.to_ascii_uppercase());
+            }
+            while chars.next_if(|c| c.is_whitespace()).is_some() {}
+            if chars.peek() == Some(&'(') && matches!(name.as_str(), "REGEXMATCH" | "REGEXEXTRACT")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn batch(
     link: &Link,
     local: &BTreeMap<Pos, Input>,
@@ -25,6 +51,12 @@ pub(super) fn batch(
         return Err(
             "Duration formulas can’t be sent to Google Sheets. Keep them in a local table.".into(),
         );
+    }
+    if local
+        .values()
+        .any(|v| matches!(v, Input::Formula(f) if local_regex(f)))
+    {
+        return Err("Regular-expression formulas can’t be sent to Google Sheets. Keep them in a local table.".into());
     }
     if local.len() > 50_000 {
         return Err("Use at most 50,000 entries in a linked table.".into());
@@ -279,6 +311,38 @@ pub(super) fn confirmation(t: &Theme, link: &Link, preview: &Preview) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_functions_classic_sending_refuses_without_clearing_remote_cells() {
+        let at = Pos::new(0, 0);
+        let link = Link {
+            tab: Tab {
+                book: "test".into(),
+                gid: 42,
+            },
+            title: "Orders".into(),
+            base: BTreeMap::from([(at, Input::Number(8.0))]),
+            pending: None,
+            preview: None,
+            conflict: None,
+            outgoing: None,
+            writing: false,
+            notice: None,
+            live: live::Mode::Off,
+            error: None,
+        };
+        for formula in [
+            r#"=REGEXMATCH("ID-42","ID-\d+")"#,
+            r#"=REGEXEXTRACT(Shifts!A2,"ID-(\d+)")"#,
+        ] {
+            let local = BTreeMap::from([(at, Input::Formula(formula.into()))]);
+            assert!(
+                batch(&link, &local)
+                    .unwrap_err()
+                    .contains("Regular-expression")
+            );
+        }
+    }
 
     fn remote(cells: BTreeMap<Pos, Input>) -> Remote {
         Remote {

@@ -178,6 +178,8 @@ Saving checks the captured library before replacing the old file. Smaller tables
 
 Saving reaches the disk before replacing the library. If saving can’t finish, a clear message stays at the bottom of the window while Tables keeps trying; closing or quitting asks before discarding anything.
 
+When a library opens without repairs, Tables keeps an independent last good copy if it changed: at most one per day and seven in all. If the file isn’t readable JSON, opening offers the latest readable copy, says when it was kept, and preserves the damaged file beside the library; automatic syncing stays off until you review the restored work.
+
 ### Canvases and tables
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.

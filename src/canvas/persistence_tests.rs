@@ -22,16 +22,180 @@ impl Workspace {
     }
 
     pub(super) fn open(&self) -> Window {
-        let state = Canvas::open(self.path()).unwrap();
-        let mut rt = build()
-            .with_state(state)
-            .headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
-        rt.use_clipboard(&rune::clipboard::memory());
-        rt.frame(FRAME);
-        Window { rt }
+        opened(Canvas::open(self.path()).unwrap())
     }
 }
 
+fn opened(state: Canvas) -> Window {
+    let mut rt = build()
+        .with_state(state)
+        .headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt.frame(FRAME);
+    Window { rt }
+}
+
+#[test]
+fn daily_copies_keep_changed_days_only_and_never_more_than_seven() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let file = Workspace::new();
+    assert_eq!(file.open().rt.request_close(), rune::CloseResponse::Close);
+    let original = fs::read(file.path()).unwrap();
+    let base = 1_700_000_000;
+    let open = |at| {
+        drop(
+            Canvas::open_with_copy(file.path(), UNIX_EPOCH + Duration::from_secs(at), |_, _| {
+                false
+            })
+            .unwrap(),
+        );
+    };
+    open(base);
+    let first = persistence::copies::list(&file.path()).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(fs::read(&first[0].path).unwrap(), original);
+    open(base + 86400);
+    assert_eq!(persistence::copies::list(&file.path()).unwrap().len(), 1);
+    let mut data: Value = serde_json::from_slice(&original).unwrap();
+    data["projects"][0]["name"] = "Changed today".into();
+    fs::write(file.path(), data.to_string()).unwrap();
+    open(base + 1);
+    assert_eq!(persistence::copies::list(&file.path()).unwrap().len(), 1);
+    assert_eq!(fs::read(&first[0].path).unwrap(), original);
+    for day in 2..=11 {
+        data["projects"][0]["name"] = format!("Day {day}").into();
+        fs::write(file.path(), data.to_string()).unwrap();
+        open(base + day * 86400);
+    }
+    let copies = persistence::copies::list(&file.path()).unwrap();
+    assert_eq!(copies.len(), 7);
+    assert_eq!(
+        (copies[0].at, copies[6].at),
+        (base + 11 * 86400, base + 5 * 86400)
+    );
+    assert!(!first[0].path.exists());
+    assert_eq!(
+        fs::read(&copies[0].path).unwrap(),
+        fs::read(file.path()).unwrap()
+    );
+}
+
+#[test]
+fn daily_copies_offer_recovery_once_keep_broken_bytes_and_save_restored_edits() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("6200\n");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    drop(Canvas::open_with_copy(file.path(), now, |_, _| false).unwrap());
+    for broken in [
+        b"{".to_vec(),
+        fs::read(file.path()).unwrap()[..100].to_vec(),
+    ] {
+        fs::write(file.path(), &broken).unwrap();
+        let declined = Canvas::open_with_copy(file.path(), now, |_, when| {
+            assert!(when.contains("2023"));
+            false
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(declined.contains("last good copy") && declined.contains("2023"));
+        assert_eq!(fs::read(file.path()).unwrap(), broken);
+        let calls = std::cell::Cell::new(0);
+        let state = Canvas::open_with_copy(file.path(), now, |copy, when| {
+            calls.set(calls.get() + 1);
+            assert!(copy.path.exists() && when.contains("2023"));
+            true
+        })
+        .unwrap();
+        let mut w = opened(state);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "6200");
+        let message = w.rt.state.said.as_ref().unwrap().message.clone();
+        let saved = message
+            .split(" is kept in ")
+            .nth(1)
+            .unwrap()
+            .split(". Automatic")
+            .next()
+            .unwrap();
+        assert_eq!(fs::read(saved).unwrap(), broken);
+        assert_eq!(
+            w.rt.take_announcements()
+                .iter()
+                .filter(|a| a.0 == message)
+                .count(),
+            1
+        );
+        w.rt.frame(FRAME);
+        assert!(w.rt.take_announcements().iter().all(|a| a.0 != message));
+        w.rt.click("table-0-B2");
+        w.keys("6300\n");
+        assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+        drop(w);
+        let w = opened(Canvas::open_with_copy(file.path(), now, |_, _| false).unwrap());
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "6300");
+        assert!(w.rt.state.said.is_none());
+        drop(w);
+        let mut good: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+        good["projects"][0]["tables"][0]["sheet"]["cells"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c[0] == 1 && c[1] == 1)
+            .unwrap()[2] = "6200".into();
+        fs::write(file.path(), good.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn daily_copies_never_offer_newer_formats_and_do_not_copy_repairs() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let file = Workspace::new();
+    assert_eq!(file.open().rt.request_close(), rune::CloseResponse::Close);
+    let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let mut data: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    data["projects"][0]["tables"][0]["sheet"]["cells"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([999, 999, "Bad", {}]));
+    fs::write(file.path(), data.to_string()).unwrap();
+    drop(Canvas::open_with_copy(file.path(), now, |_, _| panic!("not invalid JSON")).unwrap());
+    assert!(persistence::copies::list(&file.path()).unwrap().is_empty());
+    data["projects"][0]["tables"][0]["sheet"]["cells"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    fs::write(file.path(), data.to_string()).unwrap();
+    drop(Canvas::open_with_copy(file.path(), now, |_, _| false).unwrap());
+    data["version"] = (persistence::VERSION + 1).into();
+    let bytes = data.to_string();
+    fs::write(file.path(), &bytes).unwrap();
+    assert!(Canvas::open_with_copy(file.path(), now, |_, _| panic!("newer format")).is_err());
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), bytes);
+}
+
+#[test]
+fn daily_copies_background_launch_returns_without_a_dialog_and_releases_the_lock() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let file = Workspace::new();
+    assert_eq!(file.open().rt.request_close(), rune::CloseResponse::Close);
+    let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    drop(Canvas::open_with_copy(file.path(), now, |_, _| false).unwrap());
+    fs::write(file.path(), "{").unwrap();
+    let error = Canvas::open_for_launch(file.path(), now, true, |_, _| panic!("background dialog"))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("last good copy"));
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), "{");
+    let state = Canvas::open_for_launch(file.path(), now, false, |_, _| true).unwrap();
+    assert_eq!(state.project().tables[0].sheet.input(B2), "$4800");
+}
 impl Drop for Workspace {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).ok();
@@ -1503,7 +1667,17 @@ fn library_recovery_keeps_good_entries_when_coordinates_or_values_are_bad() {
         drop(w);
     }
     let entries = fs::read_dir(file.path().parent().unwrap()).unwrap();
-    assert_eq!(entries.count(), 8);
+    assert_eq!(
+        entries
+            .filter(|e| e
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".recovered-"))
+            .count(),
+        6
+    );
 }
 
 #[test]

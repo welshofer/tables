@@ -271,7 +271,7 @@ impl Canvas {
         let sources = sources.iter().map(|&i| (p.tables[i].id, p.headings(i)));
         let sources = sources.collect();
         let (project, reshaped) = (p.id, p.reshaped);
-        tx.copy(text.clone());
+        tx.copy_text_or_html(text.clone(), p.tables_html(&selected));
         if cut {
             self.end_rename(true);
             self.finish(true, tx);

@@ -30,7 +30,7 @@ impl Drop for Run {
 
 impl Canvas {
     pub(super) fn run_script(&mut self, tx: &mut Tx) {
-        if self.scripts.running() || self.script_name_error().is_some() {
+        if self.scripts.running() || self.script_deleted() || self.script_name_error().is_some() {
             return;
         }
         self.commit_script_name(tx);
@@ -143,6 +143,7 @@ impl Canvas {
                                         .unwrap_or("")
                                         .len();
                                 e.source.set_selection(start, end);
+                                tx.scroll_into_view_in("script-code", "script-error-range");
                             }
                         }
                     }
@@ -155,7 +156,7 @@ impl Canvas {
                         LiveRegion::Polite,
                     );
                     e.message = if e.error.is_some() {
-                        "The script stopped. Ask your agent for its output."
+                        "The script stopped. Check its output."
                     } else {
                         "The script finished."
                     }

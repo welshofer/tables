@@ -1,6 +1,7 @@
 //! Linked charts. The card and data selection stay in place when its type changes.
 //! Values, visible rows, series names and units always come from the table.
 
+mod axis;
 pub(super) mod bounds;
 mod cartesian;
 mod colors;
@@ -890,8 +891,13 @@ impl<'a> Plot<'a> {
     }
 
     fn tick(&self, n: f64) -> String {
+        self.tick_with(n, 3)
+    }
+
+    /// With enough digits to tell it from the next one.
+    fn tick_with(&self, n: f64, places: usize) -> String {
         if self.unit.kind() == Format::Percent && (n * 100.0).is_finite() {
-            return format!("{}%", value::general(n * 100.0, 3));
+            return format!("{}%", value::general(n * 100.0, places));
         }
 
         let (before, after) = match self.unit {
@@ -908,7 +914,7 @@ impl<'a> Plot<'a> {
             x if x >= 999.5 => (n / 1e3, "K"),
             _ => (n, ""),
         };
-        format!("{before}{}{suffix}{after}", value::general(digits, 3))
+        format!("{before}{}{suffix}{after}", value::general(digits, places))
     }
 
     fn radial_column(&self, chart: &Chart) -> Option<u32> {

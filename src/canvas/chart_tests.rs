@@ -1715,6 +1715,48 @@ fn chart_value_bounds_keep_automatic_stacked_area_component_labels() {
 }
 
 #[test]
+fn chart_axes_have_round_labels_that_fit_what_they_measure() {
+    let labels = |rows: &[[&str; 4]], kind: &str| {
+        let mut w = Window::open();
+        scatter_data(&mut w, rows);
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.frame(FRAME);
+        scatter_ticks(&w, "chart-0-tick-")
+    };
+    let amounts = |a, b| {
+        [
+            ["Month", "Amount", "", ""],
+            ["May", a, "", ""],
+            ["June", b, "", ""],
+        ]
+    };
+    for kind in ["column", "line", "area", "bar"] {
+        let sales = labels(&amounts("$12000", "$4800"), kind);
+        assert_eq!(sales, ["$3,000", "$6,000", "$9,000", "$12,000"], "{kind}");
+    }
+    let column = |a, b| labels(&amounts(a, b), "column");
+    assert_eq!(
+        column("$1.80", "$0.75"),
+        ["$0.50", "$1.00", "$1.50", "$2.00"]
+    );
+    // Nobody hires half a person, and an hour has 60 minutes.
+    assert_eq!(column("3", "2"), ["1", "2", "3"]);
+    assert_eq!(column("11.6%", "4%"), ["3%", "6%", "9%", "12%"]);
+    assert_eq!(
+        column("1:55:00", "0:40:00"),
+        ["0:30:00", "1:00:00", "1:30:00", "2:00:00"]
+    );
+    // A small loss is there to see, but takes no whole step.
+    assert_eq!(
+        column("$12000", "-$300"),
+        ["$3,000", "$6,000", "$9,000", "$12,000"]
+    );
+    assert_eq!(column("112500", "0"), ["30K", "60K", "90K", "120K"]);
+}
+
+#[test]
 fn chart_value_steps_space_the_grid_without_moving_marks() {
     for kind in ["column", "bar", "line", "area", "scatter"] {
         let mut w = Window::open();
@@ -1986,7 +2028,7 @@ fn chart_currency_axes_fit_large_payments_and_custom_currency_refunds() {
         assert!(labels.iter().any(|s| s.ends_with('B')), "{labels:?}");
         assert!(labels.iter().any(|s| s.starts_with("-$")), "{labels:?}");
         if kind != "scatter" {
-            assert!(labels.contains(&"$0.625B".into()), "{labels:?}");
+            assert!(labels.contains(&"$0.5B".into()), "{labels:?}");
         }
         scatter_data(
             &mut w,

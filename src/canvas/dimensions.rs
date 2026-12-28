@@ -226,7 +226,6 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> Option<El> {
             .on_input_key(|s: &mut Canvas, ev, tx| {
                 match ev.key {
                     Key::Enter | Key::Escape => s.end_size(ev.key == Key::Enter, tx),
-                    Key::Command('z') => s.undo(ev.mods.shift, tx),
                     _ => return false,
                 }
                 tx.blur();

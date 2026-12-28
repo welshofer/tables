@@ -1292,7 +1292,7 @@ fn grouping_row_fields_are_chart_names_and_keep_clipboard_identity() {
 }
 
 #[test]
-fn grouping_range_drafts_end_on_focus_finish_undo_and_field_changes() {
+fn grouping_range_drafts_keep_typing_undo_and_end_on_focus_finish_or_field_changes() {
     let mut w = Window::open();
     w.with_table("Numbers", &[["A", "B"], ["9", "2"], ["10", "3"]]);
     w.act("add-pivot");
@@ -1307,7 +1307,8 @@ fn grouping_range_drafts_end_on_focus_finish_undo_and_field_changes() {
     assert!(w.rt.state.ranging.is_none());
     w.choose_group("pivot-rows-0", "Group Numbers by Range");
     w.act("undo");
-    assert!(w.rt.state.ranging.is_none());
+    assert!(w.rt.state.ranging.is_some());
+    w.press(Key::Escape);
     w.choose_group("pivot-rows-0", "Group Numbers by Range");
     w.pivot(|p| p.rows.swap(0, 1));
     assert!(w.rt.state.ranging.is_none() && w.rt.find("pivot-range").is_none());

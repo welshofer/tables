@@ -101,6 +101,9 @@ impl Canvas {
             Ok(value) => value,
             Err(message) => return Some(message),
         };
+        if chart.logs()[1] && value.is_some_and(|n| n <= 0.0) {
+            return Some("A logarithmic axis has only values above zero.");
+        }
         let mut bounds = chart.bounds;
         bounds[side.index()] = value;
         bounds[0]

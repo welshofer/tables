@@ -112,22 +112,33 @@ impl Plot<'_> {
                 continue;
             };
             let [a, b] = [low, high].map(|x| project(x, fit.prediction(x)));
-            if !a.into_iter().chain(b).all(f32::is_finite) {
+            let [log_x, log_y] = self.positive;
+            if !(log_x || log_y) && !a.into_iter().chain(b).all(f32::is_finite) {
                 continue;
             }
+            // Straight only where both axes are linear.
+            let bent = |part: f32| {
+                let part = f64::from(part);
+                let x = match log_x {
+                    true => (low.ln() * (1.0 - part) + high.ln() * part).exp(),
+                    false => low * (1.0 - part) + high * part,
+                };
+                let y = fit.prediction(x);
+                (y > 0.0 || !log_y).then(|| project(x, y))
+            };
             let ink = chart
                 .color(t, self.p, self.table, self.range, c)
                 .mix(t.bg, 0.35);
             let mut line = Shape::new();
             for k in 0..32 {
-                let point = |part: f32| [0, 1].map(|axis| a[axis] + (b[axis] - a[axis]) * part);
-                line = line.segment(
-                    point(k as f32 / 32.0),
-                    point((k as f32 + 0.6) / 32.0),
-                    1.8,
-                    LineCap::Butt,
-                    ink,
-                );
+                let point = |part: f32| match log_x || log_y {
+                    true => bent(part),
+                    false => Some([0, 1].map(|axis| a[axis] + (b[axis] - a[axis]) * part)),
+                };
+                let ends = [k as f32, k as f32 + 0.6].map(|k| point(k / 32.0));
+                if let [Some(from), Some(to)] = ends {
+                    line = line.segment(from, to, 1.8, LineCap::Butt, ink);
+                }
             }
             let label = if chart.trend_details {
                 format!(

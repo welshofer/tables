@@ -92,6 +92,54 @@ impl Step {
     }
 }
 
+/// Where a logarithmic axis for values from `low` to `high` begins and ends, if someone typed an end
+/// on the wrong side of all of them, ten times as far.
+pub(super) fn positive(low: f64, high: f64, bounds: [Option<f64>; 2]) -> (f64, f64) {
+    match bounds.map(|n| n.filter(|n| *n > 0.0)) {
+        [Some(from), None] => (from, if high > from { high } else { from * 10.0 }),
+        [None, Some(to)] => (if low < to { low } else { to / 10.0 }, to),
+        [from, to] => (from.unwrap_or(low), to.unwrap_or(high)),
+    }
+}
+
+/// How far `n` is on the way from `low` to `high` where equal ratios take equal room.
+pub(super) fn part(n: f64, low: f64, high: f64) -> f64 {
+    if n > 0.0 {
+        (n.ln() - low.ln()) / (high.ln() - low.ln())
+    } else {
+        0.0
+    }
+}
+
+/// Round numbers from below `low` to above `high`: 1, 2 and 5 times the powers of ten, or only
+/// every so many of the powers.
+fn marks(low: f64, high: f64, every: Option<i32>) -> Vec<f64> {
+    let power = |n: f64| n.log10().floor() as i32;
+    let every_power = every.unwrap_or(1);
+    let first = (power(low) - every_power).div_euclid(every_power) * every_power;
+    let parts: &[f64] = if every.is_some() {
+        &[1.0]
+    } else {
+        &[1.0, 2.0, 5.0]
+    };
+    (first..=power(high) + every_power)
+        .step_by(every_power as usize)
+        .flat_map(|power| {
+            parts.iter().map(move |&part| {
+                let (dislike, seconds) = (0.0, false);
+                Step {
+                    part,
+                    power,
+                    dislike,
+                    seconds,
+                }
+                .times(1.0)
+            })
+        })
+        .filter(|n| *n > 0.0 && n.is_finite())
+        .collect()
+}
+
 /// Up to the next whole number, unless this is one but for its last digits.
 fn up(n: f64) -> f64 {
     let whole = n.round();
@@ -125,6 +173,51 @@ impl Axis {
             high,
             ticks: ticks.collect(),
         }
+    }
+
+    /// The axis for positive values on which each power of ten takes the same room. With `room`,
+    /// the lowest value isn't at its very beginning, so that its column can be seen.
+    pub(super) fn logarithmic(
+        low: f64,
+        high: f64,
+        typed: [bool; 2],
+        about: usize,
+        room: bool,
+    ) -> Option<Self> {
+        if !(low >= f64::MIN_POSITIVE && low <= high && high.is_finite()) {
+            return None;
+        }
+        let powers = (high.log10() - low.log10()).max(1.0);
+        let every = (powers * 1.6 > about as f64)
+            .then(|| (powers / (2.0 * about as f64)).ceil().max(1.0) as i32);
+        let marks = marks(low, high, every);
+        let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-9;
+        let below = |n: &&f64| **n < low && !near(**n, low) || !room && near(**n, low);
+        let from = match typed[0] {
+            true => low,
+            false => marks.iter().rfind(below).copied().unwrap_or(low),
+        };
+        let above = |n: &&f64| (**n > high || near(**n, high)) && **n > from && !near(**n, from);
+        let to = match typed[1] {
+            true => high,
+            false => marks.iter().find(above).copied().unwrap_or(high),
+        };
+        if from >= to {
+            return None;
+        }
+        // A typed end is always labeled, and round numbers where they don't touch it.
+        let close = (to / from).powf(0.4 / about as f64);
+        let mut ticks = vec![from];
+        ticks.extend(marks.iter().copied().filter(|&n| {
+            n > from * if typed[0] { close } else { 1.0 + 1e-9 }
+                && n < to / if typed[1] { close } else { 1.0 + 1e-9 }
+        }));
+        ticks.push(to);
+        Some(Self {
+            low: from,
+            high: to,
+            ticks,
+        })
     }
 
     /// The axis for values from `low` to `high`, where someone may have typed either end. None if
@@ -293,6 +386,44 @@ mod tests {
         };
         assert_eq!(hours(1.9), [0.0, 30.0, 60.0, 90.0, 120.0]);
         assert_eq!(hours(11.0), [0.0, 180.0, 360.0, 540.0, 720.0]);
+    }
+
+    #[test]
+    fn logarithmic_axes_have_a_line_for_each_power_or_for_1_2_and_5() {
+        let log =
+            |low, high, typed, room| Axis::logarithmic(low, high, typed, 4, room).unwrap().ticks;
+        let auto = [false; 2];
+        assert_eq!(
+            log(3.0, 80_000.0, auto, false),
+            [1.0, 10.0, 100.0, 1e3, 1e4, 1e5]
+        );
+        assert_eq!(log(20.0, 80.0, auto, false), [20.0, 50.0, 100.0]);
+        // The column for 1 needs room of its own.
+        assert_eq!(
+            log(1.0, 100.0, auto, false),
+            [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]
+        );
+        assert_eq!(
+            log(1.0, 1_000.0, auto, true),
+            [0.1, 1.0, 10.0, 100.0, 1_000.0]
+        );
+        assert_eq!(log(0.5, 0.5, auto, false), [0.5, 1.0]);
+        assert_eq!(log(1.0, 1e40, auto, false).len(), 9);
+        let typed = log(3.0, 700.0, [true; 2], false);
+        assert_eq!(typed, [3.0, 10.0, 20.0, 50.0, 100.0, 200.0, 700.0]);
+        assert!(Axis::logarithmic(0.0, 5.0, auto, 4, false).is_none());
+        for part in [0.0, 0.25, 1.0] {
+            let n = 10_f64.powf(1.0 + 4.0 * part);
+            assert!((super::part(n, 10.0, 1e5) - part).abs() < 1e-12);
+        }
+        for (low, high) in [(1e-300, 1e300), (3e-7, 0.2), (1.0, f64::MAX), (7.0, 7.1)] {
+            let ticks = log(low, high, auto, true);
+            assert!(
+                (2..=12).contains(&ticks.len()),
+                "{low} to {high}: {ticks:?}"
+            );
+            assert!(ticks[0] <= low && ticks[ticks.len() - 1] >= high);
+        }
     }
 
     #[test]

@@ -157,8 +157,14 @@ impl Plot<'_> {
         let (width, height) = (right - left, bottom - top);
         let extent = |(low, high): (f64, f64), n: f64| (low.min(n), high.max(n));
         let empty = (f64::INFINITY, f64::NEG_INFINITY);
-        let (xlow, xhigh) = self
+        let [log_x, log_y] = self.positive;
+        let rows: Vec<_> = self
             .rows
+            .iter()
+            .copied()
+            .filter(|&r| self.number(Pos::new(x, r)).is_some())
+            .collect();
+        let (xlow, xhigh) = rows
             .iter()
             .filter_map(|&r| self.number(Pos::new(x, r)))
             .fold(empty, extent);
@@ -166,13 +172,14 @@ impl Plot<'_> {
             .series
             .iter()
             .flat_map(|&c| {
-                self.rows
-                    .iter()
+                rows.iter()
                     .filter_map(move |&r| self.number(Pos::new(c, r)))
             })
             .fold(empty, extent);
-        let xunit = self
-            .rows
+        if !xlow.is_finite() || !ylow.is_finite() {
+            return super::message(card, t, chart.size, super::NONE_POSITIVE);
+        }
+        let xunit = rows
             .iter()
             .map(|&r| {
                 let at = Pos::new(x, r);
@@ -196,10 +203,18 @@ impl Plot<'_> {
         let xlabels = super::temporal::Labels::new(xunit, xlow, xhigh);
         let ylabels = super::temporal::Labels::new(self.unit, ylow, yhigh);
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
+        let xlog = (log_x && xunit.kind() != Format::Date)
+            .then(|| Axis::logarithmic(xlow, xhigh, [false; 2], xsteps, false))
+            .flatten();
         let bounded = chart.bounds.iter().any(Option::is_some);
         let value_steps = chart.steps.map_or(ysteps, usize::from);
-        let lines = (bounded || chart.steps.is_some())
+        let lines = (bounded || chart.steps.is_some() || log_y)
             .then(|| {
+                if log_y {
+                    let (low, high) = super::axis::positive(ylow, yhigh, chart.bounds);
+                    let typed = chart.bounds.map(|n| n.is_some_and(|n| n > 0.0));
+                    return Axis::logarithmic(low, high, typed, value_steps, false);
+                }
                 let (low, high) = if bounded {
                     super::bounds::range(ylow, yhigh, chart.bounds)
                 } else {
@@ -225,7 +240,21 @@ impl Plot<'_> {
         } else {
             ylabels
         };
-        let xticks: Vec<_> = xaxis.ticks().collect();
+        let ylog = lines
+            .as_ref()
+            .filter(|_| log_y)
+            .map(|axis| (axis.low, axis.high));
+        let xticks = xlog
+            .as_ref()
+            .map_or_else(|| xaxis.ticks().collect(), |axis| axis.ticks.clone());
+        let across = |n: f64| match &xlog {
+            Some(axis) => super::axis::part(n, axis.low, axis.high) as f32,
+            None => xaxis.fraction(n),
+        };
+        let up = |n: f64| match ylog {
+            Some((low, high)) => super::axis::part(n, low, high) as f32,
+            None => yaxis.fraction(n),
+        };
         let even = chart.steps.or(bounded.then_some(value_steps as u8));
         let yticks: Vec<_> = match (lines, even) {
             (Some(axis), _) => axis.ticks,
@@ -237,22 +266,34 @@ impl Plot<'_> {
                 .collect(),
             (None, None) => yaxis.ticks().collect(),
         };
-        let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
-        let ymoney = super::ticks::currency(&yticks, self.unit, left - label_left - 8.0, 11.0)
-            .or_else(|| {
-                bounded.then(|| {
-                    let labels: Vec<_> = yticks
-                        .iter()
-                        .map(|&n| {
-                            ylabels
-                                .date(n)
-                                .unwrap_or_else(|| super::ticks::precise(n, self.unit))
-                        })
-                        .collect();
-                    let size = super::ticks::fit(&labels, left - label_left - 8.0, 11.0);
-                    (labels, size)
-                })
-            });
+        // Each power of ten has a unit of its own: $100, $1K.
+        let short = |ticks: &[f64], unit| {
+            let labels = ticks.iter().map(|&n| super::tick(unit, n, 3)).collect();
+            Some((labels, 11.0))
+        };
+        let xmoney = match xlog {
+            Some(_) => short(&xticks, xunit),
+            None => super::ticks::currency(&xticks, xunit, 70.0, 11.0),
+        };
+        let room = left - label_left - 8.0;
+        let ymoney = match ylog {
+            Some(_) => short(&yticks, self.unit),
+            None => super::ticks::currency(&yticks, self.unit, room, 11.0),
+        }
+        .or_else(|| {
+            bounded.then(|| {
+                let labels: Vec<_> = yticks
+                    .iter()
+                    .map(|&n| {
+                        ylabels
+                            .date(n)
+                            .unwrap_or_else(|| super::ticks::precise(n, self.unit))
+                    })
+                    .collect();
+                let size = super::ticks::fit(&labels, room, 11.0);
+                (labels, size)
+            })
+        });
         let label = |name: String| {
             text(name.clone())
                 .help(name)
@@ -261,7 +302,7 @@ impl Plot<'_> {
                 .color(t.muted)
         };
         for (k, n) in xticks.into_iter().enumerate() {
-            let at = left + xaxis.fraction(n) * width;
+            let at = left + across(n) * width;
             if chart.grid_lines || n == 0.0 {
                 let key = if chart.grid_lines {
                     format!("chart-{i}-x-grid-{k}")
@@ -289,6 +330,7 @@ impl Plot<'_> {
             );
         }
         if (bounded || chart.steps.is_some())
+            && ylog.is_none()
             && yaxis.low <= 0.0
             && yaxis.high >= 0.0
             && !yticks.contains(&0.0)
@@ -301,7 +343,7 @@ impl Plot<'_> {
             );
         }
         for (k, n) in yticks.into_iter().enumerate() {
-            let at = bottom - yaxis.fraction(n) * height;
+            let at = bottom - up(n) * height;
             if chart.grid_lines || n == 0.0 {
                 let key = if chart.grid_lines {
                     format!("chart-{i}-grid-{k}")
@@ -330,17 +372,14 @@ impl Plot<'_> {
         }
         let mut points = el();
         for &c in &self.series {
-            for &r in &self.rows {
+            for &r in &rows {
                 let at = Pos::new(c, r);
                 let Some(y) = self.number(at) else { continue };
                 if bounded && (y / yaxis.unit < yaxis.low || y / yaxis.unit > yaxis.high) {
                     continue;
                 }
                 let xv = self.number(Pos::new(x, r)).unwrap();
-                let (px, py) = (
-                    left + xaxis.fraction(xv) * width,
-                    bottom - yaxis.fraction(y) * height,
-                );
+                let (px, py) = (left + across(xv) * width, bottom - up(y) * height);
                 let name = format!(
                     "{}: {}; {}: {}",
                     self.name(x),
@@ -375,13 +414,8 @@ impl Plot<'_> {
             t,
             i,
             chart,
-            &self.rows,
-            |x, y| {
-                [
-                    left + xaxis.fraction(x) * width,
-                    bottom - yaxis.fraction(y) * height,
-                ]
-            },
+            &rows,
+            |x, y| [left + across(x) * width, bottom - up(y) * height],
             [left, top, width, height],
         ))
     }

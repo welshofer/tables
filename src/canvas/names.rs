@@ -158,6 +158,72 @@ pub(super) fn references(input: &str) -> Vec<ReferenceSpan> {
     out
 }
 
+pub(super) fn local_expression(input: &str, table: &str) -> Option<parse::Expr> {
+    let mut local = input.to_owned();
+    for r in references(input).into_iter().rev() {
+        if let Some(name) = r.name {
+            if !same(&name, table) {
+                return None;
+            }
+
+            local.replace_range(r.span.start..r.cell_start, "");
+        }
+    }
+    parse::parse(local.strip_prefix('=')?).ok()
+}
+
+pub(super) fn reordered(
+    input: &str,
+    table: &str,
+    local: bool,
+    width: u32,
+    area: Rect,
+    rows: &std::collections::BTreeMap<u32, u32>,
+) -> Option<String> {
+    let refs = references(input);
+    let (mut inside, mut outside) = (false, false);
+    let mut out = input.to_owned();
+    for r in refs.into_iter().rev() {
+        if r.name.as_ref().map_or(local, |name| same(name, table)) {
+            let mut bounded = r.reference;
+            if bounded.start.col.is_none() {
+                bounded.start.col = Some(crate::engine::refs::Axis { at: 0, abs: false });
+            }
+            if let Some(end) = &mut bounded.end
+                && end.col.is_none()
+            {
+                end.col = Some(crate::engine::refs::Axis {
+                    at: width - 1,
+                    abs: false,
+                });
+            }
+            let span = bounded.rect();
+            if span.rows() > 1 {
+                if rows
+                    .range(span.min.row..=span.max.row)
+                    .any(|(from, to)| from != to)
+                {
+                    inside |= span.min.col >= area.min.col && span.max.col <= area.max.col;
+                    outside |= span.max.col < area.min.col || span.min.col > area.max.col;
+                } else {
+                    outside = true;
+                }
+            }
+            let mut next = bounded.reordered(area, rows)?;
+            next.start.col = r.reference.start.col;
+            if let (Some(end), Some(old)) = (&mut next.end, r.reference.end) {
+                end.col = old.col;
+            }
+            if next != r.reference {
+                out.replace_range(r.cell_start..r.span.end, &next.to_string());
+            }
+        } else if r.reference.rect().rows() > 1 {
+            outside = true;
+        }
+    }
+    (!(inside && outside)).then_some(out)
+}
+
 // Preserve the spelling, quotes and spacing of a qualifier when its address
 // moves. A deleted address takes its qualifier with it, leaving just #REF!.
 pub(super) fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Reference>) -> String {

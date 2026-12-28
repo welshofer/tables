@@ -229,7 +229,12 @@ pub(super) fn default_range(table: &Table) -> Rect {
     }
     // Match the sheet's notion of a closing total for automatic ranges.
     // An explicit selection always includes exactly the rows the user chose.
-    if let Some(body) = table.sheet.sort_within(r) {
+    if table.footer {
+        return r;
+    }
+    if let Some(total) = table.closing_row() {
+        r.max.row = total.saturating_sub(1);
+    } else if let Some(body) = table.sort_within(r) {
         r.max.row = body.max.row;
     }
     r

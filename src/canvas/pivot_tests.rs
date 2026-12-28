@@ -925,7 +925,7 @@ fn only_a_row_of_nothing_but_totals_is_left_out() {
     }
     // An error in the data is one in everything that goes back to its total.
     for (food, shown) in [(food, json!(30)), (["Food", "=1/0", "5"], json!("#DIV/0!"))] {
-        for total in ["=SUM(B2:B3)", "=AVERAGE(Costs::B2:B3)*2"] {
+        for total in ["=SUM(B2:B3)", "=AVERAGE(Costs::B2:B3)"] {
             let last = ["", total, "=SUM(A4:B4)/2"];
             let found = sum(&[head, food, more, last]);
             assert_eq!(found, (shown.clone(), json!(4)), "{total}");
@@ -943,6 +943,281 @@ fn only_a_row_of_nothing_but_totals_is_left_out() {
     });
     let codes = w.summary(json!({"table": "Codes", "rows": ["Code"]}));
     assert_eq!(codes, ["Code", "=SUM(A2:A2)", "a"]);
+}
+
+#[test]
+fn closing_totals_agree_in_summaries_charts_and_sorting() {
+    for (formula, total, amount, first) in [
+        ("=SUM(B2,B3)", true, 30, 20.0),
+        ("=AVERAGE('Amounts'::B2:B3)", true, 30, 20.0),
+        ("=MAX(0,B3-5)", false, 45, 20.0),
+        ("=SUM(B2:B3)+15", false, 75, 45.0),
+    ] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Amounts",
+            &[
+                ["Kind", "Amount"],
+                ["Tea", "10"],
+                ["Coffee", "20"],
+                ["", formula],
+            ],
+        );
+        let id = w.rt.state.project().tables[i].id;
+        let reply = w
+            .agent(
+                "summarize_table",
+                json!({
+                    "table": id, "values": [{"column": "Amount", "how": "sum"}], "plain": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            reply["left_out_total_row"],
+            if total { json!(4) } else { Json::Null }
+        );
+        assert_eq!(reply["rows"][1][1], json!(amount));
+        w.go(i, 1, 1);
+        w.tool("add-chart");
+        assert_eq!(
+            w.rt.state.project().charts[0].range.max.row,
+            if total { 2 } else { 3 }
+        );
+        w.go(i, 1, 1);
+        let before = w.rt.state.project().tables[i]
+            .sheet
+            .input(Pos::new(1, 3))
+            .to_owned();
+        w.run("sort-down");
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(i, Pos::new(1, 1)), Value::Num(first));
+        let last = w.rt.state.project().tables[i].sheet.input(Pos::new(0, 3));
+        assert_eq!(last, if total { "" } else { "Tea" });
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().tables[i].sheet.input(Pos::new(1, 3)),
+            before
+        );
+    }
+}
+
+#[test]
+fn closing_totals_follow_sparse_amounts_when_the_column_is_sorted() {
+    for formula in ["=SUM(B2,B4)", "=SUM($B$2,$B$4)"] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Expenses",
+            &[
+                ["Kind", "Amount"],
+                ["Tea", "10"],
+                ["", ""],
+                ["Coffee", "20"],
+                ["Grand Total", formula],
+            ],
+        );
+        let linked = w.with_table("Linked", &[["First"], ["=Expenses::B2"]]);
+        let row = w.with_table("Whole Row", &[["First"], ["=SUM(Expenses::2:2)"]]);
+        w.go(i, 1, 1);
+        w.rt.click(&format!("table-{i}-col-1"));
+        w.run("sort-down");
+        assert!(w.rt.state.notice.is_none());
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(i, Pos::new(1, 4)), Value::Num(30.0));
+        assert_eq!(p.results.value(linked, Pos::new(0, 1)), Value::Num(10.0));
+        assert_eq!(p.results.value(row, Pos::new(0, 1)), Value::Num(10.0));
+        assert_eq!(p.tables[i].sheet.input(Pos::new(0, 4)), "Grand Total");
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().tables[i].sheet.input(Pos::new(1, 4)),
+            formula
+        );
+    }
+}
+
+#[test]
+fn closing_totals_with_a_text_header_and_one_item_are_not_chart_points() {
+    for formula in ["=SUM(B2:B2)", "=SUM(B1:B2)"] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Purchase",
+            &[["Kind", "Amount"], ["Tea", "10"], ["Grand Total", formula]],
+        );
+        let id = w.rt.state.project().tables[i].id;
+        let reply = w
+            .agent(
+                "summarize_table",
+                json!({
+                    "table": id, "values": [{"column": "Amount", "how": "sum"}], "plain": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(reply["rows"][1][1], json!(10));
+        w.go(i, 1, 1);
+        w.tool("add-chart");
+        assert_eq!(w.rt.state.project().charts[0].range.max.row, 1);
+    }
+}
+
+#[test]
+fn closing_totals_refuse_a_sort_that_would_split_a_range() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Amounts",
+        &[
+            ["Kind", "Amount"],
+            ["Tea", "10"],
+            ["Coffee", "30"],
+            ["Milk", "20"],
+            ["Grand Total", "=SUM(B2:B3)"],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.rt.set_system_screen_reader(true);
+    w.rt.take_announcements();
+    w.run("sort-down");
+    assert!(w.rt.state.notice.unwrap().contains("separate"));
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text.contains("separate"))
+    );
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 1)), "10");
+    assert_eq!(p.results.value(i, Pos::new(1, 4)), Value::Num(40.0));
+    w.run("sort-more");
+    w.rt.take_announcements();
+    w.rt.click("sort-now");
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text.contains("separate"))
+    );
+}
+
+#[test]
+fn closing_totals_keep_partial_lookup_rows_together_or_refuse_the_sort() {
+    for query in [
+        "=VLOOKUP(\"Tea\",Prices::A2:C3,3,FALSE)",
+        "=XLOOKUP(\"Tea\",Prices::A2:A3,Prices::C2:C3)",
+        "=XLOOKUP(\"Tea\",Prices::A2:A3,Separate::A2:A3)",
+    ] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Prices",
+            &[
+                ["Item", "Cost", "Price"],
+                ["Tea", "10", "2"],
+                ["Coffee", "20", "5"],
+            ],
+        );
+        w.go(i, 0, 0);
+        w.drag(
+            w.at(&format!("table-{i}-A1")),
+            w.at(&format!("table-{i}-B3")),
+        );
+        w.run("sort-up");
+        assert_eq!(
+            w.rt.state.project().tables[i].sheet.input(Pos::new(2, 1)),
+            "2"
+        );
+        w.shortcut('z');
+        w.with_table("Separate", &[["Price"], ["2"], ["5"]]);
+        let lookup = w.with_table("Lookup", &[["Price"], [query]]);
+        w.go(i, 0, 1);
+        if !query.contains("Separate") {
+            w.drag(
+                w.at(&format!("table-{i}-A2")),
+                w.at(&format!("table-{i}-B3")),
+            );
+        }
+        w.run("sort-up");
+        assert!(w.rt.state.notice.unwrap().contains("separate"));
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[i].sheet.input(Pos::new(0, 1)), "Tea");
+        assert_eq!(p.results.value(lookup, Pos::new(0, 1)), Value::Num(2.0));
+    }
+}
+
+#[test]
+fn closing_totals_sort_complete_inferred_rows_including_unused_columns() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Expenses",
+        &[
+            ["Kind", "Amount", "", ""],
+            ["Tea", "10", "", ""],
+            ["Coffee", "20", "", ""],
+        ],
+    );
+    let linked = w.with_table("Whole Row", &[["First"], ["=SUM(Expenses::2:2)"]]);
+    w.go(i, 1, 1);
+    w.run("sort-down");
+    assert!(w.rt.state.notice.is_none());
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 1)), "20");
+    assert_eq!(p.results.value(linked, Pos::new(0, 1)), Value::Num(10.0));
+    w.go(i, 0, 1);
+    w.keys("=B2/10\n");
+    w.go(i, 0, 2);
+    w.keys("=B3/10\n");
+    w.go(i, 0, 1);
+    w.run("hide-cols");
+    w.shortcut('a');
+    w.run("sort-up");
+    w.run("show-cols");
+    assert_eq!(
+        w.rt.state.project().results.value(i, Pos::new(0, 1)),
+        Value::Num(1.0)
+    );
+}
+
+#[test]
+fn closing_totals_refuse_a_sort_that_would_hide_running_data() {
+    let mut w = Window::open();
+    let i = w.with_table("Running", &[["1"], ["=SUM(A1:A1)"], ["=SUM(A1:A2)"]]);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i].sheet.header = false;
+        s.project_mut().recalculate();
+    });
+    w.go(i, 0, 0);
+    w.run("sort-down");
+    assert!(w.rt.state.notice.unwrap().contains("count as data"));
+    assert_eq!(
+        w.rt.state.project().tables[i].sheet.input(Pos::new(0, 0)),
+        "1"
+    );
+    let reply = w
+        .agent(
+            "summarize_table",
+            json!({
+                "table": "Running", "values": [{"column": "A", "how": "sum"}], "plain": true
+            }),
+        )
+        .unwrap();
+    assert_eq!(reply["rows"][1][1], json!(4));
+}
+
+#[test]
+fn closing_totals_explicit_footers_keep_automatic_charts_growing() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Purchase",
+        &[
+            ["Kind", "Amount"],
+            ["Tea", "10"],
+            ["Grand Total", "=SUM(B2:B2)"],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.run("footer");
+    w.tool("add-chart");
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 2);
+    w.go(i, 1, 1);
+    w.run("row-below");
+    w.go(i, 1, 2);
+    w.keys("20\n");
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 3);
 }
 
 #[test]

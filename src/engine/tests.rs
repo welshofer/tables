@@ -1344,6 +1344,51 @@ fn header_alone_has_no_sortable_data() {
 }
 
 #[test]
+fn closing_totals_sort_only_exact_upward_aggregates() {
+    for (formula, closes) in [
+        ("=SUM(B2,B4)", true),
+        ("=SUM(B2:B2)", true),
+        ("=SUM(B1:B4)", true),
+        ("=AVERAGE(B2:B4)", true),
+        ("=MIN(B2:B4)", true),
+        ("=MAX(B2:B4)", true),
+        ("=COUNT(B2:B4)", true),
+        ("=MAX(0,B3-5)", false),
+        ("=SUM(B2:B4)+1", false),
+        ("=SUM(B2,7)", false),
+        ("=SUM(A2:A4)", false),
+        ("=SUM(B2:B5)", false),
+    ] {
+        let mut s = sheet(&[
+            ("A1", "Kind"),
+            ("B1", "Amount"),
+            ("A2", "Tea"),
+            ("B2", "10"),
+            ("A3", "Coffee"),
+            ("B3", "20"),
+            ("A4", "Tea"),
+            ("B4", "30"),
+            ("A5", "Grand Total"),
+            ("B5", formula),
+        ]);
+        s.header = true;
+        let end = if closes { 3 } else { 4 };
+        let expected = Rect::new(pos("A2"), Pos::new(1, end));
+        assert_eq!(s.sort_within(rect("A1:B5")), Some(expected), "{formula}");
+        assert_eq!(s.sort_region(pos("B3")), Some(expected), "{formula}");
+        if formula == "=SUM(B2:B4)+1" || formula == "=SUM(B2,B4)" {
+            s.sort(expected, 1, true, calc(&s).values());
+            assert_eq!(
+                shown(&s, if closes { "B5" } else { "B2" }),
+                if closes { "40" } else { "61" }
+            );
+        }
+    }
+    let s = sheet(&[("A1", "1"), ("A2", "=SUM(A1:A1)"), ("A3", "=SUM(A1:A2)")]);
+    assert_eq!(s.sort_within(rect("A1:A3")), Some(rect("A1:A3")));
+}
+
+#[test]
 fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
     let mut s = sheet(&[
         ("A1", "Item"),

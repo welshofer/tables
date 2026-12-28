@@ -546,17 +546,30 @@ impl Sheet {
         self.refresh_used_rows();
         self.grow();
     }
+    pub fn closing_row(
+        &self,
+        area: Rect,
+        expression: impl Fn(&str) -> Option<Expr>,
+    ) -> Option<u32> {
+        super::closing::row(self, area, expression)
+    }
 
-    /// Whether a cell's formula reads down several rows.
-    fn is_total(&self, p: Pos) -> bool {
-        parse::references(self.input(p))
-            .iter()
-            .any(|(r, _)| r.rect().rows() > 1)
+    fn own_closing_row(&self) -> Option<u32> {
+        let (cols, rows) = self.used();
+        let area = Rect::new(
+            Pos::new(0, 0),
+            Pos::new(cols.saturating_sub(1), rows.saturating_sub(1)),
+        );
+        self.closing_row(area, |input| parse::parse(input.strip_prefix('=')?).ok())
     }
 
     /// The part of a selection a sort reorders: its filled rows, without the header or a total
     /// that closes them.
     pub fn sort_within(&self, r: Rect) -> Option<Rect> {
+        self.sort_without(r, self.own_closing_row())
+    }
+
+    pub fn sort_without(&self, r: Rect, total: Option<u32>) -> Option<Rect> {
         let mut r = self.trim(r);
         if self.header && r.min.row == 0 {
             r.min.row = 1;
@@ -565,16 +578,10 @@ impl Sheet {
             return None;
         }
         let filled = |row: &u32| {
-            (r.min.col..=r.max.col).any(|col| !self.input(Pos::new(col, *row)).is_empty())
+            (r.min.col..=r.max.col).any(|col| !self.input(Pos::new(col, *row)).trim().is_empty())
         };
         r.max.row = (r.min.row..=r.max.row).rev().find(filled)?;
-        // In a column of running totals the row above has one too, and those rows do sort.
-        let closes = |col: u32| {
-            r.max.row > r.min.row
-                && self.is_total(Pos::new(col, r.max.row))
-                && !self.is_total(Pos::new(col, r.max.row - 1))
-        };
-        if (r.min.col..=r.max.col).any(closes) {
+        if total == Some(r.max.row) {
             r.max.row -= 1;
         }
         (r.max.row > r.min.row).then_some(r)
@@ -583,10 +590,14 @@ impl Sheet {
     /// The rows a sort by `at`'s column would reorder: the run of filled cells around it, leaving
     /// out the header and any total beneath.
     pub fn sort_region(&self, at: Pos) -> Option<Rect> {
+        self.region_without(at, self.own_closing_row())
+    }
+
+    pub fn region_without(&self, at: Pos, total: Option<u32>) -> Option<Rect> {
         let first = u32::from(self.header);
         let sortable = |row: u32| {
             let p = Pos::new(at.col, row);
-            !self.input(p).is_empty() && !self.is_total(p)
+            !self.input(p).is_empty() && total != Some(row)
         };
         if at.row < first || !sortable(at.row) {
             return None;
@@ -623,18 +634,49 @@ impl Sheet {
                 }
             })
         });
+        let rows: BTreeMap<_, _> = order
+            .iter()
+            .enumerate()
+            .map(|(i, (from, _))| (*from, region.min.row + i as u32))
+            .collect();
+        let Some(changes) = self.rewritten_formulas(|input| parse::reordered(input, region, &rows))
+        else {
+            return;
+        };
         let old = self.cells.clone();
+        let mut next = self.clone();
         for (i, (from, _)) in order.iter().enumerate() {
             let to = region.min.row + i as u32;
             for col in region.min.col..=region.max.col {
                 let mut cell = old.get(&Pos::new(col, *from)).cloned().unwrap_or_default();
-                if cell.is_formula() {
-                    cell.input =
-                        parse::shift_input(&cell.input, 0, i64::from(to) - i64::from(*from)).into();
+                if let Some(input) = changes.get(&Pos::new(col, *from)) {
+                    cell.input = input.clone().into();
                 }
-                self.put(Pos::new(col, to), cell);
+                next.put(Pos::new(col, to), cell);
             }
         }
+        for (at, input) in changes.into_iter().filter(|(at, _)| !region.contains(*at)) {
+            let mut cell = old.get(&at).cloned().unwrap_or_default();
+            cell.input = input.into();
+            next.put(at, cell);
+        }
+        if self.own_closing_row() == next.own_closing_row() {
+            *self = next;
+        }
+    }
+
+    pub fn rewritten_formulas(
+        &self,
+        rewrite: impl Fn(&str) -> Option<String>,
+    ) -> Option<HashMap<Pos, String>> {
+        let mut changes = HashMap::new();
+        for (at, cell) in self.cells.iter().filter(|(_, cell)| cell.is_formula()) {
+            let input = rewrite(&cell.input)?;
+            if input.as_str() != cell.input.as_ref() {
+                changes.insert(*at, input);
+            }
+        }
+        Some(changes)
     }
 
     /// Extends `src` over `dst` (which contains it) as dragging the fill handle does: formulas

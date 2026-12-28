@@ -211,7 +211,7 @@ Times without dates offer **Hour**, with names such as “9 AM”; durations sta
 
 Decimal range borders use the same rounding as **FLOOR**.
 
-A row with totals at the end of the source isn’t counted again. If one is, turn on **Table → Footer Row** for the source. When columns are added to the source or deleted there, a pivot table goes along. Copied together with its source, it reads the copy. If you delete the source, it stays as an ordinary table with what it showed last.
+A row with totals at the end of the source isn’t counted again. Closing Sum, Average, Minimum, Maximum and Count formulas use only cells above in their own column, including separate cells with gaps; they stay out of pivot tables and automatic charts, even with one item, and stay in place when you sort. Sorting keeps formulas with the amounts they read; sorts that would separate a formula’s range or make a data row look like a total are refused before anything moves. Other calculations stay data, and “Grand Total” is a closing label too. For other totals, turn on **Table → Footer Row** for the source; its charts follow rows added above the footer. When columns are added to the source or deleted there, a pivot table goes along. Copied together with its source, it reads the copy. If you delete the source, it stays as an ordinary table with what it showed last.
 
 ### Selection and formatting
 

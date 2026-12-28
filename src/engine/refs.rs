@@ -1,6 +1,9 @@
 //! Cell positions, rectangles, and A1-style references as they appear in formula text.
 
-use std::fmt;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 /// The largest sheet a reference may name.
 pub const MAX_ROWS: u32 = 100_000;
@@ -129,6 +132,45 @@ pub struct Reference {
 }
 
 impl Reference {
+    /// Follows sorted cells, refusing a range that would become disjoint.
+    pub fn reordered(&self, area: Rect, rows: &BTreeMap<u32, u32>) -> Option<Self> {
+        let r = self.rect();
+        if r.max.col < area.min.col
+            || r.min.col > area.max.col
+            || rows
+                .range(r.min.row..=r.max.row)
+                .all(|(from, to)| from == to)
+        {
+            return Some(*self);
+        }
+        if r.min.col < area.min.col || r.max.col > area.max.col {
+            return None;
+        }
+        if rows
+            .range(r.min.row..=r.max.row)
+            .all(|(_, to)| (r.min.row..=r.max.row).contains(to))
+        {
+            return Some(*self);
+        }
+        let mapped: BTreeSet<_> = (r.min.row..=r.max.row)
+            .map(|row| rows.get(&row).copied().unwrap_or(row))
+            .collect();
+        let (lo, hi) = (*mapped.first()?, *mapped.last()?);
+        if hi - lo + 1 != r.rows() {
+            return None;
+        }
+        let put = |mut c: Corner| {
+            if let Some(a) = &mut c.row {
+                a.at = if a.at == r.min.row { lo } else { hi };
+            }
+            c
+        };
+        Some(Self {
+            start: put(self.start),
+            end: self.end.map(put),
+        })
+    }
+
     /// The cells it names, open sides running to the sheet's edge.
     pub fn rect(&self) -> Rect {
         let end = self.end.unwrap_or(self.start);

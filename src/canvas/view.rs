@@ -798,6 +798,11 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
 fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
     let table = &s.project().tables[i];
     let name = &table.name;
+    let grip = if table.locked {
+        &super::locks::ICON
+    } else {
+        &GRIP
+    };
     let base = row()
         .absolute(0.0, 0.0)
         .size(width, TITLE)
@@ -821,7 +826,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
                 .border(1.0, t.edge)
                 .center()
                 .cursor(Cursor::Grab)
-                .child(icon(&GRIP, 14.0).color(t.muted))
+                .child(icon(grip, 14.0).color(t.muted))
                 .on_drag(move |s: &mut Canvas, d, tx| s.drag(Some(i), d, tx))
                 .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx)),
             At::Table(i),
@@ -834,7 +839,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
         .hover(t.header)
         .cursor(Cursor::Grab)
         .preserve_focus_on_press(s.editing.is_some())
-        .child(icon(&GRIP, 15.0).color(t.faint))
+        .child(icon(grip, 15.0).color(t.faint))
         .child(
             text(name.clone())
                 .font(font(15.0, 600.0))
@@ -856,6 +861,9 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
                 .color(t.accent)
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                    if s.refuse_locked(s.project().tables[i].locked, tx) {
+                        return;
+                    }
                     s.project_mut().clear_filter(i);
                     s.changed();
                     tx.instant();
@@ -1570,12 +1578,19 @@ fn table(
                     .child(icon(glyph, 14.0).color(color)),
             )
     };
-    let corner = grip("resize", &RESIZE)
-        .label(format!("Resize {}", table.name))
-        .help("Drag to resize rows and columns")
-        .absolute(width - 12.0, height - 12.0)
-        .cursor(Cursor::ResizeNwse)
-        .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, None, d, tx));
+    let corner = grip(
+        "resize",
+        if table.locked {
+            &super::locks::ICON
+        } else {
+            &RESIZE
+        },
+    )
+    .label(format!("Resize {}", table.name))
+    .help("Drag to resize rows and columns")
+    .absolute(width - 12.0, height - 12.0)
+    .cursor(Cursor::ResizeNwse)
+    .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, None, d, tx));
     let edge = |cols: bool| {
         let (name, glyph, x, y, cursor) = if cols {
             (

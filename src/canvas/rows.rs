@@ -151,6 +151,10 @@ impl Canvas {
     }
 
     pub(super) fn resize_row(&mut self, i: usize, row: u32, d: &mut Drag, tx: &mut Tx) {
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            self.pressing = d.phase != Phase::Up;
+            return;
+        }
         if d.phase == Phase::Down {
             self.deselect_chart();
             self.end_rename(true);

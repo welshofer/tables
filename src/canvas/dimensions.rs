@@ -50,7 +50,7 @@ impl Canvas {
     }
 
     fn size_blocked(&self) -> bool {
-        self.command_blocked() || self.pressing || self.panning
+        self.command_blocked() || self.pressing || self.panning || self.project().locked_selection()
     }
 
     fn set_sizes(&mut self, cols: bool, value: Option<f32>, tx: &mut Tx) {

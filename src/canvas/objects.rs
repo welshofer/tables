@@ -152,6 +152,9 @@ impl Project {
 
 impl Canvas {
     pub(super) fn delete_tables(&mut self, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project();
@@ -238,6 +241,9 @@ impl Canvas {
     }
 
     pub(super) fn copy_tables(&mut self, cut: bool, tx: &mut Tx) {
+        if cut && self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         if !self.clipboard_active(tx) {
             return;
         }
@@ -372,7 +378,10 @@ impl Canvas {
     }
 
     /// Arrow keys move whole tables, as they do a chart.
-    pub(super) fn nudge_tables(&mut self, (dx, dy): (i32, i32), far: bool) {
+    pub(super) fn nudge_tables(&mut self, (dx, dy): (i32, i32), far: bool, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         let step = if far { 10.0 } else { 1.0 };
         let p = self.project_mut();
         let places = p.selected.iter().map(|&i| &p.tables[i].position);
@@ -427,6 +436,7 @@ impl Canvas {
             .separator()
             .item(PopupItem::new("delete-tables", delete).destructive(true));
         let menu = super::layers::menu(self, menu);
+        let menu = super::locks::menu(self, menu);
         tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| {
             if id.is_none() {
                 return;
@@ -460,6 +470,7 @@ impl Canvas {
                 Some("delete-tables") => s.delete_tables(tx),
                 Some(id @ "google-add") => s.act(id, tx),
                 Some(id) if super::layers::named(id) => s.act(id, tx),
+                Some(id @ ("lock" | "unlock")) => s.act(id, tx),
                 _ => {}
             }
         });

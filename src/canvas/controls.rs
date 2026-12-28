@@ -130,6 +130,9 @@ pub(super) fn arrow(i: usize, at: Pos, format: Format, [w, h]: [f32; 2], t: &The
 
 impl Canvas {
     fn set_control(&mut self, i: usize, at: Pos, input: &str, tx: &mut Tx) {
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            return;
+        }
         if self.moving.is_some() {
             return;
         }
@@ -160,6 +163,9 @@ impl Canvas {
     }
 
     fn open_choices(&mut self, i: usize, at: Pos, own: Pattern, key: &str, tx: &mut Tx) {
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            return;
+        }
         if self.moving.is_some() {
             return;
         }
@@ -186,6 +192,10 @@ impl Canvas {
         if !space || !p.cells_selected() || self.editing.is_some() {
             return false;
         }
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            return true;
+        }
+        let p = self.project();
         match p.tables[i].sheet.style(at).format {
             Format::Checkbox => {
                 let on = p.results.value(i, at) == Value::Bool(true);

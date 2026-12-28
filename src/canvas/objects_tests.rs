@@ -3,6 +3,104 @@ use crate::engine::HAlign;
 
 const D2: Pos = Pos::new(3, 1);
 
+#[test]
+fn object_locks_protect_table_edits_geometry_and_deletion_until_unlock() {
+    let mut w = Window::open();
+    w.menu("jump-table-0", "lock");
+    let before = w.nth(0).clone();
+    let from = w.at("table-0-title");
+    w.drag(from, (from.0 + 60.0, from.1 + 60.0));
+    w.rt.take_announcements();
+    w.press(Key::Right);
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text == locks::LOCKED)
+    );
+    w.act("delete");
+    let from = w.at("table-0-resize");
+    w.drag(from, (from.0 + 100.0, from.1 + 100.0));
+    w.rt.click("table-0-B2");
+    w.keys("wrong\n");
+    w.act("bold");
+    w.rt.paste("wrong");
+    w.rt.frame(FRAME);
+    assert!(before.same(w.nth(0)) && w.rt.state.project().tables.len() == 2);
+    assert_eq!(w.rt.state.notice, Some(locks::LOCKED));
+    w.shortcut('z');
+    assert!(!w.nth(0).locked);
+    w.rt.frame(1.0);
+    w.rt.click("table-0-B2");
+    w.keys("12\n");
+    assert_eq!(w.nth(0).sheet.input(B2), "12");
+}
+
+#[test]
+fn object_locks_protect_hidden_headings_and_extended_drags_from_nearby_growth() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.menu("table-0-col-2", "hide-cols");
+    w.menu("jump-table-0", "lock");
+    let before = w.nth(0).clone();
+    w.rt.click("table-0-hidden-column-2");
+    w.rt.click("table-0-row-1");
+    w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+    assert!(before.same(w.nth(0)));
+    w.menu("table-0-col-1", "copy");
+    assert!(clipboard.text().unwrap().contains("4,800"));
+    w.menu("jump-table-0", "unlock");
+    w.menu("jump-table-1", "lock");
+    let before = [w.nth(0).position.get(), w.nth(1).position.get()];
+    w.rt.physical_key_input_with_modifier(
+        rune::PhysicalInput::Modifiers(Mods::SHIFT),
+        None,
+        None,
+        None,
+    );
+    let from = w.at("table-0-title");
+    w.drag(from, (from.0 + 60.0, from.1 + 60.0));
+    w.rt.physical_key_input_with_modifier(
+        rune::PhysicalInput::Modifiers(Mods::default()),
+        None,
+        None,
+        None,
+    );
+    assert_eq!([w.nth(0).position.get(), w.nth(1).position.get()], before);
+    w.rt.click("table-0-add-column");
+    assert_eq!(w.nth(0).cols, 5);
+    assert_eq!(w.nth(1).position.get(), before[1]);
+}
+
+#[test]
+fn object_locks_refuse_agents_and_a_pending_cut_without_changing_cells() {
+    use serde_json::json;
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.shortcut('x');
+    w.shortcut('l');
+    for (tool, args) in [
+        (
+            "write_cells",
+            json!({"table":"Revenue", "start":"B2", "rows":[[7]]}),
+        ),
+        ("format_table", json!({"table":"Revenue", "name":"Changed"})),
+        (
+            "edit_rows",
+            json!({"table":"Revenue", "action":"delete", "range":"2:2"}),
+        ),
+    ] {
+        assert_eq!(w.agent(tool, args).unwrap_err(), locks::LOCKED);
+    }
+    assert!(w.agent("read_table", json!({"table":"Revenue"})).is_ok());
+    let destination = w.nth(1).sheet.input(D5).to_owned();
+    w.rt.click("table-1-D5");
+    w.shortcut('v');
+    assert_eq!(w.nth(0).sheet.input(B2), "$4800");
+    assert_eq!(w.nth(1).sheet.input(D5), destination);
+    assert_eq!(w.rt.state.notice, Some(locks::LOCKED));
+}
+
 fn contacts(w: &mut Window) {
     w.agent(
         "create_table",

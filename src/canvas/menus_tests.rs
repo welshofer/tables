@@ -879,6 +879,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "notices"
                             | "undo"
                             | "redo"
+                            | "unlock"
                     )
             })
             .cloned()
@@ -946,6 +947,9 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             }
             if id == "redo" {
                 w.choose("undo");
+            }
+            if id == "unlock" {
+                w.choose("lock");
             }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {

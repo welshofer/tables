@@ -471,6 +471,42 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn object_locks_are_saved_copied_and_old_objects_start_unlocked() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.menu("jump-table-0", "lock");
+    assert!(
+        w.rt.state.project().tables[0].locked,
+        "table is locked before saving"
+    );
+    w.act("add-chart");
+    w.rt.click("table-0-title");
+    assert!(w.rt.state.project().chart.is_none());
+    assert_eq!(w.rt.state.project().selected, [0]);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let p = w.rt.state.project();
+    assert!(p.tables[0].locked);
+    w.menu("project-0", "duplicate");
+    let p = w.rt.state.project();
+    assert!(p.tables[0].locked);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = (persistence::VERSION - 1).into();
+    for p in json["projects"].as_array_mut().unwrap() {
+        for object in p["tables"].as_array_mut().unwrap() {
+            object.as_object_mut().unwrap().remove("locked");
+        }
+    }
+    fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    let w = file.open();
+    assert!(w.rt.state.projects.iter().all(|p| !p.has_locks()));
+}
+
+#[test]
 fn object_layers_reopen_duplicate_and_migrate_older_order() {
     use layers::Layer;
     let file = Workspace::new();

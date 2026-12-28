@@ -133,8 +133,13 @@ pub(super) fn formats(root: &xml::Element) -> Read<Vec<Style>> {
             2 => Some("0.00"),
             3 => Some("#,##0"),
             4 => Some("#,##0.00"),
+            5 | 6 => Some("$#,##0;($#,##0)"),
+            7 | 8 => Some("$#,##0.00;($#,##0.00)"),
             9 => Some("0%"),
             10 => Some("0.00%"),
+            11 => Some("0.00E+00"),
+            12 => Some("# ?/?"),
+            13 => Some("# ??/??"),
             14 => Some("m/d/yy"),
             15 => Some("d-mmm-yy"),
             16 => Some("d-mmm"),
@@ -146,12 +151,20 @@ pub(super) fn formats(root: &xml::Element) -> Read<Vec<Style>> {
             22 => Some("m/d/yy h:mm"),
             32 | 55 => Some("h:mm"),
             33 | 56 => Some("h:mm:ss"),
+            37 | 38 => Some("#,##0;(#,##0)"),
+            39 | 40 => Some("#,##0.00;(#,##0.00)"),
+            41 => Some("#,##0;(#,##0)"),
+            42 => Some("$#,##0;($#,##0)"),
+            43 => Some("#,##0.00;(#,##0.00)"),
+            44 => Some("$#,##0.00;($#,##0.00)"),
             45 => Some("mm:ss"),
             46 => Some("[h]:mm:ss"),
             47 => Some("mmss.0"),
+            48 => Some("##0.0E+0"),
             164.. => Some(*custom.get(&id).ok_or(BAD)?),
             _ => None,
         };
+        let code = custom.get(&id).copied().or(code);
         let format = code.map_or_else(
             || {
                 if matches!(id, 27..=36 | 50..=58) {

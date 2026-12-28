@@ -73,6 +73,7 @@ mod totals;
 mod transpose;
 mod view;
 mod xlsx;
+mod xlsx_looks;
 mod xlsx_parts;
 mod xlsx_read;
 mod xml;

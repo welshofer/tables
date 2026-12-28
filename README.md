@@ -509,6 +509,8 @@ What a command changes shows at once, and each command is one Command-Z. While y
 
 Choose **Scripts → New Script…** for a monospaced JavaScript editor with line numbers and undo. Scripts are saved with your library; **Edit Script…** opens them again. Command-F finds exact text, and Return or Command-G finds the next match. Tab moves between the editor and its controls.
 
+Saved scripts appear by name in **Scripts** and as **Run Name** in Quick Actions. Choosing one opens its output and runs it against the current canvas. In a script’s options menu, **Shortcut** assigns Control-Command-1 through 9 or **None**; each shortcut belongs to one active script and is saved with the library.
+
 Click **Run** or press Command-R to run against the open canvas; **Stop** or Escape stops it. Output and errors appear below the editor, with the error line marked. Double-click the name to rename it. The script list has a **+** and a menu for Rename, Duplicate and Delete; deleted scripts stay in **Recently Deleted** until you recover them, and Command-Z in a deleted script brings it back.
 
 **Copy Script** copies the whole script and shows a Terminal command using the app’s full path. Close the editor before running that command. Escape or **Done** returns to the same cells. Scripts save as you type; an empty or repeated name keeps the previous name without losing the script’s text.

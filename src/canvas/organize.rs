@@ -123,7 +123,16 @@ impl Canvas {
         let (i, at) = self.project().active;
         match self.sift.read() {
             Ok((test, values)) => {
-                self.filter_rows(i, at.col, Some(Keep::Rule(test, values)), tx);
+                let keep = Keep::Rule(test, values);
+                self.filter_rows(i, at.col, Some(keep.clone()), tx);
+                if self.project().tables[i]
+                    .filter
+                    .as_ref()
+                    .and_then(|f| f.on(at.col))
+                    == Some(&keep)
+                {
+                    self.sift.applied();
+                }
             }
             Err(missing) => self.notice = Some(missing),
         }

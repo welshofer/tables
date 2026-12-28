@@ -46,7 +46,7 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 26 charts and text boxes could not be locked.
 // Before 27 pivot layout could not be chosen.
 // Before 30 charts had no axis titles.
-pub(super) const VERSION: u32 = 30;
+pub(super) const VERSION: u32 = 31;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -596,6 +596,12 @@ impl Workspace {
         let mut objects = HashSet::new();
         for (i, script) in self.scripts.iter().enumerate() {
             if script.id.is_nil()
+                || script.shortcut > 9
+                || !script.deleted
+                    && script.shortcut != 0
+                    && self.scripts[..i]
+                        .iter()
+                        .any(|s| !s.deleted && s.shortcut == script.shortcut)
                 || !ids.insert(script.id)
                 || script.name.trim().is_empty()
                 || !script.deleted

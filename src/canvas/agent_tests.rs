@@ -3893,6 +3893,282 @@ fn script_panel_escape_on_buttons_stops_and_output_accepts_keyboard_paging() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn script_menu_runs_named_scripts_and_quick_actions_show_their_output() {
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value=7;print('Monthly report');");
+    let action = format!("script:{}:{id}", w.rt.state.project().id);
+    assert!(
+        w.rt.state
+            .actions()
+            .iter()
+            .any(|a| a.id == action && a.title == "Run Script 1")
+    );
+    w.script_menu(&action);
+    w.finish_script();
+    assert!(
+        w.rt.state
+            .scripts
+            .editor
+            .as_ref()
+            .unwrap()
+            .output
+            .contains("Monthly report")
+    );
+    w.rt.click("script-done");
+    w.script_menu("undo");
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.shortcut('k');
+    w.keys("Run Script 1");
+    w.press(Key::Enter);
+    w.finish_script();
+    assert_eq!(w.input(0, 1, 1), "7");
+    assert!(w.rt.state.scripts.editor.is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_menu_shortcuts_save_reopen_and_do_not_duplicate_on_copy_or_recovery() {
+    let store = super::persistence_tests::Workspace::new();
+    let mut w = store.open();
+    let id: uuid::Uuid = w
+        .saved_script("canvas.table('Revenue').cell('B2').value=7;")
+        .parse()
+        .unwrap();
+    w.script_menu("script-edit");
+    w.menu(&format!("script-edit-{id}"), "shortcut:1");
+    assert_eq!(w.rt.state.scripts.saved[0].shortcut, 1);
+    w.rt.click("script-done");
+    w.wait_save();
+    drop(w);
+    let mut w = store.open();
+    assert_eq!(w.rt.state.scripts.saved[0].shortcut, 1);
+    w.rt.click("table-0-B2");
+    let mut key = KeyEvent::from(Key::Command('1'));
+    key.mods = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    w.finish_script();
+    assert_eq!(w.input(0, 1, 1), "7");
+    w.menu(&format!("script-edit-{id}"), "duplicate");
+    assert_eq!(w.rt.state.scripts.saved[1].shortcut, 0);
+    let copy = w.rt.state.scripts.saved[1].id;
+    w.menu(&format!("script-edit-{id}"), "delete");
+    w.rt.click("script-done");
+    w.rt.update(|s, tx| {
+        s.edit_script(copy, tx);
+        s.set_script_shortcut(copy, 1, tx);
+    });
+    w.rt.update(|s, tx| s.script_action(id, "recover", tx));
+    assert_eq!(w.rt.state.scripts.saved[0].shortcut, 0);
+    assert!(w.rt.state.agent_state_valid().is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_menu_stale_commands_preserve_drafts_and_cannot_run_on_another_canvas() {
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value=7;");
+    let action = format!("script:{}:{id}", w.rt.state.project().id);
+    let command =
+        w.rt.state
+            .menu_items()
+            .into_iter()
+            .find(|i| i.item_id() == action)
+            .unwrap();
+    w.rt.click("table-0-C3");
+    w.keys("Draft");
+    w.rt.update(|s, tx| {
+        command.invoke(s, tx);
+    });
+    assert!(!w.rt.state.scripts.running() && w.rt.state.editing.is_some());
+    w.press(Key::Enter);
+    assert_eq!(w.input(0, 2, 2), "Draft");
+    w.menu("project-0", "duplicate");
+    w.rt.update(|s, tx| {
+        command.invoke(s, tx);
+    });
+    assert!(!w.rt.state.scripts.running());
+    assert_eq!(w.input(0, 1, 1), "$4800");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_menu_filter_drafts_block_shortcuts_and_stale_native_commands() {
+    let mut w = Window::open();
+    let id: uuid::Uuid = w
+        .saved_script("canvas.table('Revenue').cell('B2').value=7;")
+        .parse()
+        .unwrap();
+    w.rt.update(|s, tx| s.set_script_shortcut(id, 1, tx));
+    let action = format!("script:{}:{id}", w.rt.state.project().id);
+    let command =
+        w.rt.state
+            .menu_items()
+            .into_iter()
+            .find(|i| i.item_id() == action)
+            .unwrap();
+    w.menu("table-0-col-1", "filter-more:1");
+    w.rt.click("filter-test");
+    w.pick("Between");
+    w.rt.frame(FRAME);
+    w.keys("$2000");
+    w.rt.click("filter-value-1");
+    w.keys("5000");
+    assert!(
+        !w.rt
+            .state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == action)
+            .unwrap()
+            .is_enabled()
+    );
+    let mut key = KeyEvent::from(Key::Command('1'));
+    key.mods = Mods {
+        cmd: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    w.rt.update(|s, tx| {
+        command.invoke(s, tx);
+    });
+    assert!(!w.rt.state.scripts.running() && w.rt.state.scripts.editor.is_none());
+    assert_eq!(w.rt.state.sift.read().unwrap().1[0], "$2000");
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.rt.update(|_, tx| tx.focus("filter-add", true));
+    w.rt.frame(FRAME);
+    assert!(
+        !w.rt
+            .state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == action)
+            .unwrap()
+            .is_enabled()
+    );
+    w.rt.update(|s, tx| {
+        command.invoke(s, tx);
+    });
+    assert!(!w.rt.state.scripts.running());
+    w.menu("project-0", "duplicate");
+    w.rt.click("table-0-B2");
+    let other = format!("script:{}:{id}", w.rt.state.project().id);
+    assert!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == other)
+            .unwrap()
+            .is_enabled()
+    );
+    w.rt.update(|s, tx| s.switch_project(0, tx));
+    w.rt.frame(FRAME);
+    w.rt.click("filter-add");
+    w.rt.click("table-0-B2");
+    assert!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == action)
+            .unwrap()
+            .is_enabled()
+    );
+    w.rt.click("filter-test");
+    w.pick("Greater than");
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.rt.click("filter-test");
+    w.pick("Between");
+    w.rt.frame(FRAME);
+    w.rt.click("filter-value-1");
+    w.shortcut('a');
+    w.keys("6000");
+    w.rt.click("filter-test");
+    w.pick("Greater than");
+    w.rt.frame(FRAME);
+    w.rt.update(|_, tx| tx.focus("filter-add", true));
+    w.rt.frame(FRAME);
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == action)
+            .unwrap()
+            .is_enabled()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_menu_locked_selections_allow_reports_but_protect_actual_writes() {
+    let mut w = Window::open();
+    let read = w.saved_script("print(canvas.table('Revenue').cell('B2').value);");
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("lock", tx));
+    w.rt.frame(FRAME);
+    let action = format!("script:{}:{read}", w.rt.state.project().id);
+    w.script_menu(&action);
+    w.finish_script();
+    assert!(
+        w.rt.state
+            .scripts
+            .editor
+            .as_ref()
+            .unwrap()
+            .output
+            .contains("4800")
+    );
+    w.rt.click("script-done");
+    let write = w.saved_script("canvas.table('Revenue').cell('B2').value=7;");
+    w.script_menu(&format!("script:{}:{write}", w.rt.state.project().id));
+    w.finish_script();
+    assert!(
+        w.rt.state
+            .scripts
+            .editor
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .1
+            .contains("locked")
+    );
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    for code in [
+        "tool('sort_table',{table:'Revenue',by:[{column:'B'}]});",
+        "tool('filter_table',{table:'Revenue',filters:[{column:'B',test:'More',values:['10000']}]});",
+    ] {
+        w.rt.click("script-done");
+        let id = w.saved_script(code);
+        w.script_menu(&format!("script:{}:{id}", w.rt.state.project().id));
+        w.finish_script();
+        assert!(
+            w.rt.state
+                .scripts
+                .editor
+                .as_ref()
+                .unwrap()
+                .error
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("locked")
+        );
+        assert_eq!(w.input(0, 1, 1), "$4800");
+        assert!(w.rt.state.project().tables[0].filter.is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn script_one_step_undo_redo_restores_all_edits_and_created_tables() {
     let file = super::persistence_tests::Workspace::new();
     let mut w = file.open();

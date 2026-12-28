@@ -18,6 +18,8 @@ pub(super) struct Script {
     pub source: String,
     #[serde(default)]
     pub deleted: bool,
+    #[serde(default)]
+    pub shortcut: u8,
 }
 
 pub(super) struct Editor {
@@ -112,6 +114,7 @@ impl Canvas {
             name,
             source: "print(canvas.name);\n".into(),
             deleted: false,
+            shortcut: 0,
         };
         let id = script.id;
         self.scripts.saved.push(script);
@@ -367,6 +370,7 @@ impl Canvas {
                 let mut copy = self.scripts.saved[i].clone();
                 copy.id = Uuid::new_v4();
                 copy.deleted = false;
+                copy.shortcut = 0;
                 copy.name = self.copy_script_name(&copy.name);
                 let id = copy.id;
                 self.scripts.saved.push(copy);
@@ -393,6 +397,16 @@ impl Canvas {
                     self.scripts.saved[i].name = self.copy_script_name(&self.scripts.saved[i].name);
                 }
                 self.scripts.saved[i].deleted = false;
+                let slot = self.scripts.saved[i].shortcut;
+                if slot != 0
+                    && self
+                        .scripts
+                        .saved
+                        .iter()
+                        .any(|s| s.id != id && !s.deleted && s.shortcut == slot)
+                {
+                    self.scripts.saved[i].shortcut = 0;
+                }
                 if let Some(e) = self.scripts.editor.as_mut().filter(|e| e.id == id) {
                     e.name = TextEdit::new(&self.scripts.saved[i].name);
                     e.message.clear();
@@ -430,6 +444,7 @@ impl Canvas {
         }
         self.edit_script(id, tx);
         let menu = PopupMenu::new()
+            .submenu_enabled("Shortcut", self.script_shortcuts(id), true)
             .item(PopupItem::new("rename", "Rename…"))
             .item(PopupItem::new("duplicate", "Duplicate"))
             .item(PopupItem::new("delete", "Delete").destructive(true));
@@ -438,7 +453,14 @@ impl Canvas {
             format!("script-edit-{id}"),
             move |s: &mut Canvas, picked, tx| {
                 if let Some(picked) = picked {
-                    s.script_action(id, picked, tx);
+                    if let Some(slot) = picked
+                        .strip_prefix("shortcut:")
+                        .and_then(|s| s.parse().ok())
+                    {
+                        s.set_script_shortcut(id, slot, tx);
+                    } else {
+                        s.script_action(id, picked, tx);
+                    }
                 }
             },
         );

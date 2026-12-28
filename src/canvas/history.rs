@@ -1,6 +1,6 @@
 //! Undo for the whole workspace. Each settled change to any canvas becomes one step, so a
 //! new command can be undone without recording anything itself. Sheets are copy-on-write:
-//! a step only holds the cells that changed.
+//! a step shares the cell blocks that did not change.
 
 use super::google::Auto;
 use super::{Canvas, Project, Table, charts::Chart, count, layout::GRID_ZOOM};

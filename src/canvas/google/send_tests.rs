@@ -7,6 +7,26 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[test]
+fn duration_number_formats_send_existing_elapsed_patterns_to_google() {
+    let source = tab(0, "Work", &[&["0.04513888888888889"]]);
+    let (mut s, mut google) = Canvas::linked(&[source]);
+    s.project_mut().active = (0, Pos::new(0, 0));
+    s.duration("duration", &mut Tx::default());
+    s.duration("duration:units", &mut Tx::default());
+    assert_eq!(s.project().results.display(0, Pos::new(0, 0)), "1h 5m");
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(
+        google.cell(0, 0, 0)["userEnteredFormat"]["numberFormat"]["pattern"],
+        "[h]\"h \"m\"m\""
+    );
+    assert_eq!(s.sends(&mut google), done(0, 0));
+    assert_eq!(
+        s.project().results.value(0, Pos::new(0, 0)),
+        crate::engine::Value::Num(65.0 / 1440.0)
+    );
+}
+
+#[test]
 fn custom_number_formats_edit_imported_google_patterns_and_send_them() {
     let mut source = tab(0, "Sales", &[&["12.345"]]);
     source["data"][0]["rowData"][0]["values"][0]["userEnteredFormat"]["numberFormat"] =

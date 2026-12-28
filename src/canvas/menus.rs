@@ -248,6 +248,7 @@ const BAR: &[(&str, &[Row])] = &[
             More("Currency", formats::MONEY),
             Do("Percent", "percent", ""),
             More("Date and Time", formats::DATES),
+            Do("Duration", "duration", ""),
             Do("Plain Text", "text", ""),
             Do("Checkbox", "checkbox", ""),
             Do("Star Rating", "rating", ""),
@@ -847,6 +848,7 @@ impl Canvas {
             "numerals" => Some(
                 cells && crate::engine::numeral::Numeral::of(p.results.format(i, pos)).is_some(),
             ),
+            "duration" => Some(cells && super::durations::of(p.results.format(i, pos)).is_some()),
             "choices" => Some(cells && menu),
             #[cfg(target_os = "macos")]
             _ if live(id).is_some() => {
@@ -1322,6 +1324,8 @@ impl Canvas {
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
             "numerals" => self.numeral(id, tx),
+            "duration" => self.duration(id, tx),
+            _ if id.starts_with("duration:") => self.duration(id, tx),
             "custom-format" => self.begin_custom_format(tx),
             _ if id.starts_with("radix:") => self.numeral(id, tx),
             "notices" => self.recent_notices(tx),

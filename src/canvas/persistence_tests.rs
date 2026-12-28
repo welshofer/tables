@@ -37,6 +37,105 @@ impl Drop for Workspace {
     }
 }
 
+impl Window {
+    pub(super) fn wait_save(&mut self) {
+        self.rt.update(|s, tx| {
+            s.complete_save(true, tx);
+        });
+    }
+}
+
+#[test]
+fn sp3_busy_save_keeps_newer_edits_undo_and_quit() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let original = fs::read(file.path()).unwrap();
+    let mut w = file.open();
+    let (began, started) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    w.rt.update(|s, _| s.hold_save(began, wait));
+    w.rt.click("table-0-B2");
+    w.keys("5100\n");
+    w.rt.frame(1.0);
+    assert!(w.rt.state.saving());
+    assert_ne!(started.recv().unwrap(), std::thread::current().id());
+    assert_eq!(fs::read(file.path()).unwrap(), original);
+    w.rt.click("table-0-B2");
+    w.keys("5200\n");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "5100");
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "5200");
+    go.send(()).unwrap();
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[0].sheet.input(B2),
+        "5200"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
+    use std::os::unix::fs::MetadataExt;
+    let file = Workspace::new();
+    let mut w = file.open();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut w = file.open();
+    let (began, started) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    w.rt.update(|s, _| s.hold_save(began, wait));
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.rt.click("table-0-B3");
+    w.keys("An unfinished draft");
+    w.rt.frame(1.0);
+    assert!(!w.rt.state.saving());
+    w.press(Key::Escape);
+    w.rt.frame(1.0);
+    assert!(w.rt.state.saving());
+    assert_ne!(started.recv().unwrap(), std::thread::current().id());
+    go.send(()).unwrap();
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
+    w.rt.frame(1.0);
+    assert!(!w.rt.state.saving());
+    let inode = fs::metadata(file.path()).unwrap().ino();
+    w.rt.update(|s, tx| {
+        s.changed();
+        tx.request_poll();
+    });
+    w.rt.frame(FRAME);
+    w.rt.frame(1.0);
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
+    assert_eq!(fs::metadata(file.path()).unwrap().ino(), inode);
+    w.rt.update(|s, tx| s.act("note", tx));
+    w.rt.frame(FRAME);
+    w.keys("Keep this note.");
+    assert_eq!(
+        w.rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Quit
+    );
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(Pos::new(1, 2)),
+        Some("Keep this note.")
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "5000");
+}
+
 #[test]
 fn sidebar_object_clicks_rename_undo_and_reopen() {
     let file = Workspace::new();
@@ -97,6 +196,9 @@ fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     w.rt.frame(1.0);
     let cell = w.at("table-0-B2");
     let pan = w.rt.state.project().pan.get();
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     assert!(fs::metadata(file.path()).unwrap().len() > 0);
     drop(w);
 
@@ -190,6 +292,9 @@ fn wheel_pan_alone_wakes_autosave_and_does_not_snap_back_on_launch() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     assert!(file.path().exists());
     let initial = w.rt.state.project().pan.get();
     let mut wheel = WheelEvent::new(-43.0, 7.0).precise(true);
@@ -321,6 +426,9 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     let last_good = fs::read(file.path()).unwrap();
     // Block creation of the temporary file without relying on directory permissions.
     let temp = file
@@ -330,6 +438,9 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
     w.rt.click("table-0-B2");
     w.keys("3400\n");
     w.rt.frame(1.0);
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     assert!(w.rt.state.save_status().2);
     assert_eq!(fs::read(file.path()).unwrap(), last_good);
     // Headless dialogs have no affirmative response to discarding edits.
@@ -340,6 +451,9 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
     );
     fs::remove_dir(temp).unwrap();
     w.rt.frame(4.0);
+    w.rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     assert!(!w.rt.state.save_status().2);
     drop(w);
     assert_eq!(

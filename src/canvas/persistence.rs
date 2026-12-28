@@ -1,6 +1,8 @@
 //! One atomic snapshot per workspace. Tables on a canvas can depend on each
 //! other, so a rename and the formulas that follow it must land together.
 
+mod save;
+
 use super::charts::{self, Chart, ChartKind};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{
@@ -605,6 +607,10 @@ pub(super) struct Autosave {
     pending: HashSet<Uuid>,
     deadline: Option<f64>,
     error: Option<String>,
+    revision: u64,
+    job: Option<save::Job>,
+    #[cfg(test)]
+    gate: Option<save::Gate>,
 }
 
 // A window that just closed can hold the lock a moment longer: a process it
@@ -649,6 +655,9 @@ fn keep_original(path: &Path, version: u32) -> io::Result<()> {
 fn replace(path: &Path, workspace: &Workspace, migrating_from: Option<u32>) -> io::Result<()> {
     workspace.validate()?;
     let bytes = serde_json::to_vec(workspace)?;
+    if migrating_from.is_none() && fs::read(path).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
     write_over(path, &bytes, || {
         migrating_from.map_or(Ok(()), |version| keep_original(path, version))
     })
@@ -724,6 +733,10 @@ impl Canvas {
             pending: s.pending_projects(),
             deadline: None,
             error: None,
+            revision: 0,
+            job: None,
+            #[cfg(test)]
+            gate: None,
         });
         Ok(s)
     }
@@ -744,6 +757,7 @@ impl Canvas {
         if let Some(store) = &mut self.storage {
             store.dirty = true;
             store.deadline = None;
+            store.revision = store.revision.wrapping_add(1);
         }
     }
 
@@ -761,38 +775,82 @@ impl Canvas {
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let completed = self.complete_save(false, tx);
+        let drafting = self.is_typing() || self.renaming.is_some() || self.captioning.is_some();
         let Some(store) = &mut self.storage else {
-            return false;
+            return completed;
         };
+        if store.job.is_some() {
+            tx.wake_at(clock + 0.05);
+            return completed;
+        }
         if !store.dirty || self.resizing.is_some() || !self.drag_origins.is_empty() {
-            return false;
+            return completed;
+        }
+        if drafting {
+            tx.wake_at(clock + 0.1);
+            return completed;
         }
         let due = *store.deadline.get_or_insert(clock + SAVE_AFTER);
         if clock < due {
             tx.wake_at(due);
+            return completed;
+        }
+        let workspace = Workspace::capture(self);
+        let pending = self.pending_projects();
+        let store = self.storage.as_mut().unwrap();
+        let revision = store.revision;
+        match save::Job::start(workspace, store, pending) {
+            Ok(job) => {
+                store.job = Some(job);
+                tx.wake_at(clock + 0.05);
+            }
+            Err(err) => self.save_result(revision, HashSet::new(), Err(err), tx),
+        }
+        true
+    }
+
+    pub(super) fn complete_save(&mut self, wait: bool, tx: &mut Tx) -> bool {
+        let Some(store) = &mut self.storage else {
+            return false;
+        };
+        let Some(job) = &store.job else { return false };
+        if !wait && !job.finished() {
+            tx.wake_at(tx.clock() + 0.05);
             return false;
         }
-        self.flush_canvas(tx);
+        let (revision, pending, result) = store.job.take().unwrap().join();
+        self.save_result(revision, pending, result, tx);
         true
     }
 
     fn flush_canvas(&mut self, tx: &mut Tx) {
+        self.complete_save(true, tx);
         let Some(store) = self.storage.as_ref().filter(|s| s.dirty) else {
             return;
         };
+        let revision = store.revision;
         let result = replace(&store.path, &Workspace::capture(self), store.migrating_from);
+        self.save_result(revision, self.pending_projects(), result, tx);
+    }
+
+    fn save_result(
+        &mut self,
+        revision: u64,
+        pending: HashSet<Uuid>,
+        result: io::Result<()>,
+        tx: &mut Tx,
+    ) {
+        let store = self.storage.as_mut().unwrap();
         match result {
             Ok(()) => {
-                let pending = self.pending_projects();
-                let store = self.storage.as_mut().unwrap();
                 store.pending = pending;
                 store.migrating_from = None;
-                store.dirty = false;
+                store.dirty = store.revision != revision;
                 store.error = None;
                 store.deadline = None;
             }
             Err(err) => {
-                let store = self.storage.as_mut().unwrap();
                 let due = tx.clock() + RETRY_AFTER;
                 store.error = Some(err.to_string());
                 store.deadline = Some(due);
@@ -812,7 +870,7 @@ impl Canvas {
         if let Some(err) = &store.error {
             return ("Save failed · Retrying", err.clone(), true);
         }
-        let status = if self.editing.is_some()
+        let status = if self.is_typing()
             || self.renaming.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
@@ -835,6 +893,20 @@ impl Canvas {
         self.end_rename(true);
         self.finish(true, tx);
         self.flush_canvas(tx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_save(
+        &mut self,
+        began: std::sync::mpsc::Sender<std::thread::ThreadId>,
+        go: std::sync::mpsc::Receiver<()>,
+    ) {
+        self.storage.as_mut().unwrap().gate = Some((began, go));
+    }
+
+    #[cfg(test)]
+    pub(super) fn saving(&self) -> bool {
+        self.storage.as_ref().is_some_and(|s| s.job.is_some())
     }
 
     pub(super) fn confirm_quit(&mut self, tx: &mut Tx) -> QuitResponse {

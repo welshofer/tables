@@ -53,6 +53,7 @@ fn selected_file_is_a_preview_and_account_details_never_enter_the_workspace() {
     }
     w.rt.click("google-close");
     w.rt.frame(1.0);
+    w.wait_save();
     assert!(!w.rt.state.google.open);
     assert!(w.rt.state.project().google.is_none());
     let json = fs::read_to_string(file.path()).unwrap();
@@ -155,11 +156,13 @@ fn pending_edits_survive_restart_without_advancing_the_agreement() {
     let agreed = linked(w.rt.state.project_mut());
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
+    w.wait_save();
     assert_eq!(w.rt.state.save_status().0, "Saved");
     w.rt.click("table-0-rename");
     w.keys("Net sales\n");
     w.rt.click("add-table");
     w.rt.frame(1.0);
+    w.wait_save();
     assert_eq!(w.rt.state.save_status().0, "Saved locally");
     drop(w);
 
@@ -185,6 +188,7 @@ fn pending_edits_survive_restart_without_advancing_the_agreement() {
     assert_eq!(w.rt.state.save_status().0, "Saved");
     w.menu("deleted-project-0", "recover");
     w.rt.frame(1.0);
+    w.wait_save();
     assert_eq!(w.rt.state.project().google.as_ref(), Some(&agreed));
     assert_eq!(w.rt.state.save_status().0, "Saved locally");
 }
@@ -202,6 +206,7 @@ fn one_canvas_per_document_including_deleted_canvases_but_tab_ids_are_per_docume
     p.google = Some(link);
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
+    w.wait_save();
     assert_eq!(w.rt.state.save_status().0, "Saved locally");
     w.menu("project-0", "delete");
     w.rt.frame(1.0);
@@ -211,8 +216,10 @@ fn one_canvas_per_document_including_deleted_canvases_but_tab_ids_are_per_docume
     let good = fs::read(file.path()).unwrap();
     let p = w.rt.state.project_mut();
     p.google.as_mut().unwrap().spreadsheet_id = "sales".into();
+    w.rt.state.changed();
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
+    w.wait_save();
     assert!(w.rt.state.save_status().2);
     assert_eq!(fs::read(file.path()).unwrap(), good);
 }
@@ -224,10 +231,13 @@ fn invalid_links_and_baselines_cannot_replace_a_good_workspace() {
     linked(w.rt.state.project_mut());
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
+    w.wait_save();
     let good = fs::read(file.path()).unwrap();
     w.rt.state.project_mut().tables[1].sheet_id = Some(0);
+    w.rt.state.changed();
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
+    w.wait_save();
     assert!(w.rt.state.save_status().2);
     assert_eq!(fs::read(file.path()).unwrap(), good);
     drop(w);

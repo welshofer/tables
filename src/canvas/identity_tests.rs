@@ -13,6 +13,7 @@ fn with_deleted_copy(file: &Workspace) -> Value {
     w.menu("project-0", "duplicate");
     w.menu("project-1", "delete");
     w.rt.frame(1.0);
+    w.wait_save();
     read(file)
 }
 
@@ -60,6 +61,7 @@ fn legacy_workspaces_get_permanent_ids_even_without_an_edit() {
         w.menu("deleted-project-0", "recover");
         assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
         w.rt.frame(1.0);
+        w.wait_save();
         let restored = read(&file);
         assert_eq!(restored["projects"].as_array().unwrap().len(), 2);
         assert_eq!(identities(&restored), ids);
@@ -96,6 +98,7 @@ fn migration_preserves_an_existing_backup_and_retries_a_failed_write() {
     let mut w = file.open();
     let id = w.rt.state.project().id;
     w.rt.frame(1.0);
+    w.wait_save();
     assert!(w.rt.state.save_status().2);
     assert_eq!(fs::read_to_string(file.path()).unwrap(), before);
     fs::remove_dir(temp).unwrap();
@@ -122,6 +125,7 @@ fn renaming_and_raising_keep_ids_while_new_tables_and_copies_get_fresh_ones() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
+    w.wait_save();
     let original = identities(&read(&file));
     w.rt.click("rename-canvas");
     w.keys("Forecast\n");
@@ -131,6 +135,7 @@ fn renaming_and_raising_keep_ids_while_new_tables_and_copies_get_fresh_ones() {
     w.rt.frame(FRAME);
     w.menu("project-0", "duplicate");
     w.rt.frame(1.0);
+    w.wait_save();
     let data = read(&file);
     let p = &data["projects"][0];
     assert_eq!(p["name"], "Forecast");

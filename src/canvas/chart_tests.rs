@@ -27,6 +27,120 @@ fn scatter_ticks(w: &Window, key: &str) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn chart_grid_lines_keep_labels_marks_and_keyboard_voiceover_access() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    w.rt.frame(FRAME);
+    let point = w.at("chart-0-point-C2");
+    assert!(w.rt.find("chart-0-x-grid-0").is_some());
+    w.rt.update(|_, tx| tx.focus("chart-grid-lines", true));
+    w.press(Key::Text(" ".into()));
+    assert!(!w.rt.state.project().charts[0].grid_lines);
+    assert!(w.rt.find("chart-0-x-grid-0").is_none());
+    assert!(w.rt.find("chart-0-x-baseline").is_some());
+    assert!(w.rt.find("chart-0-tick-0").is_some());
+    assert_eq!(w.at("chart-0-point-C2"), point);
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts[0].grid_lines);
+    assert!(w.rt.accessibility_action("chart-grid-lines", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.project().charts[0].grid_lines);
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|chart| !chart.grid_lines)
+    );
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(!w.rt.state.project().charts[0].grid_lines);
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("grid_lines");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(file.open().rt.state.project().charts[0].grid_lines);
+}
+
+#[test]
+fn chart_grid_lines_do_not_change_during_a_drag() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    w.rt.accessibility_action("chart-grid-lines", Action::Click, None);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].grid_lines);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+}
+
+#[test]
+fn chart_grid_lines_keep_zero_axes_and_geometry_for_each_kind() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Profit", "", ""],
+                ["-1", "-4", "", ""],
+                ["1", "4", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.frame(FRAME);
+        let key = match kind {
+            "column" | "bar" => "chart-0-bar-B2",
+            _ => "chart-0-point-B2",
+        };
+        let mark = w.at(key);
+        let labels = scatter_ticks(&w, "chart-0-tick-");
+        assert!(!labels.is_empty(), "{kind}");
+        assert!(
+            w.rt.elements().iter().any(|e| e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("chart-0-grid-"))),
+            "{kind}"
+        );
+        w.rt.click("chart-grid-lines");
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("chart-0-baseline").is_some(), "{kind}");
+        assert!(
+            !w.rt.elements().iter().any(|e| e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("chart-0-grid-"))),
+            "{kind}"
+        );
+        if kind == "scatter" {
+            assert!(w.rt.find("chart-0-x-baseline").is_some());
+            assert!(w.rt.find("chart-0-x-grid-0").is_none());
+        }
+        assert_eq!(w.at(key), mark, "{kind}");
+        assert_eq!(scatter_ticks(&w, "chart-0-tick-"), labels, "{kind}");
+    }
+}
+
 fn chart_says(w: &Window, label: &str) -> bool {
     let tree = w.rt.accessibility_tree();
     tree.nodes

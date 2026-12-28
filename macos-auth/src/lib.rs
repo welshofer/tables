@@ -9,6 +9,30 @@ use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
 #[cfg(target_os = "macos")]
+pub mod pdf {
+    use super::*;
+
+    unsafe extern "C" {
+        fn tables_pdf_make(json: *const c_char, length: *mut usize) -> *mut u8;
+        fn free(ptr: *mut c_void);
+    }
+
+    /// Draws validated page instructions as selectable text and lines, without a window.
+    pub fn render(json: &str) -> Result<Vec<u8>, &'static str> {
+        let json = CString::new(json).map_err(|_| "The PDF contains a null character.")?;
+        let mut length = 0;
+        // SAFETY: native drawing is synchronous and returns one malloc-owned byte buffer.
+        let bytes = unsafe { tables_pdf_make(json.as_ptr(), &mut length) };
+        let Some(bytes) = NonNull::new(bytes) else {
+            return Err("Couldn’t draw the PDF pages.");
+        };
+        let result = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length) }.to_vec();
+        unsafe { free(bytes.as_ptr().cast()) };
+        Ok(result)
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub mod javascript {
     use super::*;
     use std::ffi::CStr;

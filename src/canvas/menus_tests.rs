@@ -463,6 +463,50 @@ fn heading_keys_reveal_offscreen_headers() {
 }
 
 #[test]
+fn fx5_whole_rows_keep_their_menu_with_a_hidden_first_column() {
+    for zoom in [1.0, 0.2, MIN_ZOOM] {
+        let mut w = Window::headings();
+        w.rt.update(|s, _| {
+            s.project_mut().tables[0].hidden_cols.insert(0);
+        });
+        w.rt.frame(FRAME);
+        w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+        let selection = (w.rt.state.project().active, w.rt.state.project().far);
+        w.rt.update(|s, _| s.project_mut().zoom = zoom);
+        w.rt.frame(FRAME);
+        w.heading_key();
+        assert_eq!(
+            (w.rt.state.project().active, w.rt.state.project().far),
+            selection
+        );
+        assert_eq!(w.heading_title("row-above"), "Add 3 Rows Above");
+        w.heading_anchor("table-0-row-1");
+    }
+}
+
+#[test]
+fn fx5_whole_columns_keep_their_menu_with_a_hidden_first_row() {
+    for zoom in [1.0, 0.2, MIN_ZOOM] {
+        let mut w = Window::headings();
+        w.rt.update(|s, _| {
+            s.project_mut().tables[0].hidden_rows.insert(0);
+        });
+        w.rt.frame(FRAME);
+        w.drag(w.at("table-0-col-1"), w.at("table-0-col-2"));
+        let selection = (w.rt.state.project().active, w.rt.state.project().far);
+        w.rt.update(|s, _| s.project_mut().zoom = zoom);
+        w.rt.frame(FRAME);
+        w.heading_key();
+        assert_eq!(
+            (w.rt.state.project().active, w.rt.state.project().far),
+            selection
+        );
+        assert_eq!(w.heading_title("col-left"), "Add 2 Columns Before");
+        w.heading_anchor("table-0-col-1");
+    }
+}
+
+#[test]
 fn heading_filter_choices_work_without_matching_rows() {
     let mut w = Window::headings();
     w.rt.update(|s, _| s.project_mut().tables[0].sheet.header = false);

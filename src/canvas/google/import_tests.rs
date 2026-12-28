@@ -238,6 +238,9 @@ fn import_switches_canvas_keeps_tabs_and_local_edits_across_relaunch() {
     });
     rt.frame(0.1);
     rt.frame(1.0);
+    rt.update(|s, tx| {
+        s.complete_save(true, tx);
+    });
     assert_eq!(rt.state.save_status().0, "Saved locally");
     drop(rt);
     assert!(

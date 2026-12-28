@@ -272,6 +272,7 @@ fn move_commands_and_sort_refuse_to_send_half_a_google_calculated_row() {
     }
     assert_eq!(google.writes, 0);
 }
+
 const fn done(sent: usize, calculated: usize) -> Result<Sent> {
     let differ = 0;
     Ok(Sent::Done {

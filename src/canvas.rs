@@ -32,6 +32,7 @@ mod find;
 
 mod footer_preview;
 mod formats;
+mod formula_view;
 mod formulas;
 mod google;
 mod guides;
@@ -580,6 +581,7 @@ struct Canvas {
     sidebar_hold: Option<sidebar::Hold>,
     find: find::Find,
     references: references::State,
+    show_formulas: bool,
     quick: Option<crate::quick::Quick>,
     shortcuts: Option<shortcuts::Panel>,
     #[cfg(target_os = "macos")]
@@ -722,6 +724,7 @@ impl Canvas {
             sidebar_hold: None,
             find: Default::default(),
             references: Default::default(),
+            show_formulas: false,
             quick: None,
             shortcuts: None,
             #[cfg(target_os = "macos")]
@@ -1321,6 +1324,13 @@ impl Canvas {
         }
         if ev.key == Key::Function(5) && ev.mods.ctrl {
             tx.focus_next_in("toolbar", true);
+            return true;
+        }
+        if ev.mods.ctrl
+            && !(ev.mods.cmd || ev.mods.alt || ev.mods.shift)
+            && (ev.key == Key::Command('`') || matches!(&ev.key, Key::Text(t) if t == "`"))
+        {
+            self.act("show-formulas", tx);
             return true;
         }
         if ev.mods.alt

@@ -308,6 +308,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Show Inspector", "inspector", "cmd+alt+i"),
             Do("Focus Inspector", "focus-inspector", ""),
             Do("Show References", "show-references", ""),
+            Do("Show Formulas", "show-formulas", "ctrl+`"),
             Line,
             Do("Quick Actions…", "quick", "cmd+k"),
             Line,
@@ -811,6 +812,7 @@ impl Canvas {
         let styled = cells || words.is_some();
         match id {
             "show-references" => Some(self.references.enabled),
+            "show-formulas" => Some(self.show_formulas),
             "autocomplete" => Some(self.autocompleting),
             "spelling" => Some(self.spelling.on),
             "bold" => Some(styled && style.bold),
@@ -1065,6 +1067,12 @@ impl Canvas {
                     && self.chart_data.is_none()
             }
             "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
+            "show-formulas" => {
+                !self.is_typing()
+                    && self.renaming.is_none()
+                    && !self.link_draft
+                    && self.chart_data.is_none()
+            }
             "delete-duplicates" | "empty-rows" => {
                 self.transpose_choice().is_some()
                     && !self.is_typing()
@@ -1181,6 +1189,7 @@ impl Canvas {
                 | "shortcuts"
                 | "show-references"
                 | "spelling"
+                | "show-formulas"
         ) || (self.wording.is_some() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1198,6 +1207,7 @@ impl Canvas {
         }
         match id {
             "lock" | "unlock" => self.lock(id == "lock", tx),
+            "show-formulas" => self.toggle_formulas(tx),
             "show-references" => {
                 self.references.enabled = !self.references.enabled;
                 self.say(if self.references.enabled {

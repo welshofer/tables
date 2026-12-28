@@ -114,7 +114,11 @@ impl Canvas {
         let p = self.project();
         let (i, at) = p.active;
         let id = p.tables[i].id;
-        if !p.cells_selected() || !p.active_visible() || p.style().control.is_none() {
+        if !p.cells_selected()
+            || !p.active_visible()
+            || p.style().control.is_none()
+            || self.formula_text(i, at).is_some()
+        {
             self.number_open = None;
             return false;
         }

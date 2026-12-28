@@ -1,4 +1,48 @@
 use super::*;
+
+#[test]
+fn formula_view_keeps_copy_agent_reads_and_csv_exports_unchanged() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.go(0, 3, 1);
+    w.shortcut('c');
+    let copied = clipboard.text().unwrap();
+    let before = w
+        .agent(
+            "read_table",
+            serde_json::json!({
+                "table": "Revenue", "range": "A1:D6"
+            }),
+        )
+        .unwrap();
+    let mut exports = vec![];
+    for show in [false, true] {
+        if show {
+            w.rt.update(|s, tx| s.act("show-formulas", tx));
+        }
+        w.rt.update(|s, tx| s.act("export", tx));
+        w.rt.frame(FRAME);
+        let path = folder.file(if show { "formulas.csv" } else { "values.csv" }, "");
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.rt.frame(FRAME);
+        exports.push(std::fs::read_to_string(path).unwrap());
+    }
+    assert!(w.rt.state.show_formulas);
+    assert_eq!(exports[0], exports[1]);
+    assert!(!exports[1].contains("=B2-C2"));
+    w.shortcut('c');
+    assert_eq!(clipboard.text().unwrap(), copied);
+    let after = w
+        .agent(
+            "read_table",
+            serde_json::json!({
+                "table": "Revenue", "range": "A1:D6"
+            }),
+        )
+        .unwrap();
+    assert_eq!(before, after);
+}
 use crate::engine::Value;
 use std::path::PathBuf;
 

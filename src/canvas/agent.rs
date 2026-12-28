@@ -871,7 +871,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         results,
         cols,
     };
-    let made = pivot.make(&source, MAX_TABLE_COLS)?;
+    let made = pivot.make(&source, MAX_TABLE_COLS, false)?;
     // As if it stood on a canvas of its own.
     let mut table = Table::new("Summary", Sheet::default());
     (table.cols, table.rows) = (made.cols, made.rows);

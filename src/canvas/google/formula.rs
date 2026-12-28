@@ -105,7 +105,7 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             let given: Option<Vec<_>> = args.iter().map(|arg| gives(arg, names)).collect();
             let given = given?;
             match (name.as_str(), given.first()) {
-                ("COLUMN", _) => return None, // Disabled by the canvas evaluator.
+                ("COLUMN" | "GETPIVOTDATA", _) => return None, // Local canvas context.
                 // Sheets has no SPARK, and its CONCAT joins exactly two values.
                 ("SPARK", _) => return None,
                 // Sheets takes no cumulative argument for NORM.S.DIST.
@@ -384,6 +384,7 @@ mod tests {
             "=SEC(0)",
             "=CSC(1)",
             "=COT(1)",
+            "=GETPIVOTDATA(\"Sales\",A1,\"Region\",\"North\")",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),

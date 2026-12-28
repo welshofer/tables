@@ -64,6 +64,21 @@ impl Results {
     }
 
     fn prepare(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {
+        let changed = self.cells(tables);
+        self.calc.pivots = tables
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                Some(crate::engine::pivot::Pivot {
+                    range: self.bands[i],
+                    source: t.data.clone().filter(|_| !t.failed)?,
+                })
+            })
+            .collect();
+        changed
+    }
+
+    fn cells(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {
         let same = self.sources.len() == tables.len()
             && self
                 .sources
@@ -253,6 +268,7 @@ impl Results {
             seed: &seed,
             names: None,
             link: &link,
+            pivots: &self.calc.pivots,
         };
         parse::parse(&input[1..]).is_ok_and(|expr| check(&expr, &env))
     }

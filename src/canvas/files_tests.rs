@@ -621,7 +621,7 @@ fn a_table_is_exported_as_it_is_shown() {
     );
 }
 
-fn excel_parts(bytes: &[u8]) -> BTreeMap<String, String> {
+pub(super) fn excel_parts(bytes: &[u8]) -> BTreeMap<String, String> {
     let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let small = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
     let end = bytes.len() - 22;

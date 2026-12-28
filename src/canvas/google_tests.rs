@@ -88,6 +88,47 @@ pub(super) fn linked(p: &mut Project) -> Link {
 }
 
 #[test]
+fn library_recovery_stops_automatic_sending_and_refuses_unreadable_google_mapping() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    linked(w.rt.state.project_mut());
+    w.rt.frame(1.0);
+    drop(w);
+    let good: serde_json::Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    for hidden in [false, true] {
+        let mut data = good.clone();
+        data["projects"][0]["google"]["live"] = serde_json::to_value(Auto::Both).unwrap();
+        if hidden {
+            data["projects"][0]["tables"][0]["hidden_rows"] = serde_json::json!([1, 999]);
+        } else {
+            let cells = data["projects"][0]["tables"][0]["sheet"]["cells"]
+                .as_array_mut()
+                .unwrap();
+            cells.iter_mut().find(|c| c[0] == 1 && c[1] == 1).unwrap()[2] = serde_json::Value::Null;
+        }
+        let mut w = super::persistence_tests::repaired(&file, data, "Automatic syncing is off");
+        assert_eq!(
+            w.rt.state.project().google.as_ref().unwrap().live,
+            Auto::Off
+        );
+        w.rt.frame(4.0);
+        drop(w);
+        assert_eq!(
+            file.open().rt.state.project().google.as_ref().unwrap().live,
+            Auto::Off
+        );
+    }
+    for id in [serde_json::Value::from("bad"), (-1).into()] {
+        let mut data = good.clone();
+        data["projects"][0]["tables"][0]["sheet_id"] = id;
+        let bytes = data.to_string();
+        fs::write(file.path(), &bytes).unwrap();
+        assert!(Canvas::open(file.path()).is_err());
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn snapshots_ignore_local_view_state_and_keep_original_inputs_including_hidden_rows() {
     let mut s = Canvas::new();
     let p = s.project_mut();

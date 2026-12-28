@@ -147,20 +147,20 @@ fn renaming_and_raising_keep_ids_while_new_tables_and_copies_get_fresh_ones() {
 }
 
 #[test]
-fn invalid_or_reused_ids_never_replace_the_workspace() {
+fn library_recovery_replaces_invalid_or_reused_ids_without_losing_canvases() {
     let file = Workspace::new();
     let good = with_deleted_copy(&file);
-    let reject = |data: Value| {
-        let bytes = serde_json::to_vec(&data).unwrap();
-        fs::write(file.path(), &bytes).unwrap();
-        assert!(Canvas::open(file.path()).is_err());
-        assert_eq!(fs::read(file.path()).unwrap(), bytes);
+    let repair = |data: Value| {
+        let w = super::persistence_tests::repaired(&file, data, "identities");
+        identities(&read(&file));
+        assert_eq!(w.rt.state.projects.len(), 1);
+        assert_eq!(w.rt.state.deleted[0].tables[1].sheet.input(B2), TOTAL);
     };
     for path in ["/projects/0", "/deleted/0/tables/0"] {
         let mut data = good.clone();
         let obj = data.pointer_mut(path).unwrap().as_object_mut().unwrap();
         obj.remove("id");
-        reject(data.clone());
+        repair(data.clone());
         for id in [
             Value::from("bad-id"),
             Value::from(Uuid::nil().to_string()),
@@ -168,7 +168,7 @@ fn invalid_or_reused_ids_never_replace_the_workspace() {
             good["projects"][0]["tables"][1]["id"].clone(),
         ] {
             data.pointer_mut(path).unwrap()["id"] = id;
-            reject(data.clone());
+            repair(data.clone());
         }
     }
 }

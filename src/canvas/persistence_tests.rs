@@ -1,5 +1,6 @@
 use super::charts::ChartKind;
 use super::*;
+use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 // Each test owns a fresh directory, including the lock file and any backups.
@@ -192,8 +193,17 @@ fn sp3_busy_save_keeps_newer_edits_undo_and_quit() {
     let mut w = file.open();
     assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
     drop(w);
-    let original = fs::read(file.path()).unwrap();
+    let mut data: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    data["projects"][0]["tables"][0]["sheet"]["cells"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([999, 999, "Bad", {}]));
+    let original = serde_json::to_vec(&data).unwrap();
+    fs::write(file.path(), &original).unwrap();
     let mut w = file.open();
+    let message = &w.rt.state.said.as_ref().unwrap().message;
+    let (_, backup) = message.rsplit_once(" is in ").unwrap();
+    assert_eq!(fs::read(backup.trim_end_matches('.')).unwrap(), original);
     let (began, started) = std::sync::mpsc::channel();
     let (go, wait) = std::sync::mpsc::channel();
     w.rt.update(|s, _| s.hold_save(began, wait));
@@ -317,7 +327,7 @@ fn object_layers_reopen_duplicate_and_migrate_older_order() {
 }
 
 #[test]
-fn object_layers_reject_duplicate_or_missing_saved_entries() {
+fn object_layers_recover_duplicate_or_missing_saved_entries() {
     let file = Workspace::new();
     let mut w = file.open();
     w.act("add-chart");
@@ -333,8 +343,8 @@ fn object_layers_reject_duplicate_or_missing_saved_entries() {
         } else {
             order.pop();
         }
-        fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
-        assert!(Canvas::open(file.path()).is_err());
+        let w = repaired(&file, json, "drawing order");
+        assert_eq!(w.rt.state.project().stacking.len(), 3);
     }
 }
 
@@ -542,7 +552,7 @@ fn reopening_restores_each_canvas_zoom_and_logical_pan() {
 }
 
 #[test]
-fn missing_zoom_defaults_to_actual_size_and_invalid_zoom_is_rejected() {
+fn library_recovery_defaults_missing_zoom_and_repairs_invalid_zoom() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
@@ -559,15 +569,17 @@ fn missing_zoom_defaults_to_actual_size_and_invalid_zoom_is_rejected() {
     let mut w = file.open();
     assert_eq!(w.rt.state.project().zoom, 1.0);
     assert!(w.rt.state.project().tables_expanded);
-    w.rt.state.project_mut().zoom = f32::NAN;
-    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    if cfg!(debug_assertions) {
+        w.rt.state.project_mut().zoom = f32::NAN;
+        assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    }
     drop(w);
     assert_eq!(fs::read_to_string(file.path()).unwrap(), original);
 
     for zoom in [0.0, MIN_ZOOM * 0.5, MAX_ZOOM + 1.0] {
         json["projects"][0]["zoom"] = zoom.into();
         fs::write(file.path(), json.to_string()).unwrap();
-        assert!(Canvas::open(file.path()).is_err());
+        assert_eq!(Canvas::open(file.path()).unwrap().project().zoom, 1.0);
     }
 }
 
@@ -600,7 +612,7 @@ fn a_lock_released_a_moment_later_still_opens_the_workspace() {
 }
 
 #[test]
-fn bad_or_future_workspaces_are_never_replaced_with_samples() {
+fn library_recovery_refuses_bad_json_and_future_versions_without_replacing_them() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
@@ -608,16 +620,7 @@ fn bad_or_future_workspaces_are_never_replaced_with_samples() {
     let good: serde_json::Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
     let mut unknown = good.clone();
     unknown["version"] = 999.into();
-    let mut invalid = good.clone();
-    invalid["projects"][0]["order"] = serde_json::json!([0, 0]);
-    let mut empty = good;
-    empty["projects"][0]["tables"][0]["cols"] = 0.into();
-    for data in [
-        String::from("{"),
-        unknown.to_string(),
-        invalid.to_string(),
-        empty.to_string(),
-    ] {
+    for data in [String::from("{"), unknown.to_string()] {
         fs::write(file.path(), &data).unwrap();
         assert!(Canvas::open(file.path()).is_err());
         assert_eq!(fs::read_to_string(file.path()).unwrap(), data);
@@ -778,7 +781,7 @@ fn resized_chart_keeps_its_position_and_size_on_reopen_and_duplicate() {
 }
 
 #[test]
-fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_file() {
+fn library_recovery_defaults_missing_chart_sizes_and_repairs_invalid_sizes() {
     let file = Workspace::new();
     let mut w = file.open();
     w.tool("add-chart");
@@ -797,8 +800,10 @@ fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_fi
     fs::write(file.path(), &original).unwrap();
     let mut w = file.open();
     assert_eq!(w.rt.state.project().charts[0].size, charts::SIZE);
-    w.rt.state.project_mut().charts[0].size[0] = f32::NAN;
-    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    if cfg!(debug_assertions) {
+        w.rt.state.project_mut().charts[0].size[0] = f32::NAN;
+        assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    }
     drop(w);
     assert_eq!(fs::read_to_string(file.path()).unwrap(), original);
 
@@ -808,7 +813,9 @@ fn missing_chart_sizes_use_the_default_and_invalid_sizes_never_replace_a_good_fi
     ] {
         json["projects"][0]["charts"][0]["size"] = serde_json::json!(size);
         fs::write(file.path(), json.to_string()).unwrap();
-        assert!(Canvas::open(file.path()).is_err());
+        assert!(
+            Canvas::open(file.path()).unwrap().project().charts[0].size[0] >= charts::MIN_SIZE[0]
+        );
     }
 }
 
@@ -850,7 +857,7 @@ fn chart_inspector_choices_survive_autosave_and_reopen() {
 }
 
 #[test]
-fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
+fn library_recovery_opens_legacy_files_and_repairs_chart_sources_and_series() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.click("table-0-B2");
@@ -888,8 +895,7 @@ fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
 
     json["projects"][0]["charts"][0]["range"][2] = 999.into();
     fs::write(file.path(), json.to_string()).unwrap();
-    assert!(Canvas::open(file.path()).is_err());
-    assert_eq!(fs::read_to_string(file.path()).unwrap(), json.to_string());
+    assert!(Canvas::open(file.path()).unwrap().project().charts[0].unlinked);
 
     // Column D exists in the table but lies outside this chart's B:C range.
     json["version"] = 3.into();
@@ -898,8 +904,10 @@ fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
     chart["kind"] = serde_json::to_value(ChartKind::Pie).unwrap();
     chart["series"] = 3.into();
     fs::write(file.path(), json.to_string()).unwrap();
-    assert!(Canvas::open(file.path()).is_err());
-    assert_eq!(fs::read_to_string(file.path()).unwrap(), json.to_string());
+    assert_eq!(
+        Canvas::open(file.path()).unwrap().project().charts[0].series,
+        None
+    );
 }
 
 #[test]
@@ -929,4 +937,196 @@ fn reopened_chart_preview_can_still_be_cancelled() {
     assert_eq!(s.chart_data, None);
     assert_eq!(s.project().charts[0].table, 0);
     assert_eq!(s.project().charts[0].range.to_string(), "B2:B4");
+}
+
+pub(super) fn repaired(file: &Workspace, data: Value, expected: &str) -> Window {
+    let bytes = serde_json::to_vec(&data).unwrap();
+    fs::write(file.path(), &bytes).unwrap();
+    let mut w = file.open();
+    let message = w.rt.state.said.as_ref().unwrap().message.clone();
+    assert!(message.contains(expected), "{message}");
+    let (_, backup) = message.rsplit_once(" is in ").unwrap();
+    assert_eq!(fs::read(backup.trim_end_matches('.')).unwrap(), bytes);
+    let announced = w.rt.take_announcements();
+    assert_eq!(announced.iter().filter(|a| a.0 == message).count(), 1);
+    w.rt.frame(FRAME);
+    assert!(w.rt.take_announcements().iter().all(|a| a.0 != message));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.state.said.is_none());
+    w
+}
+
+#[test]
+fn library_recovery_keeps_good_entries_when_coordinates_or_values_are_bad() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.frame(FRAME);
+    w.rt.frame(1.0);
+    drop(w);
+    let good: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    for unreadable in [false, true] {
+        let mut data = good.clone();
+        let bad = [json!(999), json!("bad")][usize::from(unreadable)].clone();
+        let p = &mut data["projects"][0];
+        p["order"] = json!([bad, 0, 0]);
+        p["selected"] = json!([bad, 1, 1]);
+        p["active"] = json!([bad, 0, 0]);
+        p["charts"][0]["series"] = 99.into();
+        if unreadable {
+            p["charts"][0]["id"] = bad.clone();
+        }
+        let mut chart = p["charts"][0].clone();
+        chart["table"] = bad.clone();
+        p["charts"].as_array_mut().unwrap().push(chart);
+        let t = &mut p["tables"][0];
+        let cells = t["sheet"]["cells"].as_array_mut().unwrap();
+        cells.push(json!([bad, 1, "Bad", {}]));
+        t["sheet"]["widths"] = json!([[0, 150], [bad, 150]]);
+        t["sheet"]["notes"] = json!([[1, 1, "Keep"], [bad, 1, "Bad"]]);
+        t["heights"] = json!({"1": 40, if unreadable { "bad" } else { "999" }: 40});
+        t["hidden_rows"] = json!([1, bad]);
+        t["hidden_cols"] = json!([2, bad]);
+        t["rules"] =
+            json!([{"area":[0,1,0,2],"test":"Filled"}, {"area":[0,bad,0,2],"test":"Filled"}]);
+        t["sort"] = json!([[0, true], [bad, false]]);
+        t["filter"] = json!({"columns":[[0,{"Rule":["Filled",[]]}], [bad,{"Rule":["Filled",[]]}]]});
+        let expected = ["chart data", "One chart couldn’t be read"][usize::from(unreadable)];
+        let w = repaired(&file, data, expected);
+        let p = w.rt.state.project();
+        let t = &p.tables[0];
+        assert_eq!(p.order, [0, 1]);
+        assert_eq!(p.selected, [1]);
+        assert_eq!(t.sheet.input(B2), "$4800");
+        assert_eq!(p.tables[1].sheet.input(B2), TOTAL);
+        let cells = t.sheet.cells();
+        assert!(cells.keys().all(|at| at.col < t.cols && at.row < t.rows));
+        assert_eq!(t.sheet.cells()[&B2].note.as_deref(), Some("Keep"));
+        assert_eq!((t.sheet.widths().len(), t.sheet.width(0)), (1, 150.0));
+        assert_eq!(t.heights, std::collections::BTreeMap::from([(1, 40.0)]));
+        assert_eq!(t.hidden_rows.iter().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(t.hidden_cols.iter().copied().collect::<Vec<_>>(), [2]);
+        assert_eq!(t.rules.len(), 1);
+        assert_eq!(t.sort, [(0, true)]);
+        assert_eq!(t.filter.as_ref().unwrap().columns().len(), 1);
+        assert_eq!(p.charts[0].series, None);
+        assert_eq!(p.charts.len(), if unreadable { 1 } else { 2 });
+        if !unreadable {
+            assert!(p.charts[1].unlinked);
+        }
+    }
+    let mut data = good.clone();
+    data["projects"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!(null));
+    data["current"] = 1.into();
+    data["sidebar"] = json!("bad");
+    data["chart_preview"] = json!({"table": 2, "range": [1, 1, 2, 4]});
+    let p = &mut data["projects"][1];
+    p["tables"].as_array_mut().unwrap().insert(0, json!(null));
+    p["order"] = json!([2, 1, 0]);
+    p["active"] = json!([2, 999, 999]);
+    p["far"] = json!([999, 999]);
+    p["selected"] = json!([]);
+    p["charts"][0]["table"] = 1.into();
+    p["charts"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!({"kind":"bad"}));
+    p["chart"] = 1.into();
+    let w = repaired(&file, data, "One table couldn’t be read");
+    let p = w.rt.state.project();
+    assert_eq!(p.order, [1, 0]);
+    let last = Pos::new(3, 5);
+    assert_eq!((p.active, p.far), ((1, last), Some(last)));
+    assert_eq!(
+        (p.chart, p.charts[0].table, p.charts[0].unlinked),
+        (Some(0), 0, false)
+    );
+    assert_eq!(p.tables[0].sheet.input(B2), "$4800");
+    assert_eq!(
+        w.rt.state.chart_data,
+        Some((1, Rect::new(B2, Pos::new(2, 4))))
+    );
+    drop(w);
+    for current in [json!(1), json!(null), json!(999)] {
+        let mut data = good.clone();
+        data["projects"]
+            .as_array_mut()
+            .unwrap()
+            .push(good["projects"][0].clone());
+        if current == 1 {
+            data["projects"][1]["name"] = json!(9);
+        }
+        data["current"] = current;
+        data["chart_preview"] = json!({"table": 1, "range": [1, 1, 2, 4]});
+        let w = repaired(&file, data, "copy of your library");
+        assert!(w.rt.state.chart_data.is_none());
+        drop(w);
+    }
+    let entries = fs::read_dir(file.path().parent().unwrap()).unwrap();
+    assert_eq!(entries.count(), 8);
+}
+
+#[test]
+fn library_recovery_keeps_a_chart_preview_on_its_source_after_a_table_is_removed() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut data: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    let mut other = data["projects"][0]["tables"][1].clone();
+    other["id"] = Uuid::new_v4().to_string().into();
+    other["name"] = "Other".into();
+    let p = &mut data["projects"][0];
+    p["tables"].as_array_mut().unwrap().push(other);
+    p["tables"][0]["cols"] = 0.into();
+    p["charts"][0]["table"] = 1.into();
+    p["charts"][0]["range"] = json!([1, 1, 2, 4]);
+    p["order"] = json!([0, 1, 2]);
+    data["chart_preview"] = json!({"table": 1, "range": [1, 1, 2, 4]});
+    let w = repaired(&file, data, "tables");
+    assert_eq!(
+        w.rt.state.chart_data,
+        Some((0, Rect::new(B2, Pos::new(2, 4))))
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn library_recovery_follows_unique_pivot_sources_and_detaches_ambiguous_ones() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let source = w.with_table(
+        "Orders",
+        &[["Category", "Amount"], ["Food", "12"], ["Food", "4"]],
+    );
+    w.act("add-pivot");
+    w.rt.frame(1.0);
+    drop(w);
+    let good: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    let mut data = good.clone();
+    data["projects"]
+        .as_array_mut()
+        .unwrap()
+        .push(good["projects"][0].clone());
+    data["current"] = 1.into();
+    let mut w = repaired(&file, data, "identities");
+    let p = w.rt.state.project();
+    assert_eq!(p.pivot_source(source + 1), Some(source));
+    w.go(source, 1, 1);
+    w.keys("20\n");
+    assert_eq!(
+        w.rt.state.project().results.value(source + 1, B2),
+        crate::engine::Value::Num(24.0)
+    );
+    drop(w);
+    let mut data = good;
+    data["projects"][0]["tables"][0]["id"] = data["projects"][0]["tables"][source]["id"].clone();
+    let w = repaired(&file, data, "pivot tables");
+    assert!(w.rt.state.project().tables[source + 1].pivot.is_none());
 }

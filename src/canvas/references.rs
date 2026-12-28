@@ -16,6 +16,16 @@ pub(super) struct Link {
     pub(super) label: String,
 }
 
+impl Link {
+    pub(super) fn cell(table: Uuid, at: Pos) -> Self {
+        Self {
+            table,
+            range: Rect::cell(at),
+            label: at.to_string(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Connections {
     pub(super) reads: Vec<Link>,

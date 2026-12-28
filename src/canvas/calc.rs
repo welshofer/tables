@@ -25,6 +25,8 @@ pub(super) struct Results {
     calc: Calc,
     bands: Vec<Rect>,
     sources: Vec<(uuid::Uuid, String, u32, u32, Sheet)>,
+    errors: Vec<(usize, Pos, ErrorKind)>,
+    error_sources: RefCell<BTreeMap<(usize, Pos), Option<(usize, Pos)>>>,
     shown: RefCell<BTreeMap<Pos, String>>,
     #[cfg(test)]
     pub(super) displays: std::cell::Cell<usize>,
@@ -42,6 +44,7 @@ impl Results {
             Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
             None => self.calc.run(&self.sheet, now_serial()),
         }
+        self.refresh_errors();
     }
 
     /// The same once more after some cells changed, at the same moment and with the same luck.
@@ -57,6 +60,7 @@ impl Results {
             Some(changed) => self.calc.changed(&self.sheet, &changed, moment),
             None => self.calc.again(&self.sheet, moment),
         }
+        self.refresh_errors();
     }
 
     pub(super) fn moment(&self) -> (u64, f64) {
@@ -149,6 +153,11 @@ impl Results {
 
     /// Every cell with an error: its table, its place there, and what is wrong.
     pub(super) fn errors(&self) -> impl Iterator<Item = (usize, Pos, ErrorKind)> {
+        self.errors.iter().copied()
+    }
+
+    fn refresh_errors(&mut self) {
+        self.error_sources.get_mut().clear();
         let wrong = self
             .calc
             .values()
@@ -157,10 +166,73 @@ impl Results {
                 Value::Err(e) => Some((at, e)),
                 _ => None,
             });
-        wrong.filter_map(|(at, e)| {
-            let i = self.bands.iter().position(|band| band.contains(*at))?;
-            Some((i, Pos::new(at.col - self.bands[i].min.col, at.row), e))
-        })
+        self.errors = wrong
+            .filter_map(|(at, e)| {
+                let i = self.bands.iter().position(|band| band.contains(*at))?;
+                Some((i, Pos::new(at.col - self.bands[i].min.col, at.row), e))
+            })
+            .collect();
+    }
+
+    pub(super) fn error_source(
+        &self,
+        tables: &[Table],
+        owner: usize,
+        at: Pos,
+        error: ErrorKind,
+    ) -> Option<(usize, Pos)> {
+        let table = tables.get(owner)?;
+        if error == ErrorKind::Value
+            || table.clamp(at) != at
+            || !table.sheet.cell(at).is_some_and(|c| c.is_formula())
+        {
+            return None;
+        }
+        let mut known = self.error_sources.borrow_mut();
+        if let Some(source) = known.get(&(owner, at)) {
+            return *source;
+        }
+        let input = tables[owner].sheet.input(at);
+        let tokens = parse::tokenize(&names::masked(input)).0;
+        // Error-catching and lookup functions can read an error without returning it.
+        let direct = tokens.array_windows().all(|[a, b]| {
+            !matches!(&a.tok, Tok::Name(n) if b.tok == Tok::Open &&
+                !["SUM", "AVERAGE", "MIN", "MAX", "PRODUCT", "ABS"].contains(&n.as_str()))
+        });
+        let direct = direct
+            && self.inspect(tables, owner, at, input, |expr, env| {
+                !super::errors::local_error(expr, env, error, &|range| {
+                    self.errors
+                        .iter()
+                        .any(|&(i, cell, e)| e == error && range.contains(self.address(i, cell)))
+                })
+            })
+            && !matches!(
+                error,
+                ErrorKind::Array
+                    | ErrorKind::Parse
+                    | ErrorKind::Circular
+                    | ErrorKind::Limit
+                    | ErrorKind::Callback
+            );
+        let refs = names::references(input);
+        let source = direct
+            .then(|| {
+                self.errors
+                    .iter()
+                    .find(|&&(i, cell, e)| {
+                        (i, cell) != (owner, at)
+                            && e == error
+                            && refs.iter().any(|r| {
+                                r.target(tables, owner)
+                                    .is_some_and(|(j, range)| j == i && range.contains(cell))
+                            })
+                    })
+                    .map(|&(i, cell, _)| (i, cell))
+            })
+            .flatten();
+        known.insert((owner, at), source);
+        source
     }
 
     pub(super) fn summary(
@@ -270,7 +342,9 @@ impl Results {
             link: &link,
             pivots: &self.calc.pivots,
         };
-        parse::parse(&input[1..]).is_ok_and(|expr| check(&expr, &env))
+        input
+            .strip_prefix('=')
+            .is_some_and(|input| parse::parse(input).is_ok_and(|expr| check(&expr, &env)))
     }
 
     fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {

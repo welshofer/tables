@@ -129,6 +129,11 @@ pub(super) fn check(s: &Canvas, a: Formula) -> Reply {
         "value": plain(&value, format), "display": results.display(i, at), "format": format, "references": references});
     if let Value::Err(e) = value {
         out["error"] = json!({"code": e.text(), "explanation": e.explain()});
+        if let Some((source, cell)) = results.error_source(tables, i, at, e) {
+            out["error"]["source"] = json!({
+                "table": tables[source].id, "name": tables[source].name, "cell": cell.to_string()
+            });
+        }
     }
     if was_text {
         out["warning"] = json!(

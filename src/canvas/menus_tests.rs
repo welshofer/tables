@@ -1049,6 +1049,8 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "undo"
                             | "redo"
                             | "unlock"
+                            | "next-error"
+                            | "previous-error"
                     )
             })
             .cloned()
@@ -1119,6 +1121,16 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             }
             if id == "unlock" {
                 w.choose("lock");
+            }
+            if matches!(id.as_str(), "next-error" | "previous-error") {
+                w.rt.update(|s, _| {
+                    let p = s.project_mut();
+                    p.selected.clear();
+                    p.chart = None;
+                    p.active = (0, B2);
+                    p.far = None;
+                    s.write("=1/0");
+                });
             }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {

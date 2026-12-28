@@ -92,6 +92,8 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Find and Replace…", "find-replace", "cmd+alt+f"),
                     Do("Find Next", "find-next", "cmd+g"),
                     Do("Find Previous", "find-previous", "cmd+shift+g"),
+                    Do("Next Error", "next-error", ""),
+                    Do("Previous Error", "previous-error", ""),
                 ],
             ),
         ],
@@ -1024,6 +1026,13 @@ impl Canvas {
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
             | "open" | "import" | "add-text" | "shortcuts" => true,
             "autocomplete" => true,
+            "next-error" | "previous-error" => {
+                self.has_errors()
+                    && !self.is_typing()
+                    && self.renaming.is_none()
+                    && !self.link_draft
+                    && self.chart_data.is_none()
+            }
             "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
             "delete-duplicates" => {
                 self.transpose_choice().is_some()
@@ -1200,6 +1209,7 @@ impl Canvas {
             }
             "find" | "find-replace" => self.show_find(id == "find-replace", tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
+            "next-error" | "previous-error" => self.next_error(id == "previous-error", tx),
             "add-table" => self.add_table(tx),
             "add-pivot" => self.add_pivot(tx),
             "add-chart" => self.add_chart(tx),

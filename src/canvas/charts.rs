@@ -932,8 +932,17 @@ fn message(card: El, t: &Theme, [w, h]: [f32; 2], label: &str) -> El {
 }
 
 pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
+    views_matching(s, t, |_| true)
+}
+
+pub(super) fn views_matching(
+    s: &Canvas,
+    t: &Theme,
+    include: impl Fn(uuid::Uuid) -> bool,
+) -> Vec<(uuid::Uuid, El)> {
     let p = s.project();
     (0..p.charts.len())
+        .filter(|&i| include(p.charts[i].id))
         .map(|i| {
             if p.charts[i].kind == ChartKind::Text {
                 return (p.charts[i].id, words::view(s, t, i));

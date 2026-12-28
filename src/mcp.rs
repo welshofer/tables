@@ -196,7 +196,10 @@ pub fn respond(service: &Service, request: &Value, client: &mut Option<String>) 
     let known = &params["_meta"]["io.modelcontextprotocol/clientInfo"];
     let about = [known, &params["clientInfo"]].into_iter();
     let named = about.flat_map(|info| [&info["title"], &info["name"]]);
-    if let Some(name) = named.filter_map(Value::as_str).find(|name| !name.is_empty()) {
+    if let Some(name) = named
+        .filter_map(Value::as_str)
+        .find(|name| !name.is_empty())
+    {
         *client = Some(name.to_owned());
     }
     let mut result = match request["method"].as_str().unwrap_or_default() {
@@ -234,11 +237,16 @@ pub fn respond(service: &Service, request: &Value, client: &mut Option<String>) 
                 Value::Null => json!({}),
                 args => args.clone(),
             };
-            let (text, failed) = match forward(service, name, &args, client.as_deref()) {
-                Ok(v) => (v.to_string(), false),
-                Err(e) => (e, true),
-            };
-            json!({"content": [{"type": "text", "text": text}], "isError": failed})
+            let reply = forward(service, name, &args, client.as_deref());
+            if service.name == "tables-canvas" && name == "show_canvas" {
+                image_result(reply)
+            } else {
+                let (text, failed) = match reply {
+                    Ok(v) => (v.to_string(), false),
+                    Err(e) => (e, true),
+                };
+                json!({"content": [{"type": "text", "text": text}], "isError": failed})
+            }
         }
         method => return Some(failure(id, -32601, &format!("Unknown method: {method}"))),
     };
@@ -247,6 +255,21 @@ pub fn respond(service: &Service, request: &Value, client: &mut Option<String>) 
         result["_meta"] = json!({"io.modelcontextprotocol/serverInfo": info});
     }
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// An image block and its metadata, without repeating the PNG in a text block.
+pub(crate) fn image_result(reply: Result<Value, String>) -> Value {
+    match reply {
+        Ok(mut image) => {
+            let data = image
+                .as_object_mut()
+                .and_then(|v| v.remove("data"))
+                .unwrap_or(Value::Null);
+            json!({"content":[{"type":"image","mimeType":"image/png","data":data},
+                {"type":"text","text":image.to_string()}],"isError":false})
+        }
+        Err(error) => json!({"content":[{"type":"text","text":error}],"isError":true}),
+    }
 }
 
 /// Has the app run a tool.

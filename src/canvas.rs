@@ -5,6 +5,8 @@
 mod agent;
 mod agent_changes;
 mod agent_connections;
+#[cfg(target_os = "macos")]
+mod agent_picture;
 mod agent_settings;
 mod borders;
 mod calc;
@@ -565,6 +567,8 @@ fn count(n: usize, what: &str) -> String {
 
 struct Canvas {
     mixed_gesture: Option<mixed::Gesture>,
+    #[cfg(target_os = "macos")]
+    picture: Option<agent_picture::Target>,
     agent_staging: bool,
     agents: agent_settings::Settings,
     connections: Option<agent_connections::Connections>,
@@ -712,6 +716,8 @@ impl Canvas {
 
     fn with_projects(projects: Vec<Project>) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            picture: None,
             agent_staging: false,
             mixed_gesture: None,
             agents: Default::default(),

@@ -30,6 +30,7 @@ mod guides;
 mod hidden;
 mod history;
 mod inspector;
+mod join;
 mod keys;
 mod layers;
 mod layout;

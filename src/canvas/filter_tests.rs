@@ -3,6 +3,172 @@ use crate::engine::Value;
 
 const A2: Pos = Pos::new(0, 1);
 
+#[test]
+fn join_columns_keeps_sources_notes_hidden_rows_footer_and_a_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["First", "Last", "Amount"],
+            ["Ada", "Lovelace", 1],
+            ["Hidden", "Name", 2],
+            ["Grace", "Hopper", 3],
+            ["Total", null, "=SUM(C2:C4)"]
+        ]),
+        true,
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].hidden_rows.insert(2);
+        p.tables[2].sheet.set_note(A2, Some("Original note."));
+        p.tables[2]
+            .sheet
+            .restyle(Rect::cell(A2), |style| style.italic = true);
+        p.recalculate();
+    });
+    w.drag(w.at("table-2-A2"), w.at("table-2-B4"));
+    w.run("join-space");
+    let p = w.rt.state.project();
+    let t = &p.tables[2];
+    assert_eq!((t.cols, t.rows, t.footer), (4, 5, true));
+    assert_eq!(
+        p.results.value(2, Pos::new(2, 1)),
+        Value::text("Ada Lovelace")
+    );
+    assert_eq!(
+        p.results.value(2, Pos::new(2, 3)),
+        Value::text("Grace Hopper")
+    );
+    assert_eq!(p.results.value(2, Pos::new(2, 2)), Value::Empty);
+    assert_eq!(p.results.value(2, Pos::new(3, 4)), Value::Num(6.0));
+    assert!(t.sheet.style(Pos::new(2, 1)).italic);
+    assert_eq!(t.sheet.note(A2), Some("Original note."));
+    assert!(t.sheet.note(Pos::new(2, 1)).is_none());
+    assert_eq!(t.sheet.input(Pos::new(3, 0)), "Amount");
+    assert_eq!(t.sheet.input(A2), "Ada");
+    assert!(w.rt.find("table-2-C2").is_some());
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].cols, 3);
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[2].cols, 4);
+}
+
+#[test]
+fn join_columns_preserves_text_and_formulas_and_skips_errors_and_empty_fields() {
+    for (command, first, second) in [
+        ("join-comma", "005, 01", "12, 34"),
+        ("join-none", "00501", "1234"),
+    ] {
+        let mut w = Window::open();
+        duplicate_table(
+            &mut w,
+            serde_json::json!([
+                ["First", "ID", "Last", "Tail"],
+                ["'005", "secret", "'01", "keep"],
+                ["=10+2", "secret", 34, "keep"],
+                ["=1/0", "secret", "Good", "keep"],
+                [null, "secret", "Solo", "keep"]
+            ]),
+            false,
+        );
+        w.rt.update(|s, _| {
+            s.project_mut().tables[2].hidden_cols.insert(1);
+            s.project_mut().refresh();
+        });
+        w.rt.frame(FRAME);
+        w.drag(w.at("table-2-A2"), w.at("table-2-C5"));
+        w.run(command);
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[2].cols, 5);
+        assert_eq!(p.results.value(2, Pos::new(3, 1)), Value::text(first));
+        assert_eq!(p.results.value(2, Pos::new(3, 2)), Value::text(second));
+        assert_eq!(p.results.value(2, Pos::new(3, 3)), Value::Empty);
+        assert_eq!(p.results.value(2, Pos::new(3, 4)), Value::text("Solo"));
+        assert_eq!(p.tables[2].sheet.input(Pos::new(0, 2)), "=10+2");
+        assert_eq!(p.tables[2].sheet.input(Pos::new(4, 1)), "keep");
+        assert!(
+            w.rt.state
+                .said
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("1 row with errors or trends skipped")
+        );
+    }
+}
+
+#[test]
+fn join_columns_excludes_row_headers_and_needs_two_data_columns() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["ID", "First", "Last"], ["ID-42", "Ada", "Lovelace"]]),
+        false,
+    );
+    w.run("header-col");
+    w.drag(w.at("table-2-A2"), w.at("table-2-C2"));
+    w.run("join-space");
+    let p = w.rt.state.project();
+    assert_eq!(
+        p.results.value(2, Pos::new(3, 1)),
+        Value::text("Ada Lovelace")
+    );
+    assert_eq!(p.tables[2].sheet.input(A2), "ID-42");
+    w.shortcut('z');
+    w.rt.update(|s, _| {
+        s.project_mut().active = (2, A2);
+        s.project_mut().far = Some(B2);
+    });
+    assert!(!w.rt.state.available("join-space"));
+    w.run("join-space");
+    assert_eq!(w.rt.state.project().tables[2].cols, 3);
+}
+
+#[test]
+fn join_columns_empty_results_size_limits_cuts_and_pivots_do_not_change_data() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["First", "Last"], ["=1/0", "Good"]]),
+        false,
+    );
+    w.drag(w.at("table-2-A2"), w.at("table-2-B2"));
+    w.run("join-space");
+    assert_eq!(w.rt.state.project().tables[2].cols, 2);
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .starts_with("No values to join")
+    );
+    w.rt.update(|s, _| s.project_mut().tables[2].cols = layout::MAX_TABLE_COLS);
+    w.run("join-space");
+    assert!(w.rt.state.notice.is_some());
+    assert_eq!(w.rt.state.project().tables[2].cols, layout::MAX_TABLE_COLS);
+    w.shortcut('x');
+    w.run("join-space");
+    assert!(w.rt.state.clip.is_some());
+    assert!(
+        w.rt.state
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains("Finish the cut-and-paste")
+    );
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("join-space"));
+    w.run("join-space");
+    assert!(w.rt.state.notice.is_some());
+}
+
 fn split_message(w: &mut Window, message: &str) {
     assert!(
         w.rt.accessibility_tree()

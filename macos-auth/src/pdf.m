@@ -29,11 +29,20 @@ static BOOL valid_ops(id ops) {
         if (shade != NSNull.null && ![shade isKindOfClass:NSNumber.class]) return NO;
         if (op[@"text_r"] && !rect(op[@"text_r"], &r)) return NO;
         if (op[@"table"] && ![op[@"table"] isKindOfClass:NSNumber.class]) return NO;
+        if (op[@"strike"] && ![op[@"strike"] isKindOfClass:NSNumber.class]) return NO;
+        if (op[@"rgba"]) {
+            if (![op[@"rgba"] isKindOfClass:NSString.class] ||
+                ![op[@"width"] isKindOfClass:NSNumber.class] ||
+                ![op[@"height"] isKindOfClass:NSNumber.class]) return NO;
+            NSUInteger w = [op[@"width"] unsignedIntegerValue], h = [op[@"height"] unsignedIntegerValue];
+            NSData *data = [[NSData alloc] initWithBase64EncodedString:op[@"rgba"] options:0];
+            if (w == 0 || h == 0 || w > 4096 || h > 4096 || data.length != w*h*4) return NO;
+        }
     }
     return YES;
 }
 
-static void draw_table(CGContextRef context, NSArray *ops) {
+static BOOL draw_table(CGContextRef context, NSArray *ops) {
     for (NSDictionary *op in ops) {
         CGRect r;
         rect(op[@"r"], &r);
@@ -49,30 +58,52 @@ static void draw_table(CGContextRef context, NSArray *ops) {
     for (NSDictionary *op in ops) {
         CGRect r;
         rect(op[@"text_r"] ?: op[@"r"], &r);
+        if (op[@"rgba"]) {
+            NSData *data = [[NSData alloc] initWithBase64EncodedString:op[@"rgba"] options:0];
+            size_t w = [op[@"width"] unsignedIntegerValue], h = [op[@"height"] unsignedIntegerValue];
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+            CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+            CGImageRef image = CGImageCreate(w,h,8,32,w*4,color,(CGBitmapInfo)kCGImageAlphaLast,provider,NULL,false,kCGRenderingIntentDefault);
+            if (image) {
+                CGContextSaveGState(context);
+                CGContextTranslateCTM(context,r.origin.x,r.origin.y+r.size.height);
+                CGContextScaleCTM(context,1,-1);
+                CGContextDrawImage(context,CGRectMake(0,0,r.size.width,r.size.height),image);
+                CGContextRestoreGState(context);
+                CGImageRelease(image);
+            }
+            CGColorSpaceRelease(color);
+            CGDataProviderRelease(provider);
+            if (!image) return NO;
+            continue;
+        }
         CGFloat pad = [op[@"pad"] doubleValue];
         NSRect text = NSMakeRect(r.origin.x + pad, r.origin.y + pad,
             MAX(0, r.size.width - pad * 2), MAX(0, r.size.height - pad * 2));
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
         paragraph.alignment = [op[@"right"] boolValue] ? NSTextAlignmentRight : NSTextAlignmentLeft;
-        NSDictionary *attributes = @{
+        NSMutableDictionary *attributes = [@{
             NSFontAttributeName: [NSFont systemFontOfSize:[op[@"size"] doubleValue]
                 weight:[op[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightRegular],
             NSForegroundColorAttributeName: NSColor.blackColor,
             NSParagraphStyleAttributeName: paragraph,
-        };
+        } mutableCopy];
+        if ([op[@"strike"] boolValue]) attributes[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
         [op[@"text"] drawInRect:text withAttributes:attributes];
     }
+    return YES;
 }
 
-static void draw(CGContextRef context, NSArray *ops) {
+static BOOL draw(CGContextRef context, NSArray *ops) {
     NSUInteger start = 0;
     while (start < ops.count) {
         NSUInteger end = start + 1;
         id table = ops[start][@"table"];
         while (table && end < ops.count && [table isEqual:ops[end][@"table"]]) end++;
-        draw_table(context, [ops subarrayWithRange:NSMakeRange(start, end-start)]);
+        if (!draw_table(context, [ops subarrayWithRange:NSMakeRange(start, end-start)])) return NO;
         start = end;
     }
+    return YES;
 }
 
 unsigned char *tables_pdf_make(const char *json, size_t *length) {
@@ -92,6 +123,7 @@ unsigned char *tables_pdf_make(const char *json, size_t *length) {
         }
         NSMutableData *data = [NSMutableData data];
         CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)data);
+        if (!consumer) return NULL;
         CGContextRef context = CGPDFContextCreate(consumer, &media, NULL);
         CGDataConsumerRelease(consumer);
         if (!context) return NULL;
@@ -102,15 +134,21 @@ unsigned char *tables_pdf_make(const char *json, size_t *length) {
             CGContextTranslateCTM(context, 0, media.size.height);
             CGContextScaleCTM(context, 1, -1);
             NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:YES];
-            draw(context, page[@"header"]);
+            BOOL drawn = draw(context, page[@"header"]);
             CGContextSaveGState(context);
             CGRect clip;
             rect(page[@"clip"], &clip);
             CGContextClipToRect(context, clip);
-            draw(context, page[@"body"]);
+            drawn = draw(context, page[@"body"]) && drawn;
             CGContextRestoreGState(context);
             CGContextRestoreGState(context);
             CGPDFContextEndPage(context);
+            if (!drawn) {
+                NSGraphicsContext.currentContext = previous;
+                CGPDFContextClose(context);
+                CGContextRelease(context);
+                return NULL;
+            }
         }
         NSGraphicsContext.currentContext = previous;
         CGPDFContextClose(context);

@@ -1,11 +1,55 @@
 //! Print a frozen view of the canvas, independent of its camera and appearance.
 
+mod options;
+pub(super) use options::{Panel, view};
+
 use super::{
     Canvas, Project, charts::ChartKind, controls, overflow, persistence::write_over, view,
 };
 use crate::engine::{HAlign, Pos, Value};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{FileDialogOptions, PrintJob, PrintMargins, PrintOptions, PrintOutcome, Tx};
 use serde_json::{Value as Json, json};
+
+fn chart_view(s: &Canvas, _: &mut rune::Cx<Canvas>) -> rune::El {
+    let c = &s.project().charts[0];
+    rune::el()
+        .key("print-chart")
+        .size(c.size[0], c.size[1])
+        .fill(rune::Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        })
+        .children(
+            super::charts::views(s, &crate::theme::theme(false, false))
+                .into_iter()
+                .map(|(_, card)| card),
+        )
+}
+
+pub(super) fn chart_pixels(
+    p: &Project,
+    c: &super::charts::Chart,
+) -> Result<rune::Pixels, &'static str> {
+    let mut copy = Project::bare(p.id, p.name.clone(), p.tables.clone());
+    copy.charts = vec![c.clone()];
+    copy.charts[0].position.set([0.0, 0.0]);
+    copy.results.at(p.results.moment(), &copy.tables);
+    let mut s = Canvas::with_projects(vec![copy]);
+    s.viewport = c.size;
+    let scale = (1600.0 / c.size[0].max(c.size[1])).min(2.0);
+    let mut rt = rune::Runtime::new(
+        s,
+        chart_view,
+        (c.size[0], c.size[1]),
+        rune::Env::new(false, scale),
+    );
+    rt.frame(0.0);
+    rt.capture_subtree_pixels("print-chart")
+        .map_err(|_| "Couldn’t draw a chart for PDF. Nothing was exported.")
+}
 
 fn ink(
     r: [f32; 4],
@@ -20,11 +64,6 @@ fn ink(
 }
 
 pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Json, &'static str> {
-    if p.charts.iter().any(|c| c.kind != ChartKind::Text) {
-        return Err(
-            "PDF printing for charts isn’t available yet. Use a canvas with tables and text boxes.",
-        );
-    }
     let (width, height) = options.effective_page_points();
     let [left, top, right, bottom] = p.bounds();
     let (wide, tall) = (right - left, bottom - top);
@@ -43,6 +82,24 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
     if across * (tall / room).ceil().min(501.0) as usize > 500 {
         return Err("This layout needs too many pages. Choose Fit to One Page Wide.");
     }
+    let mut picture_bytes = 0_usize;
+    let pictures = p
+        .charts
+        .iter()
+        .map(|c| {
+            if c.kind == ChartKind::Text {
+                return Ok(None);
+            }
+            let (w, h, rgba) = chart_pixels(p, c)?
+                .to_rgba()
+                .ok_or("Couldn’t read the chart picture.")?;
+            picture_bytes = picture_bytes.saturating_add(rgba.len());
+            if picture_bytes > 64 * 1024 * 1024 {
+                return Err("This PDF has too many chart pictures. Use separate canvases.");
+            }
+            Ok(Some((w, h, STANDARD.encode(rgba))))
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
     let lines: Vec<_> = p
         .tables
         .iter()
@@ -146,9 +203,6 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                     for col in t.visible_cols() {
                         let cx = tx + view::GUTTER + t.x(col);
                         let w = t.width(col);
-                        if cx + w <= x || cx >= x + printable / scale {
-                            continue;
-                        }
                         let at = Pos::new(col, row);
                         let style = t.sheet.style(at);
                         let value = p.results.value(i, at);
@@ -175,6 +229,9 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                             }
                             _ => (0.0, w),
                         };
+                        if cx + offset + room <= x || cx + offset >= x + printable / scale {
+                            continue;
+                        }
                         let heading = row == 0 && t.sheet.header || t.is_footer(row);
                         let right = style.align == Some(HAlign::Right)
                             || style.align.is_none()
@@ -191,6 +248,7 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         op["text_r"] =
                             json!([(cx + offset - x) * scale + 36.0, y, room * scale, h * scale]);
                         op["table"] = json!(i);
+                        op["strike"] = json!(style.strike);
                         into.push(op);
                     }
                 };
@@ -238,10 +296,14 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                     ));
                 }
             }
-            for c in p.charts.iter().filter(|c| c.kind == ChartKind::Text) {
+            for (i, c) in p.charts.iter().enumerate() {
                 let [tx, ty] = c.position.get();
-                if ty + c.size[1] > start && ty < end {
-                    body.push(ink(
+                if ty + c.size[1] > start
+                    && ty < end
+                    && tx + c.size[0] > x
+                    && tx < x + printable / scale
+                {
+                    let mut op = ink(
                         [
                             (tx - x) * scale + 36.0,
                             (ty - start) * scale + body_y,
@@ -254,7 +316,15 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         None,
                         false,
                         0.0,
-                    ));
+                    );
+                    if let Some((w, h, picture)) = &pictures[i] {
+                        op["text"] = json!("");
+                        op["rgba"] = json!(picture);
+                        op["width"] = json!(w);
+                        op["height"] = json!(h);
+                    }
+                    op["strike"] = json!(c.style.strike);
+                    body.push(op);
                 }
             }
             pages.push(json!({"clip":clip,"header":header,"body":body}));
@@ -277,12 +347,9 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
 }
 
 impl Canvas {
-    pub(super) fn show_print(&mut self, printing: bool, tx: &mut Tx) {
-        let options = PrintOptions::new()
-            .job_name(&self.project().name)
-            .margins(PrintMargins::none());
+    fn print_with(&mut self, options: PrintOptions, fit: bool, printing: bool, tx: &mut Tx) {
         tx.blur();
-        let data = pages(self.project(), &options, true)
+        let data = pages(self.project(), &options, fit)
             .and_then(|pages| tables_macos_auth::pdf::render(&pages.to_string()));
         let bytes = match data {
             Ok(bytes) => bytes,

@@ -282,6 +282,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(super::shortcuts::view(s, &t, w, h));
     #[cfg(target_os = "macos")]
     {
+        root = root.children(super::printing::view(s, &t, w));
+    }
+    #[cfg(target_os = "macos")]
+    {
         root = root.children(super::google::panel::dialog(s, &t));
     }
     if let Some(request) = &s.menu {

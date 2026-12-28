@@ -485,6 +485,12 @@ impl Canvas {
         if !self.finish_command(tx) {
             return;
         }
+        if matches!(
+            id,
+            "delete-rows" | "delete-cols" | "row-above" | "row-below" | "col-left" | "col-right"
+        ) {
+            self.history.name = self.menu_title(id);
+        }
         match id {
             "open-link" | "copy-link" => return self.link_action(id, tx),
             "sort-more" | "filter-more" | "header" | "header-col" | "footer" | "banded"
@@ -557,6 +563,7 @@ impl Canvas {
             }
         };
         if let Some(change) = actions::style_change(id, style, shown) {
+            self.history.name = Some("Formatting".into());
             let decimals = matches!(id, "more-decimals" | "fewer-decimals");
             self.restyle_with(
                 |style, format| {

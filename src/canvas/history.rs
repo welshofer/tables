@@ -6,7 +6,7 @@ use super::google::Auto;
 use super::{Canvas, Project, Table, charts::Chart, count, layout::GRID_ZOOM};
 use crate::engine::Pos;
 use rune::{LiveRegion, Tx};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -56,10 +56,12 @@ struct Step {
     merge: bool,
     reorder: bool,
     script: Option<String>,
+    name: Option<String>,
 }
 
 #[derive(Default)]
 pub(super) struct History {
+    pub(super) name: Option<String>,
     now: Option<State>,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
@@ -89,13 +91,17 @@ impl History {
             .find(|table| table.id == id)
     }
 
-    pub(super) fn script_name(&self, redo: bool) -> Option<&str> {
+    pub(super) fn title(&self, redo: bool) -> Option<String> {
         let step = if redo {
             self.redo.last()
         } else {
             self.undo.back()
         }?;
-        step.script.as_deref()
+        Some(format!(
+            "{} {}",
+            if redo { "Redo" } else { "Undo" },
+            step.name.as_ref()?
+        ))
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -222,6 +228,41 @@ impl State {
             })
     }
 
+    fn action_name(&self, before: &Self, at: Uuid) -> Option<String> {
+        let (from, to) = (before.page(at)?, self.page(at)?);
+        let (from, to) = (&from.content, &to.content);
+        let count = |verb, n, one, many| match n {
+            1 => format!("{verb} {one}"),
+            n => format!("{verb} {n} {many}"),
+        };
+        let ids = |tables: &[Table]| tables.iter().map(|t| t.id).collect::<HashSet<_>>();
+        let (old, new) = (ids(&from.tables), ids(&to.tables));
+        let added = new.difference(&old).count();
+        let removed = old.difference(&new).count();
+        if added > 0 && removed == 0 {
+            return Some(count("Add", added, "Table", "Tables"));
+        }
+        if removed > 0 && added == 0 {
+            return Some(count("Delete", removed, "Table", "Tables"));
+        }
+        let moved: Vec<_> = to
+            .tables
+            .iter()
+            .filter_map(|t| {
+                let old = from.tables.iter().find(|old| old.id == t.id)?;
+                (!old.same(t)).then_some((old, t))
+            })
+            .collect();
+        if !moved.is_empty()
+            && from.name == to.name
+            && moved.iter().all(|(old, new)| old.alike(new))
+            && from.charts.len() == to.charts.len()
+            && from.charts.iter().zip(&to.charts).all(|(a, b)| a.same(b))
+        {
+            return Some(count("Move", moved.len(), "Table", "Tables"));
+        }
+        None
+    }
     fn page(&self, id: Uuid) -> Option<&Page> {
         self.pages.iter().find(|page| page.id == id)
     }
@@ -362,6 +403,7 @@ impl Canvas {
             after = self.state();
         }
         let before = self.history.now.replace(after.clone());
+        let name = self.history.name.take();
         let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
             return false;
         };
@@ -369,6 +411,11 @@ impl Canvas {
             return moved;
         }
         let at = after.changed(&before);
+        let name = if merge {
+            None
+        } else {
+            name.or_else(|| after.action_name(&before, at))
+        };
         let h = &mut self.history;
         h.undo.push_back(Step {
             before,
@@ -377,6 +424,7 @@ impl Canvas {
             merge,
             reorder,
             script: None,
+            name,
         });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
@@ -418,6 +466,7 @@ impl Canvas {
                 at,
                 merge: false,
                 reorder: false,
+                name: Some(format!("Script “{name}”")),
                 script: Some(name),
             });
             if self.history.undo.len() > LIMIT {

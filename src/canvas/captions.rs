@@ -101,7 +101,10 @@ pub(super) fn view(s: &Canvas, i: usize, t: &Theme, width: f32, y: f32) -> Optio
             .on_edit_opt(|s: &mut Canvas| s.captioning.as_mut().map(|d| &mut d.text))
             .on_input_key(Canvas::caption_key)
             .on_focus_change(move |s: &mut Canvas, on, _| {
-                if !on && s.captioning.as_ref().is_some_and(|d| d.table == id) {
+                if !on
+                    && s.shortcuts.is_none()
+                    && s.captioning.as_ref().is_some_and(|d| d.table == id)
+                {
                     s.end_caption(true);
                 }
             }),

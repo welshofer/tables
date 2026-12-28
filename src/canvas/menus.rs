@@ -68,6 +68,8 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Edit",
         &[
+            Do("Undo", "undo", "cmd+z"),
+            Do("Redo", "redo", "cmd+shift+z"),
             Do("Paste Values", "paste-values", "cmd+shift+v"),
             Do("Paste Transposed", "paste-transposed", ""),
             Do("Paste Formats Only", "paste-formats", ""),
@@ -293,12 +295,63 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Help",
         &[
+            Do("Keyboard Shortcuts", "shortcuts", ""),
             Do("Tables Canvas Help", "help", ""),
             Do("Recent Notices…", "notices", ""),
         ],
     ),
 ];
 const HELP: &str = "https://github.com/welshofer/tables#using-canvas";
+const STANDARD_EDIT: &[Row] = &[
+    Do("Cut", "cut", "cmd+x"),
+    Do("Copy", "copy", "cmd+c"),
+    Do("Paste", "paste", "cmd+v"),
+    Do("Select All", "select-all", "cmd+a"),
+    Do("Emoji & Symbols", "emoji", "ctrl+cmd+space"),
+];
+const STANDARD_WINDOW: &[Row] = &[
+    Do("Close Window", "close-window", "cmd+w"),
+    Do("Minimize", "minimize", "cmd+m"),
+];
+const STANDARD_APP: &[Row] = &[
+    Do("Hide Tables Canvas", "hide-app", "cmd+h"),
+    Do("Hide Others", "hide-others", "cmd+alt+h"),
+    Do("Quit Tables Canvas", "quit", "cmd+q"),
+];
+
+pub(super) fn keyboard_shortcuts() -> Vec<Action> {
+    fn collect(rows: &[Row], menu: &'static str, group: &str, out: &mut Vec<Action>) {
+        for row in rows {
+            match *row {
+                Do(title, id, keys) if !keys.is_empty() => {
+                    let title = if group.is_empty() || title.starts_with(group) {
+                        title.into()
+                    } else {
+                        format!("{group}: {title}").into()
+                    };
+                    out.push(Action {
+                        id: id.into(),
+                        title,
+                        keys: keycaps(keys),
+                        menu,
+                    });
+                }
+                More(title, rows) => collect(rows, menu, title, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for &(menu, rows) in BAR {
+        collect(rows, menu, "", &mut out);
+        if menu == "Edit" {
+            collect(STANDARD_EDIT, menu, "", &mut out);
+        }
+    }
+    collect(STANDARD_WINDOW, "Window", "", &mut out);
+    collect(STANDARD_APP, "Tables Canvas", "", &mut out);
+    out
+}
 
 /// How one command appears right now.
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +365,8 @@ struct Look {
 pub(super) struct Bar {
     handle: Option<AppHandle<Canvas>>,
     shown: Vec<Look>,
+    undo: [String; 2],
+    text_focused: bool,
 }
 
 fn each(rows: &'static [Row], visit: &mut impl FnMut(&'static str)) {
@@ -347,6 +402,7 @@ fn keycaps(keys: &str) -> String {
         "right" => "→".into(),
         "=" => "+".into(),
         "-" => "−".into(),
+        "space" => "Space".into(),
         key => key.to_uppercase(),
     };
     out + &last
@@ -382,11 +438,14 @@ fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<Me
         .collect()
 }
 
-fn items(looks: Vec<Look>) -> Vec<MenuItem<Canvas>> {
+fn items(looks: Vec<Look>, native: bool) -> Vec<MenuItem<Canvas>> {
     let mut looks = looks.into_iter();
     let mut out = Vec::new();
     for &(menu, rows) in BAR {
         for item in build(rows, &mut looks) {
+            if native && matches!(item.item_id(), "undo" | "redo") {
+                continue;
+            }
             let item = item.menu(menu);
             // Edit already has the standard commands. Paste Values belongs beside Paste.
             out.push(match (menu, item.item_id()) {
@@ -399,33 +458,12 @@ fn items(looks: Vec<Look>) -> Vec<MenuItem<Canvas>> {
             });
         }
     }
-    for (redo, look) in [false, true].into_iter().zip(looks) {
-        if let Some(title) = look.title {
-            let expected = title.clone();
-            out.push(
-                MenuItem::with_action(title, move |s: &mut Canvas, tx| {
-                    if s.script_undo_available(redo)
-                        && !tx.text_focused()
-                        && s.script_undo_title(redo).as_deref() == Some(expected.as_str())
-                    {
-                        s.undo(redo, tx);
-                    }
-                })
-                .id(if redo { "script-redo" } else { "script-undo" })
-                .menu("Edit")
-                .after("redo:")
-                .enabled(look.enabled)
-                .key_equivalent(if redo { "cmd+shift+z" } else { "cmd+z" }.parse().unwrap())
-                .keys_first(),
-            );
-        }
-    }
     out
 }
 
 /// The menu bar before a workspace is open.
 pub(super) fn initial() -> Vec<MenuItem<Canvas>> {
-    items(Canvas::new().looks())
+    items(Canvas::new().looks(), !rune::is_headless())
 }
 
 impl Canvas {
@@ -608,40 +646,37 @@ impl Canvas {
                 });
             });
         }
-        for redo in [false, true] {
-            looks.push(Look {
-                title: self.script_undo_title(redo),
-                enabled: self.script_undo_available(redo),
-                checked: None,
-            });
-        }
         looks
-    }
-
-    fn script_undo_title(&self, redo: bool) -> Option<String> {
-        self.history
-            .script_name(redo)
-            .map(|name| format!("{} Script “{name}”", if redo { "Redo" } else { "Undo" }))
-    }
-
-    fn script_undo_available(&self, redo: bool) -> bool {
-        self.available(if redo { "redo" } else { "undo" })
-            && !self.is_typing()
-            && self.renaming.is_none()
     }
 
     #[cfg(test)]
     pub(super) fn menu_items(&self) -> Vec<MenuItem<Self>> {
-        items(self.looks())
+        items(self.looks(), false)
     }
 
     /// Runs after every handled event, and only touches the menu bar when it would differ.
-    pub(super) fn refresh_menus(&mut self) {
+    pub(super) fn refresh_menus(&mut self, tx: &Tx) {
+        self.menus.text_focused = tx.text_focused() && !tx.blur;
         let Some(handle) = &self.menus.handle else {
             return;
         };
+        let undo = [("undo", "Undo"), ("redo", "Redo")]
+            .map(|(id, title)| self.menu_title(id).unwrap_or_else(|| title.into()));
+        if undo != self.menus.undo {
+            self.menus.undo = undo.clone();
+            #[cfg(not(test))]
+            rune::set_labels(move |label| match label {
+                rune::Label::Undo => Some(undo[0].clone()),
+                rune::Label::Redo => Some(undo[1].clone()),
+                _ => None,
+            });
+        }
         let looks = self.looks();
-        if looks != self.menus.shown && handle.set_menu(items(looks.clone())).is_ok() {
+        if looks != self.menus.shown
+            && handle
+                .set_menu(items(looks.clone(), !rune::is_headless()))
+                .is_ok()
+        {
             self.menus.shown = looks;
         }
     }
@@ -660,6 +695,12 @@ impl Canvas {
             n => format!("{verb} {n} {many}"),
         };
         Some(match id {
+            "undo" | "redo" => {
+                if self.menus.text_focused {
+                    return None;
+                }
+                return self.history.title(id == "redo");
+            }
             "sidebar" if self.sidebar => "Hide Sidebar".into(),
             "inspector" if self.inspector => "Hide Inspector".into(),
             "delete-rows" => count("Delete", r.rows(), "Row", "Rows"),
@@ -788,8 +829,6 @@ impl Canvas {
                 });
             }
         };
-        add("Undo".into(), "undo", "cmd+z", "Edit");
-        add("Redo".into(), "redo", "cmd+shift+z", "Edit");
         for &(menu, rows) in BAR {
             let named = |title: &str| match menu {
                 "Insert" => format!("Add {title}"),
@@ -876,7 +915,8 @@ impl Canvas {
         }
         let finding = matches!(id, "find-next" | "find-previous") && self.find.visible;
         // Choosing a command keeps a name that is being typed, as clicking elsewhere does.
-        if self.pressing
+        if self.shortcuts.is_some()
+            || self.pressing
             || self.panning
             || self.command_blocked() && self.renaming.is_none() && !finding
         {
@@ -914,7 +954,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "import" | "add-text" => true,
+            | "import" | "add-text" | "shortcuts" => true,
             "autocomplete" => true,
             "delete-duplicates" => {
                 self.transpose_choice().is_some()
@@ -1011,6 +1051,7 @@ impl Canvas {
                 | "reset"
                 | "fit"
                 | "help"
+                | "shortcuts"
         ) || (self.wording.is_some() && styles(id))
             || ((self.sizing.is_some() || self.number_draft.is_some())
                 && matches!(id, "undo" | "redo"))
@@ -1110,6 +1151,16 @@ impl Canvas {
             "sort-more" => self.show_sort(tx),
             "note" => self.begin_note(tx),
             "quick" => self.show_quick(tx),
+            "shortcuts" => {
+                let focus = tx
+                    .focused()
+                    .map(str::to_owned)
+                    .or_else(|| self.editing.map(|place| place.key().into()))
+                    .map(|key| (key, tx.focus_visible()));
+                self.shortcuts = Some(super::shortcuts::Panel::new(focus));
+                tx.focus("shortcuts-search", false);
+                tx.instant();
+            }
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),
             "export-excel" => self.export_excel(tx),

@@ -741,6 +741,9 @@ fn number_ranges_have_exclusive_upper_borders_and_keep_other_values() {
     w.choose_group("pivot-rows-0", "Group Numbers by Range");
     w.keys("0\n");
     assert_eq!(w.pivoted(), original);
+    w.choose("shortcuts");
+    w.press(Key::Escape);
+    assert!(w.rt.state.ranging.is_some());
     w.shortcut('a');
     w.keys("10\n");
     let ranged = w.pivoted();

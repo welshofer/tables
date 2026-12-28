@@ -319,6 +319,7 @@ impl Canvas {
         if self.is_fixed(tx) {
             return;
         }
+        self.history.name = Some(if values_only { "Paste Values" } else { "Paste" }.into());
         if self
             .clip
             .as_ref()

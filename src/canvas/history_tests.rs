@@ -557,6 +557,52 @@ fn text_fields_keep_their_own_undo_and_a_misplaced_paste_can_be_repeated() {
 }
 
 #[test]
+fn shortcuts_edit_menu_names_real_steps_and_keeps_unnamed_changes_honest() {
+    let mut w = Window::open();
+    assert_eq!(w.item("undo").title(), "Undo");
+    assert!(!w.item("undo").is_enabled());
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    assert_eq!(w.item("undo").title(), "Undo Typing");
+    w.rt.click("canvas-search");
+    assert_eq!(w.item("undo").title(), "Undo");
+    assert_eq!(w.item("redo").title(), "Redo");
+    w.rt.click("table-0-C2");
+    w.choose("undo");
+    assert_eq!(w.item("redo").title(), "Redo Typing");
+    w.choose("redo");
+    assert_eq!(w.table(0).sheet.input(B2), "5000");
+    w.rt.click("table-0-C2");
+    w.rt.click("table-0-B2");
+    w.rt.update(|_, tx| tx.copy("22\t33"));
+    w.shortcut('v');
+    assert_eq!(w.item("undo").title(), "Undo Paste");
+    w.choose("undo");
+    w.drag(w.at("table-0-row-1"), w.at("table-0-row-3"));
+    w.choose("delete-rows");
+    assert_eq!(w.item("undo").title(), "Undo Delete 3 Rows");
+    w.choose("undo");
+    assert_eq!(w.table(0).rows, 6);
+    w.inland();
+    let (x, y) = w.at("table-0-title");
+    w.drag((x, y), (x + 40.0, y + 40.0));
+    assert_eq!(w.item("undo").title(), "Undo Move Table");
+    w.choose("undo");
+    assert_eq!(w.item("redo").title(), "Redo Move Table");
+    w.choose("redo");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::cell(B2), |style| style.fill = Some(Tint::Purple));
+        s.project_mut().recalculate();
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.item("undo").title(), "Undo");
+    w.choose("undo");
+    assert_eq!(w.table(0).sheet.style(B2).fill, None);
+}
+
+#[test]
 fn undo_and_escape_bring_back_the_same_random_numbers() {
     let mut w = Window::open();
     w.rt.click("table-1-A2");
@@ -590,6 +636,29 @@ fn undo_and_escape_bring_back_the_same_random_numbers() {
     assert_eq!(shown(&w), before);
     w.redo();
     assert_eq!((shown(&w), w.input(0, 0, 1)), (after, "Web"));
+}
+
+#[test]
+fn shortcuts_whole_table_paste_is_named_but_a_google_merge_is_not() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.shortcut('c');
+    w.shortcut('v');
+    assert_eq!(w.item("undo").title(), "Undo Paste");
+    w.choose("undo");
+    w.rt.update(|_, tx| tx.copy("One\tTwo\n3\t4"));
+    w.shortcut('v');
+    assert_eq!(w.item("undo").title(), "Undo Paste");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(B2, "1");
+        p.put_tables(vec![Table::new("From Google", Sheet::default())])
+            .unwrap();
+        p.recalculate();
+        s.record_merge();
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.item("undo").title(), "Undo");
 }
 
 #[test]

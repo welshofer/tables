@@ -3173,13 +3173,13 @@ fn script_one_step_undo_redo_restores_all_edits_and_created_tables() {
         w.rt.state
             .menu_items()
             .into_iter()
-            .find(|i| i.item_id() == "script-undo")
+            .find(|i| i.item_id() == "undo")
             .unwrap();
     assert_eq!(item.title(), "Undo Script “Script 1”");
-    w.script_menu("script-undo");
+    w.script_menu("undo");
     assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["$4800", "$1900"]);
     assert_eq!(w.rt.state.project().tables.len(), 2);
-    w.script_menu("script-redo");
+    w.script_menu("redo");
     assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["7", "8"]);
     assert_eq!(w.rt.state.project().tables.len(), 3);
     assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
@@ -3250,49 +3250,26 @@ fn script_one_step_panel_recovery_and_no_op_runs_preserve_undo() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn script_one_step_menu_cannot_end_or_move_cell_and_name_drafts() {
+fn script_one_step_undo_is_named_for_the_script_but_not_while_typing() {
     let mut w = Window::open();
     let id = w.saved_script("canvas.table('Revenue').cell('B2').value=7; canvas.addTable('Archive', [['Name'],['Tea']]);");
     w.agent("run_script", json!({"script":id})).unwrap();
     w.finish_script();
-    let undo =
-        w.rt.state
-            .menu_items()
-            .into_iter()
-            .find(|i| i.item_id() == "script-undo")
-            .unwrap();
+    assert_eq!(w.item("undo").title(), "Undo Script “Script 1”");
     w.rt.click("table-0-C3");
     w.keys("Draft");
-    assert!(
-        !w.rt
-            .state
-            .menu_items()
-            .iter()
-            .find(|i| i.item_id() == "script-undo")
-            .unwrap()
-            .is_enabled()
-    );
-    w.rt.update(|s, tx| {
-        undo.invoke(s, tx);
-    });
+    assert_eq!(w.item("undo").title(), "Undo");
     w.press(Key::Enter);
     assert_eq!(w.input(0, 2, 2), "Draft");
-    assert_eq!(w.input(0, 1, 1), "7");
     w.shortcut('z');
-    let undo =
-        w.rt.state
-            .menu_items()
-            .into_iter()
-            .find(|i| i.item_id() == "script-undo")
-            .unwrap();
+    assert_eq!(w.item("undo").title(), "Undo Script “Script 1”");
     w.rt.update(|s, tx| s.begin_rename(2, tx));
     w.shortcut('a');
     w.keys("Renamed");
-    w.rt.update(|s, tx| {
-        undo.invoke(s, tx);
-    });
+    assert_eq!(w.item("undo").title(), "Undo");
     w.press(Key::Enter);
     assert_eq!(w.rt.state.project().tables[2].name, "Renamed");
+    assert_eq!(w.input(0, 1, 1), "7");
 }
 
 #[cfg(target_os = "macos")]

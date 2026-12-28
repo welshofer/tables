@@ -4,6 +4,149 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+fn mcp_mc5_lifecycle_waits_for_find_and_replace_without_losing_drafts() {
+    let mut w = Window::open();
+    let other = w.agent("create_canvas", json!({"name": "Other"})).unwrap();
+    let id = w.rt.state.projects[0].id;
+    w.agent("open_canvas", json!({"canvas": id})).unwrap();
+    w.rt.update(|s, tx| s.act("find-replace", tx));
+    w.rt.frame(FRAME);
+    w.keys("sales");
+    w.rt.click("find-replacement");
+    w.keys("Income");
+    for (tool, args) in [
+        ("create_canvas", json!({"name": "New"})),
+        ("delete_canvas", json!({"id": other["id"], "name": "Other"})),
+        ("duplicate_canvas", json!({"canvas": id})),
+        ("open_canvas", json!({"canvas": other["id"]})),
+    ] {
+        assert!(w.agent(tool, args).is_err());
+        assert_eq!(w.rt.state.project().id, id);
+        assert!(w.rt.state.find.visible);
+    }
+    w.rt.click("replace-all");
+    assert_eq!(w.input(0, 1, 0), "Income");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc5_saved_scripts_cannot_switch_or_delete_their_canvas() {
+    let mut w = Window::open();
+    let other = w.agent("create_canvas", json!({"name": "Other"})).unwrap();
+    let source = format!(
+        "tool('delete_canvas', {{id: '{}', name: 'Other'}}); print('finished');",
+        other["id"].as_str().unwrap()
+    );
+    let script = w.saved_script(&source);
+    w.agent("run_script", json!({"script": script})).unwrap();
+    w.finish_script();
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert!(output.to_string().contains("script"));
+    assert_eq!(w.rt.state.projects.len(), 2);
+    assert_eq!(json!(w.rt.state.project().id), other["id"]);
+    assert!(w.rt.state.deleted.is_empty());
+}
+
+#[test]
+fn mcp_mc5_creates_opens_renames_and_duplicates_canvases_with_stable_copies() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let original = w.rt.state.project().id;
+    let created = w.agent("create_canvas", json!({"name": "Budget"})).unwrap();
+    let renamed = w
+        .agent(
+            "rename_canvas",
+            json!({"canvas": created["id"], "name": "Plan"}),
+        )
+        .unwrap();
+    assert_eq!(created["id"], renamed["id"]);
+    assert_eq!(w.rt.state.project().name, "Plan");
+    let text = w.agent("create_text", json!({"text": "Heading"})).unwrap();
+    let old_table = w.rt.state.project().tables[0].id;
+    let copy = w
+        .agent(
+            "duplicate_canvas",
+            json!({"canvas": created["id"], "name": "Plan copy"}),
+        )
+        .unwrap();
+    assert_ne!(copy["id"], created["id"]);
+    assert_ne!(w.rt.state.project().tables[0].id, old_table);
+    assert_ne!(
+        w.rt.state.project().charts[0].id.to_string(),
+        text["id"].as_str().unwrap()
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 2);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    let opened = w.agent("open_canvas", json!({"canvas": original})).unwrap();
+    assert_eq!(opened["id"], json!(original));
+    w.rt.frame(1.0);
+    drop(w);
+    let reopened = file.open();
+    assert_eq!(reopened.rt.state.projects.len(), 3);
+    assert_eq!(reopened.rt.state.project().id, original);
+}
+
+#[test]
+fn mcp_mc5_deletes_only_matching_ids_and_names_to_recently_deleted_and_undoes() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let (id, name) = (w.rt.state.project().id, w.rt.state.project().name.clone());
+    for args in [
+        json!({"id": id}),
+        json!({"id": id, "name": "Stale name"}),
+        json!({"id": name, "name": name}),
+    ] {
+        assert!(w.agent("delete_canvas", args).is_err());
+        assert_eq!(w.rt.state.project().id, id);
+        assert!(w.rt.state.deleted.is_empty());
+    }
+    let out = w
+        .agent("delete_canvas", json!({"id": id, "name": name}))
+        .unwrap();
+    assert_eq!(out["recently_deleted"], true);
+    assert_eq!(w.rt.state.deleted[0].id, id);
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_ne!(w.rt.state.project().id, id);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().id, id);
+    assert!(w.rt.state.deleted.is_empty());
+    w.rt.update(|s, tx| s.act("redo", tx));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.deleted[0].id, id);
+}
+
+#[test]
+fn mcp_mc5_bad_names_no_ops_and_typing_leave_canvases_unchanged() {
+    let mut w = Window::open();
+    let (id, name) = (w.rt.state.project().id, w.rt.state.project().name.clone());
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    for (tool, args) in [
+        ("create_canvas", json!({"name": ""})),
+        ("create_canvas", json!({"name": name})),
+        ("rename_canvas", json!({"canvas": id, "name": name})),
+        ("duplicate_canvas", json!({"canvas": id, "name": name})),
+        ("open_canvas", json!({"canvas": "missing"})),
+        ("create_canvas", json!({"id": id})),
+        ("create_canvas", json!({"canvas": id})),
+        ("open_canvas", json!({"canvas": id, "name": "New"})),
+        ("create_canvas", json!({"name": null})),
+        (
+            "delete_canvas",
+            json!({"id": id, "name": name, "permanent": true}),
+        ),
+    ] {
+        assert!(w.agent(tool, args).is_err());
+        assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    }
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    assert!(w.agent("create_canvas", json!({"name": "New"})).is_err());
+    assert_eq!(w.rt.state.title.text, "Draft");
+}
+
+#[test]
 #[cfg(target_os = "macos")]
 fn mcp_mc4_script_editor_calls_keep_their_allowed_execution_context() {
     let mut w = Window::open();

@@ -214,6 +214,228 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
     w.keys(&format!("{value}\n"));
 }
 
+fn legend_place(w: &mut Window, position: &str) {
+    w.reveal_control("chart-legend-place");
+    w.rt.click("chart-legend-place");
+    w.pick(position);
+}
+
+#[test]
+fn chart_legend_places_reserve_room_for_each_kind_and_titles() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Orders", "", ""],
+                ["1", "10", "", ""],
+                ["2", "50", "", ""],
+                ["3", "90", "", ""],
+            ],
+        );
+        if kind == "bar" {
+            scatter_data(
+                &mut w,
+                &[
+                    ["X", "Orders", "", ""],
+                    ["1", "$10,000", "", ""],
+                    ["2", "$13,000", "", ""],
+                    ["3", "$17,000", "", ""],
+                ],
+            );
+        }
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        chart_bound(&mut w, "minimum", "0");
+        chart_bound(
+            &mut w,
+            "maximum",
+            if kind == "bar" { "20000" } else { "100" },
+        );
+        chart_bound(&mut w, "x-title", "Day");
+        chart_bound(&mut w, "y-title", "Orders");
+        if kind == "bar" {
+            w.rt.click("chart-values");
+            w.rt.frame(FRAME);
+            assert!(w.rt.state.project().charts[0].values);
+        }
+        for size in [charts::MIN_SIZE, charts::SIZE] {
+            w.rt.update(|s, _| s.project_mut().charts[0].size = size);
+            w.rt.frame(FRAME);
+            for position in ["Bottom", "Right"] {
+                legend_place(&mut w, position);
+                let elements = w.rt.elements();
+                let rect = |key: &str| {
+                    elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap()
+                        .rect
+                };
+                let plot = rect("chart-0-plot");
+                let legend = rect("chart-0-legend-1");
+                if position == "Bottom" {
+                    assert!(legend[1] > plot[1] + plot[3], "{kind}");
+                    let title = rect("chart-0-x-title");
+                    assert!(title[1] + title[3] <= legend[1], "{kind}");
+                } else {
+                    assert!(legend[0] > plot[0] + plot[2], "{kind}");
+                    for label in elements.iter().filter(|e| {
+                        e.key
+                            .as_deref()
+                            .is_some_and(|key| key.starts_with("chart-0-value-"))
+                    }) {
+                        assert!(label.rect[0] + label.rect[2] <= legend[0], "{kind}");
+                    }
+                }
+                let card = rect("chart-0");
+                assert!(legend[0] + legend[2] <= card[0] + card[2] + 0.1);
+                assert!(legend[1] + legend[3] <= card[1] + card[3] + 0.1);
+                assert!(w.rt.find("chart-0-y-title").is_some());
+            }
+        }
+        legend_place(&mut w, "none");
+        assert!(w.rt.find("chart-0-legend-1").is_none());
+    }
+}
+
+#[test]
+fn chart_legend_places_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.reveal_control("chart-legend-place");
+    w.rt.update(|_, tx| tx.focus("chart-legend-place", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("Right");
+    assert!(w.rt.accessibility_action("chart-legend-place", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("Bottom");
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Right
+    );
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.legend_position == charts::legend::Position::Right)
+    );
+    w.shortcut('z');
+    legend_place(&mut w, "none");
+    w.rt.click("chart-legend");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].legend);
+    assert_eq!(
+        w.rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Right
+    );
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Right
+    );
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("legend_position");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(
+        file.open().rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Top
+    );
+}
+
+#[test]
+fn chart_legend_places_keep_automatic_ticks_and_date_x_axes() {
+    for kind in ["column", "bar", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["Date", "Orders", "", ""],
+                ["1/1/2026", "10", "", ""],
+                ["1/3/2026", "50", "", ""],
+                ["1/7/2026", "90", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.update(|s, _| s.project_mut().charts[0].size = [600.0, 400.0]);
+        w.rt.frame(FRAME);
+        let y = scatter_ticks(&w, "chart-0-tick-");
+        let x = scatter_ticks(&w, "chart-0-x-tick-");
+        for position in ["Bottom", "Right", "Top"] {
+            legend_place(&mut w, position);
+            assert_eq!(scatter_ticks(&w, "chart-0-tick-"), y, "{kind}");
+            assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), x, "{kind}");
+        }
+    }
+}
+
+#[test]
+fn chart_legend_places_refuse_a_drag_and_a_replaced_chart() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    w.reveal_control("chart-legend-place");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("chart-legend-place", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.resolve_popup(Some("Right")).is_err());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("chart-legend-place");
+    w.rt.update(|s, _| s.project_mut().charts[0].id = uuid::Uuid::new_v4());
+    w.pick("Right");
+    assert_eq!(
+        w.rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Top
+    );
+    assert!(w.rt.state.notice.unwrap().contains("chart changed"));
+}
+
+#[test]
+fn chart_legend_places_disable_during_data_edits() {
+    let mut w = Window::open();
+    w.tool("add-chart");
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.chart_data.is_some());
+    let tree = w.rt.accessibility_tree();
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("chart-legend-place"))
+        .unwrap()
+        .1;
+    assert!(node.is_disabled());
+    assert!(node.description().unwrap_or("").contains("Finish editing"));
+    w.rt.click("chart-inspector-apply");
+    w.rt.frame(FRAME);
+    legend_place(&mut w, "Right");
+    assert_eq!(
+        w.rt.state.project().charts[0].legend_position,
+        charts::legend::Position::Right
+    );
+}
+
 #[test]
 fn chart_series_colors_choose_each_kind_and_reset_automatic() {
     for kind in ["column", "bar", "line", "area", "scatter"] {

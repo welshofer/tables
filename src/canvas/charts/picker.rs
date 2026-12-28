@@ -109,7 +109,7 @@ pub(super) fn edit_title(t: &Theme) -> El {
 }
 
 /// The title, and what else a chart shows.
-pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
+pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) -> El {
     let kit = ui::kit(t);
     let toggle = |key: &'static str, label: &'static str, on, set: fn(&mut Chart, bool)| {
         Checkbox::new(on)
@@ -140,7 +140,15 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
     }
     if !chart.kind.radial() {
         let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
-        list = list.child(toggle("chart-legend", "Legend", chart.legend, set));
+        list = list.child(
+            row()
+                .w_full()
+                .h(24.0)
+                .items_center()
+                .gap(6.0)
+                .child(toggle("chart-legend", "Legend", chart.legend, set).w(76.0))
+                .child(super::legend::control(chart, preview, t)),
+        );
         let set: fn(&mut Chart, bool) = |chart, on| chart.grid_lines = on;
         list = list.child(toggle(
             "chart-grid-lines",

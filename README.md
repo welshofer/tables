@@ -358,6 +358,8 @@ Click a series in a column, bar, line, area or scatter chart’s legend or **Dat
 
 Charts of pivot tables keep automatic series colors. Previewing data from another table uses that table’s automatic colors, just as it does after you click **Done**.
 
+For charts with axes, **Legend Position** in the inspector chooses **None**, **Top**, **Bottom** or **Right**. Legends reserve their own space, and the choice is copied, saved and undone; the **Legend** switch still hides and shows the last chosen position.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

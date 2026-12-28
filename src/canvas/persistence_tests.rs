@@ -278,6 +278,62 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn object_layers_reopen_duplicate_and_migrate_older_order() {
+    use layers::Layer;
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-chart");
+    w.act("add-text");
+    w.keys("Note\x1b");
+    w.rt.click("jump-table-0");
+    w.act("bring-front");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order().last(), Some(&Layer::Table(p.tables[0].id)));
+    w.menu("project-0", "duplicate");
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order().last(), Some(&Layer::Table(p.tables[0].id)));
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = (persistence::VERSION - 1).into();
+    for p in json["projects"].as_array_mut().unwrap() {
+        p.as_object_mut().unwrap().remove("stacking");
+    }
+    fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    let w = file.open();
+    let p = w.rt.state.project();
+    let order = p.layer_order();
+    assert!(matches!(order[0], Layer::Table(_)) && matches!(order[1], Layer::Table(_)));
+    assert!(matches!(order[2], Layer::Chart(_)));
+}
+
+#[test]
+fn object_layers_reject_duplicate_or_missing_saved_entries() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-chart");
+    w.rt.frame(1.0);
+    drop(w);
+    let original: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    for duplicate in [false, true] {
+        let mut json = original.clone();
+        let order = json["projects"][0]["stacking"].as_array_mut().unwrap();
+        if duplicate {
+            order[1] = order[0].clone();
+        } else {
+            order.pop();
+        }
+        fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(Canvas::open(file.path()).is_err());
+    }
+}
+
+#[test]
 fn sidebar_object_clicks_rename_undo_and_reopen() {
     let file = Workspace::new();
     let mut w = file.open();

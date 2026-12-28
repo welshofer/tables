@@ -1227,7 +1227,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
         project.pan_to(pan);
     }
     table.position.set(at);
-    project.tables.push(table);
+    project.push_table(table);
     project.order.push(i);
     done(s, format!("{who} made the table “{name}”."), before, tx);
     Ok(report(s, p, i, wrote, &formulas))

@@ -194,7 +194,19 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
                     .enumerate()
                     .filter(|(_, t)| by_name || t.name.to_lowercase().contains(&q))
                     .map(|(j, _)| Object::Table(j));
-                let charts = (0..project.charts.len())
+                let indices: HashMap<_, _> = project
+                    .charts
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| (c.id, j))
+                    .collect();
+                let charts = project
+                    .layer_order()
+                    .into_iter()
+                    .filter_map(|layer| match layer {
+                        super::layers::Layer::Chart(id) => Some(indices[&id]),
+                        _ => None,
+                    })
                     .filter(|&j| {
                         by_name
                             || chart_name(s, i, j)
@@ -825,9 +837,19 @@ fn duplicate(source: &Project) -> Project {
     copy.far = source.far;
     copy.selected.clone_from(&source.selected);
     copy.charts.clone_from(&source.charts);
+    let mut layers: HashMap<_, _> = ids
+        .iter()
+        .map(|&(old, new)| (super::layers::Layer::Table(old), new))
+        .collect();
     for chart in &mut copy.charts {
-        chart.id = Uuid::new_v4();
+        let old = std::mem::replace(&mut chart.id, Uuid::new_v4());
+        layers.insert(super::layers::Layer::Chart(old), chart.id);
     }
+    copy.stacking = source
+        .layer_order()
+        .into_iter()
+        .map(|layer| layer.with_id(layers[&layer]))
+        .collect();
     copy.chart = source.chart;
     copy.recalculate();
     copy

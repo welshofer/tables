@@ -220,6 +220,11 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Arrange",
         &[
+            Do("Bring to Front", "bring-front", "cmd+shift+f"),
+            Do("Bring Forward", "bring-forward", "cmd+alt+shift+f"),
+            Do("Send Backward", "send-backward", "cmd+alt+shift+b"),
+            Do("Send to Back", "send-back", "cmd+shift+b"),
+            Line,
             Do("Gather Tables and Charts", "gather", ""),
             Do("Reset Layout", "reset", ""),
             Line,
@@ -852,6 +857,7 @@ impl Canvas {
             "even-cols" | "even-rows" => self
                 .size_selection(id == "even-cols")
                 .is_some_and(|(_, axes)| axes.len() > 1),
+            _ if super::layers::named(id) => self.can_layer(id),
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
@@ -917,7 +923,8 @@ impl Canvas {
                 | "fit"
                 | "help"
         ) || (self.wording.is_some() && styles(id))
-            || (self.sizing.is_some() && matches!(id, "undo" | "redo"));
+            || (self.sizing.is_some() && matches!(id, "undo" | "redo"))
+            || super::layers::named(id);
         if !looking && !id.starts_with("zoom-") {
             if !self.finish_command(tx) || !self.can_act(id, tx) {
                 return;
@@ -997,6 +1004,7 @@ impl Canvas {
             "delete" if !self.project().selected.is_empty() => self.delete_tables(tx),
             "delete" => self.command("clear", tx),
             "gather" => self.gather(tx),
+            _ if super::layers::named(id) => self.layer(id, tx),
             "reset" => {
                 self.reset_layout();
                 tx.instant();

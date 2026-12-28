@@ -12,7 +12,7 @@ use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
 // Before 17 values of pivot tables couldn't be shown as shares or comparisons.
 // Before 18 chart grid lines could not be hidden.
-pub(super) const VERSION: u32 = 20;
+// Before 21 tables, charts and text boxes had no shared drawing order.
+pub(super) const VERSION: u32 = 21;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -64,6 +65,8 @@ struct SavedProject {
     #[serde(default)]
     tables_collapsed: bool,
     order: Vec<usize>,
+    #[serde(default)]
+    stacking: Vec<SavedLayer>,
     pan: [f32; 2],
     #[serde(default = "default_zoom")]
     zoom: f32,
@@ -73,6 +76,13 @@ struct SavedProject {
     #[serde(default)]
     charts: Vec<SavedChart>,
     chart: Option<usize>,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SavedLayer {
+    Table(usize),
+    Chart(usize),
 }
 
 fn default_zoom() -> f32 {
@@ -247,6 +257,18 @@ impl SavedProject {
             })
             .collect();
         let (i, cell) = p.active;
+        let indexed: HashMap<_, _> = p
+            .tables
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (super::layers::Layer::Table(t.id), SavedLayer::Table(i)))
+            .chain(
+                p.charts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (super::layers::Layer::Chart(c.id), SavedLayer::Chart(i))),
+            )
+            .collect();
         Self {
             id: p.id,
             google: p.google.clone(),
@@ -254,6 +276,7 @@ impl SavedProject {
             tables,
             tables_collapsed: !p.tables_expanded,
             order: p.order.clone(),
+            stacking: p.layer_order().iter().map(|layer| indexed[layer]).collect(),
             pan: p.pan.get(),
             zoom: p.zoom,
             active: (i, cell.col, cell.row),
@@ -422,6 +445,14 @@ impl SavedProject {
             p.charts.push(chart);
         }
         p.chart = self.chart;
+        p.stacking = self
+            .stacking
+            .into_iter()
+            .map(|layer| match layer {
+                SavedLayer::Table(i) => super::layers::Layer::Table(p.tables[i].id),
+                SavedLayer::Chart(i) => super::layers::Layer::Chart(p.charts[i].id),
+            })
+            .collect();
         p.recalculate();
         Ok(p)
     }
@@ -455,6 +486,18 @@ impl Workspace {
             }
         }
         for p in self.projects.iter_mut().chain(&mut self.deleted) {
+            p.stacking = p
+                .order
+                .iter()
+                .copied()
+                .map(SavedLayer::Table)
+                .chain(
+                    (0..p.charts.len())
+                        .filter(|&i| p.chart != Some(i))
+                        .chain(p.chart)
+                        .map(SavedLayer::Chart),
+                )
+                .collect();
             if self.version < 6 {
                 p.move_to_corner();
             }
@@ -494,6 +537,18 @@ impl Workspace {
         }
         let mut spreadsheets = HashSet::new();
         for p in self.projects.iter().chain(&self.deleted) {
+            let mut seen = HashSet::new();
+            if p.stacking.len() != p.tables.len() + p.charts.len()
+                || p.stacking.iter().any(|layer| {
+                    let valid = match *layer {
+                        SavedLayer::Table(i) => i < p.tables.len(),
+                        SavedLayer::Chart(i) => i < p.charts.len(),
+                    };
+                    !valid || !seen.insert(*layer)
+                })
+            {
+                return Err(invalid("Invalid canvas drawing order."));
+            }
             if p.id.is_nil() || !ids.insert(p.id) {
                 return Err(invalid("Missing or duplicate canvas ID."));
             }

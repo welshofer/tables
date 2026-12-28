@@ -99,14 +99,32 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .filter(|data| p.has_cells(*data))
         .map(|(i, _)| i);
     let mut world = el().w_full().h_full().live_offset(&p.pan);
-    for &i in p.order.iter().filter(|&&i| data != Some(i)) {
-        let card = match &overview {
-            Some(all) => overview_table(s, i, &t, all, end),
-            None => table(s, i, &t, &links, clip),
-        };
-        world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
+    let mut chart_cards: std::collections::HashMap<_, _> =
+        charts::views(s, &t).into_iter().collect();
+    let tables: std::collections::HashMap<_, _> = p
+        .tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id, i))
+        .collect();
+    for layer in p.layer_order() {
+        match layer {
+            super::layers::Layer::Chart(id) => {
+                world = world.child(chart_cards.remove(&id).unwrap())
+            }
+            super::layers::Layer::Table(id) => {
+                let i = tables[&id];
+                if data == Some(i) {
+                    continue;
+                }
+                let card = match &overview {
+                    Some(all) => overview_table(s, i, &t, all, end),
+                    None => table(s, i, &t, &links, clip),
+                };
+                world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
+            }
+        }
     }
-    world = world.children(charts::views(s, &t));
     if let Some(i) = data {
         let card = match &overview {
             Some(all) => overview_table(s, i, &t, all, end).on_press(Canvas::edit_chart),

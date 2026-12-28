@@ -639,6 +639,7 @@ fn overlapping_tables_route_clicks_to_the_front_table() {
     let from = w.at("table-0-title");
     let (x, y) = w.at("table-1-title");
     w.drag(from, (x - 220.0, y));
+    w.act("bring-front");
     let overlap = w.at("table-1-B2");
     w.drag(overlap, overlap);
     w.keys("test\n");

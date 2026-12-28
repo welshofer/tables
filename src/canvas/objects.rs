@@ -49,7 +49,7 @@ impl Project {
             // Everything on a canvas is measured from a table, so one is always there.
             let blank = Table::new("Table1", Sheet::default());
             blank.position.set(place);
-            self.tables.push(blank);
+            self.push_table(blank);
             self.order = vec![0];
         }
         let front = *self.order.last().unwrap();
@@ -120,7 +120,7 @@ impl Project {
             names.push((t.name.clone(), name.clone()));
             let id = Uuid::new_v4();
             ids.push((t.id, id));
-            self.tables.push(Table {
+            self.push_table(Table {
                 id,
                 sheet_id: None,
                 name,
@@ -218,12 +218,16 @@ impl Canvas {
             copy.id = Uuid::new_v4();
             copy.position.set(step(copy.position.get()));
             p.chart = Some(p.charts.len());
-            p.charts.push(copy);
+            p.push_chart(copy);
             tx.instant();
             return;
         }
         let p = self.project();
-        let copies: Vec<_> = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
+        let copies: Vec<_> = p
+            .ordered_tables()
+            .iter()
+            .map(|&i| p.tables[i].clone())
+            .collect();
         if copies.is_empty() {
             return;
         }
@@ -241,14 +245,14 @@ impl Canvas {
         if p.selected.is_empty() {
             return;
         }
-        let text = p
-            .selected
+        let selected = p.ordered_tables();
+        let text = selected
             .iter()
             .map(|&i| p.table_text(i, '\t'))
             .collect::<Vec<_>>()
             .join("\n\n");
-        let tables = p.selected.iter().map(|&i| p.tables[i].clone()).collect();
-        let sources = p.selected.iter().filter_map(|&i| p.pivot_source(i));
+        let tables = selected.iter().map(|&i| p.tables[i].clone()).collect();
+        let sources = selected.iter().filter_map(|&i| p.pivot_source(i));
         let sources: BTreeSet<_> = sources.collect();
         let sources = sources.iter().map(|&i| (p.tables[i].id, p.headings(i)));
         let sources = sources.collect();
@@ -420,6 +424,7 @@ impl Canvas {
         let menu = menu
             .separator()
             .item(PopupItem::new("delete-tables", delete).destructive(true));
+        let menu = super::layers::menu(self, menu);
         tx.popup_menu(menu, at, move |s: &mut Canvas, id, tx| {
             if id.is_none() {
                 return;
@@ -453,6 +458,7 @@ impl Canvas {
                 Some("duplicate") => s.duplicate_objects(tx),
                 Some("delete-tables") => s.delete_tables(tx),
                 Some(id @ "google-add") => s.act(id, tx),
+                Some(id) if super::layers::named(id) => s.act(id, tx),
                 _ => {}
             }
         });

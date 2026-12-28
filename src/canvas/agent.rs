@@ -76,6 +76,20 @@ fn instructions() -> String {
 }
 
 fn tools() -> Vec<Json> {
+    tools_for(&super::agent_settings::Settings::default())
+}
+
+pub(super) fn tools_for(settings: &super::agent_settings::Settings) -> Vec<Json> {
+    let access = settings
+        .access()
+        .unwrap_or(super::agent_settings::Access::Off);
+    all_tools()
+        .into_iter()
+        .filter(|tool| access.allows(tool))
+        .collect()
+}
+
+fn all_tools() -> Vec<Json> {
     let table = json!({
         "type": "string",
         "description": "The table's id from list_canvases, or its name if it is on the open canvas \
@@ -254,10 +268,11 @@ pub(super) fn call(
     client: Option<&str>,
     tx: &mut Tx,
 ) -> Reply {
-    let spec = tools()
+    let spec = all_tools()
         .into_iter()
         .find(|t| t["name"] == tool)
         .ok_or_else(|| format!("There is no tool named {tool}."))?;
+    s.agents.check(&spec)?;
     let fields = spec["inputSchema"]["properties"]
         .as_object()
         .expect("tool fields");

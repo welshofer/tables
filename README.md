@@ -389,6 +389,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+Choose Help > Agents… to allow local agents to Read and Change (the default), Read Only, or turn them Off on this Mac. Read Only also prevents switching canvases; agents can inspect an inactive table by its id without moving your view. The setting is saved separately from canvases, takes effect on the next call, and hides disallowed tools. The panel works with Tab, Space and Escape; unreadable settings disable agent access rather than replacing the file.
+
 Agents can create, open, rename and duplicate canvases with the canvas tools. `delete_canvas` requires both the exact id and current name from `list_canvases`, and only moves the canvas to Recently Deleted; it never deletes permanently. Data changes are one Command-Z, copies have independent ids, and deleting the last canvas leaves a blank one. Canvas tools wait for Find and Replace to close; in-app scripts may rename a canvas but cannot switch or delete canvases while running.
 
 Use `edit` to apply up to 20 supported editing calls together, such as entering amounts, formatting them and making a table. Calls run in order and return each reply; a failed call or a net-unchanged batch leaves the canvas and redo untouched. The whole batch is one Command-Z. Reading calls and nested batches are not accepted.

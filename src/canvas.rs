@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod agent;
+mod agent_settings;
 mod calc;
 mod canvas_order;
 mod captions;
@@ -538,6 +539,7 @@ fn count(n: usize, what: &str) -> String {
 
 struct Canvas {
     agent_staging: bool,
+    agents: agent_settings::Settings,
     storage: Option<persistence::Autosave>,
     #[cfg(target_os = "macos")]
     google: google::State,
@@ -670,6 +672,7 @@ impl Canvas {
     fn with_projects(projects: Vec<Project>) -> Self {
         Self {
             agent_staging: false,
+            agents: Default::default(),
             storage: None,
             #[cfg(target_os = "macos")]
             google: google::State::default(),
@@ -1182,6 +1185,9 @@ impl Canvas {
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.splitting.is_some() {
+            return false;
+        }
+        if self.agents.visible {
             return false;
         }
         if self.scripts.editor.is_some() {

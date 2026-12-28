@@ -68,6 +68,244 @@ fn scatter_ticks(w: &Window, key: &str) -> Vec<String> {
         .collect()
 }
 
+fn chart_bound(w: &mut Window, side: &str, value: &str) {
+    w.rt.click("chart-value-steps");
+    w.pick(side);
+    w.keys(&format!("{value}\n"));
+}
+
+#[test]
+fn chart_value_bounds_clip_columns_and_bars_at_the_plot() {
+    for kind in ["column", "bar"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["Item", "Amount", "", ""],
+                ["Small", "5", "", ""],
+                ["Over", "40", "", ""],
+                ["Below", "-20", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        chart_bound(&mut w, "minimum", "0");
+        chart_bound(&mut w, "maximum", "10");
+        assert_eq!(
+            w.rt.state.project().charts[0].bounds,
+            [Some(0.0), Some(10.0)]
+        );
+        let elements = w.rt.elements();
+        let plot = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-plot"))
+            .unwrap();
+        let mark = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-bar-B3"))
+            .unwrap();
+        for axis in 0..2 {
+            assert!(mark.visible[axis] >= plot.rect[axis] - 0.2);
+            assert!(
+                mark.visible[axis] + mark.visible[axis + 2]
+                    <= plot.rect[axis] + plot.rect[axis + 2] + 0.2
+            );
+        }
+        assert!(
+            mark.rect[if kind == "bar" { 2 } else { 3 }]
+                > plot.rect[if kind == "bar" { 2 } else { 3 }]
+        );
+        assert!(scatter_ticks(&w, "chart-0-tick-").contains(&"10".to_owned()));
+        w.rt.click("chart-values");
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("chart-0-value-B3").is_none());
+        assert!(w.rt.find("chart-0-value-B4").is_none());
+        chart_bound(&mut w, "minimum", "5");
+        assert!(w.rt.find("chart-0-baseline").is_none());
+        chart_bound(&mut w, "minimum", "1");
+        assert!(scatter_ticks(&w, "chart-0-tick-").contains(&"1".to_owned()));
+        assert!(w.rt.find("chart-0-grid-0").is_some());
+        scatter_data(
+            &mut w,
+            &[
+                ["Day", "Production", "", ""],
+                ["Monday", "10012", "", ""],
+                ["Tuesday", "10028", "", ""],
+                ["Wednesday", "10035", "", ""],
+            ],
+        );
+        chart_bound(&mut w, "maximum", "10040");
+        chart_bound(&mut w, "minimum", "10010");
+        let labels = scatter_ticks(&w, "chart-0-tick-");
+        assert!(
+            labels.contains(&"10010".to_owned()) && labels.contains(&"10040".to_owned()),
+            "{labels:?}"
+        );
+        assert_eq!(
+            labels.len(),
+            labels.iter().collect::<HashSet<_>>().len(),
+            "{labels:?}"
+        );
+        assert!(
+            labels.iter().all(|label| label
+                .parse::<f64>()
+                .is_ok_and(|n| (10010.0..=10040.0).contains(&n))),
+            "{labels:?}"
+        );
+        assert!(scatter_ticks(&w, "chart-0-value-").contains(&"10012".to_owned()));
+        scatter_data(
+            &mut w,
+            &[
+                ["Day", "Uptime", "", ""],
+                ["Monday", "95.5%", "", ""],
+                ["Tuesday", "97.5%", "", ""],
+                ["Wednesday", "99.5%", "", ""],
+            ],
+        );
+        chart_bound(&mut w, "minimum", "Automatic");
+        chart_bound(&mut w, "maximum", "99.99%");
+        chart_bound(&mut w, "minimum", "95%");
+        for steps in ["4", "5"] {
+            w.rt.click("chart-value-steps");
+            w.pick(steps);
+            let labels = scatter_ticks(&w, "chart-0-tick-");
+            assert!(labels.contains(&"99.99%".to_owned()), "{kind}: {labels:?}");
+        }
+    }
+}
+
+#[test]
+fn chart_value_bounds_use_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.update(|_, tx| tx.focus("chart-value-steps", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("minimum");
+    w.keys("$1,000\n");
+    assert!(w.rt.accessibility_action("chart-value-steps", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("maximum");
+    w.keys("5000\n");
+    assert_eq!(
+        w.rt.state.project().charts[0].bounds,
+        [Some(1000.0), Some(5000.0)]
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].bounds, [Some(1000.0), None]);
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.bounds == [Some(1000.0), Some(5000.0)])
+    );
+    w.shortcut('z');
+    w.rt.click("chart-value-steps");
+    w.pick("maximum");
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().charts[0].bounds, [Some(1000.0), None]);
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].bounds,
+        [Some(1000.0), Some(5000.0)]
+    );
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("bounds");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(file.open().rt.state.project().charts[0].bounds, [None; 2]);
+}
+
+#[test]
+fn chart_value_bounds_reject_bad_limits_and_cancel_stale_drafts() {
+    let mut w = Window::open();
+    w.tool("add-chart");
+    chart_bound(&mut w, "maximum", "10");
+    w.rt.click("chart-value-steps");
+    w.pick("minimum");
+    w.keys("12\n");
+    assert!(w.rt.state.name_error().unwrap().contains("less than"));
+    assert!(w.rt.take_announcements().iter().any(|(text, region)| text
+        == "Minimum must be less than maximum."
+        && *region == rune::LiveRegion::Assertive));
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.keys("2");
+    w.shortcut('z');
+    assert!(w.rt.state.renaming.is_none());
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.rt.click("chart-value-steps");
+    w.pick("minimum");
+    w.keys("NaN\n");
+    assert!(w.rt.state.name_error().unwrap().contains("Enter a number"));
+    w.rt.update(|s, tx| s.act("undo", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.renaming.is_none());
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.rt.click("chart-value-steps");
+    w.pick("minimum");
+    w.keys("5");
+    w.press(Key::Escape);
+    w.rt.click("chart-value-steps");
+    w.pick("maximum");
+    w.keys("1.000,00\n");
+    assert!(w.rt.state.name_error().unwrap().contains("period"));
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.press(Key::Escape);
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.update(|s, _| s.project_mut().chart = Some(0));
+    w.rt.frame(FRAME);
+    w.rt.click("chart-value-steps");
+    w.pick("minimum");
+    w.keys("2");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.charts.remove(0);
+        p.chart = Some(0);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.renaming.is_none());
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None; 2]);
+    assert!(w.rt.state.notice.unwrap().contains("canceled"));
+}
+
+#[test]
+fn chart_value_bounds_keep_automatic_stacked_area_component_labels() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Day", "Before", "Change", ""],
+            ["Monday", "10", "-4", ""],
+            ["Tuesday", "10", "-4", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-area");
+    w.rt.click("chart-stacked");
+    w.rt.click("chart-values");
+    w.rt.update(|s, _| s.project_mut().charts[0].size = [600.0, 400.0]);
+    w.rt.frame(FRAME);
+    assert!(scatter_ticks(&w, "chart-0-value-").contains(&"-4".to_owned()));
+}
+
 #[test]
 fn chart_value_steps_space_the_grid_without_moving_marks() {
     for kind in ["column", "bar", "line", "area", "scatter"] {

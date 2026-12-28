@@ -1,4 +1,4 @@
-use super::{Canvas, Chart, button};
+use super::{Canvas, Chart, Rename, bounds, button};
 use crate::theme::{Theme, font};
 use rune::{El, Key, PopupItem, PopupMenu, Tx, text};
 
@@ -12,8 +12,20 @@ impl Canvas {
             return;
         };
         let (project, id, current) = (p.id, chart.id, chart.steps);
+        let mut menu = PopupMenu::new();
+        if bounds::supported(chart.kind) {
+            for (side, key) in [
+                (bounds::Side::Minimum, "minimum"),
+                (bounds::Side::Maximum, "maximum"),
+            ] {
+                let value = chart.bounds[side.index()]
+                    .map_or_else(|| "Automatic".to_owned(), |n| n.to_string());
+                menu = menu.item(PopupItem::new(key, format!("{}: {value}…", side.title())));
+            }
+            menu = menu.separator();
+        }
         let menu = (2..=16).fold(
-            PopupMenu::new().item(PopupItem::new("auto", "Automatic").checked(current.is_none())),
+            menu.item(PopupItem::new("auto", "Automatic Steps").checked(current.is_none())),
             |menu, n| {
                 menu.item(PopupItem::new(n.to_string(), n.to_string()).checked(current == Some(n)))
             },
@@ -41,6 +53,19 @@ impl Canvas {
                     tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
                     return;
                 }
+                if let Some(side) = match picked {
+                    "minimum" => Some(bounds::Side::Minimum),
+                    "maximum" => Some(bounds::Side::Maximum),
+                    _ => None,
+                } {
+                    if s.axis_chart(id).is_none() {
+                        s.notice = Some("Axis limits are available for column and bar charts.");
+                        tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                    } else {
+                        s.rename(Rename::Axis(id, side), tx);
+                    }
+                    return;
+                }
                 let value = match picked {
                     "auto" => None,
                     _ => match picked.parse::<u8>() {
@@ -59,13 +84,36 @@ impl Canvas {
     }
 }
 
-pub(super) fn control(chart: &Chart, t: &Theme) -> El {
-    let value = chart
+pub(super) fn control(s: &Canvas, chart: &Chart, t: &Theme) -> El {
+    if let Some(target @ Rename::Axis(id, _)) = s.renaming
+        && id == chart.id
+    {
+        return crate::canvas::view::name_field(s, t, target)
+            .font(font(12.0, 400.0))
+            .placeholder("Automatic", t.muted)
+            .help("Leave empty for Automatic. Press Return to finish or Escape to cancel.");
+    }
+    let steps = chart
         .steps
         .map_or_else(|| "Automatic".into(), |n| n.to_string());
-    button(t, "chart-value-steps", "Steps", t.text)
-        .label(format!("Value Axis Steps: {value}"))
-        .help("Value Axis Steps")
+    let fixed = bounds::supported(chart.kind) && chart.bounds.iter().any(Option::is_some);
+    let value = if fixed {
+        "Custom".to_owned()
+    } else {
+        steps.clone()
+    };
+    let title = if bounds::supported(chart.kind) {
+        "Axis"
+    } else {
+        "Steps"
+    };
+    button(t, "chart-value-steps", title, t.text)
+        .label(if fixed {
+            format!("Value Axis Settings: Fixed Limits; {steps} Steps")
+        } else {
+            format!("Value Axis Settings: {steps} Steps")
+        })
+        .help("Value Axis Settings")
         .grow(1.0)
         .min_w(0.0)
         .px(6.0)

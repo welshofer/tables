@@ -1,6 +1,7 @@
 //! Linked charts. The card and data selection stay in place when its type changes.
 //! Values, visible rows, series names and units always come from the table.
 
+pub(super) mod bounds;
 mod cartesian;
 mod menu;
 mod picker;
@@ -79,6 +80,7 @@ pub(super) struct Chart {
     pub(super) legend: bool,
     pub(super) grid_lines: bool,
     pub(super) steps: Option<u8>,
+    pub(super) bounds: [Option<f64>; 2],
     /// Every mark has its value beside it.
     pub(super) values: bool,
 }
@@ -101,6 +103,7 @@ impl Chart {
             legend: true,
             grid_lines: true,
             steps: None,
+            bounds: [None; 2],
             values: false,
         }
     }
@@ -132,6 +135,7 @@ impl Chart {
             legend,
             grid_lines,
             steps,
+            bounds,
             values,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
@@ -144,6 +148,7 @@ impl Chart {
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
             && *grid_lines == other.grid_lines
             && *steps == other.steps
+            && *bounds == other.bounds
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -495,9 +500,10 @@ pub(super) fn spans(
 ) -> Vec<Vec<Option<(f64, f64)>>> {
     let plot = Plot::new(p, table, range);
     let rows: Vec<_> = (range.min.row..=range.max.row).collect();
-    let mut spans = plot.spans(&rows, kind, stacked);
+    let scale = plot.largest([None; 2]);
+    let mut spans = plot.spans(&rows, kind, stacked, scale);
     for (from, to) in spans.iter_mut().flatten().flatten() {
-        (*from, *to) = (*from * plot.largest(), *to * plot.largest());
+        (*from, *to) = (*from * scale, *to * scale);
     }
     spans
 }
@@ -862,7 +868,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(edit)
-                .child(steps::control(chart, t))
+                .child(steps::control(s, chart, t))
         });
     }
     if let Some((table, r)) = source(s, p.chart.unwrap()) {

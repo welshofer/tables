@@ -505,6 +505,12 @@ impl Canvas {
     }
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
+        if matches!(self.renaming, Some(super::Rename::Axis(..))) {
+            self.end_rename(false);
+            tx.blur();
+            tx.instant();
+            return;
+        }
         if self.sizing.is_some() || self.number_draft.is_some() {
             self.end_size(false, tx);
             self.end_number_field(false, tx);

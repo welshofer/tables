@@ -773,6 +773,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
         Rename::Project => "Canvas name",
         Rename::Table(_) => "Table name",
         Rename::Chart(_) => "Chart title",
+        Rename::Axis(_, side) => side.title(),
     })
     .single_line()
     .color(t.text)

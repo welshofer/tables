@@ -41,7 +41,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 22 their groups couldn't be sorted, limited or filtered.
 // Before 23 chart value-axis steps were always automatic.
 // Before 24 tables could not be locked.
-pub(super) const VERSION: u32 = 24;
+// Before 25 column and bar charts had no typed value-axis limits.
+pub(super) const VERSION: u32 = 25;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -125,6 +126,8 @@ struct SavedChart {
     grid_lines: bool,
     #[serde(default)]
     steps: Option<u8>,
+    #[serde(default)]
+    bounds: [Option<f64>; 2],
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -314,6 +317,7 @@ impl SavedProject {
                     legend: c.legend,
                     grid_lines: c.grid_lines,
                     steps: c.steps,
+                    bounds: c.bounds,
                     values: c.values,
                     whole: c.whole,
                 })
@@ -451,6 +455,13 @@ impl SavedProject {
             if c.steps.is_some_and(|steps| !(2..=16).contains(&steps)) {
                 return Err(invalid("Invalid chart value-axis steps."));
             }
+            if c.bounds.into_iter().flatten().any(|n| !n.is_finite())
+                || c.bounds[0]
+                    .zip(c.bounds[1])
+                    .is_some_and(|(low, high)| low >= high)
+            {
+                return Err(invalid("Invalid chart value-axis limits."));
+            }
             let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
             chart.id = c.id;
             chart.size = c.size;
@@ -462,6 +473,7 @@ impl SavedProject {
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
             chart.grid_lines = c.grid_lines;
             chart.steps = c.steps;
+            chart.bounds = c.bounds;
             chart.whole = c.whole;
             chart.fit();
             p.charts.push(chart);
@@ -949,6 +961,14 @@ impl Canvas {
         let scripted = self.script_poll(clock, tx);
         #[cfg(not(target_os = "macos"))]
         let scripted = false;
+        if let Some(super::Rename::Axis(id, _)) = self.renaming
+            && self.axis_chart(id).is_none()
+        {
+            self.end_rename(false);
+            self.notice = Some("The chart changed. The axis edit was canceled.");
+            tx.blur();
+            tx.instant();
+        }
         let p = &self.projects[self.current];
         let _ = self.ranging.take_if(|d| d.at(p).is_none());
         let notice = self.storage.as_mut().and_then(|s| s.notice.take());

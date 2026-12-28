@@ -185,7 +185,7 @@ impl Project {
         }
     }
 
-    fn splice(&mut self, edit: Splice) {
+    pub(super) fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
         self.spliced.push((target, edit));
         self.reshaped += u64::from(edit.cols);

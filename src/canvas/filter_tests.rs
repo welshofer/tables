@@ -1,6 +1,288 @@
 use super::*;
 use crate::engine::Value;
 
+fn duplicate_table(w: &mut Window, rows: serde_json::Value, footer: bool) {
+    w.agent(
+        "create_table",
+        serde_json::json!({"name": "Duplicates", "rows": rows, "footer_row": footer}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+}
+
+fn duplicate_preview(w: &mut Window) -> String {
+    w.rt.accessibility_tree()
+        .nodes
+        .iter()
+        .find_map(|(_, node)| {
+            node.label()
+                .filter(|label| label.contains("found. The first row stays."))
+                .map(str::to_string)
+        })
+        .unwrap()
+}
+
+#[test]
+fn duplicate_rows_keeps_first_visible_rows_headers_footer_and_one_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["Name", "Amount"],
+            ["A", 1],
+            ["B", 2],
+            ["A", 1],
+            ["C", 3],
+            ["B", 2],
+            ["Total", "=SUM(B2:B6)"]
+        ]),
+        true,
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].hidden_rows.insert(4);
+        p.tables[2]
+            .sheet
+            .set_note(Pos::new(0, 1), Some("First note."));
+        p.tables[2]
+            .sheet
+            .set_note(Pos::new(0, 3), Some("Duplicate note."));
+        p.recalculate();
+    });
+    w.run("delete-duplicates");
+    assert!(duplicate_preview(&mut w).starts_with("2 duplicate rows"));
+    let elements = w.rt.elements();
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("duplicates-dialog"))
+        .unwrap()
+        .rect;
+    for key in [
+        "duplicates-all",
+        "duplicates-selected",
+        "duplicates-cancel",
+        "duplicates-delete",
+    ] {
+        let rect = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect;
+        assert!(
+            rect[0] >= dialog[0] && rect[0] + rect[2] <= dialog[0] + dialog[2],
+            "{key} must fit in the dialog"
+        );
+    }
+    assert_eq!(w.rt.state.project().tables[2].rows, 7);
+    for _ in 0..8 {
+        let tree = w.rt.accessibility_tree();
+        if tree
+            .nodes
+            .iter()
+            .any(|(id, node)| *id == tree.focus && node.label() == Some("Delete Rows"))
+        {
+            break;
+        }
+        w.press(Key::Tab);
+    }
+    w.press(Key::Enter);
+    let p = w.rt.state.project();
+    let t = &p.tables[2];
+    assert_eq!((t.rows, t.footer, t.sheet.header), (5, true, true));
+    assert_eq!(t.sheet.input(Pos::new(0, 1)), "A");
+    assert_eq!(t.sheet.note(Pos::new(0, 1)), Some("First note."));
+    assert_eq!(t.hidden_rows, BTreeSet::from([3]));
+    assert_eq!(p.results.value(2, Pos::new(1, 4)), Value::Num(6.0));
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .starts_with("2 duplicate rows deleted")
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].rows, 7);
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.note(Pos::new(0, 3)),
+        Some("Duplicate note.")
+    );
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[2].rows, 5);
+}
+
+#[test]
+fn duplicate_rows_chosen_columns_keep_case_types_and_equal_numbers() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["Name", "Amount", "Trend"],
+            ["A", 1],
+            ["A", 2],
+            ["a", 1],
+            ["'00501", 3],
+            [501, 3],
+            [0.3, 4, "=SPARK(A7:B7)"],
+            ["=0.1+0.2", 4, "=SPARK(A8:B8)"],
+            ["=SPARK(B10:B11)", 7],
+            ["=SPARK(B10:B11)", 7],
+            ["=1/0", 8]
+        ]),
+        false,
+    );
+    w.rt.click("table-2-A2");
+    w.run("delete-duplicates");
+    assert!(duplicate_preview(&mut w).starts_with("2 duplicate rows"));
+    assert!(duplicate_preview(&mut w).contains("1 row with errors skipped"));
+    w.rt.click("duplicates-selected");
+    assert!(duplicate_preview(&mut w).starts_with("3 duplicate rows"));
+    w.rt.click("duplicates-delete");
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(t.rows, 8);
+    assert_eq!(t.sheet.input(Pos::new(0, 2)), "a");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 3)),
+        Value::text("00501")
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 4)),
+        Value::Num(501.0)
+    );
+}
+
+#[test]
+fn duplicate_rows_protects_an_unmarked_closing_total_below_a_blank_separator() {
+    for total in ["=SUM(C2:C4)", "4"] {
+        let mut w = Window::open();
+        duplicate_table(
+            &mut w,
+            serde_json::json!([
+                ["Order", "Description", "Amount"],
+                [101, "A", 1],
+                [102, "B", 2],
+                [101, "A", 1],
+                [null, null, null],
+                [null, "Total", total],
+                [null, null, null]
+            ]),
+            false,
+        );
+        w.rt.click("table-2-A2");
+        w.run("delete-duplicates");
+        w.rt.click("duplicates-selected");
+        assert!(duplicate_preview(&mut w).starts_with("1 duplicate row"));
+        w.rt.click("duplicates-delete");
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[2].rows, 6);
+        assert_eq!(p.tables[2].sheet.input(Pos::new(1, 4)), "Total");
+        assert_eq!(
+            p.results.value(2, Pos::new(2, 4)),
+            Value::Num(if total.starts_with('=') { 3.0 } else { 4.0 })
+        );
+    }
+}
+
+#[test]
+fn duplicate_rows_keeps_imported_closing_total_with_a_repeated_label() {
+    for footer in [false, true] {
+        let mut w = Window::open();
+        let mut rows = serde_json::json!([
+            ["Channel", "Amount"],
+            ["Online", 4800],
+            ["Retail", 3200],
+            ["Total", 8000],
+            ["Online", 4800],
+            ["Retail", 3200],
+            ["Wholesale", 2400],
+            ["Events", 1600],
+            ["Total", 12000]
+        ]);
+        if footer {
+            rows.as_array_mut()
+                .unwrap()
+                .push(serde_json::json!([null, null]));
+        }
+        duplicate_table(&mut w, rows, footer);
+        w.rt.click("table-2-A2");
+        w.run("delete-duplicates");
+        w.rt.click("duplicates-selected");
+        assert!(duplicate_preview(&mut w).starts_with("2 duplicate rows"));
+        w.rt.click("duplicates-delete");
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[2].rows, 7 + u32::from(footer));
+        assert_eq!(p.results.value(2, Pos::new(1, 3)), Value::Num(8000.0));
+        assert_eq!(p.tables[2].sheet.input(Pos::new(0, 6)), "Total");
+        assert_eq!(p.results.value(2, Pos::new(1, 6)), Value::Num(12000.0));
+    }
+}
+
+#[test]
+fn duplicate_rows_cancel_and_changed_previews_do_not_delete_data() {
+    let mut w = Window::open();
+    duplicate_table(&mut w, serde_json::json!([["Name"], ["A"], ["A"]]), false);
+    w.run("delete-duplicates");
+    w.press(Key::Escape);
+    assert!(w.rt.state.duplicates.is_none());
+    assert_eq!(w.rt.state.project().tables[2].rows, 3);
+    w.run("delete-duplicates");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2]
+            .sheet
+            .enter(Pos::new(0, 2), "Changed");
+        s.project_mut().recalculate();
+    });
+    w.rt.click("duplicates-delete");
+    assert!(w.rt.state.notice.is_some());
+    assert_eq!(w.rt.state.project().tables[2].rows, 3);
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(0, 2)),
+        "Changed"
+    );
+    w.run("delete-duplicates");
+    assert!(duplicate_preview(&mut w).starts_with("0 duplicate rows"));
+    w.press(Key::Escape);
+    w.shortcut('x');
+    w.run("delete-duplicates");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.duplicates.is_none());
+}
+
+#[test]
+fn duplicate_rows_all_columns_include_hidden_data_and_pivots_are_read_only() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["Name", "ID"], ["A", 1], ["A", 2], ["B", 3], ["B", 3]]),
+        false,
+    );
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].hidden_cols.insert(1);
+        s.project_mut().refresh();
+    });
+    w.run("delete-duplicates");
+    assert!(duplicate_preview(&mut w).starts_with("1 duplicate row"));
+    w.rt.click("duplicates-delete");
+    assert_eq!(w.rt.state.project().tables[2].rows, 4);
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 1)),
+        Value::Num(1.0)
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 2)),
+        Value::Num(2.0)
+    );
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("delete-duplicates"));
+    w.run("delete-duplicates");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.duplicates.is_none());
+}
 #[test]
 fn copied_totals_and_csv_ignore_hidden_rows_without_poisoning_the_range_cache() {
     let mut w = Window::open();

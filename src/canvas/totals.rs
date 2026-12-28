@@ -2,6 +2,7 @@
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project};
+use crate::engine::parse::Expr;
 use crate::engine::{Format, Pos, Rect, Value};
 use rune::{LiveRegion, Tx};
 
@@ -20,11 +21,60 @@ impl Project {
                 .closing_total(at, |input| super::names::local_expression(input, &t.name))
     }
 
+    fn repeatable_total(&self, at: Pos) -> bool {
+        let t = &self.tables[self.active.0];
+        let input = super::names::tidy(t.sheet.input(at));
+        let refs = super::names::references(&input);
+        let subtotal = self.subtotal(at) && refs.len() == 1;
+        // Older filtered totals wrote separated runs.
+        let split = refs.len() > 1
+            && ["SUM", "AVERAGE", "MIN", "MAX", "COUNT"]
+                .iter()
+                .any(|name| input.starts_with(&format!("={name}(")))
+            && refs.windows(2).all(|pair| {
+                pair[0].reference.rect().max.row + 1 < pair[1].reference.rect().min.row
+            });
+        (subtotal || split)
+            && t.sheet
+                .closing_total(at, |input| super::names::local_expression(input, &t.name))
+    }
+
+    fn prior_total(&self, at: Pos) -> Option<Rect> {
+        if !self.repeatable_total(at) {
+            return None;
+        }
+        let t = &self.tables[self.active.0];
+        let refs = super::names::references(t.sheet.input(at));
+        let first = refs.iter().map(|r| r.reference.rect().min.row).min()?;
+        let last = refs.iter().map(|r| r.reference.rect().max.row).max()?;
+        Some(Rect::new(Pos::new(at.col, first), Pos::new(at.col, last)))
+    }
+
+    fn matching_single_total(&self, at: Pos, function: &str) -> Option<Rect> {
+        let t = &self.tables[self.active.0];
+        let Expr::Call(name, args) = super::names::local_expression(t.sheet.input(at), &t.name)?
+        else {
+            return None;
+        };
+        let [Expr::Ref(reference)] = args.as_slice() else {
+            return None;
+        };
+        let source = reference.rect();
+        (name == function
+            && source.is_single()
+            && t.sheet
+                .closing_total(at, |input| super::names::local_expression(input, &t.name)))
+        .then_some(source)
+    }
+
     fn total_input(&self, at: Pos, source: Rect, function: &str) -> String {
         let t = &self.tables[self.active.0];
         let input = super::names::tidy(t.sheet.input(at));
         let physical = format!("={function}({}:{})", source.min, source.max);
-        if t.filter.is_some() && input == physical && !self.subtotal(at) {
+        let one_cell = source.is_single() && input == format!("={function}({})", source.min);
+        if (one_cell || ((source.is_single() || t.filter.is_some()) && input == physical))
+            && !self.subtotal(at)
+        {
             return input;
         }
         let follows = t.filter.is_some() || self.subtotal(at);
@@ -116,7 +166,13 @@ impl Project {
         let t = &self.tables[i];
         let r = self.structure_range();
         let closed = t.total_row(&self.results, i);
-        let empty = r.iter().all(|at| !t.visible(at) || self.total_empty(at));
+        let empty = r.iter().all(|at| {
+            !t.visible(at)
+                || self.total_empty(at)
+                || (closed == Some(at.row)
+                    && (self.repeatable_total(at)
+                        || self.matching_single_total(at, function).is_some()))
+        });
         let mut targets = Vec::new();
         if empty {
             for col in r.min.col..=r.max.col {
@@ -124,11 +180,23 @@ impl Project {
                 if !t.visible(at) {
                     continue;
                 }
-                let source = self
-                    .total_run(at, false)
-                    .or_else(|| r.is_single().then(|| self.total_run(at, true)).flatten());
+                let target = closed
+                    .filter(|&row| at.row >= row)
+                    .map_or(at, |row| Pos::new(col, row));
+                let source = if self.repeatable_total(target) {
+                    self.prior_total(target)
+                        .filter(|source| source.iter().any(|at| self.total_number(at, closed)))
+                } else {
+                    self.total_run(at, false)
+                        .or_else(|| r.is_single().then(|| self.total_run(at, true)).flatten())
+                };
                 if let Some(source) = source {
-                    targets.push((at, source));
+                    let target = if source.cols() == 1 && source.min.col == at.col {
+                        target
+                    } else {
+                        at
+                    };
+                    targets.push((target, source));
                 }
             }
         } else {
@@ -164,6 +232,28 @@ impl Project {
                 return Err(NO_ROOM);
             }
         }
+        targets.retain_mut(|(at, source)| {
+            if closed.is_none() || source.cols() != 1 || at.col != source.min.col {
+                return true;
+            }
+            if let Some(row) = closed {
+                at.row = row;
+            }
+            source.max.row = source.max.row.min(at.row.saturating_sub(1));
+            let prior = self.prior_total(*at).or_else(|| {
+                self.matching_single_total(*at, function)
+                    .filter(|prior| empty || *prior == *source)
+            });
+            if let Some(prior) = prior {
+                if !prior.iter().any(|at| self.total_number(at, closed)) {
+                    return false;
+                }
+                *source = prior;
+            } else if self.repeatable_total(*at) {
+                return false;
+            }
+            true
+        });
         if targets.is_empty()
             || targets
                 .iter()
@@ -181,6 +271,7 @@ impl Project {
                 if !self.total_empty(*at)
                     && super::names::tidy(t.sheet.input(*at))
                         != self.total_input(*at, *source, function)
+                    && !self.repeatable_total(*at)
                 {
                     return Err(FOOTER_FULL);
                 }
@@ -281,13 +372,22 @@ impl Canvas {
                 let (_, format, decimals) = p.total_source(source);
                 let mut cell = p.tables[i].sheet.cell(at).cloned().unwrap_or_default();
                 cell.input = p.total_input(at, source, function).into();
-                cell.style.format =
-                    if function == "COUNT" || matches!(format, Format::Checkbox | Format::Rating) {
+                let prior = super::names::tidy(p.tables[i].sheet.input(at));
+                let compatible = p.repeatable_total(at)
+                    && function != "COUNT"
+                    && !prior.starts_with("=COUNT(")
+                    && !prior.starts_with("=SUBTOTAL(102,")
+                    && !prior.starts_with("=SUBTOTAL(2,");
+                if !compatible {
+                    cell.style.format = if function == "COUNT"
+                        || matches!(format, Format::Checkbox | Format::Rating)
+                    {
                         Format::Number
                     } else {
                         format
                     };
-                cell.style.decimals = (function == "COUNT").then_some(0).or(decimals);
+                    cell.style.decimals = (function == "COUNT").then_some(0).or(decimals);
+                }
                 (at, cell)
             })
             .collect();
@@ -320,6 +420,8 @@ impl Canvas {
         let p = self.project_mut();
         let i = p.active.0;
         let mut existing = true;
+        let mut replaced = false;
+        let fixed_hidden = !p.tables[i].hidden_rows.is_empty();
         let follows = entries
             .iter()
             .filter(|(_, cell)| cell.input.starts_with("=SUBTOTAL("))
@@ -344,10 +446,11 @@ impl Canvas {
             p.reshaped += 1;
         }
         for (at, cell) in entries {
-            if !p.tables[i].sheet.input(at).is_empty() {
+            if super::names::tidy(p.tables[i].sheet.input(at)) == &*cell.input {
                 continue;
             }
             existing = false;
+            replaced |= !p.tables[i].sheet.input(at).is_empty();
             p.tables[i].sheet.put(at, cell);
         }
         p.active.1 = targets[0].0;
@@ -368,6 +471,8 @@ impl Canvas {
         tx.instant();
         let mut message = if existing {
             "These cells already contain the same totals.".to_owned()
+        } else if replaced {
+            "Totals replaced.".to_owned()
         } else {
             String::new()
         };
@@ -376,6 +481,13 @@ impl Canvas {
                 message.push(' ');
             }
             message.push_str(visibility);
+        }
+        if replaced && visibility.is_empty() {
+            message.push_str(if fixed_hidden {
+                " They use the rows visible now."
+            } else {
+                " They include all rows in their range."
+            });
         }
         if partial && !existing {
             if message.is_empty() {

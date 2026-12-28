@@ -252,8 +252,7 @@ impl App {
     pub fn recalc(&mut self) {
         self.grid_error = None;
         self.find.matches = None;
-        let sheet = self.doc().sheet.clone();
-        self.calc.run(&sheet, now_serial());
+        self.calc.run_classic(&self.docs[self.open].sheet, now_serial());
     }
 
     /// Runs one undoable change to the open table.

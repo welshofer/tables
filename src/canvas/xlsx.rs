@@ -82,6 +82,8 @@ fn function(name: &str) -> Option<String> {
             return None;
         }
         "CHAR" => "UNICHAR",
+        "DURATION" | "DUR2DAYS" | "DUR2HOURS" | "DUR2MILLISECONDS" | "DUR2MINUTES"
+        | "DUR2SECONDS" | "DUR2WEEKS" | "STRIPDURATION" => return None,
         "CODE" => "UNICODE",
         "CONCATENATE" => "CONCAT",
         name => name,
@@ -104,6 +106,7 @@ fn takes_range(n: &str, i: usize) -> bool {
         "TEXTJOIN" => i > 1,
         "NPV" => i > 0,
         "NETWORKDAYS" | "WORKDAY" => i == 2,
+        "NETWORKDAYS.INTL" | "WORKDAY.INTL" => i == 3,
         "SERIESSUM" => i == 3,
         "MULTINOMIAL" => true,
         _ => {

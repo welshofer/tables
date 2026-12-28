@@ -448,6 +448,35 @@ fn reference_totals_update_one_way_dependent_filters() {
 }
 
 #[test]
+fn durations_follow_keyboard_examples_edits_undo_and_reopening() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-D5");
+    w.keys("2\n");
+    w.rt.click("table-1-D5");
+    w.keys("=DURATION");
+    assert!(w.rt.find("suggestions").is_some());
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|s| s.contains("26 hours")))
+    );
+    w.press(Key::Tab);
+    w.keys("0,1,Revenue::D5\n");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "26:00:00.000");
+    w.rt.click("table-0-D5");
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "27:00:00.000");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(1, D5), "26:00:00.000");
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().results.display(1, D5), "26:00:00.000");
+}
+
+#[test]
 fn cell_links_follow_formulas_copy_open_undo_and_reopen() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

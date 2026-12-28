@@ -352,7 +352,7 @@ fn with_results<T>(app: &App, i: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T
         return f(sheet, &app.calc);
     }
     let mut calc = Calc::default();
-    calc.run(sheet, now_serial());
+    calc.run_classic(sheet, now_serial());
     f(sheet, &calc)
 }
 

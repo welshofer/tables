@@ -18,6 +18,14 @@ pub(super) fn batch(
     link: &Link,
     local: &BTreeMap<Pos, Input>,
 ) -> Result<(String, Vec<Pos>, usize), String> {
+    if local
+        .values()
+        .any(|v| matches!(v, Input::Formula(f) if crate::engine::functions::local_duration(f)))
+    {
+        return Err(
+            "Duration formulas can’t be sent to Google Sheets. Keep them in a local table.".into(),
+        );
+    }
     if local.len() > 50_000 {
         return Err("Use at most 50,000 entries in a linked table.".into());
     }
@@ -277,6 +285,53 @@ mod tests {
             formats: BTreeMap::new(),
             title: "Budget".into(),
             cells,
+        }
+    }
+
+    #[test]
+    fn durations_classic_sync_refuses_without_clearing_remote_cells() {
+        let mut rt = crate::build(|| App::with(rune::prefs::Prefs::memory()))
+            .headless_runtime((900.0, 600.0), rune::Env::new(false, 2.0));
+        let (send, recv) = channel();
+        rt.state.google.pending = Some((
+            Tab {
+                book: "test".into(),
+                gid: 42,
+            },
+            recv,
+        ));
+        let at = Pos::new(0, 0);
+        let original = BTreeMap::from([(at, Input::Number(8.0))]);
+        send.send(Ok(remote(original.clone()))).unwrap();
+        rt.frame(0.1);
+        for formula in ["=IF(TRUE,DURATION(0,1,2),0)", "=Shifts!A2+DURATION(0,0,8)"] {
+            rt.update(|s, tx| {
+                s.change(tx, |sheet| {
+                    sheet.enter(at, formula);
+                    sheet.enter(Pos::new(1, 0), "=2+3");
+                })
+            });
+            rt.click("google-review");
+            let link = rt.state.doc().google.as_ref().unwrap();
+            assert!(
+                link.error
+                    .as_deref()
+                    .is_some_and(|s| s.contains("Duration"))
+            );
+            assert!(link.outgoing.is_none() && link.pending.is_none());
+            assert!(link.base == original);
+            rt.update(|s, tx| {
+                s.doc_mut().google.as_mut().unwrap().live = live::Mode::On {
+                    due: 0.0,
+                    dirty: true,
+                };
+                s.poll_live(tx.clock(), tx);
+            });
+            let link = rt.state.doc().google.as_ref().unwrap();
+            assert!(matches!(link.live, live::Mode::Off));
+            assert!(link.outgoing.is_none() && link.pending.is_none());
+            assert!(link.base == original);
+            assert_eq!(rt.state.sheet().input(at), formula);
         }
     }
 

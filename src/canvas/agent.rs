@@ -323,9 +323,8 @@ pub(super) fn call(
     }
     match tool {
         #[cfg(target_os = "macos")]
-        "list_scripts" | "run_script" | "read_script_output" | "stop_script" | "resolve_script" => {
-            script_tools::call(s, tool, args, tx)
-        }
+        "list_scripts" | "run_script" | "run_script_source" | "read_script_output"
+        | "stop_script" | "resolve_script" => script_tools::call(s, tool, args, tx),
         "list_canvases" => {
             from::<Nothing>(args)?;
             Ok(list(s))

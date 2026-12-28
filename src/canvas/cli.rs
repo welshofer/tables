@@ -7,6 +7,10 @@ use crate::mcp;
 use serde_json::{Value as Json, json};
 use std::io::{self, IsTerminal, Read, Write};
 
+#[cfg(target_os = "macos")]
+#[path = "cli_interrupt.rs"]
+pub(super) mod interrupt;
+
 /// The most columns and rows that a table has.
 const MOST: (usize, usize) = (MAX_TABLE_COLS as usize, MAX_TABLE_ROWS as usize);
 /// The most bytes of standard input.
@@ -21,8 +25,8 @@ Usage: tables --canvas COMMAND
   add TABLE [VALUE…]                Add rows above the footer.
   create NAME [--canvas-name CANVAS] [--footer] [--no-header]
   call TOOL [JSON]                  Run a tool with a JSON object (default: {}).
-  run FILE [ARGUMENT…]              Run JavaScript; - reads standard input.
-  run --eval SCRIPT [ARGUMENT…]     Run JavaScript written here.
+  run [--one-step] FILE [ARGUMENT…]  Run JavaScript; - reads standard input.
+  run [--one-step] --eval SCRIPT [ARGUMENT…]
   tools / help / --help             Describe tools or show this help.
 
 Pipe CSV into write, add or create; --tsv selects TSV. With standard input,
@@ -58,7 +62,7 @@ enum Command {
     Text(String),
     Call(String, Json, Output),
     #[cfg(target_os = "macos")]
-    Script(String, String, Vec<String>),
+    Script(String, String, Vec<String>, bool),
 }
 
 type Failure = (i32, String);
@@ -114,6 +118,13 @@ fn parse(args: &[String], input: impl FnOnce() -> Input) -> Result<Command, Fail
         #[cfg(target_os = "macos")]
         {
             let mut words = &args[1..];
+            let one_step = words.first().is_some_and(|s| s == "--one-step");
+            if one_step {
+                words = &words[1..];
+                if words.first().is_some_and(|s| s == "--one-step") {
+                    return Err(wrong("Choose --one-step just once."));
+                }
+            }
             if words.first().is_some_and(|s| s == "--help") {
                 return Ok(Command::Text(HELP.into()));
             }
@@ -140,7 +151,7 @@ fn parse(args: &[String], input: impl FnOnce() -> Input) -> Result<Command, Fail
                     .map_err(|e| (1, format!("{file}:1: Couldn’t read the script: {e}.")))?;
                 (source, file.clone(), &words[1..])
             };
-            return Ok(Command::Script(source, file, rest.to_vec()));
+            return Ok(Command::Script(source, file, rest.to_vec(), one_step));
         }
     }
     let (min, max) = match command {
@@ -306,6 +317,7 @@ fn reply(
     command: Command,
     mut call: impl FnMut(&str, &Json) -> Result<Json, String>,
     out: &mut impl Write,
+    interrupted: &impl Fn() -> bool,
 ) -> Result<Printed, String> {
     #[cfg(not(target_os = "macos"))]
     let _ = out;
@@ -313,7 +325,13 @@ fn reply(
         Command::Text(text) => return Ok((Some(text), vec![])),
         Command::Call(tool, args, output) => (tool, args, output),
         #[cfg(target_os = "macos")]
-        Command::Script(source, file, args) => return script(&source, &file, &args, call, out),
+        Command::Script(source, file, args, one_step) => {
+            return if one_step {
+                script_one_step(&source, &file, &args, call, out, interrupted)
+            } else {
+                script(&source, &file, &args, call, out)
+            };
+        }
     };
     let result = call(&tool, &args)?;
     render(output, result)
@@ -352,6 +370,80 @@ fn script(
         })?;
     }
     Ok((None, vec![]))
+}
+
+#[cfg(target_os = "macos")]
+fn script_one_step(
+    source: &str,
+    file: &str,
+    args: &[String],
+    mut call: impl FnMut(&str, &Json) -> Result<Json, String>,
+    out: &mut impl Write,
+    interrupted: &impl Fn() -> bool,
+) -> Result<Printed, String> {
+    if interrupted() {
+        return Err("The script was interrupted before it began.".into());
+    }
+    let started = call(
+        "run_script_source",
+        &json!({"source":source,"name":file,"args":args,"stream":true}),
+    )?;
+    let id = started["script"].clone();
+    let mut stopping = false;
+    loop {
+        if interrupted() && !stopping {
+            let _ = call("stop_script", &json!({"script":id}));
+            stopping = true;
+        }
+        let result =
+            call("read_script_output", &json!({"script":id,"consume":true})).map_err(|error| {
+                let _ = call("stop_script", &json!({"script":id}));
+                error
+            })?;
+        if result["script"] != id {
+            return Err("Another script replaced this run. Check its output in the app.".into());
+        }
+        let running = result["running"] == true;
+        let output = result["chunk"].as_str().ok_or(BAD_REPLY)?;
+        if !output.is_empty() {
+            if let Err(e) = out.write_all(output.as_bytes()).and_then(|()| out.flush()) {
+                let _ = call("stop_script", &json!({"script":id}));
+                return if interrupted() {
+                    Err("The script was interrupted.".into())
+                } else if e.kind() == io::ErrorKind::BrokenPipe {
+                    Ok((None, vec![]))
+                } else {
+                    Err(format!("Couldn’t print the result: {e}."))
+                };
+            }
+        }
+        if !running {
+            if result["error"].is_object() {
+                let line = result["error"]["line"].as_u64().unwrap_or(0);
+                let message = result["error"]["message"]
+                    .as_str()
+                    .unwrap_or("The script stopped.");
+                let choice = if result["needs_choice"] == true {
+                    " Choose Keep Changes or Undo Changes in the app, or call resolve_script."
+                } else {
+                    ""
+                };
+                let at = if line == 0 {
+                    String::new()
+                } else {
+                    format!(":{line}")
+                };
+                return Err(format!(
+                    "{file}{at}: {}{choice}",
+                    message.replace(['\r', '\n'], " ")
+                ));
+            }
+            return Ok((None, vec![]));
+        }
+        if output.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -442,6 +534,7 @@ fn render(output: Output, result: Json) -> Result<Printed, String> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn execute(
     args: &[String],
     input: impl FnOnce() -> Input,
@@ -449,8 +542,21 @@ pub(super) fn execute(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> i32 {
-    let result =
-        parse(args, input).and_then(|command| reply(command, call, out).map_err(|e| (1, e)));
+    execute_checked(args, input, call, out, err, || false)
+}
+
+pub(super) fn execute_checked(
+    args: &[String],
+    input: impl FnOnce() -> Input,
+    call: impl FnMut(&str, &Json) -> Result<Json, String>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    interrupted: impl Fn() -> bool,
+) -> i32 {
+    let result = parse(args, input).and_then(|command| {
+        reply(command, call, out, &interrupted)
+            .map_err(|e| (if interrupted() { 130 } else { 1 }, e))
+    });
     let result = result.map(|(text, messages)| {
         for message in messages {
             writeln!(err, "{message}").ok();
@@ -468,7 +574,9 @@ pub(super) fn execute(
             }
         },
         Err((code, message)) => {
-            writeln!(err, "{message}").ok();
+            if code != 130 {
+                writeln!(err, "{message}").ok();
+            }
             if code == 2 {
                 writeln!(err, "Run “tables --canvas help” for examples.").ok();
             }
@@ -478,7 +586,16 @@ pub(super) fn execute(
 }
 
 pub(crate) fn run(args: &[String]) -> i32 {
-    execute(
+    #[cfg(target_os = "macos")]
+    let guard = (args.first().is_some_and(|s| s == "run")
+        && args.get(1).is_some_and(|s| s == "--one-step"))
+    .then(interrupt::Guard::new);
+    let mut output: Box<dyn Write> = Box::new(io::stdout().lock());
+    #[cfg(target_os = "macos")]
+    if guard.is_some() {
+        output = Box::new(interrupt::Output);
+    }
+    execute_checked(
         args,
         || {
             if io::stdin().is_terminal() {
@@ -495,7 +612,13 @@ pub(crate) fn run(args: &[String]) -> i32 {
             Ok(Some(text))
         },
         |tool, args| mcp::forward(&SERVICE, tool, args, Some("Command Line")),
-        &mut io::stdout().lock(),
+        &mut output,
         &mut io::stderr().lock(),
+        || {
+            #[cfg(target_os = "macos")]
+            return guard.as_ref().is_some_and(interrupt::Guard::interrupted);
+            #[cfg(not(target_os = "macos"))]
+            false
+        },
     )
 }

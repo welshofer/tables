@@ -26,6 +26,37 @@ pub mod javascript {
             stop: extern "C" fn(*mut c_void) -> bool,
         ) -> *mut c_char;
         fn free(ptr: *mut c_void);
+        fn tables_script_interrupt_begin() -> *mut c_void;
+        fn tables_script_interrupted() -> bool;
+        fn tables_script_interrupt_end(previous: *mut c_void);
+        fn tables_script_stdout_write(bytes: *const u8, length: usize) -> c_int;
+    }
+
+    /// Watches Control-C in a standalone Terminal process and restores its previous handler.
+    pub struct Interrupt(*mut c_void);
+
+    impl Interrupt {
+        pub fn new() -> Self {
+            Self(unsafe { tables_script_interrupt_begin() })
+        }
+        pub fn interrupted(&self) -> bool {
+            unsafe { tables_script_interrupted() }
+        }
+    }
+
+    impl Drop for Interrupt {
+        fn drop(&mut self) {
+            unsafe { tables_script_interrupt_end(self.0) }
+        }
+    }
+
+    /// Writes Terminal output without blocking the Control-C cancellation path.
+    pub fn write_script_output(bytes: &[u8]) -> std::io::Result<()> {
+        match unsafe { tables_script_stdout_write(bytes.as_ptr(), bytes.len()) } {
+            0 => Ok(()),
+            -2 => Err(std::io::Error::from(std::io::ErrorKind::Interrupted)),
+            _ => Err(std::io::Error::last_os_error()),
+        }
     }
 
     /// Runs in a new context, with only this synchronous string callback exposed to its setup.

@@ -469,6 +469,8 @@ print("Added", args[0]);
 
 Scripts run outside the app. They have JavaScript and these objects, but no files, network or other programs. A table is read as a whole, however large it is. Each edit is one Command-Z. Use `try` and `catch` to handle a tool’s error; an unhandled error stops the script and names its file and line.
 
+Use `tc run --one-step report.js` (also with `-` or `--eval`) to run in the app as one named undo action without saving a script. Output streams to Terminal; the app shows a short preview. Control-C or **Stop** interrupts the run. After an error with changes, Terminal exits with code 1 (130 after Control-C) and the app asks **Keep Changes** or **Undo Changes**; `tc call resolve_script '{"keep":false}'` makes the same choice. Without `--one-step`, each tool call keeps its usual undo step.
+
 What a command changes shows at once, and each command is one Command-Z. While you type in a cell, it is refused. Errors go to standard error. The exit code is 1 if something went wrong in the app and 2 if the command itself is wrong. A formula that ends in an error is reported, but was written.
 
 ### Scripts in the app

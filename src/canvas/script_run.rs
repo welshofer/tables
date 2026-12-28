@@ -20,6 +20,28 @@ pub(super) struct Run {
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
     canvas: Uuid,
+    pub(super) terminal: bool,
+    print: Option<(String, usize, Sender<Result<String, String>>)>,
+}
+
+impl Run {
+    pub(super) fn read(&mut self) -> String {
+        let Some((text, at, _)) = &mut self.print else {
+            return String::new();
+        };
+        if *at == text.len() {
+            let (_, _, reply) = self.print.take().unwrap();
+            let _ = reply.send(Ok("null".into()));
+            return String::new();
+        }
+        let mut end = (*at + 16384).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let chunk = text[*at..end].to_owned();
+        *at = end;
+        chunk
+    }
 }
 
 impl Drop for Run {
@@ -30,6 +52,10 @@ impl Drop for Run {
 
 impl Canvas {
     pub(super) fn run_script(&mut self, tx: &mut Tx) {
+        self.run_script_with_args(Vec::new(), tx);
+    }
+
+    pub(super) fn run_script_with_args(&mut self, args: Vec<String>, tx: &mut Tx) {
         if self.scripts.running()
             || self.scripts.choice
             || self.script_deleted()
@@ -58,10 +84,12 @@ impl Canvas {
             events,
             cancel: cancel.clone(),
             canvas: self.project().id,
+            terminal: false,
+            print: None,
         });
         std::thread::spawn(move || {
             let result = tables_macos_auth::javascript::run_with_cancel(
-                &cli::script_setup(&[]),
+                &cli::script_setup(&args),
                 &source,
                 |name, args| {
                     if cancel.load(Ordering::Relaxed) {
@@ -109,25 +137,35 @@ impl Canvas {
         };
         match event {
             Event::Call(name, args, reply) => {
-                let result =
-                    if run.cancel.load(Ordering::Relaxed) || self.project().id != run.canvas {
-                        Err("The script was stopped.".into())
-                    } else if name == "print" {
-                        let e = self.scripts.editor.as_mut().unwrap();
-                        let text = args["text"].as_str().unwrap_or_default();
-                        if e.output.len() + text.len() > 32768 {
-                            Err("The output is full. Print a smaller report.".into())
-                        } else {
-                            e.output.push_str(text);
-                            Ok("null".into())
+                let result = if run.cancel.load(Ordering::Relaxed)
+                    || self.project().id != run.canvas
+                {
+                    Err("The script was stopped.".into())
+                } else if name == "print" {
+                    let e = self.scripts.editor.as_mut().unwrap();
+                    let text = args["text"].as_str().unwrap_or_default();
+                    if run.terminal {
+                        let mut end = text.len().min(32768 - e.output.len());
+                        while !text.is_char_boundary(end) {
+                            end -= 1;
                         }
+                        e.output.push_str(&text[..end]);
+                        self.scripts.run.as_mut().unwrap().print = Some((text.into(), 0, reply));
+                        return true;
+                    }
+                    if e.output.len() + text.len() > 32768 {
+                        Err("The output is full. Print a smaller report.".into())
                     } else {
-                        self.scripts.calling = true;
-                        let result = agent::call(self, &name, args, Some("Script"), tx)
-                            .map(|r| r.to_string());
-                        self.scripts.calling = false;
-                        result
-                    };
+                        e.output.push_str(text);
+                        Ok("null".into())
+                    }
+                } else {
+                    self.scripts.calling = true;
+                    let result =
+                        agent::call(self, &name, args, Some("Script"), tx).map(|r| r.to_string());
+                    self.scripts.calling = false;
+                    result
+                };
                 let _ = reply.send(result);
             }
             Event::Finished(result) => {

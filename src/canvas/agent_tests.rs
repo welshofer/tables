@@ -2106,6 +2106,226 @@ impl Window {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_one_step_groups_edits_and_preserves_terminal_output() {
+    let mut w = Window::open();
+    let source = "const t=canvas.table('Revenue');t.cell('B2').value=7;t.cell('C2').value=9;canvas.addTable('Archive', [['Item'],['Tea']]);print(args[0]);";
+    assert_eq!(
+        w.cli(&["run", "--one-step", "--eval", source, "March"], None)
+            .unwrap(),
+        "March\n"
+    );
+    assert!(w.rt.state.scripts.saved.is_empty());
+    assert!(w.rt.state.scripts.editor.is_none());
+    w.script_menu("undo");
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    w.script_menu("redo");
+    assert_eq!(w.input(0, 1, 1), "7");
+    assert_eq!(w.input(0, 2, 1), "9");
+    assert_eq!(w.rt.state.project().tables[2].name, "Archive");
+    assert_eq!(
+        w.cli(
+            &["run", "--one-step", "-", "--one-step"],
+            Some("print(args[0]);")
+        )
+        .unwrap(),
+        "--one-step\n"
+    );
+    let title = w.rt.state.history.title(false).unwrap();
+    assert!(title.starts_with("Undo Script"), "{title}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_one_step_failure_keeps_the_choice_in_the_app() {
+    for keep in [false, true] {
+        let mut w = Window::open();
+        let source = "canvas.table('Revenue').cell('B2').value=7;\nprint('Before the error');\nthrow new Error('Check the discount');";
+        let (code, out, err) = w.cli_output(&["run", "--one-step", "--eval", source], None);
+        assert_eq!((code, out.as_str()), (1, "Before the error\n"));
+        assert!(
+            err.contains("<eval>:3:") && err.contains("Check the discount"),
+            "{err}"
+        );
+        assert!(err.contains("Keep Changes or Undo Changes"));
+        assert!(w.rt.state.scripts.choice);
+        assert!(w.rt.state.scripts.saved.is_empty());
+        w.rt.click("script-done");
+        assert!(w.rt.state.scripts.choice);
+        w.agent("resolve_script", json!({"keep":keep})).unwrap();
+        assert!(!w.rt.state.scripts.choice && w.rt.state.scripts.editor.is_none());
+        assert_eq!(w.input(0, 1, 1), if keep { "7" } else { "$4800" });
+        if keep {
+            w.script_menu("undo");
+            assert_eq!(w.input(0, 1, 1), "$4800");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_one_step_is_opt_in_and_rejects_missing_source() {
+    let mut w = Window::open();
+    let before = w.input(0, 2, 1).to_owned();
+    for args in [
+        vec!["run", "--one-step"],
+        vec!["run", "--one-step", "--one-step"],
+    ] {
+        let (code, out, _) = w.cli_output(&args, None);
+        assert_eq!((code, out.as_str()), (2, ""));
+        assert!(!w.rt.state.history.grouped());
+    }
+    let source = "const t=canvas.table('Revenue');t.cell('B2').value=7;t.cell('C2').value=9;";
+    w.cli(&["run", "--eval", source], None).unwrap();
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "7");
+    assert_eq!(w.input(0, 2, 1), before);
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_one_step_streams_large_reports_without_losing_preview_limits() {
+    let mut w = Window::open();
+    let source =
+        "canvas.table('Revenue').cell('B2').value=7;print('é'.repeat(40000));print('Done');";
+    let out = w
+        .cli(&["run", "--one-step", "--eval", source], None)
+        .unwrap();
+    assert_eq!(out, format!("{}\nDone\n", "é".repeat(40000)));
+    assert!(!w.rt.state.scripts.choice);
+    w.script_menu("undo");
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    let id = w.saved_script("print('x'.repeat(40000));");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    assert!(
+        w.agent("read_script_output", json!({})).unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("output is full")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_one_step_control_c_stops_the_matching_run_and_keeps_recovery() {
+    const CHILD: &str = "TC_SCRIPT_INTERRUPT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let marker =
+            std::env::temp_dir().join(format!("script-interrupt-{}.txt", std::process::id()));
+        let (mut pipe, writer) = std::io::pipe().unwrap();
+        let mut blocked = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "canvas::tests::agent_tests::command_line_one_step_control_c_stops_the_matching_run_and_keeps_recovery", "--nocapture"])
+            .env(CHILD, "blocked").env("TC_SCRIPT_INTERRUPT_MARKER", &marker)
+            .stdout(writer.try_clone().unwrap()).stderr(writer)
+            .spawn().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        while !marker.exists() && std::time::Instant::now() < until {
+            if blocked.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !marker.exists() {
+            let _ = blocked.kill();
+            let _ = blocked.wait();
+            panic!("Blocked combined Terminal output did not stop.");
+        }
+        let mut combined = Vec::new();
+        std::io::Read::read_to_end(&mut pipe, &mut combined).unwrap();
+        let result = blocked.wait().unwrap();
+        std::fs::remove_file(marker).unwrap();
+        assert!(result.success(), "{}", String::from_utf8_lossy(&combined));
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "canvas::tests::agent_tests::command_line_one_step_control_c_stops_the_matching_run_and_keeps_recovery", "--nocapture"])
+            .env(CHILD, "1").output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let guard = cli::interrupt::Guard::new();
+    let blocked = std::env::var(CHILD).unwrap() == "blocked";
+    let mut w = Window::open();
+    let args = [
+        "run",
+        "--one-step",
+        "--eval",
+        if blocked {
+            "canvas.table('Revenue').cell('B2').value=7;print('x'.repeat(500000));while(true){}"
+        } else {
+            "canvas.table('Revenue').cell('B2').value=7;while(true){}"
+        },
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut sent = false;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut out: Box<dyn std::io::Write> = if blocked {
+        Box::new(cli::interrupt::Output)
+    } else {
+        Box::new(Vec::<u8>::new())
+    };
+    let mut err: Box<dyn std::io::Write> = if blocked {
+        Box::new(std::io::stderr().lock())
+    } else {
+        Box::new(Vec::<u8>::new())
+    };
+    let mut signal = None;
+    let code = cli::execute_checked(
+        &args,
+        || Ok(None),
+        |tool, args| {
+            assert!(
+                std::time::Instant::now() < until,
+                "Terminal did not stop the script."
+            );
+            let result = w.caller(tool, args.clone(), "Command Line");
+            if !sent && w.input(0, 1, 1) == "7" {
+                sent = true;
+                let pid = std::process::id().to_string();
+                signal = Some(std::thread::spawn(move || {
+                    if blocked {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    assert!(
+                        std::process::Command::new("/bin/kill")
+                            .args(["-INT", &pid])
+                            .status()
+                            .unwrap()
+                            .success()
+                    );
+                }));
+            }
+            result
+        },
+        &mut out,
+        &mut err,
+        || guard.interrupted(),
+    );
+    signal.unwrap().join().unwrap();
+    w.finish_script();
+    assert_eq!(code, 130);
+    assert!(!w.rt.state.scripts.running() && w.rt.state.scripts.choice);
+    assert_eq!(w.input(0, 1, 1), "7");
+    w.agent("resolve_script", json!({"keep":false})).unwrap();
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    if blocked {
+        std::fs::write(
+            std::env::var_os("TC_SCRIPT_INTERRUPT_MARKER").unwrap(),
+            "Finished",
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn command_line_commands_use_the_real_tools_and_one_undo_step() {
     let mut w = Window::open();
@@ -2118,6 +2338,7 @@ fn command_line_commands_use_the_real_tools_and_one_undo_step() {
         let name = tool["name"].as_str().unwrap();
         assert!(tools.lines().any(|line| line.starts_with(name)));
     }
+
     for help in ["help", "--help"] {
         assert!(w.cli(&[help], None).unwrap().contains("write TABLE START"));
     }

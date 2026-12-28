@@ -1359,3 +1359,153 @@ fn toolbar_number_format_opens_on_return_during_an_edit() {
         assert!(w.rt.state.notice.unwrap().contains("selection changed"));
     }
 }
+
+fn filtered_draft() -> Window {
+    let mut w = Window::headings();
+    w.rt.click("table-0-col-1");
+    w.choose("currency");
+    w.rt.click("table-0-B2");
+    w.choose("delete");
+    w.rt.update(|s, _| {
+        s.project_mut()
+            .keep_rows(0, 1, Some(filters::Keep::only("".into())));
+    });
+    w.rt.frame(FRAME);
+    w.keys("123");
+    assert!(w.rt.state.editing.is_some());
+    w.rt.take_announcements();
+    w
+}
+
+#[test]
+fn fx4_menu_commands_do_not_follow_a_hidden_edited_row() {
+    for (id, shortcut) in [
+        ("note", false),
+        ("bold", false),
+        ("row-above", false),
+        ("add-chart", false),
+        ("add-chart", true),
+        ("quick", true),
+    ] {
+        let mut w = filtered_draft();
+        let before = w.rt.state.project().tables[0].sheet.style(Pos::new(1, 0));
+        if shortcut {
+            let mut key: KeyEvent = Key::Command('k').into();
+            if id == "add-chart" {
+                key.mods = rune::Mods::SHIFT;
+            }
+            w.rt.key(key);
+            w.rt.frame(FRAME);
+        } else {
+            w.choose(id);
+        }
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[0].sheet.input(B2), "123", "{id}");
+        assert_eq!(p.tables[0].rows, 6, "{id}");
+        assert!(p.charts.is_empty(), "{id}");
+        assert_eq!(p.tables[0].sheet.style(Pos::new(1, 0)), before, "{id}");
+        assert!(w.rt.state.editing.is_none(), "{id}");
+        assert!(w.rt.state.noting.is_none(), "{id}");
+        assert!(w.rt.state.quick.is_none(), "{id}");
+        assert_eq!(
+            w.rt.state.notice,
+            Some("The selection changed. Choose the command again."),
+            "{id}"
+        );
+        assert!(w.rt.take_announcements().iter().any(|(text, region)| {
+            text == "The selection changed. Choose the command again."
+                && *region == rune::LiveRegion::Assertive
+        }));
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "", "{id}");
+    }
+}
+
+#[test]
+fn fx4_direct_format_and_note_share_the_commit_guard() {
+    for id in ["bold", "note"] {
+        let mut w = filtered_draft();
+        let before = w.rt.state.project().tables[0].sheet.style(Pos::new(1, 0));
+        w.rt.update(|s, tx| match id {
+            "bold" => s.format(id, tx),
+            _ => s.command(id, tx),
+        });
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.style(Pos::new(1, 0)),
+            before
+        );
+        assert!(w.rt.state.noting.is_none());
+        assert_eq!(
+            w.rt.state.notice,
+            Some("The selection changed. Choose the command again.")
+        );
+    }
+    let mut w = filtered_draft();
+    let mut key: KeyEvent = Key::Command('m').into();
+    key.mods = rune::Mods::ALT;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.noting.is_none());
+    assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+    let mut w = filtered_draft();
+    w.choose("inspector");
+    w.rt.click("format-style");
+    w.rt.frame(FRAME);
+    assert!(w.rt.popup_menu().is_none() && w.rt.state.menu.is_none());
+    assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+}
+
+#[test]
+fn fx4_commands_keep_editing_and_formatting_as_separate_undo_steps() {
+    let mut w = Window::headings();
+    w.rt.click("table-0-B2");
+    w.keys("123");
+    w.choose("bold");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(B2), "123");
+    assert!(p.tables[0].sheet.style(B2).bold);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    assert!(!w.rt.state.project().tables[0].sheet.style(B2).bold);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn fx4_looking_around_and_styling_text_keep_the_draft() {
+    let mut w = Window::headings();
+    w.rt.click("table-0-B2");
+    w.keys("123");
+    w.choose("sidebar");
+    w.choose("zoom-out");
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "123");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    let mut w = Window::headings();
+    w.choose("add-text");
+    w.keys("Draft");
+    let before = w.rt.state.project().charts[0].style.bold;
+    w.choose("bold");
+    assert_eq!(w.rt.state.wording.as_ref().unwrap().text.text, "Draft");
+    assert_ne!(w.rt.state.project().charts[0].style.bold, before);
+}
+
+#[test]
+fn fx4_open_menus_keep_object_ids_not_reused_indices() {
+    let mut w = Window::headings();
+    w.choose("add-chart");
+    w.rt.click("arrange");
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| {
+        s.project_mut().charts[0].id = Uuid::new_v4();
+    });
+    let before = w.rt.state.project().charts[0].position.get();
+    w.pick("gather");
+    assert_eq!(w.rt.state.project().charts[0].position.get(), before);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The selection changed. Choose the command again.")
+    );
+}

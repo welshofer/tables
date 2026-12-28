@@ -1096,13 +1096,14 @@ impl Canvas {
             return true;
         }
         if let Key::Command(c @ ('f' | 'g' | 'k')) = ev.key {
-            self.finish(true, tx);
-            match c {
-                'f' => self.show_find(false, tx),
-                'g' => self.find_next(ev.mods.shift, tx),
-                _ if ev.mods.shift => self.quick_action(Some("add-chart"), tx),
-                _ => self.show_quick(tx),
-            }
+            let id = match (c, ev.mods.shift) {
+                ('f', _) => "find",
+                ('g', false) => "find-next",
+                ('g', true) => "find-previous",
+                ('k', true) => "add-chart",
+                _ => "quick",
+            };
+            self.act(id, tx);
             return true;
         }
         if self.editing.is_some() || tx.text_focused() {

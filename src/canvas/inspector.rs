@@ -91,13 +91,6 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool
                         tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
                         return;
                     }
-                    s.finish(true, tx);
-                    let p = s.project();
-                    if target != (p.id, p.tables[p.active.0].id, p.range()) {
-                        s.notice = Some("The selection changed. Choose the format again.");
-                        tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
-                        return;
-                    }
                     s.act(id, tx);
                 } else if let Some(place) = s.editing {
                     tx.focus(place.key(), true);

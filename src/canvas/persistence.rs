@@ -45,7 +45,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 25 column and bar charts had no typed value-axis limits.
 // Before 26 charts and text boxes could not be locked.
 // Before 27 pivot layout could not be chosen.
-pub(super) const VERSION: u32 = 27;
+pub(super) const VERSION: u32 = 28;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -1076,7 +1076,7 @@ impl Canvas {
             tx.wake_at(clock + 0.05);
             return completed;
         }
-        if !store.dirty {
+        if !store.dirty || self.slider_drag.is_some() {
             return completed;
         }
         let limit = store.first_dirty.unwrap_or(clock) + SAVE_WITHIN;

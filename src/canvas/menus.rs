@@ -229,6 +229,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Checkbox", "checkbox", ""),
             Do("Star Rating", "rating", ""),
             Do("Stepper", "stepper", ""),
+            Do("Slider", "slider", ""),
             Do("Pop-Up Menu", "choices", ""),
             Line,
             Do("Highlight Cells…", "highlight", ""),
@@ -799,6 +800,12 @@ impl Canvas {
             "text" => format(Format::Text),
             "checkbox" => format(Format::Checkbox),
             "rating" => format(Format::Rating),
+            "slider" => Some(
+                cells
+                    && style
+                        .control
+                        .is_some_and(|c| c.kind() == crate::engine::NumericKind::Slider),
+            ),
             "stepper" => Some(
                 cells
                     && style
@@ -1215,6 +1222,7 @@ impl Canvas {
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),
             "stepper" => self.add_stepper(tx),
+            "slider" => self.add_slider(tx),
             "bold" | "italic" | "underline" | "strike" | "bigger" | "smaller" | "left"
             | "center" | "right" | "auto" | "number" | "currency" | "percent" | "date" | "text"
             | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),

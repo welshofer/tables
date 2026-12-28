@@ -33,7 +33,7 @@ impl Canvas {
         if self.refuse_locked(self.project().tables[i].locked, tx) {
             return;
         }
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.project_mut().leave_overview();
         let room = self.world_viewport();
         let p = self.project_mut();

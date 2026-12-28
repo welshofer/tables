@@ -316,7 +316,7 @@ impl Canvas {
         }
         self.end_rename(true);
         self.finish(true, tx);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         let p = self.project();
         let ([x, y], [px, py]) = (p.logical(dropped.unwrap_or_default()), p.pan.get());
         let mut next = dropped.map(|_| [x - px, y - py].map(|v| v.max(0.0)));

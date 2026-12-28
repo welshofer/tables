@@ -488,7 +488,7 @@ impl Canvas {
                 if d.phase == Phase::Down {
                     self.end_rename(true);
                     self.finish(true, tx);
-                    self.deselect_chart();
+                    self.deselect_chart(tx);
                     tx.blur();
                 }
                 self.pressing = d.phase != Phase::Up;
@@ -518,7 +518,7 @@ impl Canvas {
             self.panning = table.is_none();
             d.data_xy = self.project().pan.get();
             if let Some(i) = table {
-                self.deselect_chart();
+                self.deselect_chart(tx);
                 if !self.is_typing() {
                     tx.blur();
                 }
@@ -595,9 +595,8 @@ impl Canvas {
                 tx.blur();
             }
             self.end_note();
-            self.end_text();
+            self.deselect_chart(tx);
             self.end_caption(true);
-            self.deselect_chart();
             if table.is_some() {
                 self.finish(true, tx);
                 tx.blur();
@@ -637,7 +636,7 @@ impl Canvas {
         if dragging || self.resizing.is_some() || self.project().tables[i].pivot.is_some() {
             return;
         }
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.end_rename(true);
         self.finish(true, tx);
         self.raise(i);
@@ -673,7 +672,7 @@ impl Canvas {
         }
         if d.phase == Phase::Down {
             self.notice = None;
-            self.deselect_chart();
+            self.deselect_chart(tx);
             self.end_rename(true);
             self.finish(true, tx);
             self.project_mut().far = None;

@@ -205,7 +205,7 @@ impl Canvas {
             return;
         };
         self.spelling.last = Some((p.id, hit.clone(), b));
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.project_mut().leave_overview();
         match hit {
             Hit::Title(id) => {

@@ -228,7 +228,7 @@ impl Canvas {
                 self.pointer(i, target, press, tx);
             }
         } else {
-            self.deselect_chart();
+            self.deselect_chart(tx);
             self.end_rename(true);
             self.finish(true, tx);
             tx.blur();

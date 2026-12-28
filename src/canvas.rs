@@ -847,6 +847,7 @@ impl Canvas {
             || self.splitting.is_some()
             || self.renaming.is_some()
             || self.resizing.is_some()
+            || !self.drag_origins.is_empty()
             || self.pull.is_some()
             || self.moving.is_some()
             || self.slider_drag.is_some()
@@ -970,7 +971,7 @@ impl Canvas {
         let mut table = self.settings.values.blank(&self.new_table_name());
         let i = self.project().tables.len();
         table.tint = Table::tint_for(i);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         table.position.set(
             self.project()
                 .place_object(table.size(), self.world_viewport()),
@@ -987,7 +988,7 @@ impl Canvas {
     }
 
     fn begin_rename(&mut self, i: usize, tx: &mut Tx) {
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.raise(i);
         self.rename(Rename::Table(i), tx);
     }
@@ -1199,7 +1200,7 @@ impl Canvas {
         self.end_size(commit, tx);
         self.end_range(commit, tx);
         self.end_note();
-        self.end_text();
+        self.end_text(tx);
         if self.editing.take().is_none() {
             return;
         }
@@ -1221,7 +1222,7 @@ impl Canvas {
     }
 
     fn select_all_tables(&mut self, tx: &mut Tx) {
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project_mut();

@@ -82,7 +82,7 @@ impl Canvas {
             return;
         }
         if d.phase == Phase::Down {
-            self.deselect_chart();
+            self.deselect_chart(tx);
             self.end_rename(true);
             self.finish(true, tx);
             self.raise(i);

@@ -424,7 +424,7 @@ impl Canvas {
 
     pub(super) fn table_menu(&mut self, i: usize, at: impl Into<rune::PopupAnchor>, tx: &mut Tx) {
         self.end_rename(true);
-        self.deselect_chart();
+        self.deselect_chart(tx);
         self.finish(true, tx);
         self.notice = None;
         tx.blur();
@@ -484,7 +484,7 @@ impl Canvas {
             if p != s.current {
                 s.switch_project(p, tx);
             }
-            s.deselect_chart();
+            s.deselect_chart(tx);
             s.project_mut().selected = tables;
             match id {
                 Some("rename-table") => {

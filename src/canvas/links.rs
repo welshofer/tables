@@ -220,7 +220,7 @@ impl Canvas {
                 if self.link_press.is_some()
                     && let Target::Cell(at) = target
                 {
-                    self.deselect_chart();
+                    self.deselect_chart(tx);
                     self.raise(i);
                     let p = self.project_mut();
                     p.selected.clear();

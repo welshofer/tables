@@ -48,7 +48,9 @@ impl Canvas {
         let Some(control) = cell.style.control else {
             return;
         };
-        let old = match p.results.value(i, at) {
+        let value = p.results.value(i, at);
+        let empty = value == Value::Empty;
+        let old = match value {
             _ if cell.is_formula() => {
                 self.notice = Some("A formula sets this cell.");
                 return;
@@ -61,12 +63,22 @@ impl Canvas {
             }
         };
         let [min, max, _] = control.values();
-        if old < min || old > max {
+        if !empty && (old < min || old > max) {
             self.notice = Some("This value is outside the stepper’s limits.");
             return;
         }
-        let next = control.next(old, by);
-        if next == old {
+        if (by > 0 && old >= max) || (by < 0 && old <= min) {
+            self.number_open = Some((p.id, id, at));
+            return;
+        }
+        let next = if empty && old < min {
+            min
+        } else if empty && old > max {
+            max
+        } else {
+            control.next(old, by)
+        };
+        if next == old && !empty {
             self.number_open = Some((p.id, id, at));
             return;
         }

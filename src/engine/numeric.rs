@@ -67,7 +67,26 @@ impl NumericControl {
     pub fn kind(self) -> NumericKind {
         self.kind
     }
+    pub fn changed(self, field: usize, value: f64) -> Result<Self, &'static str> {
+        let mut values = self.values();
+        *values
+            .get_mut(field)
+            .ok_or("Choose Minimum, Maximum or Step.")? = value;
+        Self::new(self.kind, values)
+    }
     pub fn next(self, value: f64, by: i8) -> f64 {
-        (value + f64::from(by) * self.step).clamp(self.min, self.max)
+        let places = |n: f64| {
+            n.to_string()
+                .split_once('.')
+                .map_or(0, |(_, s)| s.len() as i32)
+        };
+        let next = value + f64::from(by) * self.step;
+        let scale = 10f64.powi(places(value).max(places(self.step)));
+        let next = if scale.is_finite() && (next * scale).abs() < 2f64.powi(53) {
+            (next * scale).round() / scale
+        } else {
+            next
+        };
+        next.clamp(self.min, self.max)
     }
 }

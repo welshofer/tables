@@ -947,8 +947,12 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
-            "undo" => self.sizing.is_some() || self.history.can_undo(),
-            "redo" => self.sizing.is_some() || self.history.can_redo(),
+            "undo" => {
+                self.sizing.is_some() || self.number_draft.is_some() || self.history.can_undo()
+            }
+            "redo" => {
+                self.sizing.is_some() || self.number_draft.is_some() || self.history.can_redo()
+            }
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
@@ -1008,7 +1012,8 @@ impl Canvas {
                 | "fit"
                 | "help"
         ) || (self.wording.is_some() && styles(id))
-            || (self.sizing.is_some() && matches!(id, "undo" | "redo"))
+            || ((self.sizing.is_some() || self.number_draft.is_some())
+                && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
         if !looking && !id.starts_with("zoom-") {
             if !self.finish_command(tx) || !self.can_act(id, tx) {

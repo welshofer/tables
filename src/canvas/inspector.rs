@@ -332,12 +332,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .flatten(),
         )
         .children(numerals::panel(current, t))
-        .children(style.control.map(|c| {
-            let [min, max, step] = c.values();
-            text(format!("Range: {min}–{max}. Step: {step}."))
-                .font(font(12.0, 400.0))
-                .color(t.muted)
-        }))
+        .children(super::number_options::controls(s, t))
         .children(custom_formats::panel(s, t))
         .children(menu.map(|own| controls::list(s, own, t)))
         .child(

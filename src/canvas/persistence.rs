@@ -1085,6 +1085,7 @@ impl Canvas {
             || self.renaming.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
+            || self.number_draft.is_some()
         {
             "Editing"
         } else if store.dirty {

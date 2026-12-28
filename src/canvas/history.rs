@@ -453,8 +453,9 @@ impl Canvas {
     }
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
-        if self.sizing.is_some() {
+        if self.sizing.is_some() || self.number_draft.is_some() {
             self.end_size(false, tx);
+            self.end_number_field(false, tx);
             tx.blur();
             tx.instant();
             return;

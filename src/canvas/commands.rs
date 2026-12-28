@@ -246,6 +246,7 @@ impl Canvas {
             self.notice = None;
             if !self.pressing {
                 self.end_size(true, tx);
+                self.end_number_field(true, tx);
             }
         }
         self.pressing = d.phase != Phase::Up && !d.cancelled;

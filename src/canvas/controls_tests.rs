@@ -2,6 +2,228 @@ use super::*;
 use crate::engine::pattern::Pattern;
 use crate::engine::{Format, Value};
 
+impl Window {
+    fn number_field(&mut self, field: usize, input: &str) {
+        let key = format!("number-field-{field}");
+        self.reveal_control(&key);
+        self.rt.click(&key);
+        self.shortcut('a');
+        self.keys(input);
+    }
+}
+
+#[test]
+fn tb4b_limits_steps_decimal_values_undo_and_saving() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("0.2\n=A2*2\n");
+    w.act_on("A2", "A2", "stepper");
+    w.rt.click("inspector-toggle");
+    w.number_field(0, "-1\n");
+    w.number_field(1, "2\n");
+    w.number_field(2, "0.1\n");
+    w.press(Key::Enter);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["0.3"]);
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 2)),
+        Value::Num(0.6)
+    );
+    w.shortcut('z');
+    assert_eq!(w.holds("A2:A2"), ["0.2"]);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 1))
+            .control
+            .unwrap()
+            .values()[2],
+        1.0
+    );
+    w.act("redo");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 1))
+            .control
+            .unwrap()
+            .values(),
+        [-1.0, 2.0, 0.1]
+    );
+}
+
+#[test]
+fn tb4b_selected_controls_keep_other_settings_and_hidden_rows() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("A2", "B3", "stepper");
+    w.rt.click("table-2-A2");
+    w.rt.click("inspector-toggle");
+    w.number_field(1, "5\n");
+    w.rt.click("table-2-B2");
+    w.number_field(1, "10\n");
+    w.number_field(2, "2\n");
+    w.menu("table-2-row-2", "hide-rows");
+    w.drag(w.at("table-2-A2"), w.at("table-2-B2"));
+    w.number_field(0, "-1\n");
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(
+        t.sheet.style(Pos::new(0, 1)).control.unwrap().values(),
+        [-1.0, 5.0, 1.0]
+    );
+    assert_eq!(
+        t.sheet.style(B2).control.unwrap().values(),
+        [-1.0, 10.0, 2.0]
+    );
+    assert_eq!(
+        t.sheet.style(Pos::new(0, 2)).control.unwrap().values(),
+        [0.0, 100.0, 1.0]
+    );
+    w.number_field(0, "7\n");
+    assert!(w.rt.state.notice.unwrap().contains("minimum"));
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .unwrap()
+            .values()[0],
+        -1.0
+    );
+    w.number_field(2, "1\n");
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .unwrap()
+            .values()[2],
+        1.0
+    );
+}
+
+#[test]
+fn tb4b_column_headers_expose_settings_and_positive_limits_start_blank_counters() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A1");
+    w.keys("Quantity\n");
+    w.act_on("A2", "A4", "stepper");
+    w.rt.click("table-2-col-0");
+    w.rt.click("inspector-toggle");
+    w.number_field(0, "3\n");
+    w.number_field(1, "5\n");
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(0, 0)),
+        "Quantity"
+    );
+    w.rt.click("table-2-A2");
+    w.press(Key::Enter);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["3"]);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["4"]);
+}
+
+#[test]
+fn tb4b_a_blank_counter_can_start_at_a_positive_minimum() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("A2", "A2", "stepper");
+    w.rt.click("inspector-toggle");
+    w.press(Key::Enter);
+    w.press(Key::Down);
+    assert_eq!(w.holds("A2:A2"), [""]);
+    w.number_field(0, "1\n");
+    w.press(Key::Enter);
+    w.press(Key::Down);
+    assert_eq!(w.holds("A2:A2"), [""]);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["1"]);
+}
+
+#[test]
+fn tb4b_unchanged_decimal_spelling_does_not_recalculate_other_cells() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-B2");
+    w.keys("=RAND()\n");
+    w.act_on("A2", "A2", "stepper");
+    w.rt.click("inspector-toggle");
+    let before = w.rt.state.project().results.value(2, B2);
+    w.number_field(2, "1.0\n");
+    assert_eq!(w.rt.state.project().results.value(2, B2), before);
+}
+
+#[test]
+fn tb4b_invalid_unchanged_cancelled_and_stale_settings_do_not_mutate_cells() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("A2", "A2", "stepper");
+    w.rt.click("inspector-toggle");
+    w.number_field(1, "20\n");
+    let before = w.rt.state.project().tables[2].sheet.clone();
+    for (field, text) in [
+        (0, "21\n"),
+        (1, "-1\n"),
+        (2, "0\n"),
+        (2, "NaN\n"),
+        (0, "10\x1b"),
+        (0, "0.0\n"),
+    ] {
+        w.number_field(field, text);
+        assert!(w.rt.state.project().tables[2].sheet.same(&before));
+        assert!(w.rt.state.number_draft.is_none());
+    }
+    w.number_field(2, "3");
+    w.shortcut('z');
+    assert!(w.rt.state.project().tables[2].sheet.same(&before));
+    w.number_field(2, "3");
+    w.rt.update(|s, tx| {
+        s.project_mut().tables.swap(1, 2);
+        s.end_number_field(true, tx);
+    });
+    assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+    assert!(w.rt.state.project().tables[1].sheet.same(&before));
+}
+
+#[test]
+fn tb4b_clicking_another_cell_commits_the_setting_and_undo_cancels_only_a_draft() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("A2", "A2", "stepper");
+    w.rt.click("inspector-toggle");
+    w.number_field(1, "30");
+    w.rt.click("table-2-B2");
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 1))
+            .control
+            .unwrap()
+            .values()[1],
+        30.0
+    );
+    w.keys("42\n");
+    w.rt.click("table-2-A2");
+    w.number_field(0, "bad");
+    w.act("undo");
+    assert!(w.rt.state.number_draft.is_none());
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "42");
+    w.number_field(2, "0");
+    w.rt.click("canvas");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.notice.unwrap().contains("step"));
+    w.number_field(2, "1.0\n");
+    assert!(w.rt.state.notice.is_none());
+}
+
 #[test]
 fn tb4a_stepper_mouse_keyboard_limits_formulas_and_undo() {
     let mut w = Window::open();

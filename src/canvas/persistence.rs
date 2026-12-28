@@ -767,6 +767,10 @@ impl Canvas {
     }
 
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        #[cfg(target_os = "macos")]
+        let scripted = self.script_poll(clock, tx);
+        #[cfg(not(target_os = "macos"))]
+        let scripted = false;
         let p = &self.projects[self.current];
         let _ = self.ranging.take_if(|d| d.at(p).is_none());
         let made_way = self.record();
@@ -776,7 +780,7 @@ impl Canvas {
         self.live_start();
         let hushed = self.hush(clock, tx);
         let released = self.release_sidebar(clock, tx);
-        self.autosave(clock, tx) || hushed || moved || made_way || released
+        self.autosave(clock, tx) || hushed || moved || made_way || released || scripted
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {

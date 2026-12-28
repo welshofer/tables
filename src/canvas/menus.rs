@@ -771,7 +771,11 @@ impl Canvas {
             return false;
         }
         if self.scripts.editor.is_some() {
-            return matches!(id, "script-new" | "script-edit" | "script-copy");
+            return match id {
+                "script-new" | "script-edit" => !self.scripts.running(),
+                "script-copy" => true,
+                _ => false,
+            };
         }
         #[cfg(target_os = "macos")]
         if self.google.open {

@@ -21,14 +21,51 @@ pub(super) struct Editor {
     pub id: Uuid,
     pub name: TextEdit,
     pub source: TextEdit,
+    pub output: String,
+    pub error: Option<(u32, String)>,
     query: TextEdit,
-    message: String,
+    pub(super) message: String,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub saved: Vec<Script>,
     pub editor: Option<Editor>,
+    #[cfg(target_os = "macos")]
+    pub run: Option<super::script_run::Run>,
+    #[cfg(target_os = "macos")]
+    pub calling: bool,
+    #[cfg(target_os = "macos")]
+    pub agent_run: bool,
+    #[cfg(target_os = "macos")]
+    pub last: Option<serde_json::Value>,
+}
+
+impl State {
+    #[cfg(target_os = "macos")]
+    pub(super) fn output(&self) -> serde_json::Value {
+        if !self.running()
+            && let Some(last) = &self.last
+        {
+            return last.clone();
+        }
+        let Some(e) = &self.editor else {
+            return self.last.clone().unwrap_or_else(
+                || serde_json::json!({"running":false,"script":null,"output":"","error":null}),
+            );
+        };
+        serde_json::json!({
+            "running":self.running(),"script":e.id,"name":e.name.text,"output":e.output,
+            "error":e.error.as_ref().map(|(line,message)| serde_json::json!({"line":line,"message":message})),
+        })
+    }
+
+    pub(super) fn running(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.run.is_some();
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
 }
 
 impl Canvas {
@@ -56,6 +93,9 @@ impl Canvas {
     }
 
     pub(super) fn edit_script(&mut self, id: Uuid, tx: &mut Tx) {
+        if self.scripts.running() {
+            return;
+        }
         if self.scripts.editor.as_ref().is_some_and(|e| e.id == id) {
             self.commit_script_name(tx);
             tx.focus_in("script-code", "input", false);
@@ -72,6 +112,8 @@ impl Canvas {
             id,
             name: TextEdit::new(&script.name),
             source: TextEdit::new(&script.source),
+            output: String::new(),
+            error: None,
             query: TextEdit::new(""),
             message: "Write a script, then use Copy Script to see its Terminal command.".into(),
         });
@@ -103,7 +145,7 @@ impl Canvas {
         self.changed();
     }
 
-    fn commit_script_name(&mut self, tx: &mut Tx) {
+    pub(super) fn commit_script_name(&mut self, tx: &mut Tx) {
         if self.script_name_error().is_none()
             && let Some(e) = &self.scripts.editor
             && let Some(script) = self.scripts.saved.iter_mut().find(|s| s.id == e.id)
@@ -114,6 +156,22 @@ impl Canvas {
     }
 
     pub(super) fn close_script(&mut self, tx: &mut Tx) {
+        #[cfg(target_os = "macos")]
+        {
+            let running = self.scripts.running();
+            self.stop_script(tx);
+            self.scripts.run = None;
+            if running {
+                if let Some(e) = &mut self.scripts.editor {
+                    e.error = Some((0, "The script was stopped.".into()));
+                    e.output
+                        .push_str("The script was stopped. Changes already made were kept.\n");
+                }
+                self.scripts.last = None;
+                self.scripts.last = Some(self.scripts.output());
+            }
+            self.scripts.agent_run = false;
+        }
         self.commit_script_name(tx);
         self.scripts.editor = None;
         let (i, at) = self.project().active;
@@ -143,6 +201,8 @@ impl Canvas {
             return false;
         }
         match ev.key {
+            #[cfg(target_os = "macos")]
+            Key::Escape if self.scripts.running() => self.stop_script(tx),
             Key::Command('s') => self.commit_script_name(tx),
             Key::Command('f') => tx.focus("script-find", true),
             Key::Enter if tx.focused() == Some("script-find") => self.find_script(tx),
@@ -194,6 +254,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .key("script-name")
         .label("Script Name")
         .single_line()
+        .read_only(s.scripts.running())
         .grow(1.0)
         .min_w(0.0)
         .h(30.0)
@@ -218,6 +279,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .language("javascript")
         .height((h - 220.0).clamp(96.0, 390.0))
         .indent_with_tab(false)
+        .read_only(s.scripts.running())
         .text_highlights({
             let (a, b) = e.source.range();
             (a != b && e.source.text.get(a..b) == Some(e.query.text.as_str()))
@@ -248,6 +310,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         let id = script.id;
         list = list.child(
             ui::button(t, &format!("script-edit-{id}"), &script.name)
+                .disabled(s.scripts.running())
                 .w_full()
                 .child(
                     text(script.name.clone())

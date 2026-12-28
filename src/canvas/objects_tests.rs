@@ -507,6 +507,132 @@ fn a_deletion_says_what_it_left_without_an_answer_until_someone_moves_on() {
 }
 
 #[test]
+fn fx10_deletion_counts_dynamic_and_address_only_readers_once() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(2, 1), "=B2*2");
+        let t = &mut p.tables[1];
+        t.sheet = Sheet::default();
+        (t.cols, t.rows) = (3, 4);
+        for (at, input) in [
+            (Pos::new(0, 0), "=INDIRECT(\"Revenue::B2\")"),
+            (Pos::new(0, 1), "=FORMULATEXT(Revenue::C2)"),
+            (Pos::new(0, 2), "=FORMULATEXT(INDIRECT(\"Revenue::C2\"))"),
+            (Pos::new(0, 3), "Revenue::B2"),
+            (Pos::new(1, 0), "=INDIRECT(A4)"),
+            (
+                Pos::new(1, 1),
+                "=SUM(Revenue::B2,INDIRECT(\"Revenue::B3\"))",
+            ),
+            (Pos::new(1, 2), "=IF(FALSE,INDIRECT(\"Revenue::B2\"),7)"),
+            (Pos::new(2, 0), "Revenue::B2"),
+            (Pos::new(2, 1), "=\"Revenue::B2\""),
+            (Pos::new(2, 3), "=FORMULATEXT(C2)"),
+        ] {
+            t.sheet.enter(at, input);
+        }
+        t.sheet.restyle(Rect::cell(Pos::new(2, 2)), |style| {
+            style.format = Format::Text;
+        });
+        t.sheet.enter(Pos::new(2, 2), "=INDIRECT(\"Revenue::B2\")");
+        t.hidden_rows.insert(1);
+        t.hidden_cols.insert(1);
+        p.recalculate();
+    });
+    w.wait_save();
+    drop(w);
+    let mut w = file.open();
+    w.rt.set_system_screen_reader(true);
+    let before = w.rt.state.project().results.value(1, Pos::new(0, 2));
+    assert_eq!(before, crate::engine::Value::text("=B2*2"));
+    w.rt.click("table-0-title");
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Deleted “Revenue”. 5 formulas still read it."
+    );
+    assert_eq!(
+        w.rt.state.project().results.display(0, Pos::new(0, 2)),
+        "#REF!"
+    );
+    assert_eq!(w.rt.state.project().results.display(0, Pos::new(1, 2)), "7");
+    w.shortcut('z');
+    assert_eq!(w.names(), ["Revenue", "Summary"]);
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 2)),
+        before
+    );
+}
+
+#[test]
+fn fx10_changed_indirect_selectors_and_undo_refresh_the_deletion_count() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(2, 1), "=1");
+        let t = &mut p.tables[1];
+        t.sheet = Sheet::default();
+        (t.cols, t.rows) = (3, 3);
+        for (at, input) in [
+            (Pos::new(0, 0), "Revenue::C2"),
+            (Pos::new(0, 1), "=1"),
+            (Pos::new(1, 0), "=FORMULATEXT(INDIRECT(A1))"),
+            (Pos::new(2, 0), "=INDIRECT(A1)"),
+        ] {
+            t.sheet.enter(at, input);
+        }
+        p.recalculate();
+    });
+    w.rt.click("table-1-A1");
+    w.keys("Summary::A2\n");
+    w.rt.click("table-0-title");
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Deleted “Revenue”."
+    );
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.nth(1).sheet.input(Pos::new(0, 0)), "Revenue::C2");
+    w.rt.frame(0.6);
+    w.rt.click("table-0-title");
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Deleted “Revenue”. 2 formulas still read it."
+    );
+}
+
+#[test]
+fn fx10_address_only_reads_do_not_become_circular_value_dependencies() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[1].sheet = Sheet::default();
+        p.tables[1]
+            .sheet
+            .enter(B2, "=FORMULATEXT(INDIRECT(\"Revenue::C2\"))");
+        p.tables[0]
+            .sheet
+            .enter(Pos::new(2, 1), "=FORMULATEXT(Summary::B2)");
+        p.recalculate();
+    });
+    assert_eq!(
+        w.rt.state.project().results.value(1, B2),
+        crate::engine::Value::text("=FORMULATEXT(Summary::B2)")
+    );
+    w.rt.click("table-0-title");
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Deleted “Revenue”. One formula still reads it."
+    );
+}
+
+#[test]
 fn deleting_every_table_leaves_a_blank_one_that_can_be_saved() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

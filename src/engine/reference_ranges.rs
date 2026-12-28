@@ -18,6 +18,7 @@ pub(crate) struct Trace {
     reads: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
     certain: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
     ranges: RefCell<BTreeMap<usize, Res<Rect>>>,
+    addresses: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
 }
 
 impl Trace {
@@ -41,6 +42,20 @@ impl Trace {
             self.certain.replace(self.reads.borrow().clone());
         }
         self.pending.set(self.pending.get() + 1);
+    }
+
+    pub(super) fn address(&self, r: Rect) {
+        if self.reading.get() {
+            self.addresses.borrow_mut().insert((r.min, r.max));
+        }
+    }
+
+    pub(super) fn addresses(&self) -> Vec<Rect> {
+        self.addresses
+            .take()
+            .into_iter()
+            .map(|(min, max)| Rect::new(min, max))
+            .collect()
     }
 
     pub(super) fn formatted<T>(&self, f: impl FnOnce() -> T) -> T {

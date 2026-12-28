@@ -1000,6 +1000,7 @@ impl Calc {
     fn forget(&mut self, p: Pos) {
         self.values.remove(&p);
         self.links.remove(&p);
+        self.references.addresses.remove(&p);
     }
 
     pub fn value(&self, p: Pos) -> Value {
@@ -1048,6 +1049,7 @@ impl Calc {
         self.values.clear();
         self.links.clear();
         self.references.reads.clear();
+        self.references.addresses.clear();
         self.last_summary.set(None);
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
@@ -1143,6 +1145,7 @@ impl Calc {
                     let trace = Trace::new();
                     self.compute(p, &formulas[&p], sheet, now, Some(&trace));
                     pending |= trace.pending.get() > 0;
+                    self.references.addresses.insert(p, trace.addresses());
                     self.references.reads.insert(p, trace.finish());
                 }
                 if pending {
@@ -1156,6 +1159,7 @@ impl Calc {
             let (computed, link) = self.compute(p, formula, sheet, now, trace.as_ref());
             if let Some(trace) = trace {
                 let pending = trace.pending.get() > 0;
+                self.references.addresses.insert(p, trace.addresses());
                 self.references.reads.insert(p, trace.finish());
                 if pending {
                     self.defer(&members, formulas, &mut waiting);

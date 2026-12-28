@@ -75,6 +75,8 @@ pub(super) struct Chart {
     pub(super) range: Rect,
     /// It shows all columns or all rows of a pivot table, and so it does when there are more.
     pub(super) whole: [bool; 2],
+    /// Category columns retained when a pivot becomes an ordinary table.
+    pub(super) pivot_labels: Option<Vec<u32>>,
     pub(super) position: Live<[f32; 2]>,
     pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
@@ -105,6 +107,7 @@ impl Chart {
             table,
             range,
             whole: [false; 2],
+            pivot_labels: None,
             position: Live::new(position),
             size: SIZE,
             unlinked: false,
@@ -126,6 +129,7 @@ impl Chart {
     pub(super) fn unlink(&mut self) {
         self.unlinked = true;
         self.series = None;
+        self.pivot_labels = None;
         self.table = 0;
         self.range = Rect::cell(Pos::new(0, 0));
     }
@@ -141,6 +145,7 @@ impl Chart {
             table,
             range,
             whole,
+            pivot_labels,
             position,
             size,
             unlinked,
@@ -159,6 +164,7 @@ impl Chart {
             && *locked == other.locked
             && *shape == other.shape
             && (*range, *whole) == (other.range, other.whole)
+            && *pivot_labels == other.pivot_labels
             && position.get() == other.position.get()
             && *size == other.size
             && *unlinked == other.unlinked
@@ -177,8 +183,17 @@ impl Chart {
     }
 
     pub(super) fn set_source(&mut self, table: usize, range: Rect, whole: [bool; 2]) {
+        if (self.table, self.range) != (table, range) {
+            self.pivot_labels = None;
+        }
         self.series = self.series_in(table, range);
         (self.table, self.range, self.whole, self.unlinked) = (table, range, whole, false);
+    }
+
+    fn labels_for(&self, table: usize, range: Rect) -> Option<&[u32]> {
+        ((self.table, self.range) == (table, range))
+            .then(|| self.pivot_labels.as_deref())
+            .flatten()
     }
 }
 
@@ -189,6 +204,7 @@ impl Clone for Chart {
             title: self.title.clone(),
             axis_titles: self.axis_titles.clone(),
             plot: self.plot.clone(),
+            pivot_labels: self.pivot_labels.clone(),
             ..*self
         }
     }
@@ -248,6 +264,9 @@ impl Project {
                 chart.range = moved;
                 if edit.cols {
                     chart.series = chart.series.and_then(|c| edit.moved(c));
+                    if let Some(labels) = &mut chart.pivot_labels {
+                        *labels = labels.iter().filter_map(|&c| edit.moved(c)).collect();
+                    }
                 }
             } else {
                 chart.unlink();
@@ -494,7 +513,7 @@ pub(super) fn highlights<'a>(
         if !chart.kind.radial() {
             return None;
         }
-        let plot = Plot::for_kind(p, i, range, chart.kind);
+        let plot = Plot::for_kind(p, i, range, chart.kind, chart.labels_for(i, range));
         let column = plot.radial_column(chart)?;
         let labels = !plot.series.contains(&range.min.col) || plot.date_labels;
         Some((column, labels, plot.slice_colors(column, t)))
@@ -521,6 +540,7 @@ struct Plot<'a> {
     series: Vec<u32>,
     rows: Vec<u32>,
     categories: Vec<String>,
+    labels: Option<&'a [u32]>,
     min: f64,
     max: f64,
     unit: Format,
@@ -530,13 +550,14 @@ struct Plot<'a> {
     kind: ChartKind,
 }
 
-pub(super) fn numeric_series(p: &Project, table: usize, range: Rect) -> Vec<u32> {
+pub(super) fn numeric_series(p: &Project, c: &Chart) -> Vec<u32> {
     // Explicit Values choices include temporal columns, too.
-    Plot::for_kind(p, table, range, ChartKind::Pie).series
+    let labels = c.pivot_labels.as_deref();
+    Plot::for_kind(p, c.table, c.range, ChartKind::Pie, labels).series
 }
 
 pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
-    Plot::for_kind(p, c.table, c.range, c.kind).radial_column(c)
+    Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref()).radial_column(c)
 }
 
 /// The rows a chart of these cells would show.
@@ -548,7 +569,7 @@ pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
 #[cfg(test)]
 pub(super) fn categories(p: &Project, i: usize) -> Vec<String> {
     let c = &p.charts[i];
-    let plot = Plot::for_kind(p, c.table, c.range, c.kind);
+    let plot = Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref());
     plot.rows.iter().map(|&row| plot.category(row)).collect()
 }
 
@@ -572,11 +593,18 @@ pub(super) fn spans(
 }
 
 impl<'a> Plot<'a> {
+    #[cfg(test)]
     fn new(p: &'a Project, table: usize, range: Rect) -> Self {
-        Self::for_kind(p, table, range, ChartKind::Column)
+        Self::for_kind(p, table, range, ChartKind::Column, None)
     }
 
-    fn for_kind(p: &'a Project, table: usize, range: Rect, kind: ChartKind) -> Self {
+    fn for_kind(
+        p: &'a Project,
+        table: usize,
+        range: Rect,
+        kind: ChartKind,
+        labels: Option<&'a [u32]>,
+    ) -> Self {
         let t = &p.tables[table];
         let mut plot = Self {
             p,
@@ -585,6 +613,7 @@ impl<'a> Plot<'a> {
             series: vec![],
             rows: vec![],
             categories: vec![],
+            labels,
             min: 0.0,
             max: 0.0,
             unit: Format::Auto,
@@ -594,12 +623,17 @@ impl<'a> Plot<'a> {
             kind,
         };
         let mut unit = None;
-        if t.pivot.is_some() && t.header_col {
-            let mut names = vec![String::new(); t.groups()[0][0] as usize];
+        if (t.pivot.is_some() && t.header_col) || labels.is_some() {
+            let cols: Vec<_> =
+                labels.map_or_else(|| (0..t.groups()[0][0]).collect(), |c| c.to_vec());
+            let mut names = vec![String::new(); cols.len()];
             for row in 0..t.rows {
+                if labels.is_some() {
+                    names.fill(String::new());
+                }
                 let mut changed = false;
-                for (col, name) in names.iter_mut().enumerate() {
-                    let text = p.results.display(table, Pos::new(col as u32, row));
+                for (&col, name) in cols.iter().zip(&mut names) {
+                    let text = p.results.display(table, Pos::new(col, row));
                     if !text.is_empty() {
                         changed |= *name != text;
                         *name = text;
@@ -707,6 +741,9 @@ impl<'a> Plot<'a> {
 
     fn number(&self, at: Pos) -> Option<f64> {
         let t = &self.p.tables[self.table];
+        if self.x.is_none() && self.labels.is_some_and(|labels| labels.contains(&at.col)) {
+            return None;
+        }
         if t.pivot.is_some() {
             let [first, end, _] = t.groups()[0];
             if (self.x.is_none() && at.col < first) || (at.col >= end && self.range.min.col < end) {
@@ -737,13 +774,19 @@ impl<'a> Plot<'a> {
 
     fn category(&self, row: u32) -> String {
         let t = &self.p.tables[self.table];
-        if t.pivot.is_some() {
+        if t.pivot.is_some() || self.labels.is_some() {
             return self
                 .categories
                 .get(row as usize)
                 .cloned()
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "Grand Total".into());
+                .unwrap_or_else(|| {
+                    if self.labels.is_some_and(|cols| !cols.is_empty()) {
+                        (row + 1).to_string()
+                    } else {
+                        "Grand Total".into()
+                    }
+                });
         }
         let c = self.range.min.col;
         if (!self.series.contains(&c) || self.date_labels) && t.col_visible(c) {
@@ -894,7 +937,10 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
             );
             let card = match (&plot, source) {
                 (Some(plot), _) => curves::draw(card, t, chart.size, plot),
-                (_, Some((table, r))) => Plot::for_kind(p, table, r, chart.kind).draw(card, t, i),
+                (_, Some((table, r))) => {
+                    Plot::for_kind(p, table, r, chart.kind, chart.labels_for(table, r))
+                        .draw(card, t, i)
+                }
                 _ => message(
                     card,
                     t,
@@ -1047,7 +1093,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         });
     }
     if let Some((table, r)) = source(s, p.chart.unwrap()) {
-        let plot = Plot::for_kind(p, table, r, chart.kind);
+        let plot = Plot::for_kind(p, table, r, chart.kind, chart.labels_for(table, r));
         section = section
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::series(&plot, chart, s.chart_data.is_some(), t))

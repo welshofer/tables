@@ -211,6 +211,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Header Row", "header", ""),
             Do("Header Column", "header-col", ""),
             Do("Footer Row", "footer", ""),
+            Do("Convert to Plain Table", "plain-table", ""),
             Do("Alternating Rows", "banded", ""),
             Do("Gridlines", "gridlines", ""),
             Do("Freeze First Row", "freeze-row", ""),
@@ -1136,6 +1137,7 @@ impl Canvas {
                 let tables = self.styled_tables();
                 p.chart.is_none() && tables.len() == 1 && p.tables[tables[0]].show_caption
             }
+            "plain-table" => p.chosen_pivot().is_some() && !self.is_typing(),
             "delete" => cells || !p.cells_selected(),
             "delete-tables" => !p.selected.is_empty(),
             "duplicate" => !p.cells_selected(),
@@ -1298,6 +1300,7 @@ impl Canvas {
             "next-error" | "previous-error" => self.next_error(id == "previous-error", tx),
             "add-table" => self.add_table(tx),
             "add-pivot" => self.add_pivot(tx),
+            "plain-table" => self.convert_pivot(tx),
             "add-chart" => self.add_chart(tx),
             "add-text" => self.add_text(tx),
             "even-cols" | "even-rows" => self.even_sizes(id == "even-cols", tx),

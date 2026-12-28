@@ -156,7 +156,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         c.set_source(table, range, t.covered(range));
     }
     if let Some(series) = &a.series {
-        let available = charts::numeric_series(&s.projects[p], c.table, c.range);
+        let available = charts::numeric_series(&s.projects[p], &c);
         c.series = Some(
             Some(series_column(&s.projects[p], c.table, series)?)
                 .filter(|col| available.contains(col))

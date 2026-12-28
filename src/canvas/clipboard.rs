@@ -382,6 +382,40 @@ impl Canvas {
         }
     }
 
+    pub(super) fn copied_pivot_values(&self, table: usize) -> Clipboard {
+        let project = self.project();
+        let t = &project.tables[table];
+        let cols: Vec<_> = if t.failed {
+            vec![0]
+        } else {
+            t.visible_cols().collect()
+        };
+        let rows: Vec<_> = if t.failed {
+            vec![0]
+        } else {
+            t.visible_rows().collect()
+        };
+        let cells = positions(&cols, &rows)
+            .map(|p| {
+                (
+                    t.sheet.cell(p).cloned().unwrap_or_default(),
+                    project.results.value(table, p),
+                )
+            })
+            .collect();
+        Clipboard {
+            text: project.table_text(table, '\t'),
+            project: self.current,
+            table,
+            source: (project.id, t.id),
+            cols,
+            rows,
+            cells,
+            cut: false,
+            moved: false,
+        }
+    }
+
     /// Notices when cut cells have gone somewhere else since the last time, whoever added rows or
     /// columns before them. In their old place there could be the same formula by now.
     pub(super) fn check_cut(&mut self) {
@@ -658,7 +692,13 @@ impl Canvas {
         {
             self.clip = None;
         }
-        let clip = self.clip.as_ref();
+        let clip = self.clip.as_ref().or_else(|| {
+            if values_only {
+                self.table_clip.as_ref()?.values(text)
+            } else {
+                None
+            }
+        });
         if clip.is_some_and(|c| {
             c.cut
                 && c.project == self.current

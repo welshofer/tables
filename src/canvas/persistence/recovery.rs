@@ -376,6 +376,19 @@ impl Workspace {
                 let inside = c.source.range[0]..=c.source.range[2];
                 let series = c.series.filter(|col| !c.unlinked && inside.contains(col));
                 r.set(&mut c.series, series, "chart series");
+                let labels = c
+                    .pivot_labels
+                    .as_ref()
+                    .filter(|_| !c.unlinked)
+                    .map(|labels| {
+                        let mut seen = HashSet::new();
+                        labels
+                            .iter()
+                            .copied()
+                            .filter(|col| *col < p.tables[c.source.table].cols && seen.insert(*col))
+                            .collect()
+                    });
+                r.set(&mut c.pivot_labels, labels, "chart categories");
                 let at = c
                     .position
                     .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });

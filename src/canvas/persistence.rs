@@ -48,7 +48,7 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 30 charts had no axis titles.
 // Before 32 there were no canvas shapes.
 // Before 33 there were no plots of math functions.
-pub(super) const VERSION: u32 = 33;
+pub(super) const VERSION: u32 = 34;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -148,6 +148,8 @@ struct SavedChart {
     whole: [bool; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plot: Option<Curves>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pivot_labels: Option<Vec<u32>>,
 }
 
 fn chart_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
@@ -343,6 +345,7 @@ impl SavedProject {
                     values: c.values,
                     whole: c.whole,
                     plot: c.plot.clone(),
+                    pivot_labels: c.pivot_labels.clone(),
                 })
                 .collect(),
             chart: p.chart,
@@ -482,6 +485,13 @@ impl SavedProject {
             {
                 return Err(invalid("Invalid chart series column."));
             }
+            if c.pivot_labels.as_ref().is_some_and(|labels| {
+                c.unlinked
+                    || labels.iter().any(|&col| col >= p.tables[table].cols)
+                    || labels.iter().collect::<HashSet<_>>().len() != labels.len()
+            }) {
+                return Err(invalid("Invalid chart category columns."));
+            }
             if c.steps.is_some_and(|steps| !(2..=16).contains(&steps)) {
                 return Err(invalid("Invalid chart value-axis steps."));
             }
@@ -518,6 +528,7 @@ impl SavedProject {
                 chart.kind = ChartKind::Function;
                 chart.unlink();
             }
+            chart.pivot_labels = c.pivot_labels;
             chart.fit();
             p.charts.push(chart);
         }

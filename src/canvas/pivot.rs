@@ -5,6 +5,7 @@ pub(super) mod data;
 pub(super) mod drill;
 mod layout;
 pub(super) mod options;
+mod plain;
 pub(super) use layout::Layout;
 
 use super::calc::Results;

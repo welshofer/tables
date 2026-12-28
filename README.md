@@ -220,6 +220,8 @@ Select a table, or any cell in it, and choose **Insert → Pivot Table**. A new 
 
 Double-click a pivot value, or choose **Show Source Rows** in its menu, to add a table with the source records behind that group, including totals. The new table keeps their headings and formatting as values, follows the pivot’s filters and limits, and is one step to undo.
 
+**Table → Convert to Plain Table** keeps a pivot’s values and formatting as ordinary editable cells, no longer linked to the source; one Undo restores the pivot. Repeated parent names are filled in so sorting keeps every row in its original group. Charts keep their group names and values, including numeric group names. Copy cells or the pivot’s title and use **Paste Values** in destination cells to keep the copied amounts and identifiers without copying the pivot definition. Calculation errors remain errors.
+
 `GETPIVOTDATA("Sales", 'Orders Pivot'::A1, "Region", "North")` reads a result by its group names, even when groups move. Leave out the field/item pairs for the grand total; fields and items can come from other cells. Amounts are combined from their source records, so parent averages stay right. Use the value’s full caption when it appears more than once, and shown names such as “March 2026” for grouped dates; repeated date fields can be named “Date [Month]”. Missing or ambiguous groups give `#N/A`. Clicking a pivot value while typing a formula still writes an ordinary cell reference.
 Excel exports write these reads as values; they remain local when sending to Google Sheets.
 

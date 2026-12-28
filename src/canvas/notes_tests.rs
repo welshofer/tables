@@ -3,6 +3,42 @@ use super::*;
 const B3: Pos = Pos::new(1, 2);
 
 #[test]
+fn fb5_escape_cancels_new_and_existing_notes_without_an_undo_step() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .set_note(B2, Some("Original"))
+    });
+    for (at, old) in [(B2, Some("Original")), (B3, None)] {
+        w.go(0, at.col, at.row);
+        w.act("note");
+        let serial = w.rt.state.history.serial;
+        w.shortcut('a');
+        w.keys("Draft");
+        w.press(Key::Escape);
+        assert!(w.rt.state.noting.is_none());
+        assert_eq!(w.table(0).sheet.note(at), old);
+        assert_eq!(w.rt.state.history.serial, serial);
+    }
+    w.go(0, B3.col, B3.row);
+    w.act("note");
+    w.keys("Kept");
+    w.rt.click("note-done");
+    w.rt.frame(FRAME);
+    assert_eq!(w.table(0).sheet.note(B3), Some("Kept"));
+    w.shortcut('z');
+    assert_eq!(w.table(0).sheet.note(B3), None);
+    w.act("redo");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.table(0).sheet.note(B2), Some("Original"));
+    assert_eq!(w.table(0).sheet.note(B3), Some("Kept"));
+}
+
+#[test]
 fn fc1_mac_command_return_finishes_a_note_and_plain_return_keeps_typing() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();
@@ -147,7 +183,7 @@ fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
         w.rt.state.project().tables[1].sheet.note(Pos::new(3, 5)),
         Some("Later")
     );
-    // Escape is done, and a note without text is gone. So is one that is deleted.
+    // Done keeps the edit, and a note without text is gone. So is one that is deleted.
     w.menu("table-0-B3", "note");
     w.rt.frame(FRAME);
     assert_eq!(
@@ -156,7 +192,8 @@ fn a_note_is_written_on_a_card_and_stays_with_its_cell() {
     );
     w.shortcut('a');
     w.press(Key::Backspace);
-    w.press(Key::Escape);
+    w.rt.click("note-done");
+    w.rt.frame(FRAME);
     assert!(w.rt.state.noting.is_none());
     assert_eq!(note(&w, B3), None);
     w.shortcut('z');

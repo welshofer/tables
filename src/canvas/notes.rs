@@ -74,8 +74,13 @@ impl Canvas {
     }
 
     pub(super) fn note_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key == Key::Escape {
+            self.noting = None;
+            tx.blur();
+            tx.instant();
+            return true;
+        }
         let done = match ev.key {
-            Key::Escape => true,
             Key::Enter => ev.mods.cmd && !(ev.mods.ctrl || ev.mods.shift || ev.mods.alt),
             _ => false,
         };

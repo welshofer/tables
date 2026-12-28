@@ -1,4 +1,81 @@
 use super::*;
+
+#[test]
+fn fb5_split_trims_comma_spaces_so_duplicate_rows_match() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Names",
+        &[["Name", "ID"], ["Lee, Jo", "X"], ["Lee,Jo", "X"]],
+    );
+    w.go(i, 0, 1);
+    w.choose("split-column");
+    w.rt.click("split-apply");
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(i, B2), Value::text("Jo"));
+    assert_eq!(p.results.value(i, Pos::new(1, 2)), Value::text("Jo"));
+    w.choose("delete-duplicates");
+    assert!(duplicate_preview(&mut w).starts_with("1 duplicate row"));
+    w.rt.click("duplicates-delete");
+    w.rt.frame(FRAME);
+    assert_eq!(w.table(i).rows, 2);
+    assert_eq!(w.table(i).sheet.input(Pos::new(2, 1)), "X");
+}
+
+#[test]
+fn fb5_split_headings_and_trim_choice_use_keyboard_voiceover_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Names",
+        &[
+            ["Full Name", "Code"],
+            ["Lee, Jo", "'007"],
+            ["Doe, Bo", "'008"],
+        ],
+    );
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i]
+            .sheet
+            .set_note(Pos::new(0, 1), Some("Keep this note"))
+    });
+    w.go(i, 0, 1);
+    let before = w.table(i).clone();
+    w.choose("split-column");
+    assert!(w.rt.find("split-heading-0").is_some());
+    for (n, label) in [(0, "Last Name"), (1, "First Name")] {
+        w.rt.update(|_, tx| tx.focus(format!("split-heading-{n}"), true));
+        w.rt.frame(FRAME);
+        w.shortcut('a');
+        w.keys(label);
+    }
+    w.rt.click("split-space");
+    w.rt.click("split-comma");
+    assert!(w.rt.accessibility_action("split-trim", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    w.rt.click("split-apply");
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(0, 0)), "Last Name");
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 0)), "First Name");
+    assert_eq!(p.results.value(i, B2), Value::text(" Jo"));
+    assert_eq!(p.results.value(i, Pos::new(2, 1)), Value::text("007"));
+    assert_eq!(
+        p.tables[i].sheet.note(Pos::new(0, 1)),
+        Some("Keep this note")
+    );
+    assert!(p.tables[i].sheet.note(B2).is_none());
+    w.shortcut('z');
+    assert!(before.same(w.table(i)));
+    w.act("redo");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.table(i).sheet.input(Pos::new(1, 0)), "First Name");
+    assert_eq!(
+        w.rt.state.project().results.value(i, B2),
+        Value::text(" Jo")
+    );
+}
 use crate::engine::Value;
 
 const A2: Pos = Pos::new(0, 1);
@@ -76,6 +153,44 @@ fn empty_rows_preview_keeps_notes_hidden_ids_footer_and_a_saved_undo() {
     w.rt.frame(1.0);
     drop(w);
     assert_eq!(file.open().rt.state.project().tables[2].rows, 6);
+}
+
+#[test]
+fn fb5_cleared_split_headings_are_empty_and_do_not_count() {
+    let mut w = Window::open();
+    let i = w.with_table("Names", &[["Name"], ["Lee, Jo"]]);
+    w.go(i, 0, 1);
+    w.choose("split-column");
+    w.rt.update(|_, tx| tx.focus("split-heading-1", true));
+    w.rt.frame(FRAME);
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    w.rt.click("split-apply");
+    w.rt.frame(FRAME);
+    w.go(i, 1, 0);
+    w.rt.update(|s, _| s.project_mut().far = Some(B2));
+    assert_eq!(w.rt.state.project().summary().filled, 1);
+    assert!(w.table(i).sheet.input(Pos::new(1, 0)).is_empty());
+}
+
+#[test]
+fn fb5_split_leaves_text_in_number_controls_unchanged() {
+    let mut w = Window::open();
+    let i = w.with_table("Names", &[["Name"], ["Lee, Jo"], ["1"]]);
+    w.go(i, 0, 2);
+    w.choose("stepper");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].sheet.enter(Pos::new(0, 2), "TBD, pending");
+        p.recalculate();
+    });
+    w.go(i, 0, 1);
+    w.choose("split-column");
+    w.rt.click("split-apply");
+    w.rt.frame(FRAME);
+    assert_eq!(w.table(i).sheet.input(Pos::new(0, 2)), "TBD, pending");
+    assert!(w.table(i).sheet.style(Pos::new(0, 2)).control.is_some());
+    assert!(w.table(i).sheet.input(Pos::new(1, 2)).is_empty());
 }
 
 #[test]

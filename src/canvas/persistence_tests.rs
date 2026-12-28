@@ -45,6 +45,147 @@ impl Window {
     }
 }
 
+fn saved(file: &Workspace) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap()
+}
+
+#[test]
+fn sp3b_continuous_entries_save_each_five_second_batch() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    for n in 1_000..1_020 {
+        w.keys(&format!("{n}\n"));
+        w.rt.frame(0.2);
+    }
+    w.wait_save();
+    let cells = saved(&file);
+    assert!(
+        cells["projects"][0]["tables"][0]["sheet"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c[2] == "1000")
+    );
+    let draft = "Still a draft";
+    w.keys(draft);
+    w.rt.frame(5.5);
+    w.wait_save();
+    let cells = saved(&file);
+    assert!(
+        cells["projects"][0]["tables"][0]["sheet"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c[2] == "1019")
+    );
+    assert!(!cells.to_string().contains(draft));
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, draft);
+}
+
+#[test]
+fn sp3b_a_lunch_break_draft_does_not_hold_committed_edits() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let original = fs::read(file.path()).unwrap();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("6400\n");
+    let draft = "Not committed";
+    w.keys(draft);
+    w.rt.frame(4.0);
+    w.wait_save();
+    assert_eq!(fs::read(file.path()).unwrap(), original);
+    w.rt.frame(1.2);
+    w.wait_save();
+    assert!(
+        saved(&file)["projects"][0]["tables"][0]["sheet"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c[2] == "6400")
+    );
+    assert!(!saved(&file).to_string().contains(draft));
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, draft);
+}
+
+#[test]
+fn sp3b_a_long_drag_saves_the_content_from_before_its_preview() {
+    for action in ["move", "resize"] {
+        let file = Workspace::new();
+        let mut w = file.open();
+        assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+        drop(w);
+        let mut w = file.open();
+        w.rt.click("table-0-B2");
+        w.keys("7000\n");
+        if action == "resize" {
+            w.rt.update(|s, tx| {
+                google_tests::linked(s.project_mut());
+                s.changed();
+                tx.request_poll();
+            });
+        }
+        let table = &w.rt.state.project().tables[0];
+        let (position, cols, rows) = (table.position.get(), table.cols, table.rows);
+        let key = if action == "move" {
+            "table-0-title"
+        } else {
+            "table-0-resize"
+        };
+        let (x, y) = w.at(key);
+        let (dx, dy) = if action == "move" {
+            (80.0, 40.0)
+        } else {
+            (104.0, 68.0)
+        };
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x + dx, y + dy);
+        w.rt.frame(FRAME);
+        assert!(!w.rt.state.settled());
+        w.rt.frame(6.0);
+        w.wait_save();
+        assert!(!w.rt.state.settled());
+        let data = saved(&file);
+        let table = &data["projects"][0]["tables"][0];
+        assert_eq!(
+            serde_json::from_value::<[f32; 2]>(table["position"].clone()).unwrap(),
+            position
+        );
+        assert_eq!(table["cols"], cols);
+        assert_eq!(table["rows"], rows);
+        assert!(
+            table["sheet"]["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c[2] == "7000")
+        );
+        w.rt.pointer_up(x + dx, y + dy);
+        w.rt.frame(FRAME);
+        w.rt.frame(1.0);
+        w.wait_save();
+        let data = saved(&file);
+        let table = &w.rt.state.project().tables[0];
+        assert_eq!(data["projects"][0]["tables"][0]["cols"], table.cols);
+        assert_eq!(data["projects"][0]["tables"][0]["rows"], table.rows);
+        assert_eq!(
+            serde_json::from_value::<[f32; 2]>(
+                data["projects"][0]["tables"][0]["position"].clone()
+            )
+            .unwrap(),
+            table.position.get()
+        );
+    }
+}
+
 #[test]
 fn sp3_busy_save_keeps_newer_edits_undo_and_quit() {
     let file = Workspace::new();

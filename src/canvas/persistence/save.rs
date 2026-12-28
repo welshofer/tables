@@ -21,6 +21,10 @@ pub(super) struct Job {
 }
 
 impl Job {
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(super) fn start(
         workspace: Workspace,
         store: &mut Autosave,

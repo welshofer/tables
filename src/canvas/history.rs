@@ -67,6 +67,11 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn committed(&self, id: Uuid) -> Option<(&str, &[Table], &[Chart])> {
+        let content = &self.now.as_ref()?.page(id)?.content;
+        Some((&content.name, &content.tables, &content.charts))
+    }
+
     pub(super) fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

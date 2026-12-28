@@ -453,7 +453,13 @@ mod tests {
         for bytes in [&[7][..], &[3, 2], &[1, 3, 0, 0, 0], &[5, 0, 0, 0]] {
             assert_eq!(inflate(bytes, 3).err(), Some(BAD));
         }
-        assert!(inflate(include_bytes!("../../tests/fixtures/files-fixed.deflate"), 1).is_err());
+        assert!(
+            inflate(
+                include_bytes!("../../tests/fixtures/files-fixed.deflate"),
+                1
+            )
+            .is_err()
+        );
     }
 
     fn declared(entries: usize, size: usize, packed: usize) -> Vec<u8> {

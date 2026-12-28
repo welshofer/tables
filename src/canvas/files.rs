@@ -1,4 +1,4 @@
-//! CSV files. Each one that is chosen or dropped becomes a table, and a table is written to one.
+//! CSV import and export, and a whole canvas exported to Excel.
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::write_over;
@@ -53,6 +53,32 @@ fn read(path: &Path) -> Result<Table, &'static str> {
 }
 
 impl Canvas {
+    pub(super) fn export_excel(&mut self, tx: &mut Tx) {
+        self.finish(true, tx);
+        let p = self.project();
+        let (bytes, limits) = match super::xlsx::workbook(p) {
+            Ok(book) => book,
+            Err(message) => return self.refuse(message, tx),
+        };
+        let tables = super::count(p.tables.len(), "table");
+        let name = p.name.replace(['/', ':'], "-");
+        let options = FileDialogOptions {
+            title: "Export to Excel".into(),
+            file_name: Some(format!("{name}.xlsx")),
+            filters: vec![("Excel".into(), vec!["xlsx".into()])],
+            ..Default::default()
+        };
+        tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
+            Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                s.say(format!("Exported {tables} to {name}.{limits}"), tx);
+            }
+            Ok(Some(_)) => s.refuse("Couldn’t save the file. Check the destination.", tx),
+            Ok(None) => {}
+            Err(_) => s.refuse("Couldn’t open the save dialog.", tx),
+        });
+    }
+
     pub(super) fn refuse(&mut self, message: &'static str, tx: &mut Tx) {
         self.notice = Some(message);
         tx.announce(message, LiveRegion::Assertive);

@@ -54,6 +54,7 @@ mod table_styles;
 mod tests;
 mod transpose;
 mod view;
+mod xlsx;
 
 #[cfg(unix)]
 pub(super) use agent::SERVICE;

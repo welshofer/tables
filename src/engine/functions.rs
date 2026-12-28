@@ -720,6 +720,24 @@ impl Seek {
 }
 
 /// A `COUNTIF`-style test: `">=10"`, `"<>done"`, `"a*"`, or a plain value to equal.
+pub(crate) fn matches_criterion(value: &Value, criterion: &Value) -> bool {
+    Criterion::new(criterion).matches(value)
+}
+
+pub(crate) fn different_criterion(value: &Value, criterion: &Value) -> bool {
+    let c = Criterion::new(criterion);
+    match (&c.want, value) {
+        // Excel takes empty text for a blank cell with "", but not with "=" and "<>".
+        (Value::Empty, Value::Text(s)) if s.is_empty() => {
+            matches!(criterion, Value::Text(c) if !c.is_empty())
+        }
+        (Value::Num(_), Value::Text(s)) if c.op == Ordering3::Eq => s
+            .parse::<f64>()
+            .is_ok_and(|n| c.matches(value) != c.matches(&Value::Num(n))),
+        _ => false,
+    }
+}
+
 struct Criterion {
     op: Ordering3,
     want: Value,

@@ -702,6 +702,25 @@ fn grouping_range_drafts_end_on_focus_finish_undo_and_field_changes() {
 }
 
 #[test]
+fn sidebar_object_clicks_do_not_commit_an_unconfirmed_pivot_range() {
+    let mut w = Window::open();
+    w.with_table("Numbers", &[["A", "B"], ["1", "2"], ["2", "3"]]);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.act("add-chart");
+    let i = w.rt.state.project().tables.len() - 1;
+    w.rt.click(&format!("jump-table-{i}"));
+    w.rt.frame(FRAME);
+    let before = w.pivoted();
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    let key = format!("jump-chart-{}", w.rt.state.project().charts[0].id);
+    w.rt.click(&key);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.ranging.is_none());
+    assert_eq!(w.pivoted(), before);
+}
+
+#[test]
 fn grouping_times_and_durations_are_not_calendar_dates() {
     let mut w = Window::open();
     let source = w.with_table("Clock", &[["Time"], ["09:00"], ["17:00"]]);

@@ -1,6 +1,7 @@
 //! Pivot tables group the rows of another table and summarize them. A pivot table is a table whose
 //! cells are worked out again with every change to the canvas, so nobody types over them.
 
+mod calculated;
 pub(super) mod data;
 pub(super) mod drill;
 mod layout;
@@ -49,6 +50,8 @@ pub(super) struct Pivot {
     pub(super) layout: Layout,
     #[serde(default)]
     pub(super) auto_widths: BTreeMap<u32, f32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) calculated: calculated::Calculations,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1016,10 +1019,16 @@ impl Pivot {
             heads: BTreeMap::new(),
             layout: Layout::default(),
             auto_widths: BTreeMap::new(),
+            calculated: BTreeMap::new(),
         }
     }
 
     fn remap_values(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        for c in self.calculated.values_mut() {
+            for n in c.bindings.values_mut() {
+                *n = n.and_then(&to);
+            }
+        }
         for g in self.rows.iter_mut().chain(&mut self.cols) {
             g.sort.value = g.sort.value.and_then(&to);
             g.top = g
@@ -1084,7 +1093,7 @@ impl Pivot {
         self.filter.retain_mut(|(col, _)| follow(col));
         let mut kept = vec![];
         self.values.retain_mut(|m| {
-            kept.push(follow(&mut m.col));
+            kept.push(self.calculated.contains_key(&m.col) || follow(&mut m.col));
             *kept.last().unwrap()
         });
         self.remap_values(|n| {
@@ -1119,13 +1128,22 @@ impl Pivot {
     pub(super) fn fields(&self) -> impl Iterator<Item = u32> {
         let groups = self.rows.iter().chain(&self.cols).map(|g| g.col);
         groups
-            .chain(self.values.iter().map(|m| m.col))
+            .chain(
+                self.values
+                    .iter()
+                    .map(|m| m.col)
+                    .filter(|c| !self.calculated.contains_key(c)),
+            )
             .chain(self.filter.iter().map(|(col, _)| *col))
     }
 
     pub(super) fn data_fields(&self) -> impl Iterator<Item = u32> {
-        self.fields()
-            .take(self.rows.len() + self.cols.len() + self.values.len())
+        self.rows.iter().chain(&self.cols).map(|g| g.col).chain(
+            self.values
+                .iter()
+                .map(|m| m.col)
+                .filter(|c| !self.calculated.contains_key(c)),
+        )
     }
 
     fn selected(
@@ -1166,11 +1184,14 @@ impl Pivot {
                         .entry(place)
                         .or_insert_with(|| vec![Tally::default(); values.len()]);
                     for (tally, m) in all.iter_mut().zip(values) {
-                        tally.add(&source.value(m.col, *row), m.how);
+                        if !self.calculated.contains_key(&m.col) {
+                            tally.add(&source.value(m.col, *row), m.how);
+                        }
                     }
                 }
             }
         }
+        calculated::fill(source, values, &self.calculated, &mut tallies);
         let maps: [_; 2] = std::array::from_fn(|axis| {
             limited(&groups[axis], fields[axis], values, &tallies, axis)
         });
@@ -1216,7 +1237,11 @@ impl Pivot {
         {
             return Err("Type a range size greater than zero, such as 10 or 0.5.".into());
         }
-        let values: Vec<_> = self.values.iter().filter(|m| has(&m.col)).collect();
+        let values: Vec<_> = self
+            .values
+            .iter()
+            .filter(|m| has(&m.col) || self.calculated.contains_key(&m.col))
+            .collect();
         if down.iter().chain(&across).any(|g| {
             g.sort.value.is_some_and(|m| m >= self.values.len())
                 || g.top
@@ -1231,7 +1256,7 @@ impl Pivot {
             .values
             .iter()
             .enumerate()
-            .filter(|(_, m)| has(&m.col))
+            .filter(|(_, m)| has(&m.col) || self.calculated.contains_key(&m.col))
             .map(|(n, _)| n)
             .collect();
         let mut config = self.clone();
@@ -1259,11 +1284,14 @@ impl Pivot {
                     let cell = tallies.entry([parent.clone(), stack]);
                     let cell = cell.or_insert_with(|| vec![Tally::default(); values.len()]);
                     for (tally, m) in cell.iter_mut().zip(&values) {
-                        tally.add(&source.value(m.col, row), m.how);
+                        if !self.calculated.contains_key(&m.col) {
+                            tally.add(&source.value(m.col, row), m.how);
+                        }
                     }
                 }
             }
         }
+        calculated::fill(source, &values, &config.calculated, &mut tallies);
         let groups: [Vec<_>; 2] = std::array::from_fn(|axis| {
             let mut keys: Vec<_> = groups[axis].iter().cloned().collect();
             keys.sort_by(|a, b| {
@@ -1316,13 +1344,19 @@ impl Pivot {
             bold: true,
             ..Style::default()
         };
-        let field = |col| source.t.field(source.results, source.i, col);
+        let field = |col| {
+            self.calculated.get(&col).map_or_else(
+                || source.t.field(source.results, source.i, col),
+                |c| c.name.clone(),
+            )
+        };
         for (n, g) in down.iter().enumerate() {
             put(n, 0, &Value::text(field(g.col)), bold);
         }
         let titles: Vec<_> = values
             .iter()
             .map(|m| match self.showing(m.show_as, source.t.cols) {
+                ShowAs::Values if self.calculated.contains_key(&m.col) => field(m.col),
                 ShowAs::Values => format!("{} ({})", field(m.col), m.how.name()),
                 show => format!("{} of {}, {}", m.how.name(), field(m.col), show.name()),
             })
@@ -1365,6 +1399,7 @@ impl Pivot {
                 _ if m.show_as == ShowAs::Rank => Style::default(),
                 (_, true)
                     if m.show_as == ShowAs::Difference
+                        && !self.calculated.contains_key(&m.col)
                         && source.numbers(m.col).format.kind() == Format::Date =>
                 {
                     Style::default()
@@ -1374,6 +1409,7 @@ impl Pivot {
                     decimals: Some(2),
                     ..Style::default()
                 },
+                _ if self.calculated.contains_key(&m.col) => Style::default(),
                 (_, true) => source.numbers(m.col),
                 _ => Style::default(),
             })
@@ -1469,6 +1505,7 @@ impl Pivot {
                     &looks,
                     tallies,
                     displayed,
+                    &config.calculated,
                 ))
             }),
             cells,
@@ -1646,7 +1683,12 @@ impl Project {
                 *name = format!("{name} [{:?}]", g.every);
             }
             if pivot.cols.iter().any(|g| g.col < cols) {
-                let each = pivot.values.iter().filter(|m| m.col < cols).count().max(1);
+                let each = pivot
+                    .values
+                    .iter()
+                    .filter(|m| m.col < cols || pivot.calculated.contains_key(&m.col))
+                    .count()
+                    .max(1);
                 for name in headings.iter_mut().rev().take(each) {
                     name.push_str("\0Grand Total");
                 }

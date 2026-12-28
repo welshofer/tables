@@ -278,6 +278,10 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 Use `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` and `TRANSPOSE` inside formulas, such as `=SUM(FILTER(B2:B50,B2:B50>100))` or `=ROWS(UNIQUE(A2:A50))`. Arithmetic and comparisons work on whole ranges, and `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE` and `LET` keep their results without calculating unused branches. For now, a whole formula that returns several cells says “This result needs several cells.”
 
+Use `TAKE`, `DROP`, `CHOOSECOLS` and `CHOOSEROWS` to select part of a result, `HSTACK` and `VSTACK` to join results, and `TOCOL` or `TOROW` to read them in one line. `SORTBY` sorts by separate column ranges, `SORT` accepts additional column-and-order pairs, and zero in `INDEX` returns a whole row or column; use these inside another formula, such as `=SUM(TAKE(SORT(B2:B50),5))`.
+
+Google keeps its calculated values for these selection functions and for `INDEX` without explicit positive row and column numbers; these formulas aren’t sent from Canvas until their array dimensions can be translated reliably.
+
 Select Revenue B2, type `5000`, and press Return. Summary B2 should change from $12,000 to $12,200. To build the formula yourself, select Summary B2, type `=SUM(`, drag from Revenue B2 to B5, then type `)` and press Return. Double-click a cell or use the formula bar to edit an existing formula.
 
 Edits recalculate the cells that depend on them, including in other tables, without working out unrelated formulas again. Random numbers, the current date and time, conditional totals and lookups still update on every edit; changing table names or dimensions rebuilds the calculation.

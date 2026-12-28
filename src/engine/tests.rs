@@ -371,6 +371,59 @@ fn array_functions_work_inside_formulas_and_lazy_branches() {
 }
 
 #[test]
+fn array_ranges_select_stack_sort_and_return_index_rows() {
+    check(&[
+        ("=SUM(TAKE(SEQUENCE(3,4),-2,-1))", "20"),
+        ("=SUM(DROP(SEQUENCE(3,3),1,-1))", "24"),
+        ("=ROWS(TAKE(SEQUENCE(3),99))", "3"),
+        (
+            "=TEXTJOIN(\",\",FALSE,CHOOSECOLS(SEQUENCE(3,3),3,1))",
+            "3,1,6,4,9,7",
+        ),
+        ("=SUM(CHOOSEROWS(SEQUENCE(3,2),-1,1))", "14"),
+        ("=TEXTJOIN(\",\",FALSE,SORTBY(SEQUENCE(3),B2:B4))", "1,3,2"),
+        (
+            "=TEXTJOIN(\",\",FALSE,SORTBY(SEQUENCE(3),B2:B4,-1))",
+            "2,3,1",
+        ),
+        ("=INDEX(SORT(A2:C4,3,FALSE,2,FALSE),1,1)", "Pear"),
+        (
+            "=TEXTJOIN(\",\",FALSE,SORTBY(A2:A5,B2:B5,-1))",
+            "Pear,Apricot,Apple,Plum",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,SORTBY(SEQUENCE(3),SEQUENCE(3,1,1,0),1,B2:B4,-1))",
+            "2,3,1",
+        ),
+        ("=INDEX(SORT(A2:A4,B2:B4,FALSE),1,1)", "Pear"),
+        ("=SUM(IFNA(HSTACK(SEQUENCE(2),SEQUENCE(1)),0))", "4"),
+        ("=SUM(IFNA(VSTACK(SEQUENCE(1,2),SEQUENCE(1)),0))", "4"),
+        ("=SUM(IFNA(VSTACK(B2:B4,FILTER(B2:B4,B2:B4>99)),0))", "20"),
+        ("=SUM(IFNA(HSTACK(FILTER(B2:B4,B2:B4>99),B2:B4),0))", "20"),
+        ("=INDEX(SORT(B2:B4,,FALSE),1)", "10"),
+        ("=INDEX(SORT(A2:A2,B2:B2,FALSE),1)", "Apple"),
+        (
+            "=TEXTJOIN(\",\",FALSE,TOCOL(SEQUENCE(2,2),0,TRUE))",
+            "1,3,2,4",
+        ),
+        ("=TEXTJOIN(\",\",FALSE,TOROW(SEQUENCE(2,2)))", "1,2,3,4"),
+        ("=ROWS(TOCOL(B2:B5,1))", "3"),
+        ("=SUM(TOCOL(SEQUENCE(2)/(SEQUENCE(2)-1),2))", "2"),
+        ("=SUM(INDEX(SEQUENCE(3,3),0,2))", "15"),
+        ("=SUM(INDEX(SEQUENCE(3,3),2,0))", "15"),
+        ("=SUM(INDEX(SEQUENCE(3,3),0,0))", "45"),
+        ("=COUNT(INDEX(D1:D2,0,1))", "2"),
+        ("=TAKE(SEQUENCE(3),0)", "#VALUE!"),
+        ("=DROP(SEQUENCE(3),3)", "#VALUE!"),
+        ("=CHOOSECOLS(SEQUENCE(2,2),0)", "#VALUE!"),
+        ("=CHOOSEROWS(SEQUENCE(2),3)", "#VALUE!"),
+        ("=SORTBY(SEQUENCE(3),SEQUENCE(2))", "#VALUE!"),
+    ]);
+    let s = sheet(&[("A1", "$3"), ("A2", "50%"), ("B1", "=TAKE(A1:A2,-1)")]);
+    assert_eq!(shown(&s, "B1"), "50%");
+}
+
+#[test]
 fn single_array_results_keep_their_format_and_several_cells_explain_why() {
     let s = sheet(&[
         ("A1", "$3"),

@@ -226,6 +226,10 @@ impl Results {
                 Some((i, local)) => {
                     let rect = Rect::new(self.address(i, local.min), self.address(i, local.max));
                     out.push_str(&rect.to_string());
+                    if r.reference.end.is_some() && rect.is_single() {
+                        out.push(':');
+                        out.push_str(&rect.to_string());
+                    }
                 }
                 None => out.push_str(ErrorKind::Ref.text()),
             }

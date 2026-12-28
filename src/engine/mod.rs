@@ -14,6 +14,7 @@ mod money;
 pub mod numeral;
 pub mod parse;
 pub mod pattern;
+mod ranges;
 pub mod refs;
 pub mod sheet;
 mod statistics;

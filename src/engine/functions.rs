@@ -64,6 +64,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "CEILING.MATH" "number, [multiple], [mode]" "Rounds up to a multiple, or negative numbers away from zero";
     "CHAR" "code" "The character with a number";
     "CHOOSE" "index, value1, …" "Picks a value by position";
+    "CHOOSECOLS" "range, column, …" "Picks columns by number, counting from either end";
+    "CHOOSEROWS" "range, row, …" "Picks rows by number, counting from either end";
     "CLEAN" "text" "Removes characters that can’t be shown";
     "CODE" "text" "Number of the first character";
     "COLUMN" "[cell]" "Column number of a cell";
@@ -103,6 +105,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "DEGREES" "angle" "Turns radians into degrees";
     "DEVSQ" "range, …" "Adds the squared distances from the mean";
     "DOLLAR" "number, [places]" "Writes a number as dollars";
+    "DROP" "range, rows, [columns]" "Leaves out rows or columns from either end";
     "EDATE" "date, months" "The same day some months away";
     "EFFECT" "rate, periods_per_year" "Yearly rate with compound interest";
     "EOMONTH" "date, months" "Last day of a month";
@@ -128,12 +131,13 @@ pub const FUNCTIONS: &[Function] = functions! {
     "HEX2OCT" "number, [places]" "Turns a hexadecimal number into octal";
     "HLOOKUP" "value, range, row, [sorted]" "Finds a value in the first row";
     "HOUR" "time" "Hour of a time";
+    "HSTACK" "range, …" "Joins ranges side by side";
     "HYPERLINK" "address, [text]" "Shows text that opens a web or mail address";
     "IF" "condition, if_true, [if_false]" "Chooses between two values";
     "IFERROR" "value, fallback" "Replaces an error";
     "IFNA" "value, fallback" "Replaces #N/A";
     "IFS" "condition, value, …" "The first value whose condition is true";
-    "INDEX" "range, row, [column]" "The cell at a position in a range";
+    "INDEX" "range, row, [column]" "The cell at a position, or a whole row or column with zero";
     "INT" "number" "Rounds down to a whole number";
     "INTERCEPT" "y_range, x_range" "Where the closest straight line crosses zero";
     "IPMT" "rate, period, periods, present_value, [future_value], [at_start]" "Interest in one payment";
@@ -237,7 +241,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SLN" "cost, salvage, life" "Even loss of value";
     "SLOPE" "y_range, x_range" "Steepness of the closest straight line";
     "SMALL" "range, n" "The nth smallest number";
-    "SORT" "range, [column], [ascending], [by_column]" "Sorts rows or columns by their values";
+    "SORT" "range, [column], [ascending], [by_column_or_column], …" "Sorts by one or more columns; four arguments can sort columns";
+    "SORTBY" "range, by_range, [order], …" "Sorts rows by column ranges; 1 ascends and −1 descends";
     "SPARK" "range, …" "Draws the numbers as a small line";
     "SQRT" "number" "Square root";
     "SQRTPI" "number" "Square root of a number times pi";
@@ -259,13 +264,16 @@ pub const FUNCTIONS: &[Function] = functions! {
     "T.DIST.RT" "number, degrees" "Probability above a Student’s t value";
     "T.INV" "probability, degrees" "Student’s t value at a probability";
     "T.INV.2T" "probability, degrees" "Student’s t value for both tails";
+    "TAKE" "range, rows, [columns]" "Keeps rows or columns from either end";
     "TAN" "angle" "Tangent of an angle in radians";
     "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
     "TEXTJOIN" "separator, skip_empty, text, …" "Joins text with a separator";
     "TIME" "hour, minute, second" "Makes a time of day";
     "TIMEVALUE" "text" "Turns text into a time of day";
+    "TOCOL" "range, [ignore], [by_column]" "Reads into one column; ignore 1 for blanks, 2 for errors, 3 for both";
     "TODAY" "" "Today’s date";
+    "TOROW" "range, [ignore], [by_column]" "Reads into one row; ignore 1 for blanks, 2 for errors, 3 for both";
     "TRANSPOSE" "range" "Turns rows into columns";
     "TRIM" "text" "Removes extra spaces";
     "TRIMMEAN" "range, proportion" "Mean after removing equal shares from both ends";
@@ -276,6 +284,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "VAR" "range, …" "Variance of a sample";
     "VARP" "range, …" "Variance of everything there is";
     "VLOOKUP" "value, range, column, [sorted]" "Finds a value in the first column";
+    "VSTACK" "range, …" "Joins ranges above and below";
     "WEEKDAY" "date, [type]" "Day of the week, Sunday is 1";
     "WEEKNUM" "date, [type]" "Week of the year";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";

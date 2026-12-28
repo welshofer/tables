@@ -271,6 +271,16 @@ impl Env<'_> {
                 Some(named) => named.arg.clone(),
                 None => Arg::Val(Value::Err(ErrorKind::Name)),
             },
+            Expr::Call(name, args) if name == "INDIRECT" => {
+                let r = match self.trace {
+                    Some(trace) => trace.resolve(self, e, args),
+                    None => super::indirect::range(self, args),
+                };
+                match r {
+                    Ok(r) => Arg::Range(r),
+                    Err(e) => Arg::Val(Value::Err(e)),
+                }
+            }
             Expr::Call(name, args) if name == "LET" => {
                 match self.naming(args, |env, e| {
                     let a = env.arg(e);
@@ -362,6 +372,7 @@ impl Env<'_> {
             Expr::Cached(_, Some(r)) => Arg::Range(*r),
             Expr::Cached(a, _) => a.clone(),
             Expr::Ref(_) | Expr::Num(_) | Expr::Name(_) => self.arg(e),
+            Expr::Call(name, _) if name == "INDIRECT" => self.arg(e),
             Expr::Call(name, args) if name == "LET" => {
                 match self.naming(args, |env, e| (env.plain(e), Format::Auto)) {
                     Ok((env, result)) => env.plain(result),
@@ -431,7 +442,9 @@ impl Env<'_> {
             Expr::Percent(a) => Value::num(self.eval(a).as_num()? / 100.0),
             Expr::Binary(op, a, b) => self.binary(*op, &self.eval(a), &self.eval(b))?,
             Expr::Apply(_, _) => self.scalar(&self.arg(e)),
-            Expr::Call(name, _) if name == "LET" => self.scalar(&self.arg(e)),
+            Expr::Call(name, _) if matches!(name.as_str(), "LET" | "INDIRECT") => {
+                self.scalar(&self.arg(e))
+            }
             Expr::Call(name, args) => functions::call(self, name, args)?,
         })
     }
@@ -488,6 +501,10 @@ impl Env<'_> {
                 _ => Auto,
             },
             Expr::Ref(r) => self.range_format(r.rect()),
+            Expr::Call(name, _) if name == "INDIRECT" => match self.arg(e) {
+                Arg::Range(r) => self.range_format(r),
+                _ => Auto,
+            },
             Expr::Name(name) => self.named(name).map_or(Auto, |named| named.format),
             Expr::Call(name, args) if name == "LET" => {
                 match self.naming(args, |env, e| (env.plain(e), env.format_of(e))) {

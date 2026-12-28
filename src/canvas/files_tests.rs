@@ -330,6 +330,18 @@ fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
 }
 
 #[test]
+fn dynamic_references_export_as_values_without_rewriting_address_text() {
+    let mut t = Table::new("Revenue", Sheet::default());
+    t.sheet.enter(B2, "12");
+    t.sheet.enter(Pos::new(2, 1), "=INDIRECT(\"Revenue::B2\")");
+    let p = Project::new("Test".into(), vec![t]);
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    let cell = excel_cell(&parts["xl/worksheets/sheet1.xml"], 'C', 2);
+    assert!(!cell.contains("<f>"));
+    assert!(cell.contains("12</v>"));
+}
+
+#[test]
 fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
     let formulas = r#"=COUNTIF(A1:A4,2)|=SUMIF(A1:A4,2,B1:B4)|=SUMIFS(B1:B4,A1:A4,2)|=AVERAGEIF(A1:A4,2,B1:B4)|=AVERAGEIFS(B1:B4,A1:A4,2)|=VLOOKUP(2,A1:B4,2,FALSE)|=HLOOKUP(10,A1:C2,2,FALSE)|=LOOKUP(2,A1:A4,B1:B4)|=MATCH(2,A1:A4,0)|=MEDIAN(A1:A4)|=MODE(A1:A4)|=INT(2.6)|=TRIM(" a  b ")|=VALUE("2")|=TEXT(1.25,"0.00")|=MROUND(7,2)|=DATEVALUE("2026-01-05")|=DATEDIF(46027,46057,"D")|=YEARFRAC(46027,46392,3)|=IRR(C1:C4)|=RATE(12,-100,1000)|=CONVERT(1,"m","ft")|=MAXIFS(B1:B4,A1:A4,2)|=MINIFS(B1:B4,A1:A4,2)|=SEARCH("a","cat")|=COUNT(1+1)|=INDEX(A1:A4,2)"#;
     let mut t = Table::new("Ordinary", Sheet::default());

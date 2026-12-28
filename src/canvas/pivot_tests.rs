@@ -988,6 +988,67 @@ fn address_text_functions_do_not_make_a_pivot_value_cycle() {
 }
 
 #[test]
+fn dynamic_references_clear_obsolete_pivot_cycles_after_upstream_changes() {
+    let mut w = Window::open();
+    let gate = w.with_table("Gate", &[["Kind", "Value"], ["a", "1"]]);
+    w.go(gate, 1, 1);
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let sales = w.with_table("Sales", &[["Kind", "Cost"], ["a", "1"]]);
+    w.go(sales, 1, 1);
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let pivot = w.rt.state.project().tables.len() - 1;
+    w.go(sales, 1, 1);
+    w.keys("=IF('Gate Pivot'::B2=1,INDIRECT(\"'Sales Pivot'::B2\"),7)\n");
+    assert!(w.rt.state.project().tables[pivot].failed);
+    w.go(gate, 1, 1);
+    w.keys("2\n");
+    assert!(!w.rt.state.project().tables[pivot].failed);
+    assert_eq!(
+        w.rt.state.project().results.value(pivot, B2),
+        crate::engine::Value::Num(7.0)
+    );
+}
+
+#[test]
+fn dynamic_references_find_growing_pivot_cycles_and_keep_error_placeholders() {
+    for formula in [
+        "=INDIRECT(\"'Sales Pivot'::B2\")+1",
+        "=INDIRECT(C2)+1",
+        "=IFERROR(INDIRECT(\"'Sales Pivot'::B2\"),99)",
+    ] {
+        let mut w = Window::open();
+        let initial = if formula.starts_with("=IFERROR") {
+            formula
+        } else {
+            "1"
+        };
+        let i = w.with_table(
+            "Sales",
+            &[
+                ["Kind", "Cost", "Address"],
+                ["a", initial, "=\"'Sales Pivot'::B2\""],
+            ],
+        );
+        w.go(i, 1, 1);
+        w.rt.update(|s, tx| s.act("add-pivot", tx));
+        if initial != formula {
+            w.go(i, 1, 1);
+            w.keys(&format!("{formula}\n"));
+        }
+        assert!(
+            w.rt.state.project().tables.last().unwrap().failed,
+            "{formula}"
+        );
+        if formula.starts_with("=IFERROR") {
+            assert_eq!(
+                w.rt.state.project().results.value(i, B2),
+                crate::engine::Value::Num(99.0)
+            );
+        }
+    }
+}
+
+#[test]
 fn rows_are_summed_up_for_each_group() {
     let mut w = Window::open();
     w.with_table("Orders", &ORDERS);

@@ -448,6 +448,70 @@ fn address_text_functions_follow_edits_renames_rows_undo_and_reopening() {
 }
 
 #[test]
+fn dynamic_references_follow_edits_renames_rows_undo_and_reopening() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-1-D5");
+    w.keys("=INDIRECT(\"Revenue::B2\")\n");
+    let value = |w: &Window| w.rt.state.project().results.value(1, D5);
+    assert_eq!(value(&w), Value::Num(4800.0));
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    assert_eq!(value(&w), Value::Num(42.0));
+    w.shortcut('z');
+    assert_eq!(value(&w), Value::Num(4800.0));
+    w.rt.click("table-0-rename");
+    w.keys("Net sales\n");
+    assert_eq!(value(&w), Value::Err(crate::engine::value::ErrorKind::Ref));
+    w.shortcut('z');
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("row-above", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(value(&w), Value::Num(0.0));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(value(&file.open()), Value::Num(0.0));
+}
+
+#[test]
+fn dynamic_references_are_local_and_keyboard_accessible() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.rt.click("functions");
+    w.keys("indirect");
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label()
+            .is_some_and(|s| s.contains("text does not follow"))
+    }));
+    w.keys("\n\"B2\"\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::Num(12000.0)
+    );
+    w.rt.click("table-1-C5");
+    w.keys("=INDIRECT(\"Revenue::E2\")\n");
+    assert_eq!(
+        w.rt.state.project().results.display(1, Pos::new(2, 4)),
+        "#REF!"
+    );
+    w.rt.click("table-0-B2");
+    w.keys("=INDIRECT(\"Summary::D5\")\n");
+    assert_eq!(w.rt.state.project().results.display(1, D5), "#CIRC!");
+    for formula in ["=STRASSE::B2", "=INDIRECT(\"STRASSE::B2\")"] {
+        let mut w = Window::open();
+        w.rt.click("table-0-rename");
+        w.keys("Straße\n");
+        w.rt.click("table-1-D5");
+        w.keys(&format!("{formula}\n"));
+        assert_eq!(
+            w.rt.state.project().results.value(1, D5),
+            Value::Num(4800.0),
+            "{formula}"
+        );
+    }
+}
+
+#[test]
 fn address_text_functions_are_offered_with_examples_and_inserted_by_keyboard() {
     let mut w = Window::open();
     w.rt.click("table-1-D5");

@@ -11,6 +11,7 @@ mod distributions;
 mod engineering;
 pub mod eval;
 pub mod functions;
+mod indirect;
 mod indirection;
 pub(crate) mod lambda;
 mod maths;

@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
+use super::eval::Computed;
 use super::functions::{Args, Seek, check_len};
+use super::refs::Pos;
 use super::value::{ErrorKind, Format, Value, display, grouped, round_half_up};
 
 type Res<T> = Result<T, ErrorKind>;
@@ -126,18 +128,7 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
             let at = a.seek(&a.val(0)?, a.range(1)?, seek)?;
             Ok(Value::Num(f64::from(at) + 1.0))
         })(),
-        "XLOOKUP" => (|| {
-            let (keys, results) = (a.range(1)?, a.range(2)?);
-            if (keys.cols(), keys.rows()) != (results.cols(), results.rows()) {
-                return Err(ErrorKind::Value);
-            }
-            let seek = Seek::new(a.num_or(4, 0.0)?, a.num_or(5, 1.0)?)?;
-            match a.seek(&a.val(0)?, keys, seek) {
-                Ok(at) => Ok(a.along(results, at)),
-                Err(_) if a.has(3) => a.raw(3),
-                Err(e) => Err(e),
-            }
-        })(),
+        "XLOOKUP" => xlookup(a).map(|c| c.value),
         "LOOKUP" => (|| {
             let want = a.val(0)?;
             let mut keys = a.range(1)?;
@@ -159,6 +150,32 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
         })(),
         _ => return None,
     })
+}
+
+pub(super) fn xlookup(a: &Args<'_, '_>) -> Res<Computed> {
+    let (keys, results) = (a.range(1)?, a.range(2)?);
+    if (keys.cols(), keys.rows()) != (results.cols(), results.rows()) {
+        return Err(ErrorKind::Value);
+    }
+    let seek = Seek::new(a.num_or(4, 0.0)?, a.num_or(5, 1.0)?)?;
+    match a.seek(&a.val(0)?, keys, seek) {
+        Ok(at) => {
+            let p = if results.cols() == 1 {
+                Pos::new(results.min.col, results.min.row + at)
+            } else {
+                Pos::new(results.min.col + at, results.min.row)
+            };
+            Ok(Computed {
+                value: a.along(results, at),
+                format: a.env.values.get(&p).map_or(Format::Auto, |c| c.format),
+            })
+        }
+        Err(_) if a.has(3) => {
+            a.env.control(|| Ok(()))?;
+            Ok(a.env.computed(&a.args[3]))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

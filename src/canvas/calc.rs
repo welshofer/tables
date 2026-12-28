@@ -96,6 +96,11 @@ impl Results {
             left += t.cols;
         }
         self.calc.tables(&self.bands);
+        self.calc.references.tables = tables
+            .iter()
+            .zip(&self.bands)
+            .map(|(t, r)| (t.name.clone(), *r))
+            .collect();
         self.calc.references.inputs.clear();
         for (i, table) in tables.iter().enumerate() {
             for (&p, cell) in table.sheet.cells() {
@@ -193,6 +198,30 @@ impl Results {
 
     pub(super) fn link(&self, i: usize, p: Pos) -> Option<&str> {
         self.calc.link(self.address(i, p))
+    }
+
+    pub(super) fn dynamic_reads(&self, i: usize, p: Pos) -> Option<Vec<(usize, Rect)>> {
+        let reads = self.calc.references.reads.get(&self.address(i, p))?;
+        Some(
+            reads
+                .iter()
+                .flat_map(|r| {
+                    self.bands.iter().enumerate().filter_map(move |(i, band)| {
+                        let (left, right) =
+                            (r.min.col.max(band.min.col), r.max.col.min(band.max.col));
+                        (left <= right).then(|| {
+                            (
+                                i,
+                                Rect::new(
+                                    Pos::new(left - band.min.col, r.min.row),
+                                    Pos::new(right - band.min.col, r.max.row),
+                                ),
+                            )
+                        })
+                    })
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn inspect(

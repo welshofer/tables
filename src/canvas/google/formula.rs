@@ -112,6 +112,7 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("NORM.S.DIST", _) => return None,
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
+                ("INDIRECT", _) => return None,
                 ("SORTBY" | "TAKE" | "DROP" | "CHOOSEROWS" | "CHOOSECOLS", _) => return None,
                 ("INDEX", _)
                     if !matches!(args.get(1), Some(Expr::Num(n)) if *n >= 1.0)
@@ -374,6 +375,7 @@ mod tests {
             "=NORM.S.DIST(0)",
             "=ADDRESS(2,2)",
             "=FORMULATEXT(A1)",
+            "=INDIRECT(\"A1\")",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),

@@ -342,6 +342,8 @@ Function names with dots, such as **NORM.DIST**, stay in the suggestions after y
 
 **ADDRESS** makes an address: `=ADDRESS(2, 2)` gives `$B$2`; optional arguments choose relative addresses, R1C1 notation and a table name. **FORMULATEXT** shows what was typed in a formula cell, including across tables: `=FORMULATEXT(Revenue::D2)`. It follows edited formulas, renamed tables and inserted rows, and returns `#N/A` for a cell without a formula. These two functions stay local when sending to Google Sheets.
 
+**INDIRECT** reads one cell whose address is text: `=INDIRECT("Revenue::B2")`, or `=INDIRECT("R2C2", FALSE)` for R1C1 notation. The chosen cell recalculates and keeps its number format; address text deliberately stays fixed when tables are renamed or rows are inserted. It stays local in Google Sheets and exports as its current value in Excel. Range addresses and **OFFSET** are not available yet.
+
 Functions for statistics cover correlation and regression, covariance, percentiles and ranks, skewness and kurtosis, and the normal and Student’s t distributions with their inverses and confidence intervals. **NORM.S.DIST** takes other arguments in Google Sheets, so a cell with it isn’t sent there. Use **NORMSDIST** instead.
 
 **CHISQ.DIST**, **CHISQ.DIST.RT**, **CHISQ.INV**, **CHISQ.INV.RT** and **CHISQ.TEST** cover chi-square probabilities and tests of observed counts. **F.DIST**, **F.DIST.RT**, **F.INV**, **F.INV.RT** and **F.TEST** compare variation in samples; the older CHIDIST, CHIINV, CHITEST, FDIST, FINV and FTEST names work too.

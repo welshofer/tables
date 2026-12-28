@@ -639,10 +639,13 @@ impl<'a> Plot<'a> {
             Format::Custom(own) if own.kind() == Format::Currency => own.around(),
             _ => Default::default(),
         };
+        if n.abs() >= 999_500_000_000.0 {
+            return format!("{before}{}{after}", value::scientific(n, 3));
+        }
         let (digits, suffix) = match n.abs() {
-            x if x >= 1e9 => (n / 1e9, "B"),
-            x if x >= 1e6 => (n / 1e6, "M"),
-            x if x >= 1e3 => (n / 1e3, "k"),
+            x if x >= 999_500_000.0 => (n / 1e9, "B"),
+            x if x >= 999_500.0 => (n / 1e6, "M"),
+            x if x >= 999.5 => (n / 1e3, "K"),
             _ => (n, ""),
         };
         format!("{before}{}{suffix}{after}", value::general(digits, 3))

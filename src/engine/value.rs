@@ -383,22 +383,19 @@ fn parse_number(s: &str) -> Option<f64> {
 }
 
 /// The shortest reading of `n` in at most `digits` significant digits, hiding binary rounding
-/// noise such as `0.30000000000000004`.
+/// noise such as `0.30000000000000004`. Cell readings keep whole numbers through 16 digits.
 pub fn general(n: f64, digits: usize) -> String {
     if n == 0.0 {
         return "0".into();
     }
+    if digits >= 10 && n.fract() == 0.0 && n.abs() < 1e16 {
+        return format!("{n:.0}");
+    }
     let exp = n.abs().log10().floor() as i32;
     if !(-7..15).contains(&exp) {
-        let s = format!("{n:.*e}", digits.min(6) - 1);
-        let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
-        let mantissa = if mantissa.contains('.') {
-            mantissa.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            mantissa
-        };
-        return format!("{mantissa}E{exp}");
+        return scientific(n, digits);
     }
+
     let places = (digits as i32 - 1 - exp).clamp(0, 15) as usize;
     let s = format!("{n:.places$}");
     let s = if s.contains('.') {
@@ -407,6 +404,18 @@ pub fn general(n: f64, digits: usize) -> String {
         &s
     };
     if s == "-0" { "0".into() } else { s.into() }
+}
+
+/// The same compact exponent reading for a cell or chart.
+pub fn scientific(n: f64, digits: usize) -> String {
+    let s = format!("{n:.*e}", digits.clamp(1, 6) - 1);
+    let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    let mantissa = if mantissa.contains('.') {
+        mantissa.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        mantissa
+    };
+    format!("{mantissa}E{exp}")
 }
 
 /// `n` with exactly `places` decimals and thousands separators. Halves round away from zero, as

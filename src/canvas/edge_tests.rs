@@ -1,6 +1,31 @@
 //! The corner where a canvas begins, a quarter of an inch before the first table.
 
 use super::*;
+
+#[test]
+fn polish_numbers_wide_cells_show_all_digits_and_narrow_cells_do_not_cut_them() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.run("auto");
+    w.rt.update(|s, _| s.project_mut().tables[0].sheet.set_width(1, 220.0));
+    w.keys("9007199254740991\n");
+    let check = |w: &Window| {
+        let p = w.rt.state.project();
+        let shown = p.results.display(0, B2);
+        let value = p.results.value(0, B2);
+        let style = p.tables[0].sheet.style(B2);
+        (
+            shown.clone(),
+            overflow::fit(p, (0, B2), (&value, &shown), &style, &(0..4), None),
+        )
+    };
+    assert_eq!(check(&w), ("9007199254740991".into(), overflow::Fit::Whole));
+    w.rt.update(|s, _| s.project_mut().tables[0].sheet.set_width(1, 50.0));
+    w.rt.frame(FRAME);
+    let (shown, fit) = check(&w);
+    assert_eq!(shown, "9007199254740991");
+    assert!(matches!(fit, overflow::Fit::Short(_)));
+}
 use rune::MagnifyEvent;
 
 const CORNER: [f32; 2] = [layout::EDGE; 2];
@@ -252,6 +277,7 @@ fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
     w.menu("project-1", "duplicate");
     w.menu("project-2", "delete");
     w.rt.frame(1.0);
+    w.rt.update(|s, tx| s.leave(tx));
     drop(w);
     let read = || -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap()

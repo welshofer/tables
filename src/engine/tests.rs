@@ -2,6 +2,35 @@ use super::date;
 use super::functions::FUNCTIONS;
 use super::*;
 
+#[test]
+fn polish_numbers_whole_readings_keep_sixteen_digits_in_formulas() {
+    let s = sheet(&[
+        ("A1", "=DECIMAL(1000000000000000,2)"),
+        ("A2", "=9007199254740991"),
+        ("A3", "=-1234567890123456"),
+        ("A4", "=TEXT(1000000000000000,\"General\")"),
+        ("A5", "=LEN(1000000000000000)"),
+        ("A6", "=0.1+0.2"),
+        ("A7", "=-0"),
+        ("A8", "=1e-10"),
+        ("A9", "=1e16"),
+    ]);
+    let c = calc(&s);
+    for (cell, expected) in [
+        ("A1", "32768"),
+        ("A2", "9007199254740991"),
+        ("A3", "-1234567890123456"),
+        ("A4", "1000000000000000"),
+        ("A5", "16"),
+        ("A6", "0.3"),
+        ("A7", "0"),
+        ("A8", "1E-10"),
+    ] {
+        assert_eq!(c.display(&s, pos(cell)), expected, "{cell}");
+    }
+    assert!(c.display(&s, pos("A9")).contains('E'));
+}
+
 /// Noon on Monday, 21 December 2026.
 fn now() -> f64 {
     date::serial(2026, 12, 21) + 0.5

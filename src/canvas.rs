@@ -38,6 +38,7 @@ mod moving;
 mod names;
 mod notes;
 mod notices;
+mod number_options;
 mod numbers;
 mod numerals;
 mod object_keys;
@@ -382,6 +383,7 @@ struct Project {
     stacking: Vec<layers::Layer>,
     results: calc::Results,
     decimal_cache: Cell<Option<formats::DecimalCache>>,
+    number_cache: std::cell::RefCell<Option<number_options::Cache>>,
     /// Rows and columns that were added or deleted lately, for cells that someone has cut.
     spliced: Vec<(usize, crate::engine::Splice)>,
     /// How often columns may have moved, to tell that a number of one is out of date.
@@ -422,6 +424,7 @@ impl Project {
             tables_expanded: true,
             results: calc::Results::default(),
             decimal_cache: Cell::new(None),
+            number_cache: Default::default(),
             spliced: vec![],
             reshaped: 0,
             zoom: 1.0,
@@ -547,6 +550,8 @@ struct Canvas {
     sizing: Option<dimensions::Draft>,
     size_inputs: [TextEdit; 2],
     number_open: Option<(Uuid, Uuid, Pos)>,
+    number_draft: Option<number_options::Draft>,
+    number_inputs: [TextEdit; 3],
     wording: Option<charts::words::Draft>,
     ranging: Option<pivot::options::Draft>,
     /// What Copy Style took.
@@ -672,6 +677,8 @@ impl Canvas {
             sizing: None,
             size_inputs: [0, 1].map(|_| TextEdit::new("")),
             number_open: None,
+            number_draft: None,
+            number_inputs: [0, 1, 2].map(|_| TextEdit::new("")),
             wording: None,
             ranging: None,
             look: None,
@@ -747,6 +754,7 @@ impl Canvas {
             || self.editing.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
+            || self.number_draft.is_some()
             || self.chart_data.is_some()
     }
 
@@ -1025,6 +1033,7 @@ impl Canvas {
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.number_open = None;
         self.end_custom_format(commit, tx);
+        self.end_number_field(commit, tx);
         self.completion = Default::default();
         self.end_caption(commit);
         self.end_size(commit, tx);
@@ -1072,6 +1081,7 @@ impl Canvas {
             || self.wording.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
+            || self.number_draft.is_some()
     }
 
     fn command_blocked(&self) -> bool {

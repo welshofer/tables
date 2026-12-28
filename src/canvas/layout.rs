@@ -471,10 +471,11 @@ impl Canvas {
     pub(super) fn drag(&mut self, table: Option<usize>, d: &mut Drag, tx: &mut Tx) {
         let extend = d.press_mods.shift || d.press_mods.cmd;
         if d.phase == Phase::Down {
+            self.notice = None;
             self.end_rename(true);
             self.end_caption(true);
             self.end_size(true, tx);
-            self.notice = None;
+            self.end_number_field(true, tx);
             self.drag_origins.clear();
             self.panning = table.is_none();
             d.data_xy = self.project().pan.get();

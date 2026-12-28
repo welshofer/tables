@@ -124,6 +124,16 @@ const BAR: &[(&str, &[Row])] = &[
             ),
             Do("Text Box", "add-text", ""),
             More(
+                "Shape",
+                &[
+                    Do("Rectangle", "shape-rectangle", ""),
+                    Do("Rounded Rectangle", "shape-rounded", ""),
+                    Do("Oval", "shape-oval", ""),
+                    Do("Line", "shape-line", ""),
+                    Do("Arrow", "shape-arrow", ""),
+                ],
+            ),
+            More(
                 "Total",
                 &[
                     Do("Sum", "total-sum", "cmd+shift+t"),
@@ -929,11 +939,7 @@ impl Canvas {
         }
         for i in 0..p.charts.len() {
             let chart = &p.charts[i];
-            let kind = if chart.kind == ChartKind::Text {
-                "Text Box"
-            } else {
-                "Chart"
-            };
+            let kind = chart.object_kind();
             out.push(Action {
                 id: format!("chart:{}:{}", p.id, chart.id).into(),
                 title: format!("Go to {kind} “{}”", super::charts::title(self, i)).into(),
@@ -957,6 +963,9 @@ impl Canvas {
                 && !self.command_blocked()
                 && !self.is_typing()
                 && self.duplicates.is_none();
+        }
+        if id.starts_with("shape-") {
+            return !self.command_blocked();
         }
         if self.notices.panel.is_some() {
             return false;
@@ -1208,6 +1217,11 @@ impl Canvas {
         match id {
             "lock" | "unlock" => self.lock(id == "lock", tx),
             "show-formulas" => self.toggle_formulas(tx),
+            "shape-rectangle" => self.add_shape(super::shapes::Kind::Rectangle, tx),
+            "shape-rounded" => self.add_shape(super::shapes::Kind::RoundedRectangle, tx),
+            "shape-oval" => self.add_shape(super::shapes::Kind::Oval, tx),
+            "shape-line" => self.add_shape(super::shapes::Kind::Line, tx),
+            "shape-arrow" => self.add_shape(super::shapes::Kind::Arrow, tx),
             "show-references" => {
                 self.references.enabled = !self.references.enabled;
                 self.say(if self.references.enabled {

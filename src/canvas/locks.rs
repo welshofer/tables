@@ -48,6 +48,7 @@ fn reading(id: &str) -> bool {
             | "recover-project"
     ) || id.starts_with("zoom-")
         || id.starts_with("add-chart")
+        || id.starts_with("shape-")
         || id.starts_with("google-")
         || id.starts_with("copy-stat-")
         || id.starts_with("jump-")

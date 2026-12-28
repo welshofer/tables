@@ -58,7 +58,7 @@ impl Chart {
 
     /// A text box is as high as its lines are at its width.
     pub(in crate::canvas) fn fit(&mut self) {
-        if self.kind == ChartKind::Text {
+        if self.kind == ChartKind::Text && self.shape.is_none() {
             let words = self.title.as_deref().unwrap_or_default();
             self.size[1] = high(words, &self.style, self.size[0]);
         }
@@ -89,6 +89,15 @@ impl Canvas {
 
     /// Starts typing in the selected text box.
     pub(in crate::canvas) fn edit_text(&mut self, tx: &mut Tx) {
+        if self.project().chart.is_some_and(|i| {
+            self.project().charts[i]
+                .shape
+                .is_some_and(|s| !s.kind.closed())
+        }) {
+            self.notice = Some("This shape doesn’t contain text.");
+            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+            return;
+        }
         if self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }
@@ -210,7 +219,9 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     face.line_height = rows::line(style);
     let words = match draft {
         Some(draft) => {
-            h = h.max(high(&draft.text.text, style, w));
+            if chart.shape.is_none() {
+                h = h.max(high(&draft.text.text, style, w));
+            }
             let field = text_input(&draft.text, face)
                 .key("words")
                 .label("Text")
@@ -228,7 +239,13 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
             } else {
                 ink.alpha(0.45)
             };
-            let words = chart.title.clone().unwrap_or_else(|| EMPTY.into());
+            let words = chart.title.clone().unwrap_or_else(|| {
+                if chart.shape.is_some() {
+                    String::new()
+                } else {
+                    EMPTY.into()
+                }
+            });
             let all = 0..words.len();
             let lines = [
                 (style.underline, DecorationLine::Underline),
@@ -244,17 +261,57 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         }
     };
     let words = words
-        .absolute(EDGE, EDGE)
-        .size(w - 2.0 * EDGE, h - 2.0 * EDGE)
+        .align_y(if chart.shape.is_some() {
+            Align::Center
+        } else {
+            Align::Start
+        })
         .align(match style.align {
             Some(HAlign::Center) => Align::Center,
             Some(HAlign::Right) => Align::End,
             _ => Align::Start,
         });
+    let words = if chart.shape.is_some() {
+        words.wrap_anywhere()
+    } else {
+        words
+    };
+    let words = if chart.shape.is_some()
+        && let Some(draft) = draft
+    {
+        col()
+            .key("shape-editor-scroll")
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                words
+                    .shrink_by(0.0)
+                    .w_full()
+                    .h(high(&draft.text.text, style, w).max(h - 2.0 * EDGE)),
+            )
+    } else {
+        words
+    };
+    let mut words = words
+        .absolute(EDGE, EDGE)
+        .size(w - 2.0 * EDGE, h - 2.0 * EDGE);
+    if chart.shape.is_some() {
+        words = words.clip_rounded(0.0);
+    }
     let card = el()
         .key(format!("chart-{i}"))
         .role("group")
-        .label(chart.title.clone().unwrap_or_else(|| "Empty text".into()))
+        .label(chart.shape.map_or_else(
+            || chart.title.clone().unwrap_or_else(|| "Empty text".into()),
+            |s| {
+                format!(
+                    "{} {}",
+                    s.kind.title(),
+                    chart.title.as_deref().unwrap_or_default()
+                )
+            },
+        ))
         .absolute(0.0, 0.0)
         .live_offset(&chart.position)
         .size(w, h)
@@ -262,13 +319,17 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         .cursor(Cursor::Grab)
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.chart_menu(project, id, at, tx))
         .on_drag(move |s: &mut Canvas, d, tx| s.drag_chart(i, None, d, tx))
-        .child(words);
+        .children(
+            super::super::shapes::paint(chart, t)
+                .map(|paint| rune::canvas(paint).w_full().h_full().inert().a11y_hidden()),
+        )
+        .children((!chart.shape.is_some_and(|s| !s.kind.closed())).then_some(words));
     let mut card = s.reachable(card, At::Chart(i)).a11y_action(
         "menu",
-        "Menu for Text Box",
+        format!("Menu for {}", chart.object_kind()),
         move |s: &mut Canvas, tx| s.object_menu(project, id, true, tx),
     );
-    if let Some(fill) = style.fill {
+    if let Some(fill) = style.fill.filter(|_| chart.shape.is_none()) {
         card = card.fill(t.fill(fill));
     }
     if selected || draft.is_some() {
@@ -276,11 +337,19 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     } else {
         card = card.hover(t.hover);
     }
-    resize::handles(card, t, i, [w, h], selected, true, chart.locked)
+    resize::handles(
+        card,
+        t,
+        i,
+        [w, h],
+        selected,
+        chart.shape.is_none(),
+        chart.locked,
+    )
 }
 
 /// What the inspector offers for a text box.
-pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
+pub(in crate::canvas) fn controls(s: &Canvas, t: &Theme) -> El {
     let style = s.project().charts[s.project().chart.unwrap()].style;
     let act = |key: &'static str, label: &'static str, width: f32, on: bool| {
         let ink = if on { t.accent } else { t.text };
@@ -351,5 +420,14 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         .child(section("Fill"))
         .child(swatches(true))
         .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
-        .child(button(t, "words-delete", "Remove Text", t.danger).on_press(Canvas::remove_chart))
+        .child(
+            if s.project().charts[s.project().chart.unwrap()]
+                .shape
+                .is_some()
+            {
+                button(t, "words-delete", "Clear Text", t.danger).on_press(Canvas::clear_shape_text)
+            } else {
+                button(t, "words-delete", "Remove Text", t.danger).on_press(Canvas::remove_chart)
+            },
+        )
 }

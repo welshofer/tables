@@ -399,10 +399,19 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         1 => count.push_str(" · 1 chart"),
         n => count.push_str(&format!(" · {n} charts")),
     }
-    match project.charts.iter().filter(|c| c.kind == words).count() {
+    match project
+        .charts
+        .iter()
+        .filter(|c| c.kind == words && c.shape.is_none())
+        .count()
+    {
         0 => {}
         1 => count.push_str(" · 1 text box"),
         n => count.push_str(&format!(" · {n} text boxes")),
+    }
+    let shapes = project.charts.iter().filter(|c| c.shape.is_some()).count();
+    if shapes > 0 {
+        count.push_str(&format!(" · {}", super::count(shapes, "shape")));
     }
     let item = row()
         .key(format!("project-{i}"))
@@ -556,11 +565,10 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
     let name = chart_name(s, i, j);
     let (project, id) = (p.id, chart.id);
     let active = i == s.current && p.chart == Some(j);
-    let kind = match chart.kind {
-        ChartKind::Text => "Text Box",
-        _ => "Chart",
-    };
-    let glyph = if chart.kind == ChartKind::Text {
+    let kind = chart.object_kind();
+    let glyph = if chart.shape.is_some() {
+        &super::shapes::ICON
+    } else if chart.kind == ChartKind::Text {
         &view::WORDS
     } else {
         &icons::CHART

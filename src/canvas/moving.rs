@@ -261,6 +261,9 @@ impl Project {
             names::rewrite_in(&mut t.sheet, |input| names::rewrite(input, change));
             if cols && let Some(p) = t.pivot.as_mut().filter(|p| p.source == id) {
                 p.follow(|n| Some(order.axis(n)));
+                if let Some(basis) = &mut t.basis {
+                    basis.follow(|n| Some(order.axis(n)));
+                }
             }
         }
         let t = &mut self.tables[i];

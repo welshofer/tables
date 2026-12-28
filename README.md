@@ -233,6 +233,9 @@ A pivot that reads another pivot follows each generated column by its heading an
 
 **Layout** in the inspector chooses grand totals at the right and bottom, repeated group names and zeros for blank values; undefined comparisons still stay blank. Turning totals off hides their cells without changing references. New pivots fit their column widths until you resize them yourself. Agents can give `summarize_table` the same `layout` choices.
 
+**Insert → Chart** uses pivot groups as category names and values as series, leaving out grand totals. Several row fields are named together (“North · March”), and a chart of all groups follows when they appear or disappear. A pie or donut keeps its chosen value when other values move or are removed.
+If a selected range’s groups disappear or no longer fit one rectangle, the chart asks you to choose a new data range instead of showing unrelated values.
+
 Click a date field in **Rows** or **Columns** to group it by **Day**, **Week**, **Month**, **Quarter**, **Year** or **Weekday**, and by **Hour** if there are times. A new field starts with what fits its dates best. Add the same field again for months within years. **Group Numbers by Range** puts numbers into groups of the size you type: with 10, the number 9.99 is in **0–10** and 10 is in **10–20**.
 
 Times without dates offer **Hour**, with names such as “9 AM”; durations stay unique or use number ranges, and the same number field can appear twice with different range sizes. Press Return to keep a range size or Escape to cancel it; unfinished drafts end when you leave the field or undo, and never follow a field that moves or goes away.

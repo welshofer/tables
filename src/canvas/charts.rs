@@ -239,7 +239,12 @@ pub(super) fn default_range(table: &Table) -> Rect {
     if table.pivot.is_some() {
         // Totals would dwarf the groups they are made of.
         let [cols, rows] = table.groups();
-        r.max = Pos::new(cols[1] - 1, rows[1] - 1);
+        let end = if table.header_col {
+            rows[1]
+        } else {
+            table.rows
+        };
+        r.max = Pos::new(cols[1] - 1, end.saturating_sub(1));
         return r;
     }
     // Match the sheet's notion of a closing total for automatic ranges.
@@ -485,6 +490,7 @@ struct Plot<'a> {
     range: Rect,
     series: Vec<u32>,
     rows: Vec<u32>,
+    categories: Vec<String>,
     min: f64,
     max: f64,
     unit: Format,
@@ -503,6 +509,13 @@ pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
 #[cfg(test)]
 pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
     Plot::new(p, table, range).rows
+}
+
+#[cfg(test)]
+pub(super) fn categories(p: &Project, i: usize) -> Vec<String> {
+    let c = &p.charts[i];
+    let plot = Plot::new(p, c.table, c.range);
+    plot.rows.iter().map(|&row| plot.category(row)).collect()
 }
 
 /// Where the values of these cells go on the axis.
@@ -537,16 +550,44 @@ impl<'a> Plot<'a> {
             range,
             series: vec![],
             rows: vec![],
+            categories: vec![],
             min: 0.0,
             max: 0.0,
             unit: Format::Auto,
             x: None,
         };
         let mut unit = None;
+        if t.pivot.is_some() && t.header_col {
+            let mut names = vec![String::new(); t.groups()[0][0] as usize];
+            for row in 0..t.rows {
+                let mut changed = false;
+                for (col, name) in names.iter_mut().enumerate() {
+                    let text = p.results.display(table, Pos::new(col as u32, row));
+                    if !text.is_empty() {
+                        changed |= *name != text;
+                        *name = text;
+                    } else if changed {
+                        name.clear();
+                    }
+                }
+                plot.categories.push(
+                    names
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                );
+            }
+        }
         let first = range.min.row.max(u32::from(t.sheet.header));
         let shown = |r: &u32| {
             t.row_visible(*r)
-                && (!t.is_footer(*r) || (range.rows() == 1 && kind != ChartKind::Scatter))
+                && if t.pivot.is_some() {
+                    !t.header_col || *r < t.groups()[1][1] || range.min.row >= t.groups()[1][1]
+                } else {
+                    !t.is_footer(*r) || (range.rows() == 1 && kind != ChartKind::Scatter)
+                }
         };
         if kind == ChartKind::Scatter {
             plot.x = (range.min.col..=range.max.col).find(|&col| {
@@ -606,14 +647,11 @@ impl<'a> Plot<'a> {
 
     fn number(&self, at: Pos) -> Option<f64> {
         let t = &self.p.tables[self.table];
-        let source = self.p.pivot_source(self.table);
-        let cols = source.map_or(0, |i| self.p.tables[i].cols);
-        if self.x.is_none()
-            && t.pivot
-                .iter()
-                .any(|p| at.col < p.rows.iter().filter(|g| g.col < cols).count() as u32)
-        {
-            return None;
+        if t.pivot.is_some() {
+            let [first, end, _] = t.groups()[0];
+            if (self.x.is_none() && at.col < first) || (at.col >= end && self.range.min.col < end) {
+                return None;
+            }
         }
         // A leading date column labels categories rather than plotting
         // spreadsheet date serials alongside measurements.
@@ -641,6 +679,15 @@ impl<'a> Plot<'a> {
     }
 
     fn category(&self, row: u32) -> String {
+        let t = &self.p.tables[self.table];
+        if t.pivot.is_some() {
+            return self
+                .categories
+                .get(row as usize)
+                .cloned()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Grand Total".into());
+        }
         let c = self.range.min.col;
         if !self.series.contains(&c) && self.p.tables[self.table].col_visible(c) {
             let name = self.p.results.display(self.table, Pos::new(c, row));
@@ -740,7 +787,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
                 .role("group")
                 .label(match source {
                     Some(_) => format!("{}, {title}", chart.kind.title()),
-                    None => format!("{title}, source deleted"),
+                    None => format!("{title}, source changed or deleted"),
                 })
                 .absolute(0.0, 0.0)
                 .live_offset(&chart.position)
@@ -775,7 +822,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
                     card,
                     t,
                     chart.size,
-                    "Source deleted. Choose a new data range.",
+                    "Source changed or deleted. Choose a new data range.",
                 ),
             };
             (

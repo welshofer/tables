@@ -2,7 +2,7 @@
 //! preserve the original inputs, formulas and styles.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, names};
+use super::{Canvas, Project, Table, names};
 use crate::actions;
 use crate::engine::{Cell, Format, Pos, Rect, Sheet, Splice, Value, delimited, value};
 use rune::Tx;
@@ -115,6 +115,46 @@ pub(super) fn same_text(saved: &str, text: &str) -> bool {
 }
 
 impl Clipboard {
+    fn copied_footer(&self, source: &Table, at: Pos) -> Option<String> {
+        let cell = source.sheet.cell(at).filter(|c| c.is_formula())?;
+        let expr = names::local_expression(&cell.input, &source.name)?;
+        if !crate::engine::closing::above(&expr, at) {
+            return None;
+        }
+        let crate::engine::parse::Expr::Call(name, _) = expr else {
+            return None;
+        };
+        let col = self.cols.binary_search(&at.col).ok()? as u32;
+        let mut args = vec![];
+        for span in names::references(&cell.input) {
+            let r = span.reference.rect();
+            let mut rows = self
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| (r.min.row..=r.max.row).contains(*row));
+            let Some((first, _)) = rows.next() else {
+                continue;
+            };
+            let last = rows.next_back().map_or(first, |(last, _)| last);
+            let rect = Rect::new(Pos::new(col, first as u32), Pos::new(col, last as u32));
+            let text = moved_ref(span.reference, rect);
+            args.push(if rect.is_single() && !text.contains(':') {
+                format!("{text}:{text}")
+            } else {
+                text
+            });
+        }
+        Some(format!(
+            "={name}({})",
+            if args.is_empty() {
+                "#REF!".into()
+            } else {
+                args.join(",")
+            }
+        ))
+    }
+
     fn mapped(&self, rect: Rect, [cols, rows]: [&[u32]; 2], size: [usize; 2]) -> Rects {
         let bounds = |old: &[u32], low, high| {
             old.partition_point(|n| *n < low)..old.partition_point(|n| *n <= high)
@@ -553,26 +593,15 @@ impl Canvas {
         self.copy_cells(cut, true, tx);
     }
 
-    fn copy_cells(&mut self, cut: bool, system: bool, tx: &mut Tx) {
-        if !self.cell_clipboard_active(tx) {
-            return;
-        }
-        if cut && self.is_fixed(tx) {
-            return;
-        }
-        // What was added before now has nothing to do with these cells.
-        self.check_cut();
+    fn selection_clip(&self, cut: bool) -> Option<Clipboard> {
         let project = self.project();
         let table = project.active.0;
         let sheet = &project.tables[table].sheet;
         let ([cols, rows], text) = self.selection_text('\t');
         if rows.is_empty() || cols.is_empty() {
-            return;
+            return None;
         }
-        if system {
-            tx.copy_text_or_html(text.clone(), project.table_html(table, &cols, &rows));
-        }
-        self.clip = Some(Clipboard {
+        Some(Clipboard {
             text,
             project: self.current,
             table,
@@ -589,7 +618,86 @@ impl Canvas {
             rows,
             cut,
             moved: false,
-        });
+        })
+    }
+
+    pub(super) fn selection_table(&self) -> Option<Table> {
+        let clip = self.selection_clip(false)?;
+        let p = self.project();
+        let source = &p.tables[clip.table];
+        let name = p.free_name(&format!("{} Selection", source.name));
+        let mut table = Table::new(&name, Sheet::default());
+        table.cols = clip.cols.len() as u32;
+        table.rows = clip.rows.len() as u32;
+        table.sheet.header = source.sheet.header && clip.rows[0] == 0;
+        table.header_col = source.header_col && clip.cols[0] == 0;
+        table.footer = source.footer && table.rows > 1 && *clip.rows.last()? + 1 == source.rows;
+        table.freeze_row = source.freeze_row && clip.rows[0] == 0;
+        table.freeze_col = source.freeze_col && clip.cols[0] == 0;
+        table.show_title = source.show_title;
+        (table.tint, table.design, table.banded, table.gridlines) =
+            (source.tint, source.design, source.banded, source.gridlines);
+        let cols: Vec<_> = (0..table.cols).collect();
+        let rows: Vec<_> = (0..table.rows).collect();
+        clip.write(&mut table.sheet, [&cols, &rows], false, None, Paste::Cells);
+        if let Some(closing) = source.closing_row()
+            && let Ok(row) = clip.rows.binary_search(&closing)
+        {
+            for (col, &old) in clip.cols.iter().enumerate() {
+                if let Some(input) = clip.copied_footer(source, Pos::new(old, closing)) {
+                    let at = Pos::new(col as u32, row as u32);
+                    let mut cell = table.sheet.cell(at).cloned().unwrap_or_default();
+                    cell.input = input.into();
+                    table.sheet.put(at, cell);
+                }
+            }
+        }
+        for (c, &old) in clip.cols.iter().enumerate() {
+            if source.sheet.width(old) != crate::engine::sheet::DEFAULT_COL_WIDTH {
+                table.sheet.set_width(c as u32, source.sheet.width(old));
+            }
+        }
+        for (r, &old) in clip.rows.iter().enumerate() {
+            if source.heights.contains_key(&old) || source.height(old) != super::view::CELL_H {
+                table.heights.insert(r as u32, source.height(old));
+            }
+        }
+        if !source.rules.is_empty() {
+            let highlight = source.highlighter();
+            for (n, old) in positions(&clip.cols, &clip.rows).enumerate() {
+                let at = Pos::new(n as u32 % table.cols, n as u32 / table.cols);
+                let mut cell = table.sheet.cell(at).cloned().unwrap_or_default();
+                highlight(
+                    old,
+                    &clip.cells[n].1,
+                    &p.results.display(clip.table, old),
+                    &mut cell.style,
+                );
+                table.sheet.put(at, cell);
+            }
+        }
+        Some(table)
+    }
+
+    fn copy_cells(&mut self, cut: bool, system: bool, tx: &mut Tx) {
+        if !self.cell_clipboard_active(tx) {
+            return;
+        }
+        if cut && self.is_fixed(tx) {
+            return;
+        }
+        // What was added before now has nothing to do with these cells.
+        self.check_cut();
+        let Some(clip) = self.selection_clip(cut) else {
+            return;
+        };
+        if system {
+            let html = self
+                .project()
+                .table_html(clip.table, &clip.cols, &clip.rows);
+            tx.copy_text_or_html(clip.text.clone(), html);
+        }
+        self.clip = Some(clip);
         self.table_clip = None;
     }
 

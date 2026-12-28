@@ -348,7 +348,11 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     {
         "Up and Down to change the number    ·    Esc to return to the cells"
     } else if s.carrying.is_some() {
-        "Drag to move cells    ·    Hold Option to copy    ·    Esc to cancel"
+        if s.carried_table().is_some() {
+            "Release to create a new table    ·    Original cells stay    ·    Esc to cancel"
+        } else {
+            "Drag to move cells    ·    Hold Option to copy    ·    Esc to cancel"
+        }
     } else if s.editing.is_some() && !s.input.text.starts_with('=') {
         "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {

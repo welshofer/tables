@@ -202,6 +202,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
             Do("Transpose", "transpose-table", ""),
+            Do("New Table from Selection", "table-from-selection", ""),
             Line,
             Do("Sort Ascending", "sort-up", ""),
             Do("Sort Descending", "sort-down", ""),
@@ -1110,6 +1111,7 @@ impl Canvas {
                     && self.chart_data.is_none()
             }
             "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
+            "table-from-selection" => self.can_table_from_selection(),
             "show-formulas" => {
                 !self.is_typing()
                     && self.renaming.is_none()
@@ -1252,6 +1254,7 @@ impl Canvas {
             return;
         }
         match id {
+            "table-from-selection" => self.table_from_selection(None, tx),
             "lock" | "unlock" => self.lock(id == "lock", tx),
             "show-formulas" => self.toggle_formulas(tx),
             "shape-rectangle" => self.add_shape(super::shapes::Kind::Rectangle, tx),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::Value;
+use crate::engine::{HAlign, Value};
 use std::{cell::RefCell, rc::Rc};
 
 fn html_clipboard(w: &mut Window) -> rune::clipboard::ClipboardContent {
@@ -130,9 +130,271 @@ fn html_copy_blank_cells_and_multiple_tables_keep_their_structure() {
     assert_eq!(content.html().unwrap().matches("<table").count(), 2);
     assert!(content.text().contains("\n\n") && w.rt.state.table_clip.is_some());
 }
-use crate::engine::HAlign;
 
 const D2: Pos = Pos::new(3, 1);
+
+#[test]
+fn tables_from_cells_review_inferred_totals_keep_visible_amounts() {
+    let mut w = Window::open();
+    w.go(0, 1, 5);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].hidden_rows.insert(2);
+    });
+    w.act("delete");
+    w.act("total-sum");
+    assert!(!w.rt.state.project().tables[0].footer);
+    w.go(0, 0, 0);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 5)));
+    w.act("table-from-selection");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 4)),
+        Value::Num(8800.0)
+    );
+}
+
+#[test]
+fn tables_from_cells_review_keep_every_visible_footer_amount() {
+    let mut w = Window::open();
+    w.go(0, 1, 5);
+    w.act("footer");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].hidden_rows.insert(2);
+    });
+    w.act("delete");
+    w.act("total-sum");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 5)),
+        "=SUM(B2:B2,B4:B5)"
+    );
+    w.go(0, 0, 0);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 5)));
+    w.act("table-from-selection");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 4)),
+        Value::Num(8800.0)
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(1, 0), "2026");
+        p.recalculate();
+    });
+    w.go(0, 0, 0);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 5)));
+    w.act("table-from-selection");
+    assert_eq!(
+        w.rt.state.project().results.value(3, Pos::new(1, 4)),
+        Value::Num(8800.0)
+    );
+}
+
+#[test]
+fn tables_from_cells_review_default_rows_transpose_and_grow_automatically() {
+    let mut w = Window::open();
+    w.go(0, 0, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(0, 2)));
+    w.act("table-from-selection");
+    w.act("transpose-table");
+    assert_eq!(
+        (
+            w.rt.state.project().tables[2].cols,
+            w.rt.state.project().tables[2].rows
+        ),
+        (2, 1)
+    );
+    w.go(2, 0, 0);
+    w.act("wrap");
+    let name = w.rt.state.project().tables[2].name.clone();
+    w.agent("write_cells", serde_json::json!({
+        "table": name, "start": "A1", "rows": [["More words to make this row grow. ".repeat(12)]]
+    })).unwrap();
+    assert!(w.rt.state.project().tables[2].height(0) > view::CELL_H);
+}
+
+#[test]
+fn tables_from_cells_copy_formulas_look_notes_clipboard_and_undo() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.rt.set_system_screen_reader(true);
+    w.go(0, 0, 4);
+    w.shortcut('x');
+    let copied = clipboard.text().unwrap();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet.set_width(1, 130.0);
+        t.heights.insert(1, 50.0);
+        let mut cell = t.sheet.cell(B2).cloned().unwrap();
+        cell.note = Some("Receipt".into());
+        t.sheet.put(B2, cell);
+        t.rules.push(rules::Rule {
+            area: [1, 3, 1, 3],
+            test: rules::Test::More,
+            values: vec!["0".into()],
+            fill: Some(Tint::Green),
+            color: None,
+            bold: false,
+        });
+        p.recalculate();
+    });
+    w.go(0, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(3, 3)));
+    let before = w.rt.state.project().tables[0].clone();
+    w.shortcut('k');
+    w.keys("new table from selection\n");
+    let p = w.rt.state.project();
+    let t = &p.tables[2];
+    assert_eq!((t.cols, t.rows, t.sheet.header), (3, 3, false));
+    assert_eq!(t.sheet.input(Pos::new(2, 0)), "=A1-B1");
+    assert_eq!(p.results.value(2, Pos::new(2, 0)), Value::Num(2900.0));
+    assert_eq!(t.sheet.note(Pos::new(0, 0)), Some("Receipt"));
+    assert_eq!(t.sheet.style(Pos::new(0, 0)).fill, Some(Tint::Green));
+    assert_eq!((t.sheet.width(0), t.height(0)), (130.0, 50.0));
+    assert!(before.same(&p.tables[0]));
+    assert_eq!(clipboard.text().unwrap(), copied);
+    assert!(w.rt.state.cut_from(0));
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text.contains("from 9 cells"))
+    );
+    w.go(2, 0, 0);
+    w.shortcut('v');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 4)),
+        ""
+    );
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(Pos::new(0, 0)),
+        "Events"
+    );
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert!(before.same(&w.rt.state.project().tables[0]));
+}
+
+#[test]
+fn tables_from_cells_keep_visible_headers_footers_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.go(0, 0, 0);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        (t.footer, t.header_col, t.freeze_row, t.freeze_col, t.locked) =
+            (true, true, true, true, true);
+        t.hidden_rows.insert(2);
+        p.far = Some(Pos::new(1, 5));
+        p.refresh();
+    });
+    w.act("table-from-selection");
+    let id = w.rt.state.project().tables[2].id;
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(
+        (t.cols, t.rows, t.sheet.header, t.footer, t.header_col),
+        (2, 5, true, true, true)
+    );
+    assert!(t.freeze_row && t.freeze_col && !t.locked && t.hidden_rows.is_empty());
+    assert_eq!(t.sheet.input(Pos::new(0, 2)), "Wholesale");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 4)),
+        Value::Num(8800.0)
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    w.act("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(t.id, id);
+    assert_eq!(
+        (t.cols, t.rows, t.sheet.header, t.footer),
+        (2, 5, true, true)
+    );
+}
+
+#[test]
+fn tables_from_cells_drag_previews_scrolls_and_preserves_clicks_and_cancel() {
+    for zoom in [0.5, 1.0, 2.0] {
+        let mut w = Window::open();
+        w.go(0, 1, 1);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.zoom = zoom;
+            p.pan_to([12.0 / zoom; 2]);
+            p.far = Some(Pos::new(2, 2));
+            (p.tables[0].freeze_row, p.tables[0].freeze_col) = (true, true);
+        });
+        w.rt.frame(FRAME);
+        let (x, y) = w.at("table-0-move-cells-top");
+        w.rt.pointer_down(x, y);
+        w.rt.frame(FRAME);
+        w.rt.pointer_move(x, 560.0);
+        w.rt.frame(FRAME);
+        if zoom == 2.0 {
+            w.rt.wheel_event(WheelEvent::new(0.0, -450.0).precise(true).at(x, 560.0));
+            w.rt.frame(FRAME);
+        }
+        assert!(w.rt.find("selection-table-preview").is_some(), "{zoom}");
+        let at = w.rt.state.carried_table().unwrap().0;
+        w.rt.pointer_up(x, 560.0);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.project().tables[2].position.get(), at);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    }
+    let mut w = Window::open();
+    w.go(0, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 2)));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-move-cells-top");
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    let (x, y) = w.at("table-0-move-cells-top");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, 560.0);
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, 560.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+}
+
+#[test]
+fn tables_from_cells_respect_hidden_columns_drafts_and_canvas_limits() {
+    let mut w = Window::open();
+    w.go(0, 1, 1);
+    w.keys("Draft");
+    w.act("table-from-selection");
+    assert_eq!(w.rt.state.input.text, "Draft");
+    assert!(w.rt.state.editing.is_some());
+    w.press(Key::Escape);
+    w.go(0, 0, 0);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].hidden_cols.insert(1);
+        p.far = Some(Pos::new(2, 3));
+    });
+    w.act("table-from-selection");
+    assert_eq!(w.rt.state.project().tables[2].cols, 2);
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "$1900");
+    w.shortcut('z');
+    w.act("show-cols");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        for n in 0..7 {
+            let mut t = Table::new(&format!("Limit {n}"), Sheet::default());
+            (t.cols, t.rows) = (99, 1);
+            p.put_tables(vec![t]).unwrap();
+        }
+        p.recalculate();
+    });
+    w.go(0, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 2)));
+    assert!(!w.rt.state.available("table-from-selection"));
+    w.act("table-from-selection");
+    assert_eq!(w.rt.state.project().tables.len(), 9);
+}
 
 #[test]
 fn chart_object_locks_keep_geometry_and_data_but_allow_undo_and_duplicate() {

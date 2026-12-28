@@ -96,7 +96,7 @@ pub(super) fn row(
     Some(last)
 }
 
-fn above(expr: &Expr, at: Pos) -> bool {
+pub(crate) fn above(expr: &Expr, at: Pos) -> bool {
     let Expr::Call(name, args) = expr else {
         return false;
     };

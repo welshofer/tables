@@ -4,7 +4,7 @@ mod arrays;
 pub mod borders;
 mod calendar;
 mod cells;
-mod closing;
+pub(crate) mod closing;
 pub mod curve;
 pub mod date;
 pub mod delimited;

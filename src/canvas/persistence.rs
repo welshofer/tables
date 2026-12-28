@@ -481,6 +481,7 @@ impl SavedProject {
                 grouped,
                 basis: None,
                 data: None,
+                ideas: vec![],
             });
         }
         // Everything was saved for pivot tables as they were then. They may have fewer rows today,

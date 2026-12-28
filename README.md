@@ -231,6 +231,8 @@ Under **Values**, choose **Add Field → Calculated Value…** and type a name a
 `GETPIVOTDATA("Sales", 'Orders Pivot'::A1, "Region", "North")` reads a result by its group names, even when groups move. Leave out the field/item pairs for the grand total; fields and items can come from other cells. Amounts are combined from their source records, so parent averages stay right. Use the value’s full caption when it appears more than once, and shown names such as “March 2026” for grouped dates; repeated date fields can be named “Date [Month]”. Missing or ambiguous groups give `#N/A`. Clicking a pivot value while typing a formula still writes an ordinary cell reference.
 Excel exports write these reads as values; they remain local when sending to Google Sheets.
 
+For a new or empty pivot, **Suggestions** offers up to four useful arrangements, such as sales by month, an average, or several amounts together. Click one to apply it, keeping your layout choices; one Undo restores the previous arrangement. Suggestions disappear once you customize the fields.
+
 Tables picks what is most likely wanted: rows for the first column that repeats itself, and sums for up to three columns of numbers. Change that in the inspector while the pivot table or one of its cells is selected:
 
 - **Add Field** beside **Rows** or **Columns** groups by another column of the source. Several of them group within each other.

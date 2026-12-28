@@ -4,6 +4,7 @@
 mod calculated;
 pub(super) mod data;
 pub(super) mod drill;
+pub(super) mod ideas;
 mod layout;
 pub(super) mod options;
 mod plain;
@@ -1602,6 +1603,7 @@ impl Table {
     /// Makes an ordinary table of a pivot table, with what it shows. Values that were missing for
     /// others weren't shown.
     fn detach(&mut self) {
+        self.ideas.clear();
         self.basis = None;
         self.data = None;
         self.footer &= self.pivot.is_none() || self.header_col;
@@ -1855,6 +1857,8 @@ impl Project {
         }
         for (i, before) in pivots.into_iter().zip(before) {
             self.settle(i, &before);
+            let ideas = self.pivot_ideas(i);
+            self.tables[i].ideas = ideas;
         }
     }
 

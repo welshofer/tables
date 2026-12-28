@@ -282,6 +282,8 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 - **Table → Header Row**, **Header Column** and **Footer Row** mark the first row, the first column and the last row. A footer stays last when you sort, filter, paste or add rows, and its totals take in the rows added above it. Charts and the totals of a selection leave it out.
 - Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single value, blanks or nonblanks. For more, open **Organize** in the inspector: check the values to show, or make a rule such as *Greater than 100*. Rows have to pass the filters of all columns. Click **Clear filter** in the title to restore all rows. The same page sorts by several columns: add them in order, then click **Sort Now**, and again after the table changed. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
 
+  Numeric filters compare the amounts directly and prepare each comparison once, so larger filtered tables do not repeatedly work out how every number should look.
+
 ### Text boxes
 
 **Insert → Text Box**, in the toolbar or menu bar, adds a heading or an explanation beside your tables. Type, then press Escape or click elsewhere. Double-click it or press Return to go on. Drag a side to change its width; its height follows. The commands for text in the menus and the inspector set its size, style and colors, also while you type. It is moved, lined up, duplicated and deleted like a chart, and stays on this Mac.

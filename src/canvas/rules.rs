@@ -1,5 +1,8 @@
 //! Cells that stand out by themselves: rules that color cells whose value passes a test.
 
+mod compare;
+pub(super) use compare::Comparison;
+
 use super::{Canvas, Table, charts};
 use crate::engine::functions::contains;
 use crate::engine::value::parse_literal;
@@ -152,6 +155,7 @@ impl Rule {
         Rect::new(Pos::new(left, top), Pos::new(right, bottom))
     }
 
+    #[cfg(test)]
     fn passes(&self, value: &Value, shown: &str) -> bool {
         passes(self.test, &self.values, value, shown)
     }
@@ -161,53 +165,19 @@ impl Rule {
     }
 }
 
-struct Prepared<'a> {
-    rule: &'a Rule,
-    numbers: [Option<f64>; 2],
-}
-
-impl Prepared<'_> {
-    fn passes(&self, value: &Value, shown: &str) -> bool {
-        let n = match value {
-            Value::Num(n) => Some(*n),
-            _ => None,
-        };
-        let pair = n.zip(self.numbers[0]);
-        let between = pair
-            .zip(self.numbers[1])
-            .map(|((n, a), b)| (a.min(b)..=a.max(b)).contains(&n));
-        match self.rule.test {
-            Test::More => pair.is_some_and(|(n, a)| n > a),
-            Test::AtLeast => pair.is_some_and(|(n, a)| n >= a),
-            Test::Less => pair.is_some_and(|(n, a)| n < a),
-            Test::AtMost => pair.is_some_and(|(n, a)| n <= a),
-            Test::Between => between == Some(true),
-            Test::Outside => between == Some(false),
-            Test::Is | Test::IsNot if self.numbers[0].is_some() => {
-                pair.map(|(n, a)| Value::Num(n).compare(&Value::Num(a)).is_eq())
-                    == Some(self.rule.test == Test::Is)
-            }
-            _ => self.rule.passes(value, shown),
-        }
-    }
-}
-
 impl Table {
     /// Prepare comparisons once for all the visible cells of a table.
     pub(super) fn highlighter(&self) -> impl Fn(Pos, &Value, &str, &mut Style) + '_ {
         let rules: Vec<_> = self
             .rules
             .iter()
-            .map(|rule| Prepared {
-                rule,
-                numbers: [0, 1].map(|i| rule.values.get(i).and_then(|s| number(s))),
-            })
+            .map(|rule| (rule, Comparison::new(rule.test, &rule.values)))
             .collect();
         move |at, value, shown, style| {
-            let mut matches = rules.iter().filter(|r| r.rule.rect().contains(at));
+            let mut matches = rules.iter().filter(|(rule, _)| rule.rect().contains(at));
             if let Some(rule) = matches
-                .find(|rule| rule.passes(value, shown))
-                .map(|r| r.rule)
+                .find(|(_, compare)| compare.passes(value, shown))
+                .map(|(rule, _)| *rule)
             {
                 style.fill = rule.fill.or(style.fill);
                 style.color = rule.color.or(style.color);

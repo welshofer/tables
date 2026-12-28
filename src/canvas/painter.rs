@@ -68,10 +68,11 @@ impl Canvas {
             Some(Look::Text(look)) => self.restyle(
                 |style| {
                     // How a number is written belongs to the number.
-                    let (format, decimals) = (style.format, style.decimals);
+                    let (format, decimals, control) = (style.format, style.decimals, style.control);
                     *style = Style {
                         format,
                         decimals,
+                        control,
                         ..look
                     };
                 },

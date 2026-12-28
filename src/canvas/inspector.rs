@@ -255,6 +255,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("rating", "Rating", Format::Rating),
         ("fraction", "Fraction", Format::Number),
         ("numerals", "Numeral", Format::Number),
+        ("stepper", "Stepper", Format::Number),
     ];
     let menu = match style.format {
         Format::Menu(own) => Some(own),
@@ -264,13 +265,18 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         let on = match id {
             "fraction" => formats::fractional(current),
             "numerals" => crate::engine::numeral::Numeral::of(current).is_some(),
+            "stepper" => style.control.is_some(),
             _ => {
                 f == current.kind()
                     && !formats::fractional(current)
                     && crate::engine::numeral::Numeral::of(current).is_none()
             }
         };
-        (id, name, menu.is_none() && on)
+        (
+            id,
+            name,
+            menu.is_none() && on && (id == "stepper" || style.control.is_none()),
+        )
     });
     let options: Vec<_> = options
         .chain([("choices", "Menu", menu.is_some())])
@@ -310,8 +316,20 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .gap(8.0)
         .child(section("Data format"))
         .children(options)
-        .children(formats::style(current, t))
+        .children(
+            style
+                .control
+                .is_none()
+                .then(|| formats::style(current, t))
+                .flatten(),
+        )
         .children(numerals::panel(current, t))
+        .children(style.control.map(|c| {
+            let [min, max, step] = c.values();
+            text(format!("Range: {min}–{max}. Step: {step}."))
+                .font(font(12.0, 400.0))
+                .color(t.muted)
+        }))
         .children(menu.map(|own| controls::list(s, own, t)))
         .child(
             row()

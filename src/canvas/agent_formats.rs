@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::{controls, formats, menus};
 use crate::engine::{HAlign, Tint, VAlign, value::literal_text};
 
-const CONTROLS: &str = "Checkbox, Star Rating and Pop-Up Menu cannot be set with format_cells. For cells that already use them, change only their look.";
+const CONTROLS: &str = "Checkbox, Star Rating, Pop-Up Menu and Stepper cannot be set with format_cells. For cells that already use them, change only their look.";
 
 const CURRENCIES: [&str; 10] = [
     "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "INR", "MXN",
@@ -55,6 +55,8 @@ pub(super) struct Cells {
 #[derive(Deserialize, Default)]
 struct Look {
     #[serde(default, deserialize_with = "given")]
+    control: Option<Json>,
+    #[serde(default, deserialize_with = "given")]
     format: Option<Json>,
     currency: Option<String>,
     #[serde(default, deserialize_with = "given")]
@@ -93,7 +95,7 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
     if matches!(
         value.as_str(),
-        Some("Checkbox" | "Rating" | "Star Rating" | "Pop-Up Menu" | "Menu")
+        Some("Checkbox" | "Rating" | "Star Rating" | "Pop-Up Menu" | "Menu" | "Stepper")
     ) || value.get("Menu").is_some()
     {
         return Err(CONTROLS.into());
@@ -149,6 +151,9 @@ impl Look {
             Some("Two’s Complement") => true,
             _ => return Err("Choose Minus Sign or Two’s Complement.".into()),
         };
+        if self.control.is_some() {
+            return Err(CONTROLS.into());
+        }
         if self.currency.is_some()
             && self.format.as_ref().and_then(Json::as_str) != Some("Currency")
         {
@@ -177,10 +182,12 @@ impl Look {
         }
         Ok(move |st: &mut Style| {
             let previous = st.format;
+            let control = st.control;
             if self.clear {
                 *st = Style::default();
-                if controls::known(previous) {
+                if controls::known(previous) || control.is_some() {
                     st.format = previous;
+                    st.control = control;
                 }
             }
             if let Some(f) = format {
@@ -230,7 +237,7 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
         let Some(cell) = t.sheet.cell(at) else {
             continue;
         };
-        if changing_format && controls::known(cell.style.format) {
+        if changing_format && (controls::known(cell.style.format) || cell.style.control.is_some()) {
             return Err(CONTROLS.into());
         }
         let mut after = cell.style;

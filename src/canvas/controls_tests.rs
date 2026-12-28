@@ -1,6 +1,179 @@
 use super::*;
-use crate::engine::Format;
 use crate::engine::pattern::Pattern;
+use crate::engine::{Format, Value};
+
+#[test]
+fn tb4a_stepper_mouse_keyboard_limits_formulas_and_undo() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("99\n=A2*2\n");
+    w.rt.click("table-2-A2");
+    w.act("stepper");
+    let r = w.rt.presented("table-2-A2-stepper").unwrap().0;
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 4.0);
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A3"), ["100", "=A2*2"]);
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 2)),
+        Value::Num(200.0)
+    );
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["100"]);
+    w.press(Key::Down);
+    assert_eq!(w.holds("A2:A2"), ["99"]);
+    w.shortcut('z');
+    assert_eq!(w.holds("A2:A2"), ["100"]);
+    w.shortcut('z');
+    assert_eq!(w.holds("A2:A2"), ["99"]);
+    w.press(Key::Escape);
+    w.press(Key::Text(" ".into()));
+    w.press(Key::Up);
+    assert_eq!(w.holds("A2:A2"), ["100"]);
+    w.press(Key::Escape);
+    assert!(w.rt.state.number_open.is_none());
+    w.keys("1234\n");
+    w.rt.click("table-2-A2");
+    w.press(Key::Text(" ".into()));
+    w.press(Key::Down);
+    assert_eq!(w.holds("A2:A2"), ["1234"]);
+    assert!(w.rt.state.notice.unwrap().contains("limits"));
+}
+
+#[test]
+fn tb4a_stepper_keeps_text_formulas_hidden_cells_and_copies() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    w.act_on("A2", "A2", "text");
+    w.keys("=1+1\n");
+    w.act_on("A3", "A3", "auto");
+    w.keys("=2+2\n");
+    w.rt.update(|s, _| _ = s.project_mut().tables[2].hidden_rows.insert(3));
+    w.rt.frame(FRAME);
+    w.act_on("A2", "A5", "stepper");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 1)),
+        Value::text("=1+1")
+    );
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 3))
+            .control
+            .is_none()
+    );
+    w.rt.click("table-2-A3");
+    w.press(Key::Enter);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A3:A3"), ["=2+2"]);
+    w.rt.click("table-2-A2");
+    w.shortcut('c');
+    w.rt.click("table-2-B2");
+    w.shortcut('v');
+    assert_eq!(
+        w.rt.state.project().results.value(2, B2),
+        Value::text("=1+1")
+    );
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .is_some()
+    );
+    w.rt.click("table-2-C2");
+    w.act("copy-style");
+    w.rt.click("table-2-B2");
+    w.act("paste-style");
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .is_some()
+    );
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .is_some()
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(2, B2),
+        Value::text("=1+1")
+    );
+}
+
+#[test]
+fn tb4a_stepper_voiceover_works_but_a_press_blocks_other_changes() {
+    use rune::a11y::{Action, ActionData};
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("A2", "B2", "stepper");
+    let key = "table-2-A2-stepper";
+    let tree = w.rt.accessibility_tree();
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(key))
+        .unwrap()
+        .1;
+    let action = node
+        .custom_actions()
+        .iter()
+        .find(|a| a.description == "Increase Value")
+        .unwrap()
+        .id;
+    assert!(w.rt.accessibility_action(
+        key,
+        Action::CustomAction,
+        Some(ActionData::CustomAction(action))
+    ));
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["1"]);
+    w.press(Key::Right);
+    w.press(Key::Left);
+    w.press(Key::Down);
+    assert_eq!(w.holds("A2:A2"), ["1"]);
+    assert_eq!(w.rt.state.project().active.1, Pos::new(0, 2));
+    w.rt.click("table-2-A2");
+    let r = w.rt.presented(key).unwrap().0;
+    w.rt.pointer_down(r[0] + r[2] / 2.0, r[1] + r[3] / 4.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action(
+        key,
+        Action::CustomAction,
+        Some(ActionData::CustomAction(action))
+    ));
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["1"]);
+    w.press(Key::Escape);
+    w.rt.pointer_up(r[0] + r[2] / 2.0, r[1] + r[3] / 4.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["1"]);
+}
+
+#[test]
+fn tb4a_dragging_from_an_existing_control_keeps_formula_picking() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.act_on("B2", "B4", "rating");
+    w.rt.click("table-2-A2");
+    w.keys("=SUM(");
+    w.drag(w.at("table-2-B2-control-1"), w.at("table-2-B4"));
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "=SUM(B2:B4");
+    w.keys(")\n");
+    assert_eq!(w.holds("A2:A2"), ["=SUM(B2:B4)"]);
+    assert_eq!(w.holds("B2:B2"), [""]);
+}
 
 impl Window {
     fn holds(&self, range: &str) -> Vec<String> {

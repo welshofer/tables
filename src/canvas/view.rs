@@ -280,6 +280,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         .resizing
         .and_then(|i| s.footer_preview(i))
         .map(|preview| preview.message());
+    let p = s.project();
     let error = s.name_error().or(s.notice);
     let said = s.said.as_ref().filter(|_| !s.footer_taken());
     let said = said.map(|said| said.message.as_str());
@@ -299,6 +300,11 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Return to keep the caption    ·    Esc to cancel"
     } else if s.moving.is_some() {
         "Drag to move rows or columns    ·    Esc to cancel"
+    } else if p.cells_selected()
+        && p.far.is_none()
+        && s.number_open == Some((p.id, p.tables[p.active.0].id, p.active.1))
+    {
+        "Up and Down to change the number    ·    Esc to return to the cells"
     } else if s.editing.is_some() && !s.input.text.starts_with('=') {
         "Return to apply    ·    Esc to cancel    ·    Option-Return for a new line"
     } else if s.editing.is_some() {
@@ -1234,8 +1240,9 @@ fn table(
                         .inert()
                 };
                 let fill = paint(p, slot, &style);
-                let arrow =
-                    controls::arrow(i, p, style.format, [w - gap, h - gap], t).filter(|_| !typing);
+                let arrow = controls::arrow(i, p, style.format, [w - gap, h - gap], t)
+                    .or_else(|| super::numbers::buttons(s, i, p, [w - gap, h - gap], t))
+                    .filter(|_| !typing);
                 let room = if arrow.is_some() { 26.0 } else { 9.0 };
                 let above = if h > CELL_H { 8.0 } else { 0.0 };
                 let label = match fits {

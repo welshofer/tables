@@ -37,6 +37,7 @@ impl Table {
 
 impl Canvas {
     fn travel(&mut self, extend: bool, to: impl FnOnce(&Table, Pos) -> Pos) {
+        self.number_open = None;
         self.tab_run = None;
         let p = self.project_mut();
         let (i, anchor) = p.active;

@@ -151,6 +151,8 @@ pub struct Style {
     pub wrap: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub valign: Option<VAlign>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub control: Option<super::NumericControl>,
 }
 
 /// The size of text without one of its own.

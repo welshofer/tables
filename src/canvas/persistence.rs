@@ -31,7 +31,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
 // Before 17 values of pivot tables couldn't be shown as shares or comparisons.
 // Before 18 chart grid lines could not be hidden.
-pub(super) const VERSION: u32 = 19;
+pub(super) const VERSION: u32 = 20;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);

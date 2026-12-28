@@ -13,6 +13,7 @@ mod indirection;
 mod maths;
 mod money;
 pub mod numeral;
+mod numeric;
 pub mod parse;
 pub mod pattern;
 mod ranges;
@@ -27,6 +28,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use numeric::{NumericControl, NumericKind};
 pub use refs::{Pos, Rect, Splice, col_name};
 pub use sheet::{Calc, Cell, HAlign, Sheet, Style, TEXT_SIZE, Tint, VAlign};
 pub use value::{Format, Value};

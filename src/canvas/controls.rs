@@ -25,8 +25,9 @@ pub(super) fn known(format: Format) -> bool {
 
 /// A drag that leaves a control selects cells, as from anywhere else in its cell. `from` is where
 /// the control is in there.
-fn within(e: El, i: usize, at: Pos, from: [f32; 2]) -> El {
+pub(super) fn within(e: El, i: usize, at: Pos, from: [f32; 2]) -> El {
     e.on_drag(move |s: &mut Canvas, d: &mut Drag, tx: &mut Tx| {
+        s.pressing = d.phase != Phase::Up && !d.cancelled();
         let inside = (0.0..=d.w).contains(&d.x) && (0.0..=d.h).contains(&d.y);
         let began = d.data > 0.0;
         if !began && (inside || d.phase != Phase::Move) {
@@ -258,7 +259,13 @@ impl Canvas {
 
     fn set_choices(&mut self, list: &str, tx: &mut Tx) {
         let format = Format::Menu(Pattern::new(list));
-        self.restyle(move |style| style.format = format, tx);
+        self.restyle(
+            move |style| {
+                style.format = format;
+                style.control = None;
+            },
+            tx,
+        );
     }
 
     /// Checkboxes in the selected cells, off where a cell is empty.
@@ -273,7 +280,13 @@ impl Canvas {
                 table.sheet.enter(at, "FALSE");
             }
         }
-        self.restyle(|style| style.format = Format::Checkbox, tx);
+        self.restyle(
+            |style| {
+                style.format = Format::Checkbox;
+                style.control = None;
+            },
+            tx,
+        );
     }
 
     fn choice_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

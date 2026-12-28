@@ -33,6 +33,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 18 chart grid lines could not be hidden.
 pub(super) const VERSION: u32 = 20;
 const SAVE_AFTER: f64 = 0.4;
+const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
@@ -209,8 +210,13 @@ struct SavedTable {
 
 impl From<&Project> for SavedProject {
     fn from(p: &Project) -> Self {
-        let tables = p
-            .tables
+        Self::from_content(p, &p.name, &p.tables, &p.charts)
+    }
+}
+
+impl SavedProject {
+    fn from_content(p: &Project, name: &str, tables: &[Table], charts: &[Chart]) -> Self {
+        let tables = tables
             .iter()
             .map(|t| SavedTable {
                 id: t.id,
@@ -244,7 +250,7 @@ impl From<&Project> for SavedProject {
         Self {
             id: p.id,
             google: p.google.clone(),
-            name: p.name.clone(),
+            name: name.into(),
             tables,
             tables_collapsed: !p.tables_expanded,
             order: p.order.clone(),
@@ -253,8 +259,7 @@ impl From<&Project> for SavedProject {
             active: (i, cell.col, cell.row),
             far: p.far.map(|pos| (pos.col, pos.row)),
             selected: p.selected.clone(),
-            charts: p
-                .charts
+            charts: charts
                 .iter()
                 .map(|c| SavedChart {
                     id: c.id,
@@ -538,6 +543,10 @@ impl Workspace {
     }
 
     fn capture(s: &Canvas) -> Self {
+        Self::snapshot(s, false)
+    }
+
+    fn snapshot(s: &Canvas, committed: bool) -> Self {
         let mut snapshot = Self {
             version: VERSION,
             window: s.window,
@@ -549,13 +558,35 @@ impl Workspace {
                 .chart_data
                 .filter(|data| s.project().has_cells(*data))
                 .map(|(i, range)| SavedSource::new(i, range)),
-            projects: s.projects.iter().map(SavedProject::from).collect(),
+            projects: s
+                .projects
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    if committed
+                        && i == s.current
+                        && let Some((name, tables, charts)) = s.history.committed(p.id)
+                    {
+                        let mut saved = SavedProject::from_content(p, name, tables, charts);
+                        for t in &mut saved.tables {
+                            if let Some(current) =
+                                p.tables.iter().find(|current| current.id == t.id)
+                            {
+                                t.sheet_id = current.sheet_id;
+                            }
+                        }
+                        saved
+                    } else {
+                        SavedProject::from(p)
+                    }
+                })
+                .collect(),
             deleted: s.deleted.iter().map(SavedProject::from).collect(),
             scripts: s.scripts.saved.clone(),
         };
         // A quit can arrive while a shrink preview still keeps out-of-bounds
         // blank styles for Escape. Only store cells inside the visible grid.
-        if let Some(i) = s.resizing {
+        if !committed && let Some(i) = s.resizing {
             let t = &mut snapshot.projects[s.current].tables[i];
             t.sheet
                 .cells
@@ -614,6 +645,8 @@ pub(super) struct Autosave {
     deadline: Option<f64>,
     error: Option<String>,
     revision: u64,
+    first_dirty: Option<f64>,
+    after_snapshot: Option<f64>,
     job: Option<save::Job>,
     #[cfg(test)]
     gate: Option<save::Gate>,
@@ -740,6 +773,8 @@ impl Canvas {
             deadline: None,
             error: None,
             revision: 0,
+            first_dirty: None,
+            after_snapshot: None,
             job: None,
             #[cfg(test)]
             gate: None,
@@ -762,7 +797,9 @@ impl Canvas {
     pub(super) fn changed(&mut self) {
         if let Some(store) = &mut self.storage {
             store.dirty = true;
-            store.deadline = None;
+            if store.error.is_none() {
+                store.deadline = None;
+            }
             store.revision = store.revision.wrapping_add(1);
         }
     }
@@ -785,8 +822,22 @@ impl Canvas {
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        if let Some(store) = &mut self.storage {
+            if store.dirty {
+                store.first_dirty.get_or_insert(clock);
+                if store
+                    .job
+                    .as_ref()
+                    .is_some_and(|job| job.revision() != store.revision)
+                {
+                    store.after_snapshot.get_or_insert(clock);
+                }
+            }
+        }
         let completed = self.complete_save(false, tx);
         let drafting = self.is_typing() || self.renaming.is_some() || self.captioning.is_some();
+        let settled = self.settled();
+        let gesturing = !settled && !self.initial_layout;
         let Some(store) = &mut self.storage else {
             return completed;
         };
@@ -794,22 +845,27 @@ impl Canvas {
             tx.wake_at(clock + 0.05);
             return completed;
         }
-        if !store.dirty || self.resizing.is_some() || !self.drag_origins.is_empty() {
+        if !store.dirty {
             return completed;
         }
-        if drafting {
-            tx.wake_at(clock + 0.1);
-            return completed;
-        }
-        let due = *store.deadline.get_or_insert(clock + SAVE_AFTER);
+        let limit = store.first_dirty.unwrap_or(clock) + SAVE_WITHIN;
+        let quiet = *store.deadline.get_or_insert(clock + SAVE_AFTER);
+        let due = if store.error.is_some() {
+            quiet
+        } else if drafting || gesturing {
+            limit
+        } else {
+            quiet.min(limit)
+        };
         if clock < due {
             tx.wake_at(due);
             return completed;
         }
-        let workspace = Workspace::capture(self);
+        let workspace = Workspace::snapshot(self, gesturing);
         let pending = self.pending_projects();
         let store = self.storage.as_mut().unwrap();
         let revision = store.revision;
+        store.after_snapshot = None;
         match save::Job::start(workspace, store, pending) {
             Ok(job) => {
                 store.job = Some(job);
@@ -857,6 +913,12 @@ impl Canvas {
                 store.pending = pending;
                 store.migrating_from = None;
                 store.dirty = store.revision != revision;
+                store.first_dirty = if store.dirty {
+                    Some(store.after_snapshot.take().unwrap_or(tx.clock()))
+                } else {
+                    store.after_snapshot = None;
+                    None
+                };
                 store.error = None;
                 store.deadline = None;
             }

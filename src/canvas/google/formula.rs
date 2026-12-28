@@ -45,7 +45,7 @@ fn one<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<()> {
 /// Nothing if the canvas can't work it out.
 fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
     match expr {
-        Expr::Cached(_, _) => return None,
+        Expr::Cached(_, _) | Expr::Apply(_, _) => return None,
         Expr::Err(_) => return None,
         Expr::Num(n) if !n.is_finite() => return None,
         Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Missing => (),
@@ -87,6 +87,9 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             return given;
         }
         Expr::Call(name, args) => {
+            if crate::engine::lambda::known(name) {
+                return None;
+            }
             let f = FUNCTIONS.iter().find(|f| f.name == name)?;
             // The local engine would silently ignore an argument that only Sheets takes.
             let most = f.args.split_terminator(',').count();

@@ -20,6 +20,8 @@ pub enum ErrorKind {
     Circular,
     Parse,
     Array,
+    Limit,
+    Callback,
 }
 
 impl ErrorKind {
@@ -45,6 +47,8 @@ impl ErrorKind {
             Self::Circular => "#CIRC!",
             Self::Parse => "#ERROR!",
             Self::Array => "#VALUE!",
+            Self::Limit => "#NUM!",
+            Self::Callback => "#VALUE!",
         }
     }
 
@@ -59,6 +63,8 @@ impl ErrorKind {
             Self::Circular => "This formula refers to itself.",
             Self::Parse => "This formula isn’t complete.",
             Self::Array => "This result needs several cells.",
+            Self::Limit => "This formula needs too much calculation.",
+            Self::Callback => "This callback can’t use a named range with this function.",
         }
     }
 }

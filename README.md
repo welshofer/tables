@@ -284,6 +284,10 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 ### Linked formulas
 
+Use `LAMBDA` to name a calculation for `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL` or `MAKEARRAY`, such as `=SUM(MAP(B2:B50,LAMBDA(amount,amount*2)))`. Parameter names are offered while typing, and a lambda can be called directly, such as `=LAMBDA(x,x*2)(5)`; deeply nested calls or more than 100,000 callback steps stop with a calculation-limit error.
+
+Inside a callback, `SUMIF`, `AVERAGEIF` and `LOOKUP` need written source and result ranges rather than parameter names. Callback formulas export to Excel as calculated values with a notice.
+
 Use `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` and `TRANSPOSE` inside formulas, such as `=SUM(FILTER(B2:B50,B2:B50>100))` or `=ROWS(UNIQUE(A2:A50))`. Arithmetic and comparisons work on whole ranges, and `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE` and `LET` keep their results without calculating unused branches. For now, a whole formula that returns several cells says “This result needs several cells.”
 
 Use `TAKE`, `DROP`, `CHOOSECOLS` and `CHOOSEROWS` to select part of a result, `HSTACK` and `VSTACK` to join results, and `TOCOL` or `TOROW` to read them in one line. `SORTBY` sorts by separate column ranges, `SORT` accepts additional column-and-order pairs, and zero in `INDEX` returns a whole row or column; use these inside another formula, such as `=SUM(TAKE(SORT(B2:B50),5))`.

@@ -133,9 +133,11 @@ pub(super) struct Press {
 
 impl From<&mut Drag> for Press {
     fn from(d: &mut Drag) -> Self {
+        d.data = d.data.max(d.dx.hypot(d.dy));
         Self {
             phase: d.phase,
-            at: Some([d.x, d.y]),
+            // A size edit may have changed the bounds of the cell that was clicked.
+            at: (d.data > super::layout::DRAG_THRESHOLD).then_some([d.x, d.y]),
             clicks: d.clicks,
             shift: d.press_mods.shift,
             cmd: d.press_mods.cmd,
@@ -237,6 +239,12 @@ impl Canvas {
     }
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
+        if d.phase == Phase::Down {
+            self.notice = None;
+            if !self.pressing {
+                self.end_size(true, tx);
+            }
+        }
         self.pressing = d.phase != Phase::Up && !d.cancelled;
         if self.link_pointer(i, target, d, tx) {
             return;
@@ -248,7 +256,6 @@ impl Canvas {
         }
         if d.phase == Phase::Down {
             self.end_rename(true);
-            self.notice = None;
             let (a, b) = self.input.range();
             let before = self.input.text[..a].trim_end();
             if self.editing.is_some()

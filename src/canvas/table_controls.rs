@@ -131,6 +131,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     panel
         .child(rule())
         .child(table_style(s, t))
+        .children(super::dimensions::controls(s, t))
         .child(rule())
         .child(
             row()

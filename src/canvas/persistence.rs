@@ -811,16 +811,19 @@ impl Canvas {
         if let Some(err) = &store.error {
             return ("Save failed · Retrying", err.clone(), true);
         }
-        let status =
-            if self.editing.is_some() || self.renaming.is_some() || self.captioning.is_some() {
-                "Editing"
-            } else if store.dirty {
-                "Saving…"
-            } else if store.pending.contains(&self.project().id) {
-                "Saved locally"
-            } else {
-                "Saved"
-            };
+        let status = if self.editing.is_some()
+            || self.renaming.is_some()
+            || self.captioning.is_some()
+            || self.sizing.is_some()
+        {
+            "Editing"
+        } else if store.dirty {
+            "Saving…"
+        } else if store.pending.contains(&self.project().id) {
+            "Saved locally"
+        } else {
+            "Saved"
+        };
         (status, store.path.display().to_string(), false)
     }
 

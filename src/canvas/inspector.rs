@@ -145,6 +145,12 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
         let rule = || el().w_full().h(1.0).fill(t.edge).mt(4.0).mb(16.0);
         let table = p.selected.first().map(|_| table_controls::controls(s, t));
         let page = pivot::options::page(s, i, t);
+        let page = page.children(
+            p.selected
+                .is_empty()
+                .then(|| super::dimensions::controls(s, t))
+                .flatten(),
+        );
         let page = page.children(table.map(|table| col().w_full().child(rule()).child(table)));
         ("pivot-inspector", "Pivot Table", what, page)
     } else if p.words().is_some() {
@@ -400,4 +406,5 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .child(button("underline", "Underline", 88.0, style.underline))
                 .child(button("strike", "Strikethrough", 110.0, style.strike)),
         )
+        .children(super::dimensions::controls(s, t))
 }

@@ -473,6 +473,7 @@ impl Canvas {
         if d.phase == Phase::Down {
             self.end_rename(true);
             self.end_caption(true);
+            self.end_size(true, tx);
             self.notice = None;
             self.drag_origins.clear();
             self.panning = table.is_none();

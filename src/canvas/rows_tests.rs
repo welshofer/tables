@@ -1,6 +1,251 @@
 use super::*;
 use crate::engine::Value;
 
+impl Window {
+    fn size_field(&mut self, key: &str, input: &str) {
+        self.reveal_control(key);
+        self.rt.click(key);
+        self.shortcut('a');
+        self.keys(input);
+    }
+}
+
+#[test]
+fn tb3_finishing_a_narrower_width_preserves_the_clicked_cell() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.click("inspector-toggle");
+    w.size_field("column-width", "40");
+    w.rt.click("table-0-B3");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().range(), Rect::cell(Pos::new(1, 2)));
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(2, 2)),
+        "$1650"
+    );
+    w.size_field("column-width", "900");
+    w.rt.click("table-0-B4");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.notice.unwrap().contains("Enter a width"));
+}
+
+#[test]
+fn tb3_distribute_uses_visible_axes_and_restores_every_size() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.sheet.set_width(1, 90.0);
+        t.sheet.set_width(2, 300.0);
+        t.sheet.set_width(3, 110.0);
+        t.heights = [(1, 50.0), (2, 90.0), (3, 70.0), (5, 57.0)].into();
+        t.hidden_cols.insert(2);
+        t.hidden_rows.insert(2);
+        t.footer = true;
+    });
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B2"), w.at("table-0-D4"));
+    w.act("even-cols");
+    w.act("even-rows");
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(
+        [t.sheet.width(1), t.sheet.width(2), t.sheet.width(3)],
+        [100.0, 300.0, 100.0]
+    );
+    assert_eq!([t.height(1), t.height(3), t.height(5)], [60.0, 60.0, 57.0]);
+    assert_eq!(t.heights[&2], 90.0);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].height(1), 50.0);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(3), 110.0);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
+#[test]
+fn tb3_point_fields_blur_fit_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+    w.rt.click("inspector-toggle");
+    w.size_field("column-width", "180");
+    w.rt.click("table-0-A4");
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 180.0);
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(2), 180.0);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+    w.size_field("row-height", "60");
+    w.rt.click("table-0-A4");
+    assert_eq!(w.rt.state.project().tables[0].height(2), 60.0);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+    w.reveal_control("height-fit");
+    w.rt.click("height-fit");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].height(2), view::CELL_H);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].height(2), 60.0);
+    w.reveal_control("width-fit");
+    w.rt.click("width-fit");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.width(1),
+        crate::engine::sheet::column_width(w.rt.state.project().fitted_width(0, 1))
+    );
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 180.0);
+    assert_eq!(w.rt.state.project().tables[0].height(2), 60.0);
+}
+
+#[test]
+fn tb3_undo_cancels_a_size_draft_without_undoing_cell_values() {
+    for menu in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.keys("42\n");
+        w.rt.click("table-0-B2");
+        w.rt.click("inspector-toggle");
+        w.size_field("column-width", "bad");
+        if menu {
+            w.act("undo")
+        } else {
+            w.shortcut('z')
+        };
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+        assert!(w.rt.state.sizing.is_none());
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    }
+}
+
+#[test]
+fn tb3_fit_keeps_pending_cell_text_before_measuring_it() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A5");
+    let description = "A very long product description that needs a wider column";
+    w.keys(description);
+    w.rt.click("inspector-toggle");
+    w.reveal_control("width-fit");
+    w.rt.click("width-fit");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 4)),
+        description
+    );
+    assert!(w.rt.state.project().tables[0].sheet.width(0) > 104.0);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 4)),
+        description
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 4)),
+        "Events"
+    );
+}
+
+#[test]
+fn tb3_pivot_cell_sizes_are_available_and_saved() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.act("add-pivot");
+    w.rt.click("table-2-A1");
+    if !w.rt.state.inspector {
+        w.act("inspector");
+    }
+    w.size_field("column-width", "180\n");
+    assert_eq!(w.rt.state.project().tables[2].sheet.width(0), 180.0);
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(0), 104.0);
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[2].sheet.width(0),
+        180.0
+    );
+}
+
+#[test]
+fn tb3_point_fields_cancel_unchanged_invalid_and_stale_drafts() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.click("inspector-toggle");
+    w.size_field("column-width", "145\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 145.0);
+    for input in ["NaN\n", "900\n", "20\n", "240\x1b"] {
+        w.size_field("column-width", input);
+        assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 145.0);
+        assert!(w.rt.state.sizing.is_none());
+    }
+    w.size_field("row-height", "");
+    w.rt.update(|_, tx| tx.blur());
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[0].heights.is_empty());
+    w.size_field("row-height", "34.0\n");
+    assert!(w.rt.state.project().tables[0].heights.is_empty());
+    w.size_field("column-width", "190");
+    w.rt.update(|s, tx| {
+        s.project_mut().tables.swap(0, 1);
+        s.end_size(true, tx);
+    });
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 104.0);
+    assert!(w.rt.state.notice.unwrap().contains("selection changed"));
+    assert!(w.rt.state.sizing.is_none());
+}
+
+#[test]
+fn tb3_title_selection_keyboard_fit_and_drag_guard_use_the_selected_table() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.size_field("column-width", "210\n");
+    assert!(
+        w.rt.state.project().tables[0]
+            .visible_cols()
+            .all(|c| w.rt.state.project().tables[0].sheet.width(c) == 210.0)
+    );
+    assert_eq!(w.rt.state.project().tables[1].sheet.width(1), 104.0);
+    w.reveal_control("width-fit");
+    w.rt.update(|_, tx| tx.focus("width-fit", true));
+    w.press(Key::Enter);
+    let width = w.rt.state.project().tables[0].sheet.width(0);
+    assert_ne!(width, 210.0);
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("width-fit", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(0), width);
+    w.rt.pointer_up(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].cols = 1;
+        p.tables[0].rows = 1;
+        p.tables[0].sheet = Sheet::default();
+        p.active = (0, Pos::new(0, 0));
+        p.selected.clear();
+        p.recalculate();
+    });
+    assert!(!w.rt.state.available("even-cols") && !w.rt.state.available("even-rows"));
+}
+
+#[test]
+fn tb3_a_filtered_table_without_rows_still_has_a_column_width() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.act("header");
+    w.rt.click("table-0-B2");
+    w.menu("table-0-col-0", "filter:0:blank");
+    w.rt.click("inspector-toggle");
+    w.size_field("column-width", "200\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(0), 200.0);
+    assert!(w.rt.find("row-height").is_none());
+}
+
 const LONG: &str = "Rent for the flat in Lisbon, paid by both of us on the first of each month";
 
 #[test]

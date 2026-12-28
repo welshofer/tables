@@ -84,6 +84,7 @@ mod xlsx;
 mod xlsx_looks;
 mod xlsx_parts;
 mod xlsx_read;
+mod xlsx_regions;
 mod xml;
 mod zipped;
 

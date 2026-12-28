@@ -296,6 +296,43 @@ fn printing_preserves_overflowing_delivery_words_and_never_loses_numeric_digits(
 }
 
 #[test]
+fn excel_regions_open_as_tables_and_undo_and_reopen_together() {
+    let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
+    let mut source = Table::new("North", Sheet::default());
+    (source.cols, source.rows) = (3, 4);
+    source.sheet.header = false;
+    source.sheet.enter(Pos::new(0, 0), "3");
+    source.sheet.enter(Pos::new(0, 1), "First");
+    source.sheet.enter(Pos::new(2, 3), "=$A$1*2");
+    let bytes = xlsx::workbook(&Project::new("North".into(), vec![source]))
+        .unwrap()
+        .0;
+    let path = folder.0.join("North.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    let mut w = file.open();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 0)),
+        Value::num(6.0)
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 1);
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 0)),
+        Value::num(6.0)
+    );
+}
+
+#[test]
 fn excel_looks_open_text_styles_theme_indexed_colors_and_alignment() {
     let (mut w, folder) = (Window::open(), Folder::new());
     let mut parts = zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();

@@ -440,7 +440,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         }
         p.recalculate();
     }
-    Ok((p, skipped))
+    Ok((super::xlsx_regions::split(p), skipped))
 }
 
 #[cfg(test)]

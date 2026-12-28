@@ -343,6 +343,8 @@ Functions for statistics cover correlation and regression, covariance, percentil
 
 **CHISQ.DIST**, **CHISQ.DIST.RT**, **CHISQ.INV**, **CHISQ.INV.RT** and **CHISQ.TEST** cover chi-square probabilities and tests of observed counts. **F.DIST**, **F.DIST.RT**, **F.INV**, **F.INV.RT** and **F.TEST** compare variation in samples; the older CHIDIST, CHIINV, CHITEST, FDIST, FINV and FTEST names work too.
 
+**GAMMA.DIST/INV**, **BETA.DIST/INV**, **LOGNORM.DIST/INV**, **EXPON.DIST** and **WEIBULL.DIST** model waiting times, shares and lifetimes. **BINOM.DIST**, **POISSON.DIST**, **NEGBINOM.DIST** and **HYPGEOM.DIST** calculate chances for counts and samples; the older Excel spellings work too, with their original arguments. BINOM.INV and CRITBINOM are not available yet.
+
 **FLOOR**, **CEILING**, **ROUNDDOWN**, **ROUNDUP**, **INT**, **MOD** and **QUOTIENT** count in decimals, as on paper: `=MOD(0.3, 0.1)` is 0 and `=FLOOR(5226323.1, 75.4)` is exactly 5226275.6.
 
 **CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.

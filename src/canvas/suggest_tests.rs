@@ -11,6 +11,25 @@ impl Window {
 }
 
 #[test]
+fn probabilities_have_dotted_completion_and_accessible_examples() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.keys("=BETA.I");
+    assert!(w.listed());
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.label()
+            .is_some_and(|s| s.contains("BETA.INV") && s.contains("For example"))
+    }));
+    w.press(Key::Tab);
+    assert_eq!(w.formula(), "=BETA.INV(");
+    w.keys("0.5,2,2\n");
+    let crate::engine::Value::Num(p) = w.rt.state.project().results.value(1, D5) else {
+        panic!("not a beta quantile");
+    };
+    assert!((p - 0.5).abs() < 1e-12);
+}
+
+#[test]
 fn distributions_chi_f_complete_dotted_names_with_accessible_examples() {
     let mut w = Window::open();
     w.rt.click("table-1-D5");

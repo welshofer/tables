@@ -108,15 +108,17 @@ fn nonzero(x: f64) -> f64 {
 
 // Modified Lentz continued fraction, evaluated from the nearer end.
 pub(super) fn beta(a: f64, b: f64, x: f64) -> f64 {
+    if a == b && x == 0.5 {
+        return 0.5;
+    }
     if x <= 0.0 {
         return 0.0;
     }
     if x >= 1.0 {
         return 1.0;
     }
-    if x > (a + 1.0) / (a + b + 2.0) {
-        return 1.0 - beta(b, a, 1.0 - x);
-    }
+    let upper = x > (a + 1.0) / (a + b + 2.0);
+    let (a, b, x) = if upper { (b, a, 1.0 - x) } else { (a, b, x) };
     let factor =
         (log_gamma(a + b) - log_gamma(a) - log_gamma(b) + a * x.ln() + b * (-x).ln_1p()).exp() / a;
     let (mut c, mut d) = (1.0, 1.0 / nonzero(1.0 - (a + b) * x / (a + 1.0)));
@@ -135,13 +137,17 @@ pub(super) fn beta(a: f64, b: f64, x: f64) -> f64 {
             sum *= change;
         }
         if (change - 1.0).abs() < 4e-15 {
-            return factor * sum;
+            return if upper {
+                1.0 - factor * sum
+            } else {
+                factor * sum
+            };
         }
     }
     f64::NAN
 }
 
-fn normal_tail(x: f64) -> f64 {
+pub(super) fn normal_tail(x: f64) -> f64 {
     erfc(x * FRAC_1_SQRT_2) / 2.0
 }
 fn normal_density(x: f64) -> f64 {
@@ -219,7 +225,7 @@ fn inverse(p: f64, tail: impl Fn(f64) -> f64, density: impl Fn(f64) -> f64) -> R
     Err(ErrorKind::Num)
 }
 
-fn quantile(p: f64, degrees: Option<f64>) -> Res<f64> {
+pub(super) fn quantile(p: f64, degrees: Option<f64>) -> Res<f64> {
     if !(0.0 < p && p < 1.0) {
         return Err(ErrorKind::Num);
     }

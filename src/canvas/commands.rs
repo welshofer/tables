@@ -591,9 +591,13 @@ impl Canvas {
                 tx,
             );
         }
-        if !self.finish_command(tx) {
-            return;
+        if self.finish_command(tx) {
+            self.restyle_selection(change, tx);
         }
+    }
+
+    /// Styles the selected cells without finishing an edit first.
+    pub(super) fn restyle_selection(&mut self, change: impl Fn(&mut Style, Format), tx: &mut Tx) {
         if self.is_fixed(tx) {
             return;
         }

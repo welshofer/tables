@@ -551,6 +551,10 @@ impl Canvas {
         self.let_go();
         self.panning = false;
         if !d.cancelled() && !moved {
+            if self.custom_format.is_some() {
+                self.end_custom_format(true, tx);
+                tx.blur();
+            }
             self.end_note();
             self.end_text();
             self.end_caption(true);

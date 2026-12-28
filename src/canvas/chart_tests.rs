@@ -28,6 +28,146 @@ fn scatter_ticks(w: &Window, key: &str) -> Vec<String> {
 }
 
 #[test]
+fn chart_value_steps_space_the_grid_without_moving_marks() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Profit", "", ""],
+                ["-1", "-4", "", ""],
+                ["1", "4", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.frame(FRAME);
+        let key = if matches!(kind, "column" | "bar") {
+            "chart-0-bar-B2"
+        } else {
+            "chart-0-point-B2"
+        };
+        let before = w.at(key);
+        let xlabels = scatter_ticks(&w, "chart-0-x-tick-");
+        w.rt.click("chart-value-steps");
+        w.pick("8");
+        assert_eq!(w.rt.state.project().charts[0].steps, Some(8));
+        let mut rules: Vec<_> =
+            w.rt.elements()
+                .iter()
+                .filter(|e| {
+                    e.key.as_deref().is_some_and(|key| {
+                        key.starts_with("chart-0-grid-") || key == "chart-0-baseline"
+                    })
+                })
+                .map(|e| e.rect[usize::from(kind != "bar")])
+                .collect();
+        rules.sort_by(f32::total_cmp);
+        assert_eq!(rules.len(), 9, "{kind}: {rules:?}");
+        let step = rules[1] - rules[0];
+        assert!(
+            rules.windows(2).all(|r| (r[1] - r[0] - step).abs() < 0.1),
+            "{kind}: {rules:?}"
+        );
+        assert_eq!(w.at(key), before);
+        assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), xlabels);
+        if kind == "scatter" {
+            scatter_data(
+                &mut w,
+                &[
+                    ["X", "Profit", "", ""],
+                    ["-1", "-200", "", ""],
+                    ["1", "400", "", ""],
+                ],
+            );
+            w.rt.click("chart-grid-lines");
+            w.rt.frame(FRAME);
+            assert_eq!(scatter_ticks(&w, "chart-0-tick-").len(), 9);
+            assert!(w.rt.find("chart-0-baseline").is_some());
+        }
+    }
+}
+
+#[test]
+fn chart_value_steps_work_with_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    w.rt.frame(FRAME);
+    w.rt.update(|_, tx| tx.focus("chart-value-steps", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("8");
+    assert_eq!(scatter_ticks(&w, "chart-0-tick-").len(), 9);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].steps, None);
+    assert!(w.rt.accessibility_action("chart-value-steps", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("8");
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.steps == Some(8))
+    );
+    w.shortcut('z');
+    w.rt.click("chart-value-steps");
+    w.pick("auto");
+    assert_eq!(w.rt.state.project().charts[0].steps, None);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].steps, Some(8));
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].steps, Some(8));
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("steps");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(file.open().rt.state.project().charts[0].steps, None);
+}
+
+#[test]
+fn chart_value_steps_refuse_a_drag_and_a_replaced_chart() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    w.rt.accessibility_action("chart-value-steps", Action::Click, None);
+    w.rt.frame(FRAME);
+    assert!(w.rt.resolve_popup(Some("8")).is_err());
+    assert_eq!(w.rt.state.project().charts[0].steps, None);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.update(|s, _| s.project_mut().chart = Some(0));
+    w.rt.frame(FRAME);
+    w.rt.click("chart-value-steps");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.charts.remove(0);
+        p.chart = Some(0);
+    });
+    w.pick("8");
+    assert_eq!(w.rt.state.project().charts[0].steps, None);
+    assert!(w.rt.state.notice.unwrap().contains("chart changed"));
+}
+
+#[test]
 fn chart_currency_axes_group_thousands_and_keep_negative_signs() {
     for kind in ["column", "bar", "line", "area", "scatter"] {
         let mut w = Window::open();

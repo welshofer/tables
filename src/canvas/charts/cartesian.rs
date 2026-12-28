@@ -193,7 +193,10 @@ impl Plot<'_> {
         } else {
             (height, 36.0, 18.0)
         };
-        let steps = (axis / (interval * zoom)).round().clamp(2.0, 16.0) as usize;
+        let steps = chart.steps.map_or_else(
+            || (axis / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
+            usize::from,
+        );
         let values: Vec<_> = (0..=steps)
             .map(|step| {
                 let fraction = step as f64 / steps as f64;
@@ -221,7 +224,8 @@ impl Plot<'_> {
             let fraction = step as f64 / steps as f64;
             let n = low * (1.0 - fraction) + high * fraction;
             let at = position(n);
-            if (at - baseline).abs() < clearance * zoom {
+            let near_zero = (at - baseline).abs() < clearance * zoom;
+            if near_zero && chart.steps.is_none() {
                 continue;
             }
             // A stack can be higher than the largest number there is.
@@ -231,10 +235,12 @@ impl Plot<'_> {
                 |(labels, _)| labels[step].clone(),
             );
             let (label, rule) = tick(at, shown);
-            if chart.grid_lines {
+            if chart.grid_lines && at != baseline {
                 card = card.child(rule.key(format!("chart-{i}-grid-{step}")).fill(t.line));
             }
-            card = card.child(label.key(format!("chart-{i}-tick-{step}")));
+            if !near_zero {
+                card = card.child(label.key(format!("chart-{i}-tick-{step}")));
+            }
         }
         let zero = currency.as_ref().map_or_else(
             || "0".to_owned(),

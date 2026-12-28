@@ -7,6 +7,7 @@ mod picker;
 mod radial;
 mod resize;
 mod scatter;
+mod steps;
 mod temporal;
 mod ticks;
 pub(super) mod words;
@@ -77,6 +78,7 @@ pub(super) struct Chart {
     pub(super) stacked: bool,
     pub(super) legend: bool,
     pub(super) grid_lines: bool,
+    pub(super) steps: Option<u8>,
     /// Every mark has its value beside it.
     pub(super) values: bool,
 }
@@ -98,6 +100,7 @@ impl Chart {
             stacked: false,
             legend: true,
             grid_lines: true,
+            steps: None,
             values: false,
         }
     }
@@ -128,6 +131,7 @@ impl Chart {
             stacked,
             legend,
             grid_lines,
+            steps,
             values,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
@@ -139,6 +143,7 @@ impl Chart {
             && *style == other.style
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
             && *grid_lines == other.grid_lines
+            && *steps == other.steps
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -845,9 +850,17 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 button(t, "chart-inspector-apply", "Done", t.accent).on_press(Canvas::apply_chart),
             );
     } else {
-        section = section.child(
-            button(t, "chart-inspector-edit", "Edit Data", t.accent).on_press(Canvas::edit_chart),
-        );
+        let edit =
+            button(t, "chart-inspector-edit", "Edit Data", t.accent).on_press(Canvas::edit_chart);
+        section = section.child(if chart.kind.radial() {
+            edit
+        } else {
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(edit)
+                .child(steps::control(chart, t))
+        });
     }
     if let Some((table, r)) = source(s, p.chart.unwrap()) {
         let plot = Plot::for_kind(p, table, r, chart.kind);

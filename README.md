@@ -207,6 +207,12 @@ In a value’s menu, **Show As** shows a share of the grand, row, column or pare
 
 Pivot totals add decimals accurately and keep small remainders; ranks are plain whole numbers, and differences between dates are numbers of days. **% of Parent Group** uses the outer column group when there are no row fields, and becomes **% of Grand Total** if moving fields removes the parent. A calculated total that nearly cancels may ask you to choose **Values** instead of showing unreliable shares.
 
+In a row or column field’s menu, **Sort** orders names or a value, and **Show** keeps the top or bottom 5 or 10 groups by a value. **Filter → Add Field** gives a checked list of source values: new values count unless you used **Deselect All** to choose only specific ones. Agents can give each group `sort` and `top` options (with any positive count and a zero-based value index) and add `filter` entries to `summarize_table`, including numeric and date rules.
+
+Limits leave out unselected groups, so totals cover only what remains. Combining the rest into **Other** isn’t available yet: turn off **Include Other** or choose **All** if an older choice requests it. Filter lists leave out totals and rows with no field or value data, whether or not there is a header row; filters whose source column is gone are ignored.
+
+A pivot that reads another pivot follows each generated column by its heading and date grouping. A field or filter whose column disappears is ignored until that column returns, even after sorting the source groups or reopening the canvas. Duplicate headings keep their order within the same-name group; give independent measures unique source headings before rearranging them. If the number of duplicate columns changes, the pivot asks for unique headings rather than guessing.
+
 Click a date field in **Rows** or **Columns** to group it by **Day**, **Week**, **Month**, **Quarter**, **Year** or **Weekday**, and by **Hour** if there are times. A new field starts with what fits its dates best. Add the same field again for months within years. **Group Numbers by Range** puts numbers into groups of the size you type: with 10, the number 9.99 is in **0–10** and 10 is in **10–20**.
 
 Times without dates offer **Hour**, with names such as “9 AM”; durations stay unique or use number ranges, and the same number field can appear twice with different range sizes. Press Return to keep a range size or Escape to cancel it; unfinished drafts end when you leave the field or undo, and never follow a field that moves or goes away.

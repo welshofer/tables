@@ -274,6 +274,190 @@ fn comparisons_do_not_repeat_lookups_for_every_sibling() {
 }
 
 #[test]
+fn pivot3_generated_columns_keep_identity_when_missing_sorted_and_reopened() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let data = json!({"name":"Orders","rows":[["Item","Quarter","Sales"],["A","Q1",10],
+        ["A","Q2",100],["B","Q1",20],["B","Q2",1]]});
+    w.agent("create_table", data).unwrap();
+    w.go(2, 0, 1);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-cols", "1");
+    let source = w.rt.state.project().tables.len() - 1;
+    w.act("add-pivot");
+    let target = source + 1;
+    let keep = filters::Keep::Rule(rules::Test::More, vec!["50".into()]);
+    w.pivot(|p| {
+        p.filter.push((2, keep.clone()));
+        p.rows[0].sort.value = Some(2);
+        p.rows[0].sort.descending = true;
+    });
+    let expected = w.pivoted();
+    w.go(source, 0, 1);
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|_, tx| tx.focus("pivot-cols-0", false));
+    w.rt.frame(FRAME);
+    w.keys(" ");
+    w.pick("sort:0:true");
+    assert_eq!(w.pivoted(), expected);
+    w.choose_group("pivot-add-filter", "1");
+    w.choose_group("pivot-filter-0", "is:1");
+    assert_eq!(w.pivoted()[1], ["B", "20", "20"]);
+    assert_eq!(w.pivoted()[2], ["A", "10", "10"]);
+    w.shortcut('z');
+    assert_eq!(w.pivoted(), expected);
+    assert!(w.rt.accessibility_action("pivot-filter-0", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("is:1");
+    let top = serde_json::from_value(json!({"value":2,"count":1,"other":false})).unwrap();
+    w.pivot(|p| p.rows[0].top = Some(top));
+    assert_eq!(w.pivoted().len(), 3);
+    w.pivot(|p| p.rows[0].top = None);
+    w.go(target, 0, 1);
+    w.rt.click("pivot-rows-0");
+    w.rt.frame(FRAME);
+    let menu = w.rt.popup_menu().unwrap();
+    assert!(menu.find("sort:1:true").is_none());
+    assert!(menu.find("sort:2:true").is_some());
+    w.pick("all");
+    let missing = w.pivoted();
+    w.go(2, 0, 1);
+    w.act("col-left");
+    assert_eq!(w.pivoted(), missing);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.pivoted(), missing);
+    w.go(source, 0, 1);
+    w.choose_group("pivot-filter-0", "all");
+    assert_eq!(w.pivoted(), expected);
+    let data = [
+        ["Kind", "Units", "Amount", "Amount"],
+        ["A", "1", "10", "20"],
+    ];
+    w.with_table("Amounts", &data);
+    w.act("add-pivot");
+    w.act("add-pivot");
+    assert_eq!(w.pivoted()[1], ["A", "1", "10", "20"]);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.pivoted()[1], ["A", "1", "10", "20"]);
+    w.go(w.rt.state.project().tables.len() - 2, 0, 1);
+    w.pivot(|p| p.values = vec![p.values[1]]);
+    w.choose_group("pivot-values-0", "remove");
+    assert_eq!(w.pivoted()[1], ["A", "10"]);
+    w.choose_group("pivot-values-0", "remove");
+    assert!(w.pivoted()[0][0].contains("unique source headings"));
+}
+
+#[test]
+fn pivot_limits_exclude_unselected_groups() {
+    let mut w = Window::open();
+    let data = json!({"name":"Ranks","rows":[["Region","Customer","Sales"],
+        ["Other","best",20],["Other","low",1],["A","best",10],["A","low",1],
+        ["B","best",5],["B","low",2],["Other (Remaining)","best",3]]});
+    w.agent("create_table", data).unwrap();
+    let mut args = json!({"table":"Ranks","rows":[
+        {"column":"Region","top":{"count":1}},
+        {"column":"Customer","top":{"count":1,"other":false}}],
+        "values":[{"column":"Sales","how":"sum"}],"plain":true});
+    let rows = w.summary(args.clone());
+    let expected = "Other | best | 20\nGrand Total | null | 20";
+    assert_eq!(rows[1..].join("\n"), expected);
+    args["rows"][0]["top"]["other"] = json!(true);
+    args["filter"] = json!({"Region":{"Without":["Other"]}});
+    let error = w.agent("summarize_table", args).unwrap_err();
+    assert!(error.contains("Include Other"));
+}
+
+#[test]
+fn pivot_filter_values_do_not_fill_rows_and_menu_uses_real_data() {
+    let mut w = Window::open();
+    let data = [
+        ["first", "1", "first"],
+        ["second", "2", "first"],
+        ["", "", "excluded"],
+        ["Total", "=SUM(B1:B3)", "footer"],
+    ];
+    let i = w.with_table("Data", &data);
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[i];
+        t.sheet.header = false;
+        t.freeze_row = true;
+        t.footer = true;
+    });
+    w.act("add-pivot");
+    w.pivot(|p| p.rows[0].col = 0);
+    w.pivot(|p| p.filter.push((3, filters::Keep::only("Z".into()))));
+    assert!(w.rt.find("pivot-filter-0").is_none());
+    w.choose_group("pivot-add-filter", "2");
+    assert_eq!(w.pivoted().len(), 4);
+    w.rt.click("pivot-filter-1");
+    w.rt.frame(FRAME);
+    let menu = w.rt.popup_menu().unwrap();
+    assert_eq!(menu.find("is:0").unwrap().title(), "first");
+    assert!(menu.find("is:1").is_none());
+    w.pick("none");
+    assert_eq!(w.pivoted().len(), 2);
+    w.choose_group("pivot-filter-1", "is:0");
+    w.go(i, 0, 2);
+    w.keys("third\t3\n");
+    assert_eq!(w.pivoted().len(), 4);
+    let args = json!({"table":"Data","start":"C1","rows":[["west"],["west"],["west"]]});
+    w.agent("write_cells", args).unwrap();
+    w.go(i + 1, 0, 1);
+    w.choose_group("pivot-filter-1", "is:0");
+    w.go(i, 2, 0);
+    w.keys("first\n");
+    assert_eq!(w.pivoted().len(), 5);
+}
+
+#[test]
+fn pivot_sort_top_and_other_keep_ties_and_aggregate_the_source() {
+    let mut w = Window::open();
+    let kinds = "Kind A B C D E F G H I J K L".split_whitespace();
+    let amounts = "Amount 1 =8+0.1+0.2-0.3 8 2 3 4 5 6 7 9 10 11".split_whitespace();
+    let rows: Vec<_> = kinds.zip(amounts).map(|(k, a)| [k, a]).collect();
+    w.with_table("Sales", &rows);
+    let values = json!([{"column":"Amount","how":"sum"},{"column":"Amount","how":"unique"}]);
+    for (count, bottom, total) in [(5, false, 46), (10, false, 71), (10, true, 53)] {
+        let rows = w.summary(json!({"table":"Sales",
+            "rows":[{"column":"Kind","sort":{"value":0,"descending":true},
+                "top":{"value":0,"count":count,"bottom":bottom,"other":false}}],
+            "values":values}));
+        assert_eq!(rows.len(), count + 2);
+        let grand = rows.last().unwrap();
+        assert!(grand.starts_with(&format!("Grand Total | {total} |")));
+        if count == 5 && !bottom {
+            assert_eq!(&rows[4..=5], ["B | 8 | 1", "C | 8 | 1"]);
+        }
+    }
+    let rows = w.summary(json!({"table":"Sales",
+        "columns":[{"column":"Kind","sort":{"value":0,"descending":true},
+            "top":{"value":0,"count":2}}],
+        "values":[{"column":"Amount","how":"sum"}]}));
+    assert_eq!(rows[0], " | L | K | Grand Total");
+    assert_eq!(rows[1], "Grand Total | 11 | 10 | 21");
+    let rows = w.summary(json!({"table":"Sales",
+        "rows":["Kind"],"values":[{"column":"Amount","how":"sum"}],
+        "filter":{"Amount":{"Rule":["More",["8"]]}}}));
+    assert_eq!(rows[4], "Grand Total | 30");
+    w.with_table("Dates", &ORDERS);
+    let dates = json!({"table":"Dates","values":[{"column":"Amount","how":"sum"}],"filter":{"Date":{"Rule":["Less",["3/2/2026"]]}}});
+    assert_eq!(w.summary(dates)[1], "Grand Total | $92.50");
+    let args =
+        json!({"table":"Sales","rows":[{"column":"Kind","top":{"count":0}}],"values":values});
+    assert!(w.agent("summarize_table", args).is_err());
+    for values in [json!([]), json!(["ten"])] {
+        let args = json!({"table":"Revenue","values":[{"column":"Sales","how":"sum"}],
+            "filter":{"Sales":{"Rule":["More",values]}}});
+        let error = w.agent("summarize_table", args).unwrap_err();
+        assert!(error.contains("Sales") && (error.contains("compare") || error.contains("number")));
+    }
+}
+
+#[test]
 fn show_as_shares_running_totals_differences_and_ranks_use_sibling_groups() {
     let file = Workspace::new();
     let mut w = file.open();
@@ -464,6 +648,12 @@ fn show_as_follows_edits_undo_keyboard_voiceover_and_reopening() {
     for measure in measures.as_array_mut().unwrap() {
         measure.as_object_mut().unwrap().remove("show_as");
     }
+    let pivot = &mut saved["projects"][0]["tables"][i + 1]["pivot"];
+    pivot.as_object_mut().unwrap().remove("filter");
+    pivot.as_object_mut().unwrap().remove("heads");
+    let group = pivot["rows"][0].as_object_mut().unwrap();
+    group.remove("sort");
+    group.remove("top");
     std::fs::write(file.path(), saved.to_string()).unwrap();
     assert_eq!(file.open().pivoted()[1], ["A", "$25.00", "$25.00"]);
 }

@@ -32,7 +32,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 17 values of pivot tables couldn't be shown as shares or comparisons.
 // Before 18 chart grid lines could not be hidden.
 // Before 21 tables, charts and text boxes had no shared drawing order.
-pub(super) const VERSION: u32 = 21;
+// Before 22 their groups couldn't be sorted, limited or filtered.
+pub(super) const VERSION: u32 = 22;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;

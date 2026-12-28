@@ -627,6 +627,14 @@ impl Canvas {
                 let place = t.position.get();
                 let mut twins = before.content.tables.iter();
                 let twin = twins.find(|twin| twin.id == t.id && twin.position.get() == place)?;
+                if twin
+                    .pivot
+                    .as_ref()
+                    .zip(t.pivot.as_ref())
+                    .is_some_and(|(a, b)| !a.same_definition(b))
+                {
+                    return None;
+                }
                 Some((i, twin.size()))
             });
             moved |= p.push_aside(&grown.collect::<Vec<_>>());

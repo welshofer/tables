@@ -23,6 +23,202 @@ const LAYOUT: [[&str; 4]; 5] = [
     ["South", "C", "Q2", "40"],
 ];
 
+const FB4_AMOUNTS: [[&str; 2]; 7] = [
+    ["Item", "Amount"],
+    ["A", "1"],
+    ["B", "2"],
+    ["C", "3"],
+    ["D", "4"],
+    ["E", "5"],
+    ["F", "6"],
+];
+
+fn fb4_recipe(w: &Window) -> &Pivot {
+    w.rt.state
+        .project()
+        .tables
+        .last()
+        .unwrap()
+        .pivot
+        .as_ref()
+        .unwrap()
+}
+
+#[test]
+fn fb4_show_custom_count_uses_keyboard_undo_and_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.with_table("Amounts", &FB4_AMOUNTS);
+    w.act("add-pivot");
+    w.rt.update(|_, tx| tx.focus("pivot-rows-0", true));
+    w.press(Key::Text(" ".into()));
+    assert!(
+        w.rt.popup_menu()
+            .unwrap()
+            .find("top-custom:0:false")
+            .is_some()
+    );
+    w.pick("top-custom:0:false");
+    w.keys("3\n");
+    let p = w.rt.state.project();
+    let pivot = p.tables.last().unwrap();
+    assert_eq!(pivot.pivot.as_ref().unwrap().rows[0].top.unwrap().count, 3);
+    assert_eq!(pivot.rows, 5);
+    w.shortcut('z');
+    assert!(fb4_recipe(&w).rows[0].top.is_none());
+    w.choose_group("pivot-rows-0", "top-custom:0:false");
+    w.keys("3\n");
+    w.choose_group("pivot-rows-0", "top-custom:0:true");
+    w.keys("0\n");
+    assert!(w.rt.state.ranging.is_some());
+    assert_eq!(fb4_recipe(&w).rows[0].top.unwrap().count, 3);
+    w.press(Key::Escape);
+    assert!(w.rt.state.ranging.is_none());
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(fb4_recipe(&w).rows[0].top.unwrap().count, 3);
+}
+
+#[test]
+fn fb4_sort_and_show_offer_each_aggregation_once() {
+    let mut w = Window::open();
+    w.with_table("Amounts", &FB4_AMOUNTS);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-values", "1");
+    w.choose_group("pivot-values-0", "% of Grand Total");
+    w.choose_group("pivot-add-values", "1");
+    w.choose_group("pivot-values-2", "Average");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let pivot = p.tables.last_mut().unwrap().pivot.as_mut().unwrap();
+        pivot.rows[0].sort.value = Some(1);
+        pivot.rows[0].sort.descending = true;
+        pivot.rows[0].top = Some(pivot::Top {
+            value: 1,
+            count: 5,
+            bottom: false,
+            other: false,
+        });
+        p.recalculate();
+    });
+    w.rt.click("pivot-rows-0");
+    w.rt.frame(FRAME);
+    let menu = w.rt.popup_menu().unwrap();
+    assert!(menu.find("sort:1:true").is_none());
+    assert!(menu.find("top:1:false:5").is_none());
+    assert!(menu.find("sort:0:true").unwrap().is_checked());
+    assert!(menu.find("sort:2:true").is_some());
+    w.pick("top-custom:0:false");
+    w.keys("3\n");
+    assert_eq!(fb4_recipe(&w).rows[0].top.unwrap().value, 1);
+    let serial = w.rt.state.history.serial;
+    w.choose_group("pivot-rows-0", "top-custom:0:false");
+    w.keys("3\n");
+    assert_eq!(w.rt.state.history.serial, serial);
+    w.choose_group("pivot-rows-0", "sort:0:false");
+    assert_eq!(fb4_recipe(&w).rows[0].sort.value, Some(1));
+    w.choose_group("pivot-values-0", "remove");
+    assert_eq!(fb4_recipe(&w).rows[0].top.unwrap().count, 3);
+    assert_eq!(w.rt.state.project().tables.last().unwrap().rows, 5);
+}
+
+#[test]
+fn fb4_inspector_explains_that_the_source_filter_is_not_applied() {
+    let mut w = Window::open();
+    let i = w.with_table("Amounts", &FB4_AMOUNTS);
+    w.go(i, 0, 1);
+    w.rt.update(|s, tx| s.command("filter:0:1", tx));
+    w.act("add-pivot");
+    assert!(w.rt.find("pivot-source-filter-notice").is_some());
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.label()
+            .is_some_and(|text| text.contains("Source rows hidden by a filter are included."))
+    }));
+    let p = w.rt.state.project();
+    let j = p.tables.len() - 1;
+    assert_eq!(
+        p.results.value(j, Pos::new(1, p.tables[j].rows - 1)),
+        Value::Num(21.0)
+    );
+}
+
+#[test]
+fn fb4_field_growth_pans_only_as_needed_without_moving_or_zooming() {
+    for key in ["pivot-add-cols", "pivot-add-rows"] {
+        let mut w = Window::open();
+        let i = w.with_table("Layout", &LAYOUT);
+        w.act("add-pivot");
+        w.rt.frame(1.0);
+        let j = i + 1;
+        let room = w.rt.state.world_viewport();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let size = p.tables[j].size();
+            p.tables[j]
+                .position
+                .set([room[0] - size[0] - 8.0, room[1] - size[1] - 8.0]);
+            p.pan_to([0.0, 0.0]);
+        });
+        w.rt.frame(FRAME);
+        let before: Vec<_> =
+            w.rt.state
+                .project()
+                .tables
+                .iter()
+                .map(|t| t.position.get())
+                .collect();
+        let zoom = w.rt.state.project().zoom;
+        w.choose_group(key, "1");
+        let p = w.rt.state.project();
+        let size = p.tables[j].size();
+        let at = p.tables[j].position.get();
+        let pan = p.pan.get();
+        assert_eq!(p.zoom, zoom);
+        assert_eq!(
+            p.tables
+                .iter()
+                .map(|t| t.position.get())
+                .collect::<Vec<_>>(),
+            before
+        );
+        for axis in 0..2 {
+            if size[axis] <= room[axis] {
+                assert!(
+                    (pan[axis] + (at[axis] + size[axis] - room[axis]).max(0.0)).abs() < 0.01,
+                    "{key}: axis {axis}, size {size:?}, at {at:?}, pan {pan:?}, room {room:?}"
+                );
+                assert!(at[axis] + pan[axis] >= 0.0);
+                assert!(at[axis] + size[axis] + pan[axis] <= room[axis] + 0.01);
+            }
+        }
+    }
+}
+
+#[test]
+fn fb4_field_growth_does_not_push_aside_a_neighbor() {
+    let mut w = Window::open();
+    let i = w.with_table("Amounts", &FB4_AMOUNTS);
+    w.act("add-pivot");
+    w.choose_group("pivot-rows-0", "top-custom:0:false");
+    w.keys("3\n");
+    let neighbor = w.with_table("Notes", &[["Note"], ["Keep here"]]);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let table = &p.tables[i + 1];
+        let [x, y] = table.position.get();
+        p.tables[neighbor]
+            .position
+            .set([x, y + table.size()[1] + 32.0]);
+    });
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().tables[neighbor].position.get();
+    w.go(i + 1, 0, 0);
+    w.choose_group("pivot-rows-0", "top-custom:0:false");
+    w.keys("4\n");
+    assert_eq!(w.rt.state.project().tables[neighbor].position.get(), before);
+}
+
 #[test]
 fn pivot_layout_upgrade_preserves_existing_drawing_order() {
     let file = Workspace::new();

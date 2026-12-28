@@ -83,6 +83,42 @@ fn checked(menu: PopupMenu, id: String, title: String, on: bool) -> PopupMenu {
 }
 
 impl Pivot {
+    fn retained_choice(&self, part: Part, n: usize, id: &str) -> String {
+        let Some((kind, rest)) = id.split_once(':') else {
+            return id.into();
+        };
+        if !["sort", "top", "top-custom"].contains(&kind) {
+            return id.into();
+        }
+        let Some((index, suffix)) = rest.split_once(':') else {
+            return id.into();
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            return id.into();
+        };
+        let group = match part {
+            Part::Cols => self.cols.get(n),
+            Part::Rows => self.rows.get(n),
+            _ => None,
+        };
+        let prior = group.and_then(|g| {
+            if kind == "sort" {
+                g.sort.value
+            } else {
+                g.top.map(|top| top.value)
+            }
+        });
+        let kept = prior
+            .filter(|&old| {
+                self.values
+                    .get(old)
+                    .zip(self.values.get(index))
+                    .is_some_and(|(a, b)| (a.col, a.how) == (b.col, b.how))
+            })
+            .unwrap_or(index);
+        format!("{kind}:{kept}:{suffix}")
+    }
+
     pub(in crate::canvas) fn same_definition(&self, was: &Self) -> bool {
         self.source == was.source
             && self.rows == was.rows
@@ -262,6 +298,7 @@ pub(in crate::canvas) struct Draft {
     part: Part,
     n: usize,
     text: TextEdit,
+    top: Option<Top>,
 }
 
 impl Draft {
@@ -306,11 +343,35 @@ impl Canvas {
         }
         self.ranging = None;
         self.notice = None;
+        let room = self.world_viewport();
         let p = self.project_mut();
+        let before = p.tables.get(i).map(|t| t.size());
+        let definition = p.tables.get(i).and_then(|t| t.pivot.clone());
         if let Some(pivot) = p.tables.get_mut(i).and_then(|t| t.pivot.as_mut()) {
             change(pivot);
+            if definition
+                .as_ref()
+                .is_some_and(|before| before.same_definition(pivot))
+            {
+                tx.instant();
+                return;
+            }
         }
         p.recalculate();
+        if let (Some(before), Some(table)) = (before, p.tables.get(i)) {
+            let size = table.size();
+            if (0..2).any(|axis| size[axis] > before[axis]) {
+                let at = table.position.get();
+                let mut pan = p.pan.get();
+                for axis in 0..2 {
+                    let origin = at[axis] + pan[axis];
+                    let past = (origin + size[axis] - room[axis]).max(0.0);
+                    let short = (past - origin).max(0.0);
+                    pan[axis] += short - past;
+                }
+                p.pan_to(pan);
+            }
+        }
         tx.instant();
     }
 
@@ -430,12 +491,24 @@ impl Canvas {
             }
             let mut show =
                 PopupMenu::new().item(PopupItem::new("all", "All").checked(g.top.is_none()));
+            let mut seen = Vec::new();
             for (m, value) in pivot
                 .values
                 .iter()
                 .enumerate()
                 .filter(|(_, v)| v.col < source.t.cols || pivot.calculated.contains_key(&v.col))
             {
+                let key = (value.col, value.how);
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                let same = |index: usize| {
+                    pivot
+                        .values
+                        .get(index)
+                        .is_some_and(|v| (v.col, v.how) == key)
+                };
                 let name = pivot.calculated.get(&value.col).map_or_else(
                     || self.project().field_name(source.i, value.col),
                     |c| c.name.clone(),
@@ -444,7 +517,7 @@ impl Canvas {
                 for (name, way) in [("Largest First", true), ("Smallest First", false)] {
                     let id = format!("sort:{m}:{way}");
                     let label = format!("{title} — {name}");
-                    sort = checked(sort, id, label, now == (Some(m), way));
+                    sort = checked(sort, id, label, now.0.is_some_and(same) && now.1 == way);
                 }
                 for (name, bottom, count) in [
                     ("Top 5", false, 5),
@@ -456,8 +529,18 @@ impl Canvas {
                     let label = format!("{title} — {name}");
                     let on = g
                         .top
-                        .is_some_and(|t| (t.value, t.bottom, t.count) == (m, bottom, count));
+                        .is_some_and(|t| same(t.value) && (t.bottom, t.count) == (bottom, count));
                     show = checked(show, id, label, on);
+                }
+                for (name, bottom) in [("Top", false), ("Bottom", true)] {
+                    let own = g.top.filter(|top| same(top.value) && top.bottom == bottom);
+                    let on = own.is_some_and(|top| ![5, 10].contains(&top.count));
+                    let label = if on {
+                        format!("{title} — {name} {}…", own.unwrap().count)
+                    } else {
+                        format!("{title} — {name}…")
+                    };
+                    show = checked(show, format!("top-custom:{m}:{bottom}"), label, on);
                 }
             }
             show = show.separator().item(
@@ -484,10 +567,40 @@ impl Canvas {
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
             let Some(id) = id else { return };
             if let Some(i) = s.still(&was, tx) {
+                let choice = was.pivot.retained_choice(part, n, id);
+                let id = choice.as_str();
                 if id == "calculation" {
                     s.begin_calculation(i, n, tx);
                 } else if let Some(to) = drag::destination(id) {
                     s.move_field(i, part, n, to, to.len(&was.pivot), tx);
+                } else if let Some((value, bottom)) = id
+                    .strip_prefix("top-custom:")
+                    .and_then(|id| id.split_once(':'))
+                {
+                    let (Ok(value), Ok(bottom)) = (value.parse(), bottom.parse()) else {
+                        return;
+                    };
+                    let g = match part {
+                        Part::Cols => was.pivot.cols[n],
+                        _ => was.pivot.rows[n],
+                    };
+                    let count = g.top.map_or(5, |top| top.count);
+                    let mut text = TextEdit::new(count.to_string());
+                    text.set_selection(0, text.text.len());
+                    s.ranging = Some(Draft {
+                        was,
+                        part,
+                        n,
+                        text,
+                        top: Some(Top {
+                            value,
+                            bottom,
+                            count,
+                            other: g.top.is_some_and(|top| top.other),
+                        }),
+                    });
+                    tx.focus("pivot-range", false);
+                    tx.instant();
                 } else if id == Every::Range(10.0).name() {
                     let g = match part {
                         Part::Cols => was.pivot.cols[n],
@@ -499,7 +612,13 @@ impl Canvas {
                     };
                     let mut text = TextEdit::new(size.to_string());
                     text.set_selection(0, text.text.len());
-                    s.ranging = Some(Draft { was, part, n, text });
+                    s.ranging = Some(Draft {
+                        was,
+                        part,
+                        n,
+                        text,
+                        top: None,
+                    });
                     tx.focus("pivot-range", false);
                     tx.instant();
                 } else {
@@ -510,6 +629,28 @@ impl Canvas {
     }
 
     fn set_range(&mut self, tx: &mut Tx) {
+        if let Some(top) = self.ranging.as_ref().and_then(|d| d.top) {
+            let count = self
+                .ranging
+                .as_ref()
+                .and_then(|d| d.text.text.trim().parse::<usize>().ok());
+            let Some(count) =
+                count.filter(|n| (1..=super::super::layout::MAX_TABLE_ROWS as usize).contains(n))
+            else {
+                self.refuse("Type a whole number from 1 to 2,000.", tx);
+                return;
+            };
+            let d = self.ranging.take().unwrap();
+            if let Some(i) = self.still(&d.was, tx) {
+                self.change_pivot(
+                    i,
+                    |p| p.groups(d.part)[0][d.n].top = Some(Top { count, ..top }),
+                    tx,
+                );
+            }
+            tx.blur();
+            return;
+        }
         if self
             .ranging
             .as_ref()
@@ -559,6 +700,7 @@ impl Canvas {
             part: Part::Values,
             n,
             text,
+            top: None,
         });
         tx.focus("pivot-range", false);
         tx.instant();
@@ -776,6 +918,14 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             Every::Range(size) => format!("{name}, Ranges of {size}"),
             every => format!("{name}, {}", every.name()),
         };
+        let name = match g.top {
+            Some(top) => format!(
+                "{name}, {} {}",
+                if top.bottom { "Bottom" } else { "Top" },
+                top.count
+            ),
+            None => name,
+        };
         (name, None)
     };
     let parts = Part::ALL.map(|part| {
@@ -840,7 +990,9 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 Some(d) => {
                     let input = text_input(&d.text, font(12.0, 400.0))
                         .key("pivot-range")
-                        .label(if part == Part::Values {
+                        .label(if d.top.is_some() {
+                            "Number of Groups".into()
+                        } else if part == Part::Values {
                             "Calculated Value".into()
                         } else {
                             format!("Range Size for {name}")
@@ -863,6 +1015,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                                 return false;
                             }
                             s.ranging = None;
+                            s.notice = None;
                             tx.blur();
                             tx.instant();
                             true
@@ -871,7 +1024,9 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                         .grow(1.0)
                         .items_center()
                         .child(small(
-                            if part == Part::Values {
+                            if d.top.is_some() {
+                                "Groups"
+                            } else if part == Part::Values {
                                 "Calculation"
                             } else {
                                 "Range Size"
@@ -963,6 +1118,16 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
         .key(format!("pivot-fields-{}", p.tables[i].id))
         .w_full()
         .child(ideas(s, i, t))
+        .children(p.tables[source].filter.is_some().then(|| {
+            text("Source rows hidden by a filter are included.")
+                .key("pivot-source-filter-notice")
+                .label("Source rows hidden by a filter are included.")
+                .w_full()
+                .wrap()
+                .mb(10.0)
+                .font(font(11.5, 400.0))
+                .color(t.muted)
+        }))
         .children(parts)
         .child(layout(s, i, t))
 }

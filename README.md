@@ -226,6 +226,7 @@ When a library opens without repairs, Tables keeps an independent last good copy
 Select a table, or any cell in it, and choose **Insert → Pivot Table**. A new table next to it groups the rows and sums up the numbers: a list of expenses becomes one line for each category with its total. It is always up to date, and formulas and charts can use its cells. Its own cells can’t be typed over, since they come from the source.
 
 Double-click a pivot value, or choose **Show Source Rows** in its menu, to add a table with the source records behind that group, including totals. The new table keeps their headings and formatting as values, follows the pivot’s filters and limits, and is one step to undo.
+Its caption says that it is a copy from when the table was created, not a live view of later edits.
 
 **Table → Convert to Plain Table** keeps a pivot’s values and formatting as ordinary editable cells, no longer linked to the source; one Undo restores the pivot. Repeated parent names are filled in so sorting keeps every row in its original group. Charts keep their group names and values, including numeric group names. Copy cells or the pivot’s title and use **Paste Values** in destination cells to keep the copied amounts and identifiers without copying the pivot definition. Calculation errors remain errors.
 
@@ -247,6 +248,7 @@ In a value’s menu, **Show As** shows a share of the grand, row, column or pare
 Pivot totals add decimals accurately and keep small remainders; ranks are plain whole numbers, and differences between dates are numbers of days. **% of Parent Group** uses the outer column group when there are no row fields, and becomes **% of Grand Total** if moving fields removes the parent. A calculated total that nearly cancels may ask you to choose **Values** instead of showing unreliable shares.
 
 In a row or column field’s menu, **Sort** orders names or a value, and **Show** keeps the top or bottom 5 or 10 groups by a value. **Filter → Add Field** gives a checked list of source values: new values count unless you used **Deselect All** to choose only specific ones. Agents can give each group `sort` and `top` options (with any positive count and a zero-based value index) and add `filter` entries to `summarize_table`, including numeric and date rules.
+Choose **Top…** or **Bottom…** to type another number of groups. Sort and Show list each aggregation once even when it is also shown as a share; the inspector explains that the source table’s filter does not exclude records from the pivot. Field changes pan only as needed to keep a growing pivot in view, without moving objects or changing zoom.
 
 Limits leave out unselected groups, so totals cover only what remains. Combining the rest into **Other** isn’t available yet: turn off **Include Other** or choose **All** if an older choice requests it. Filter lists leave out totals and rows with no field or value data, whether or not there is a header row; filters whose source column is gone are ignored.
 

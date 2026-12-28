@@ -28,6 +28,37 @@ fn double(w: &mut Window, i: usize, at: Pos) {
 }
 
 #[test]
+fn fb4_source_rows_are_captioned_as_a_copy_from_that_moment() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table("Orders", &[["Item", "Amount"], ["A", "10"], ["B", "20"]]);
+    w.act("add-pivot");
+    double(&mut w, i + 1, B2);
+    let copy = w.rt.state.project().tables.len() - 1;
+    assert!(w.table(copy).show_caption);
+    assert!(
+        w.table(copy)
+            .caption
+            .contains("when this table was created")
+    );
+    w.go(i, 1, 1);
+    w.keys("99\n");
+    assert_eq!(
+        w.rt.state.project().results.value(copy, B2),
+        Value::Num(10.0)
+    );
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(w.table(copy).show_caption);
+    assert!(
+        w.table(copy)
+            .caption
+            .contains("when this table was created")
+    );
+}
+
+#[test]
 fn pivot_drill_keeps_plain_text_identifiers_and_constant_errors() {
     let file = Workspace::new();
     let mut w = file.open();

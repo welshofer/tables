@@ -1190,8 +1190,10 @@ fn chart_axis_titles_cancel_undo_escape_and_changed_chart_drafts() {
     w.pick("y-title");
     w.keys("Draft");
     w.shortcut('z');
-    assert!(w.rt.state.renaming.is_none());
+    assert!(w.rt.state.renaming.is_some());
+    assert!(w.rt.state.title.text.is_empty());
     assert!(w.rt.state.project().charts[0].axis_titles[1].is_none());
+    w.press(Key::Escape);
     w.rt.click("chart-value-steps");
     w.pick("y-title");
     w.keys("Another");
@@ -1205,6 +1207,10 @@ fn chart_axis_titles_cancel_undo_escape_and_changed_chart_drafts() {
         if action == "delete" {
             w.rt.update(|s, tx| s.act("delete", tx));
             w.rt.frame(FRAME);
+            assert!(w.rt.state.renaming.is_some());
+            assert_eq!(w.rt.state.project().charts.len(), 1);
+            w.press(Key::Escape);
+            w.act("delete");
         } else if action == "context-menu" {
             w.menu("chart-0", "delete");
         } else if action == "voiceover-menu" {
@@ -1647,16 +1653,18 @@ fn chart_value_bounds_reject_bad_limits_and_cancel_stale_drafts() {
     assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
     w.keys("2");
     w.shortcut('z');
-    assert!(w.rt.state.renaming.is_none());
+    assert!(w.rt.state.renaming.is_some());
     assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.press(Key::Escape);
     w.rt.click("chart-value-steps");
     w.pick("minimum");
     w.keys("NaN\n");
     assert!(w.rt.state.name_error().unwrap().contains("Enter a number"));
     w.rt.update(|s, tx| s.act("undo", tx));
     w.rt.frame(FRAME);
-    assert!(w.rt.state.renaming.is_none());
+    assert!(w.rt.state.renaming.is_some());
     assert_eq!(w.rt.state.project().charts[0].bounds, [None, Some(10.0)]);
+    w.press(Key::Escape);
     w.rt.click("chart-value-steps");
     w.pick("minimum");
     w.keys("5");

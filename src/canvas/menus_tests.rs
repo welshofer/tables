@@ -106,6 +106,286 @@ fn polish_wording_empty_paste_is_plain_and_spoken_once_for_cells_and_tables() {
 use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
+fn fc2_field(what: &str) -> (Window, String) {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    match what {
+        "cell" => w.press(Key::Enter),
+        "bar" => w.rt.click("formula"),
+        "note" => w.choose("note"),
+        "table-title" => w.rt.click("table-0-rename"),
+        "canvas-title" => w.choose("rename-canvas"),
+        "axis-title" | "axis-value" => {
+            w.choose("add-chart");
+            w.rt.click("chart-value-steps");
+            w.pick(if what == "axis-title" {
+                "y-title"
+            } else {
+                "minimum"
+            });
+        }
+        "caption" => {
+            w.choose("show-caption");
+            w.choose("edit-caption");
+        }
+        "words" => w.choose("add-text"),
+        "column-width" => {
+            w.choose("inspector");
+            w.reveal_control("column-width");
+            w.rt.click("column-width");
+        }
+        "number-field" => {
+            w.choose("stepper");
+            w.choose("inspector");
+            w.reveal_control("number-field-0");
+            w.rt.click("number-field-0");
+        }
+        "custom-format" => w.choose("custom-format"),
+        "filter-field" | "filter-over-cell" => {
+            w.choose("filter-more");
+            w.rt.click("filter-test");
+            w.pick("Between");
+            if what == "filter-over-cell" {
+                w.rt.click("table-0-B2");
+                w.keys("42");
+                w.rt.click("filter-value-0");
+            }
+        }
+        _ => unreachable!(),
+    }
+    w.shortcut('a');
+    w.keys(if what == "filter-over-cell" {
+        "10"
+    } else {
+        "Draft"
+    });
+    let field =
+        w.rt.elements()
+            .into_iter()
+            .find_map(|e| e.focused.then_some(e.key).flatten())
+            .unwrap();
+    (w, field)
+}
+
+fn fc2_value(w: &mut Window, field: &str) -> Option<String> {
+    let tree = w.rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(field))
+        .and_then(|(_, n)| n.value())
+        .map(str::to_owned)
+}
+
+#[test]
+fn fc2_all_menu_commands_respect_the_active_text_field() {
+    let mut unsafe_commands = Vec::new();
+    for what in [
+        "cell",
+        "bar",
+        "note",
+        "table-title",
+        "canvas-title",
+        "axis-title",
+        "axis-value",
+        "caption",
+        "words",
+        "column-width",
+        "number-field",
+        "custom-format",
+        "filter-field",
+        "filter-over-cell",
+    ] {
+        let (mut w, field) = fc2_field(what);
+        let typed = if what == "filter-over-cell" {
+            "10"
+        } else {
+            "Draft"
+        };
+        let tables = w.rt.state.project().tables.clone();
+        let charts = w.rt.state.project().charts.clone();
+        for item in flatten(&w.rt.state.menu_items()) {
+            let id = item.item_id();
+            let reading = match id {
+                "delete" | "undo" | "redo" | "open" => true,
+                "sidebar" | "inspector" | "focus-inspector" | "fit" => true,
+                "gather" | "reset" | "help" | "shortcuts" | "quick" => true,
+                "find" | "find-replace" | "find-next" | "find-previous" => true,
+                "notices" | "agents" | "spelling" | "spelling-next" | "autocomplete" => true,
+                "zoom-in" | "zoom-out" | "zoom-reset" | "show-references" | "show-formulas" => true,
+                "settings" | "export-canvas" => true,
+                _ => false,
+            };
+            if !matches!(what, "cell" | "bar")
+                && !reading
+                && !(what == "words" && (charts::words::styles(id) || layers::named(id)))
+                && !(matches!(what, "table-title" | "canvas-title") && id == "add-table")
+                && item.is_enabled()
+            {
+                unsafe_commands.push(format!("{what}: {id}"));
+            }
+        }
+        if what.starts_with("filter-") {
+            let item = w.item("percent");
+            w.rt.update(|s, tx| {
+                item.invoke(s, tx);
+            });
+            w.rt.frame(FRAME);
+        }
+        w.shortcut('a');
+        for (id, value) in [("delete", ""), ("undo", typed), ("redo", "")] {
+            w.choose(id);
+            if fc2_value(&mut w, &field).as_deref() != Some(value) {
+                unsafe_commands.push(format!("{what}: {id} did not edit the field"));
+                break;
+            }
+        }
+        if what == "filter-over-cell" {
+            assert!(w.rt.state.editing.is_some());
+            assert_eq!(w.rt.state.input.text, "42");
+            assert!(!w.item("percent").is_enabled());
+        }
+        let p = w.rt.state.project();
+        if p.tables.len() != tables.len()
+            || !p.tables.iter().zip(&tables).all(|(a, b)| a.same(b))
+            || p.charts.len() != charts.len()
+            || !p.charts.iter().zip(&charts).all(|(a, b)| a.same(b))
+        {
+            unsafe_commands.push(format!("{what}: Commands changed the canvas"));
+        }
+        if matches!(what, "cell" | "bar") {
+            let current = |w: &Window| {
+                let t = &w.rt.state.project().tables[0];
+                (t.sheet.input(B2).to_owned(), t.sheet.style(B2).format)
+            };
+            w.keys("0.25");
+            w.choose("percent");
+            assert_eq!(current(&w), ("0.25".into(), Format::Percent));
+            w.shortcut('z');
+            assert_eq!(current(&w), ("0.25".into(), Format::Currency));
+            w.shortcut('z');
+            assert_eq!(current(&w), ("$4800".into(), Format::Currency));
+        }
+    }
+    assert!(unsafe_commands.is_empty(), "{unsafe_commands:?}");
+}
+
+#[test]
+fn fc2_custom_format_undo_and_redo_edit_typing_not_the_table() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    let original = fc2_value(&mut w, "custom-format-input").unwrap();
+    w.keys("0.00");
+    w.shortcut('z');
+    assert_eq!(fc2_value(&mut w, "custom-format-input"), Some(original));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+    let mut ev = KeyEvent::from(Key::Command('z'));
+    ev.mods = Mods::CMD | Mods::SHIFT;
+    ev.mods.logo = true;
+    w.rt.key(ev);
+    w.rt.frame(FRAME);
+    assert_eq!(
+        fc2_value(&mut w, "custom-format-input").as_deref(),
+        Some("0.00")
+    );
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+}
+
+#[test]
+fn fc2_toolbar_focus_keeps_a_note_draft_from_delete() {
+    let (mut w, field) = fc2_field("note");
+    let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    w.toolbar();
+    assert!(!w.item("delete").is_enabled());
+    w.act("delete");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+    assert_eq!(fc2_value(&mut w, &field).as_deref(), Some("Draft"));
+}
+
+#[test]
+fn fc2_undo_to_the_starting_pattern_does_not_apply_it_on_blur() {
+    for text in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        if text {
+            w.choose("text");
+            w.keys("007\n");
+            w.rt.click("table-0-B2");
+        } else {
+            w.rt.click("table-0-col-1");
+        }
+        let before = w.rt.state.project().tables[0].sheet.cells().clone();
+        w.choose("custom-format");
+        w.keys("0.00");
+        w.shortcut('z');
+        w.rt.click("table-0-A3");
+        assert_eq!(w.rt.state.project().tables[0].sheet.cells(), &before);
+        for apply in ["return", "retype", "preset"] {
+            w.rt.click(if text { "table-0-B2" } else { "table-0-col-1" });
+            w.choose("custom-format");
+            match apply {
+                "return" => {
+                    w.keys("0.00");
+                    w.shortcut('z');
+                    w.press(Key::Enter);
+                }
+                "retype" => {
+                    w.keys("General");
+                }
+                _ => {
+                    w.rt.click("custom-format-examples");
+                    w.pick("custom:#,##0.00");
+                }
+            }
+            w.rt.click("table-0-A3");
+            assert!(
+                w.rt.state.project().tables[0].sheet.cells() != &before,
+                "{apply}"
+            );
+            w.shortcut('z');
+            assert!(
+                w.rt.state.project().tables[0].sheet.cells() == &before,
+                "{apply}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fc2_abandoned_filter_values_do_not_block_grid_commands() {
+    for hide in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.choose("filter-more");
+        w.rt.click("filter-test");
+        w.pick("Between");
+        w.keys("100");
+        if hide {
+            w.choose("inspector");
+        }
+        w.rt.click("table-0-C3");
+        for id in ["bold", "delete", "filter-more"] {
+            assert!(w.item(id).is_enabled(), "{id}, hidden={hide}");
+        }
+        w.keys("123");
+        w.choose("bold");
+        let c3 = Pos::new(2, 2);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(c3), "123");
+        assert!(w.rt.state.project().tables[0].sheet.style(c3).bold);
+        w.rt.frame(0.6);
+        w.rt.click("table-0-C3");
+        w.choose("delete");
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(c3), "");
+        w.rt.click("table-0-rename");
+        w.keys("Orders");
+        w.choose("add-table");
+        assert_eq!(w.rt.state.project().tables[0].name, "Orders");
+        assert_eq!(w.rt.state.project().tables.len(), 3);
+    }
+}
+
 #[test]
 fn cell_borders_choose_styles_and_resolve_shared_lines_after_copy_and_undo() {
     use crate::engine::borders::Line;
@@ -538,6 +818,7 @@ fn custom_number_formats_finish_background_clicks_and_separate_following_command
     w.rt.click("table-0-B2");
     w.choose("custom-format");
     w.keys("0.0");
+    w.press(Key::Enter);
     w.choose("bold");
     w.shortcut('z');
     assert!(!w.rt.state.project().tables[0].sheet.style(B2).bold);
@@ -545,13 +826,14 @@ fn custom_number_formats_finish_background_clicks_and_separate_following_command
 }
 
 #[test]
-fn custom_number_formats_end_drafts_on_undo_canvas_switch_and_replacement() {
+fn custom_number_formats_keep_typing_undo_and_end_on_canvas_switch_or_replacement() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");
     w.choose("custom-format");
     w.keys("0.000");
     w.shortcut('z');
-    assert!(w.rt.state.custom_format.is_none());
+    assert!(w.rt.state.custom_format.is_some());
+    w.press(Key::Escape);
     assert_eq!(w.rt.state.project().results.display(0, B2), "$4,800.00");
     w.choose("custom-format");
     w.keys("0.0");
@@ -1336,6 +1618,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
         w.rt.use_clipboard(&rune::clipboard::memory());
         w.rt.update(|s, tx| {
             *s = Canvas::new();
+            tx.blur();
             s.viewport = viewport;
             s.window = window;
             s.initial_layout = false;
@@ -1368,6 +1651,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                 _ => unreachable!(),
             }
         });
+        w.rt.frame(FRAME);
     }
 
     let mut missed = std::collections::BTreeSet::new();

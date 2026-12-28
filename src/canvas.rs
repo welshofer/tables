@@ -1100,14 +1100,6 @@ impl Canvas {
     }
 
     fn rename_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if matches!(
-            self.renaming,
-            Some(Rename::Axis(..) | Rename::AxisTitle(..))
-        ) && ev.key == Key::Command('z')
-        {
-            self.undo(ev.mods.shift, tx);
-            return true;
-        }
         match ev.key {
             Key::Escape => self.end_rename(false),
             Key::Enter | Key::Tab => {

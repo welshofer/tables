@@ -670,16 +670,17 @@ fn tb1_caption_edits_blur_cancel_copy_duplicate_and_save() {
 }
 
 #[test]
-fn tb1_caption_ends_on_undo_switch_and_a_deleted_table() {
+fn tb1_caption_keeps_typing_undo_and_ends_on_switch_or_a_deleted_table() {
     let mut w = Window::open();
     w.rt.click("table-0-title");
     w.act("show-caption");
     w.act("edit-caption");
     w.keys("Draft");
     w.shortcut('z');
-    assert!(w.rt.state.captioning.is_none());
+    assert!(w.rt.state.captioning.is_some());
     assert_eq!(w.rt.state.project().tables[0].caption, "");
     w.act("redo");
+    w.press(Key::Enter);
     w.rt.frame(0.6);
     w.rt.click("table-0-caption");
     w.press(Key::Enter);
@@ -777,13 +778,16 @@ fn what_is_being_typed_ends_before_something_else_begins() {
     assert_eq!(w.rt.state.projects.len(), 1);
     assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
 
-    // VoiceOver can remove a chart while its title is being typed.
+    // Edit Delete belongs to the title until it is finished.
     w.act("add-chart");
     let chart = w.rt.state.project().charts.len() - 1;
     w.rt.update(|s, tx| s.rename(Rename::Chart(chart), tx));
     w.keys("Costs");
     w.act("delete");
-    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().charts.len(), chart + 1);
+    assert!(w.rt.state.renaming.is_some());
+    w.press(Key::Enter);
+    w.act("delete");
     assert_eq!(w.rt.state.project().charts.len(), chart);
     w.act("undo");
     assert_eq!(words(&w).title.as_deref(), Some("Costs"));

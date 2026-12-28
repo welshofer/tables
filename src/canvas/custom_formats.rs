@@ -77,9 +77,11 @@ impl Canvas {
         let Some(draft) = self.custom_format.take() else {
             return;
         };
-        if !commit
-            || (!draft.touched && draft.text.is_pristine() && draft.text.text == draft.original)
-        {
+        let (undo, redo) = draft.text.history_len();
+        let untouched = draft.text.text == draft.original
+            && undo == 0
+            && (draft.text.is_pristine() || redo > 0);
+        if !commit || (!draft.touched && untouched) {
             return;
         }
         let p = self.project();
@@ -124,10 +126,6 @@ impl Canvas {
                 self.end_custom_format(true, tx);
             }
             Key::Escape => self.end_custom_format(false, tx),
-            Key::Command('z') => {
-                self.custom_format = None;
-                self.undo(ev.mods.shift, tx);
-            }
             _ => return false,
         }
         tx.blur();
@@ -159,11 +157,6 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
         .fill(t.field)
         .color(t.text)
         .on_edit_opt(|s: &mut Canvas| s.custom_format.as_mut().map(|d| &mut d.text))
-        .on_input_change(|s: &mut Canvas, _| {
-            if let Some(draft) = &mut s.custom_format {
-                draft.touched = true;
-            }
-        })
         .on_input_key(Canvas::custom_format_key)
         .on_focus_change(move |s: &mut Canvas, on, tx| {
             if !on

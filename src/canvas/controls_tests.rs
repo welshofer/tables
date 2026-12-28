@@ -398,7 +398,7 @@ fn tb4b_invalid_unchanged_cancelled_and_stale_settings_do_not_mutate_cells() {
 }
 
 #[test]
-fn tb4b_clicking_another_cell_commits_the_setting_and_undo_cancels_only_a_draft() {
+fn tb4b_clicking_another_cell_commits_the_setting_and_undo_edits_only_a_draft() {
     let mut w = Window::open();
     w.rt.click("add-table");
     w.act_on("A2", "A2", "stepper");
@@ -418,8 +418,10 @@ fn tb4b_clicking_another_cell_commits_the_setting_and_undo_cancels_only_a_draft(
     w.rt.click("table-2-A2");
     w.number_field(0, "bad");
     w.act("undo");
-    assert!(w.rt.state.number_draft.is_none());
+    assert!(w.rt.state.number_draft.is_some());
+    assert_eq!(w.rt.state.number_inputs[0].text, "0");
     assert_eq!(w.rt.state.project().tables[2].sheet.input(B2), "42");
+    w.press(Key::Escape);
     w.number_field(2, "0");
     w.rt.click("canvas");
     w.rt.frame(FRAME);

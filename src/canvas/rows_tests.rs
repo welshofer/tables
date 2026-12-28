@@ -157,7 +157,7 @@ fn tb3_point_fields_blur_fit_undo_and_reopen() {
 }
 
 #[test]
-fn tb3_undo_cancels_a_size_draft_without_undoing_cell_values() {
+fn tb3_undo_edits_a_size_draft_without_undoing_cell_values() {
     for menu in [false, true] {
         let mut w = Window::open();
         w.rt.click("table-0-B2");
@@ -171,7 +171,9 @@ fn tb3_undo_cancels_a_size_draft_without_undoing_cell_values() {
             w.shortcut('z')
         };
         assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
-        assert!(w.rt.state.sizing.is_none());
+        assert!(w.rt.state.sizing.is_some());
+        assert_eq!(w.rt.state.size_inputs[0].text, "104");
+        w.press(Key::Escape);
         w.shortcut('z');
         assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
     }

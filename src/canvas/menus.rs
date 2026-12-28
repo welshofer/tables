@@ -423,7 +423,21 @@ pub(super) struct Bar {
     shown: Vec<Look>,
     undo: [String; 2],
     text_focused: bool,
+    other_text: bool,
     scripts: Vec<(Action, bool)>,
+}
+
+fn while_typing(id: &str) -> bool {
+    match id {
+        "open" | "sidebar" | "inspector" | "focus-inspector" => true,
+        "fit" | "gather" | "reset" | "zoom-in" | "zoom-out" | "zoom-reset" => true,
+        "help" | "shortcuts" | "quick" | "find" | "find-replace" => true,
+        "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
+        "notices" | "show-references" | "show-formulas" | "settings" => true,
+        // Says itself what has to be finished first.
+        "export-canvas" => true,
+        _ => false,
+    }
 }
 
 fn each(rows: &'static [Row], visit: &mut impl FnMut(&'static str)) {
@@ -568,8 +582,12 @@ impl Canvas {
             return false;
         }
         let target = self.command_target();
+        let naming = self.renaming.is_some();
         self.end_rename(true);
         self.finish(true, tx);
+        if naming {
+            tx.blur();
+        }
         self.keep_command_target(&target, tx)
     }
 
@@ -726,7 +744,7 @@ impl Canvas {
 
     /// Runs after every handled event, and only touches the menu bar when it would differ.
     pub(super) fn refresh_menus(&mut self, tx: &Tx) {
-        self.menus.text_focused = tx.text_focused() && !tx.blur;
+        self.refresh_text_focus(tx);
         let Some(handle) = &self.menus.handle else {
             return;
         };
@@ -1014,11 +1032,37 @@ impl Canvas {
                 && self.duplicates.is_none()
                 && self.shortcuts.is_none();
         }
-        if id.starts_with("shape-") {
-            return !self.command_blocked();
-        }
         if self.notices.panel.is_some() {
             return false;
+        }
+        if self.menus.text_focused && matches!(id, "delete" | "undo" | "redo") {
+            return !self.pressing
+                && !self.panning
+                && self.resizing.is_none()
+                && self.pull.is_none()
+                && self.moving.is_none()
+                && self.carrying.is_none()
+                && self.slider_drag.is_none()
+                && self.drag_origins.is_empty();
+        }
+        if id == "delete" && (self.is_typing() || self.renaming.is_some()) {
+            return false;
+        }
+        if (self.menus.other_text && self.scripts.editor.is_none()
+            || self.is_typing() && self.editing.is_none())
+            && !while_typing(id)
+            && !(self.wording.is_some() && (styles(id) || super::layers::named(id)))
+            && !(id == "add-table"
+                && matches!(
+                    self.renaming,
+                    Some(super::Rename::Table(_) | super::Rename::Project)
+                )
+                && self.name_error().is_none())
+        {
+            return false;
+        }
+        if id.starts_with("shape-") {
+            return !self.command_blocked();
         }
         if self.locked_command(id) {
             return false;
@@ -1206,8 +1250,9 @@ impl Canvas {
     }
 
     fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
-        if id.starts_with("script:") {
-            self.menus.text_focused = tx.text_focused() && !tx.blur;
+        self.refresh_text_focus(tx);
+        if self.menus.text_focused && matches!(id, "delete" | "undo" | "redo") {
+            return self.available(id);
         }
         if id.starts_with("total-") && (self.is_typing() || (tx.text_focused() && !tx.blur)) {
             return false;
@@ -1228,13 +1273,43 @@ impl Canvas {
         true
     }
 
+    fn refresh_text_focus(&mut self, tx: &Tx) {
+        use super::Place;
+        let cell =
+            [Place::Cell.key(), Place::Bar.key()].contains(&tx.focused().unwrap_or_default());
+        self.menus.text_focused = tx.text_focused() && !tx.blur;
+        self.menus.other_text = self.menus.text_focused
+            && !cell
+            && !(tx
+                .focused()
+                .is_some_and(|key| key.starts_with("filter-value-"))
+                && self.editing.is_none()
+                && !self.sift.edited(self.project().id))
+            && !(tx
+                .focused()
+                .is_some_and(|key| key.starts_with("rule-value-"))
+                && self.editing.is_none()
+                && !self.draft.edited(self.project().id));
+    }
+
     /// Runs one command, wherever it was chosen.
     pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
         if !self.can_act(id, tx) {
             return;
         }
-        if id == "delete" && matches!(self.renaming, Some(super::Rename::AxisTitle(..))) {
-            self.end_rename(false);
+        if self.menus.text_focused && matches!(id, "delete" | "undo" | "redo") {
+            let mut ev = rune::KeyEvent::from(if id == "delete" {
+                rune::Key::Delete
+            } else {
+                rune::Key::Command('z')
+            });
+            if id != "delete" {
+                ev.mods.cmd = true;
+                ev.mods.shift = id == "redo";
+            }
+            tx.send_key(ev);
+            tx.instant();
+            return;
         }
         // Keep a cell or name being typed before anything moves, except to look around.
         let looking = matches!(

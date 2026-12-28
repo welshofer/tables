@@ -73,7 +73,6 @@ impl Canvas {
     fn caption_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Enter | Key::Tab | Key::Escape => self.end_caption(ev.key != Key::Escape),
-            Key::Command('z') => self.undo(ev.mods.shift, tx),
             _ => return false,
         }
         tx.blur();

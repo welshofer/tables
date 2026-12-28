@@ -132,15 +132,17 @@ pub(super) struct Panel {
 impl Canvas {
     pub(super) fn show_settings(&mut self, tx: &mut Tx) {
         let v = self.settings.values.clone();
-        let focus = tx
-            .focused()
-            .map(str::to_owned)
-            .or_else(|| self.editing.map(|p| p.key().to_owned()));
+        let focus = self.quick_focus.take().or_else(|| {
+            tx.focused()
+                .map(str::to_owned)
+                .or_else(|| self.editing.map(|p| p.key().to_owned()))
+                .map(|f| (f, tx.focus_visible()))
+        });
         self.settings.panel = Some(Panel {
             cols: TextEdit::new(v.cols.to_string()),
             rows: TextEdit::new(v.rows.to_string()),
             values: v,
-            focus: focus.map(|f| (f, tx.focus_visible())),
+            focus,
         });
         tx.focus("settings-system", true);
         tx.instant();

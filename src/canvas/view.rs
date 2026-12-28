@@ -862,12 +862,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     .on_edit(|s: &mut Canvas| &mut s.title)
     .on_input_key(Canvas::rename_key)
     .on_focus_change(move |s: &mut Canvas, on, _| {
-        if !on
-            && s.renaming == Some(target)
-            && s.menu.is_none()
-            && s.shortcuts.is_none()
-            && s.settings.panel.is_none()
-        {
+        if !on && s.renaming == Some(target) && s.menu.is_none() && !s.reading_panel() {
             s.end_rename(true);
         }
     });

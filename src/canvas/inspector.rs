@@ -59,6 +59,19 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
 
 impl Canvas {
     pub(super) fn toggle_inspector(&mut self, tx: &mut Tx) {
+        if self.inspector {
+            self.end_size(true, tx);
+            self.end_number_field(true, tx);
+            self.end_custom_format(true, tx);
+            self.end_range(false, tx);
+            if matches!(
+                self.renaming,
+                Some(super::Rename::Axis(..) | super::Rename::AxisTitle(..))
+            ) {
+                self.end_rename(true);
+                tx.blur();
+            }
+        }
         self.inspector = !self.inspector;
         // The field of a function is in there.
         if self.project().curves().is_some() {

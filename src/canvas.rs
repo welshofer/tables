@@ -606,6 +606,7 @@ struct Canvas {
     references: references::State,
     show_formulas: bool,
     quick: Option<crate::quick::Quick>,
+    quick_focus: Option<(String, bool)>,
     shortcuts: Option<shortcuts::Panel>,
     #[cfg(target_os = "macos")]
     printing: Option<printing::Panel>,
@@ -757,6 +758,7 @@ impl Canvas {
             references: Default::default(),
             show_formulas: false,
             quick: None,
+            quick_focus: None,
             shortcuts: None,
             #[cfg(target_os = "macos")]
             printing: None,

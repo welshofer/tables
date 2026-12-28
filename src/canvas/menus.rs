@@ -427,9 +427,9 @@ pub(super) struct Bar {
     scripts: Vec<(Action, bool)>,
 }
 
-fn while_typing(id: &str) -> bool {
+pub(super) fn while_typing(id: &str) -> bool {
     match id {
-        "open" | "sidebar" | "inspector" | "focus-inspector" => true,
+        "open" | "settings" | "export-canvas" | "sidebar" | "inspector" | "focus-inspector" => true,
         "fit" | "gather" | "reset" | "zoom-in" | "zoom-out" | "zoom-reset" => true,
         "help" | "shortcuts" | "quick" | "find" | "find-replace" => true,
         "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
@@ -1341,6 +1341,7 @@ impl Canvas {
                 | "spelling"
                 | "show-formulas"
                 | "settings"
+                | "quick"
         ) || (self.wording.is_some() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1474,11 +1475,12 @@ impl Canvas {
             "note" => self.begin_note(tx),
             "quick" => self.show_quick(tx),
             "shortcuts" => {
-                let focus = tx
-                    .focused()
-                    .map(str::to_owned)
-                    .or_else(|| self.editing.map(|place| place.key().into()))
-                    .map(|key| (key, tx.focus_visible()));
+                let focus = self.quick_focus.take().or_else(|| {
+                    tx.focused()
+                        .map(str::to_owned)
+                        .or_else(|| self.editing.map(|place| place.key().into()))
+                        .map(|key| (key, tx.focus_visible()))
+                });
                 self.shortcuts = Some(super::shortcuts::Panel::new(focus));
                 tx.focus("shortcuts-search", false);
                 tx.instant();

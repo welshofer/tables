@@ -184,8 +184,11 @@ impl Target {
 
 impl Canvas {
     pub(super) fn show_quick(&mut self, tx: &mut Tx) {
-        self.end_rename(true);
-        self.finish(true, tx);
+        self.quick_focus = tx
+            .focused()
+            .map(str::to_owned)
+            .or_else(|| self.editing.map(|place| place.key().into()))
+            .map(|key| (key, tx.focus_visible()));
         let (spots, here) = (self.spots(), self.project().active.0);
         let go = move |typed: &str| {
             located(typed, &spots, here).map(|_| Action {
@@ -194,13 +197,23 @@ impl Canvas {
                 ..Action::default()
             })
         };
-        self.quick = Some(Quick::new(self.actions(), Box::new(go)));
+        let mut actions = self.actions();
+        if self.is_typing() || self.renaming.is_some() || tx.text_focused() {
+            actions.retain(|a| !matches!(a.id.as_ref(), "delete" | "undo" | "redo"));
+        }
+        self.quick = Some(Quick::new(actions, Box::new(go)));
         tx.focus("quick-query", false);
     }
 
     pub(super) fn quick_action(&mut self, id: Option<&str>, tx: &mut Tx) {
         self.quick = None;
-        let Some(id) = id else { return };
+        let Some(id) = id else {
+            if let Some((key, ring)) = self.quick_focus.take() {
+                tx.focus(key, ring);
+            }
+            tx.instant();
+            return;
+        };
         if id.starts_with("total-") || id.starts_with("script:") {
             tx.blur();
         }
@@ -214,8 +227,19 @@ impl Canvas {
                     self.open_object(project, object, kind == "chart", tx);
                 }
             }
-            _ => self.act(id, tx),
+            _ => {
+                if !super::menus::while_typing(id) && !self.finish_command(tx) {
+                    self.quick_focus = None;
+                    return;
+                }
+                self.act(id, tx);
+            }
         }
+        self.quick_focus = None;
+    }
+
+    pub(super) fn reading_panel(&self) -> bool {
+        self.quick.is_some() || self.shortcuts.is_some() || self.settings.panel.is_some()
     }
 
     fn spots(&self) -> Vec<Spot> {
@@ -228,6 +252,9 @@ impl Canvas {
     }
 
     fn go_to_place(&mut self, address: &str, tx: &mut Tx) {
+        if !self.finish_command(tx) {
+            return;
+        }
         let here = self.project().active.0;
         let Some((i, range)) = located(address, &self.spots(), here) else {
             self.notice = Some("This cell isn’t there any more.");

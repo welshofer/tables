@@ -45,7 +45,7 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 25 column and bar charts had no typed value-axis limits.
 // Before 26 charts and text boxes could not be locked.
 // Before 27 pivot layout could not be chosen.
-pub(super) const VERSION: u32 = 28;
+pub(super) const VERSION: u32 = 29;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -61,6 +61,8 @@ struct Workspace {
     inspector: bool,
     #[serde(default = "shown")]
     autocompleting: bool,
+    #[serde(default = "shown")]
+    spelling: bool,
     current: usize,
     chart_preview: Option<SavedSource>,
     projects: Vec<SavedProject>,
@@ -670,6 +672,7 @@ impl Workspace {
             sidebar: s.sidebar,
             inspector: s.inspector,
             autocompleting: s.autocompleting,
+            spelling: s.spelling.on,
             current: s.current,
             chart_preview: s
                 .chart_data
@@ -750,6 +753,7 @@ impl Workspace {
         s.sidebar = self.sidebar;
         s.inspector = self.inspector;
         s.autocompleting = self.autocompleting;
+        s.spelling.on = self.spelling;
         s.scripts.saved = self.scripts;
         s.window = self.window;
         s.initial_layout = false;

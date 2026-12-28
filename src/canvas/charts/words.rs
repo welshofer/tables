@@ -36,7 +36,7 @@ pub(in crate::canvas) fn styles(id: &str) -> bool {
 
 /// The text box someone is typing in.
 pub(in crate::canvas) struct Draft {
-    chart: usize,
+    pub(in crate::canvas) chart: uuid::Uuid,
     pub(in crate::canvas) text: TextEdit,
 }
 
@@ -99,7 +99,10 @@ impl Canvas {
         let words = p.charts[chart].title.clone().unwrap_or_default();
         let mut text = TextEdit::new(words);
         text.set_selection(0, text.text.len());
-        self.wording = Some(Draft { chart, text });
+        self.wording = Some(Draft {
+            chart: p.charts[chart].id,
+            text,
+        });
         tx.focus("words", false);
         tx.instant();
     }
@@ -109,7 +112,8 @@ impl Canvas {
         let Some(Draft { chart, text }) = self.wording.take() else {
             return;
         };
-        if let Some(chart) = self.project_mut().charts.get_mut(chart) {
+        self.spelling.document = false;
+        if let Some(chart) = self.project_mut().charts.iter_mut().find(|c| c.id == chart) {
             chart.title = Some(text.text.clone()).filter(|words| !words.trim().is_empty());
             chart.fit();
         }
@@ -197,7 +201,7 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     let chart = &s.project().charts[i];
     let (project, id) = (s.project().id, chart.id);
     let selected = s.project().chart == Some(i);
-    let draft = s.wording.as_ref().filter(|draft| draft.chart == i);
+    let draft = s.wording.as_ref().filter(|draft| draft.chart == chart.id);
     let (style, [w, mut h]) = (&chart.style, chart.size);
     let ink = style
         .color
@@ -207,7 +211,7 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     let words = match draft {
         Some(draft) => {
             h = h.max(high(&draft.text.text, style, w));
-            text_input(&draft.text, face)
+            let field = text_input(&draft.text, face)
                 .key("words")
                 .label("Text")
                 .placeholder(EMPTY, ink.alpha(0.45))
@@ -215,7 +219,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
                 .caret(t.accent, t.accent.alpha(0.25))
                 .no_focus_ring()
                 .on_edit_opt(|s: &mut Canvas| s.wording.as_mut().map(|draft| &mut draft.text))
-                .on_input_key(Canvas::words_key)
+                .on_input_key(Canvas::words_key);
+            s.spelling_field(field, &draft.text, "words")
         }
         None => {
             let ink = if chart.title.is_some() {

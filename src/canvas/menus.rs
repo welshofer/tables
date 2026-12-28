@@ -84,6 +84,13 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete", "delete", ""),
             Line,
             Do("Complete While Typing", "autocomplete", ""),
+            More(
+                "Spelling and Grammar",
+                &[
+                    Do("Check Spelling While Typing", "spelling", ""),
+                    Do("Check Document Now", "spelling-next", "cmd+;"),
+                ],
+            ),
             Line,
             More(
                 "Find",
@@ -799,6 +806,7 @@ impl Canvas {
         match id {
             "show-references" => Some(self.references.enabled),
             "autocomplete" => Some(self.autocompleting),
+            "spelling" => Some(self.spelling.on),
             "bold" => Some(styled && style.bold),
             "italic" => Some(styled && style.italic),
             "underline" => Some(styled && style.underline),
@@ -1025,7 +1033,7 @@ impl Canvas {
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
             | "open" | "import" | "add-text" | "shortcuts" => true,
-            "autocomplete" => true,
+            "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
                     && !self.is_typing()
@@ -1140,6 +1148,7 @@ impl Canvas {
                 | "help"
                 | "shortcuts"
                 | "show-references"
+                | "spelling"
         ) || (self.wording.is_some() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1173,6 +1182,8 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "script-stop" => self.stop_script(tx),
             "autocomplete" => self.toggle_completion(tx),
+            "spelling" => self.toggle_spelling(tx),
+            "spelling-next" => self.check_spelling(tx),
             "delete-duplicates" => self.show_duplicates(tx),
             "split-column" => self.show_split(tx),
             "trim-text" | "upper-text" | "lower-text" | "title-text" => self.clean_text(id, tx),

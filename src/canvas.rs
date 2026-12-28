@@ -68,6 +68,7 @@ mod scripts;
 mod shortcuts;
 mod sidebar;
 mod sliders;
+mod spelling;
 mod split;
 mod spoken;
 mod structure;
@@ -631,6 +632,7 @@ struct Canvas {
     editing: Option<Place>,
     input: TextEdit,
     autocompleting: bool,
+    spelling: spelling::State,
     completion: completion::Completion,
     /// Started by typing over the cell, so the arrow keys finish it instead of moving the caret.
     /// A click into the text ends that.
@@ -754,6 +756,7 @@ impl Canvas {
             editing: None,
             input: TextEdit::new(""),
             autocompleting: true,
+            spelling: Default::default(),
             completion: Default::default(),
             fresh: false,
             replacing: false,
@@ -995,6 +998,7 @@ impl Canvas {
 
     fn end_rename(&mut self, commit: bool) {
         let Some(target) = self.renaming else { return };
+        self.spelling.document = false;
         let valid = self.name_error().is_none();
         self.renaming = None;
         if commit && valid {
@@ -1072,6 +1076,7 @@ impl Canvas {
         let starting = self.editing.is_none();
         if starting {
             self.replacing = typed.is_some();
+            self.spelling.document = false;
             self.project_mut().far = None;
             let text = typed.map_or_else(|| self.raw(), Cow::Borrowed).into_owned();
             self.input = TextEdit::new(text);
@@ -1114,6 +1119,7 @@ impl Canvas {
     }
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
+        self.spelling.document = false;
         self.number_open = None;
         self.end_custom_format(commit, tx);
         self.end_number_field(commit, tx);
@@ -1216,6 +1222,10 @@ impl Canvas {
             || !self.drag_origins.is_empty()
         {
             return ev.key == Key::Tab;
+        }
+        if ev.key == Key::Command(';') && !ev.mods.alt && !ev.mods.ctrl {
+            self.act("spelling-next", tx);
+            return true;
         }
         if self.command_blocked() {
             return false;

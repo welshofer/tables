@@ -2,6 +2,7 @@
 
 use super::{Canvas, completion_match::Prefix};
 use crate::engine::{Format, Pos, Value, value};
+use rune::InputCause::{Redo, Replace, Undo};
 use rune::{Key, KeyEvent, LiveRegion, Tx};
 
 #[derive(Default)]
@@ -22,6 +23,8 @@ impl Canvas {
         let prefix = typed;
         if deleting
             || !self.autocompleting
+            || self.spelling.document
+            || matches!(tx.input_cause(), Some(Replace | Undo | Redo))
             || self.editing.is_none()
             || a != b
             || b != typed.len()

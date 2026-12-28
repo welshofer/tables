@@ -20,8 +20,8 @@ static MARK: Icon = Icon::svg(
 
 /// The note being written.
 pub(super) struct Draft {
-    table: Uuid,
-    at: Pos,
+    pub(super) table: Uuid,
+    pub(super) at: Pos,
     pub(super) text: TextEdit,
 }
 
@@ -148,6 +148,7 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
         .no_focus_ring()
         .on_edit_opt(|s: &mut Canvas| s.noting.as_mut().map(|note| &mut note.text))
         .on_input_key(Canvas::note_key);
+    let field = s.spelling_field(field, draft, "note");
     let card = col()
         .key("note-card")
         .absolute(x, y.min(lowest))

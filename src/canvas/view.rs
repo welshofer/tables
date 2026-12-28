@@ -505,7 +505,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
     } else {
         font.line_height = rows::line(&style);
     }
-    text_input(&s.input, font)
+    let field = text_input(&s.input, font)
         .key(place.key())
         .label("Edit cell")
         .active_descendant(s.suggested())
@@ -517,7 +517,8 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
         .on_input_change(Canvas::complete_text)
         .on_input_key(Canvas::edit_key)
         .on_pressing_change(|s: &mut Canvas, on, _| s.fresh &= !on)
-        .text_highlights(links.editing_chips())
+        .text_highlights(links.editing_chips());
+    s.spelling_field(field, &s.input, place.key())
 }
 
 /// The cell someone types in, above all others. It grows with its text, but not with a formula,
@@ -759,7 +760,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     } else {
         t.accent
     };
-    text_input(
+    let field = text_input(
         &s.title,
         font(
             if target == Rename::Project {
@@ -795,7 +796,8 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
         if !on && s.renaming == Some(target) && s.menu.is_none() && s.shortcuts.is_none() {
             s.end_rename(true);
         }
-    })
+    });
+    s.spelling_field(field, &s.title, target.key())
 }
 
 fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {

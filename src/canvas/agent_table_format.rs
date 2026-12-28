@@ -1,6 +1,6 @@
 use super::*;
 use crate::canvas::menus;
-use crate::engine::{Tint, refs::col_index, sheet::column_width};
+use crate::engine::{Tint, sheet::column_width};
 use std::collections::BTreeMap;
 
 pub(super) fn tool() -> Json {
@@ -17,7 +17,7 @@ pub(super) fn tool() -> Json {
             "freeze_row": {"type": "boolean", "description": "Freeze the first row."},
             "freeze_column": {"type": "boolean", "description": "Freeze the first column."},
             "color": {"enum": Tint::ALL.map(Tint::name)},
-            "widths": {"type": "object", "additionalProperties": {"oneOf": [{"type": "number", "minimum": 32, "maximum": 800}, {"enum": ["fit"]}]}, "description": "Widths in points by column letter, 32 to 800, or fit to contents: {\"A\": 180, \"C\": \"fit\"}. Give one width per column."}
+            "widths": {"type": "object", "additionalProperties": {"oneOf": [{"type": "number", "minimum": 32, "maximum": 800}, {"enum": ["fit"]}]}, "description": "Widths in points by column heading or letter, 32 to 800, or fit to contents: {\"A\": 180, \"C\": \"fit\"}. Use column:B if a heading conflicts with a letter. Give one width per column."}
         }),
     )
 }
@@ -66,9 +66,7 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
     }
     let mut widths = vec![];
     for (name, width) in a.widths {
-        let col = col_index(&name)
-            .filter(|c| *c < t.cols)
-            .ok_or_else(|| format!("Choose a column from A to {}.", col_name(t.cols - 1)))?;
+        let col = column(project, i, &name)?;
         if widths.iter().any(|(other, _)| *other == col) {
             return Err("Give one width per column; A and a are the same column.".into());
         }

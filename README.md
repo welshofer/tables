@@ -445,7 +445,9 @@ Use `edit` to apply up to 20 supported editing calls together, such as entering 
 
 An agent can use `check_formula` to preview a formula in a cell without writing it, and `find_cells` to find displayed text, numbers or formulas, including hidden cells. `describe_functions` explains a catalogue of common functions by name or topic, with arguments and working examples. Formula previews use the current calculation time and list direct referenced ranges, not an execution trace.
 
-Ask an agent to sort by several column letters with `sort_table`, or combine displayed values and the app’s text, number and date rules with `filter_table`. Each call is one Command-Z. Empty `by` clears the saved sort without restoring an older order; empty `filters` clears filtering, without removing manual hides or changing cell addresses. Sort linked tables in Google Sheets so every cell moves together.
+Ask an agent to sort by several columns with `sort_table`, or combine displayed values and the app’s text, number and date rules with `filter_table`. Use a heading or letter; when a letter also names another heading, use `column:B` to choose column B, just as for charts and `summarize_table`. Each call is one Command-Z. Empty `by` clears the saved sort without restoring an older order; empty `filters` clears filtering, without removing manual hides or changing cell addresses. Sort linked tables in Google Sheets so every cell moves together.
+
+When an agent reads part of a table, `headings` still names the whole table and `range_headings` names just the columns in the returned rows. Both use the displayed header row, for plain values, displayed text and exact inputs.
 
 Ask an agent to insert, delete, hide or show rows such as `3:5` or columns such as `B:C` with `edit_rows` and `edit_columns`. References follow the same edits as the menus, each call is one Command-Z, and deletions report what was removed. Deleting a header or footer requires its name, `header` or `footer`; showing a range removes only its manual hides. Moving rows and columns is not yet offered.
 

@@ -1604,6 +1604,235 @@ fn mcp_f1_null_format_cannot_clear_literal_text() {
 }
 
 #[test]
+fn mcp_fa2_summaries_refuse_ambiguous_headings() {
+    let mut w = Window::open();
+    w.with_table(
+        "Letters",
+        &[
+            ["Kind", "Amount", "B", "Cost"],
+            ["Tea", "2", "30", "1"],
+            ["Milk", "1", "50", "2"],
+            ["Rice", "3", "20", "3"],
+        ],
+    );
+    let replies: Vec<_> = [
+        json!({"rows": ["B"]}),
+        json!({"columns": ["B"]}),
+        json!({"values": [{"column": "B", "how": "sum"}]}),
+        json!({"rows": ["Kind"], "filter": {"B": {"Values": ["30"]}}}),
+    ]
+    .into_iter()
+    .map(|mut args| {
+        args["table"] = json!("Letters");
+        w.agent("summarize_table", args)
+    })
+    .collect();
+    assert!(replies.iter().all(Result::is_err), "{replies:?}");
+    for reply in replies {
+        assert!(reply.unwrap_err().contains("column:B"));
+    }
+}
+
+#[test]
+fn mcp_fa2_sort_refuses_an_ambiguous_column_before_changing_rows() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Letters",
+        &[
+            ["Kind", "Amount", "B"],
+            ["Tea", "2", "30"],
+            ["Milk", "1", "50"],
+        ],
+    );
+    let before = w.rt.state.project().tables[i].clone();
+    let reply = w.agent(
+        "sort_table",
+        json!({"table": "Letters", "by": [{"column": "B"}]}),
+    );
+    assert!(reply.is_err(), "{reply:?}");
+    assert!(reply.unwrap_err().contains("column:B"));
+    assert!(before.same(&w.rt.state.project().tables[i]));
+}
+
+#[test]
+fn mcp_fa2_filter_refuses_an_ambiguous_column_before_hiding_rows() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Letters",
+        &[
+            ["Kind", "Amount", "B"],
+            ["Tea", "2", "30"],
+            ["Milk", "1", "50"],
+        ],
+    );
+    let before = w.rt.state.project().tables[i].clone();
+    let reply = w.agent(
+        "filter_table",
+        json!({"table": "Letters", "filters": [{"column": "B", "values": ["2"]}]}),
+    );
+    assert!(reply.is_err(), "{reply:?}");
+    assert!(reply.unwrap_err().contains("column:B"));
+    assert!(before.same(&w.rt.state.project().tables[i]));
+}
+
+#[test]
+fn mcp_fa2_explicit_columns_and_unique_headings_choose_the_requested_data() {
+    for column in ["column:b", " Amount "] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Letters",
+            &[
+                ["Kind", "Amount", "B"],
+                ["Tea", "2", "30"],
+                ["Milk", "1", "50"],
+            ],
+        );
+        let before = w.rt.state.project().tables[i].clone();
+        let summary = w.agent("summarize_table", json!({"table": "Letters", "values": [{"column": column, "how": "sum"}], "plain": true})).unwrap();
+        assert_eq!(summary["rows"][1][1], json!(3));
+        let sorted = w
+            .agent(
+                "sort_table",
+                json!({"table": "Letters", "by": [{"column": column}]}),
+            )
+            .unwrap();
+        assert_eq!(sorted["by"][0]["column"], "B");
+        assert_eq!(w.input(i, 0, 1), "Milk");
+        w.shortcut('z');
+        assert!(before.same(&w.rt.state.project().tables[i]));
+        let filtered = w
+            .agent(
+                "filter_table",
+                json!({"table": "Letters", "filters": [{"column": column, "values": ["2"]}]}),
+            )
+            .unwrap();
+        assert_eq!(filtered["visible_rows"], json!([1, 2]));
+        w.shortcut('z');
+        assert!(before.same(&w.rt.state.project().tables[i]));
+        let duplicate = w.agent(
+            "sort_table",
+            json!({"table": "Letters", "by": [{"column": "column:B"}, {"column": "Amount"}]}),
+        );
+        assert!(duplicate.unwrap_err().contains("only once"));
+        let pie = w
+            .agent(
+                "create_chart",
+                json!({"table": "Letters", "kind": "Pie", "series": "column:B"}),
+            )
+            .unwrap();
+        assert_eq!(pie["series"], "column:B");
+    }
+}
+
+#[test]
+fn mcp_fa2_table_widths_use_the_same_column_rule() {
+    let mut w = Window::open();
+    let i = w.with_table("Letters", &[["Kind", "Amount", "B"], ["Tea", "2", "30"]]);
+    let before = w.rt.state.project().tables[i].clone();
+    let bad = w.agent(
+        "format_table",
+        json!({"table": "Letters", "widths": {"B": 180}}),
+    );
+    assert!(bad.is_err(), "{bad:?}");
+    assert!(before.same(&w.rt.state.project().tables[i]));
+    w.agent(
+        "format_table",
+        json!({"table": "Letters", "widths": {"column:B": 180}}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().tables[i].sheet.width(1), 180.0);
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[i]));
+    let duplicate = w.agent(
+        "format_table",
+        json!({"table": "Letters", "widths": {"column:B": 180, "Amount": 190}}),
+    );
+    assert!(duplicate.unwrap_err().contains("one width"));
+}
+
+#[test]
+fn mcp_fa2_summary_filters_reject_aliases_without_restricting_measures() {
+    let mut w = Window::open();
+    w.with_table("Orders", &[["Kind", "Amount"], ["Tea", "1"], ["Milk", "2"]]);
+    let args = json!({"table": "Orders", "rows": ["Kind"], "filter": {
+        "Amount": {"Values": ["1"]}, "column:b": {"Values": ["2"]}
+    }});
+    let bad = w.agent("summarize_table", args);
+    assert!(bad.is_err(), "{bad:?}");
+    assert!(bad.unwrap_err().contains("only once"));
+    let good = w.agent("summarize_table", json!({"table": "Orders", "plain": true,
+        "values": [{"column": "Amount", "how": "sum"}, {"column": "column:b", "how": "count"}]
+    })).unwrap();
+    assert_eq!(good["rows"][1], json!(["Grand Total", 3, 2]));
+}
+
+#[test]
+fn mcp_fa2_returned_multiline_headings_can_be_reused() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[["Kind", "Order\nTotal"], ["Tea", "2"], ["Milk", "1"]],
+    );
+    let read = w
+        .agent(
+            "read_table",
+            json!({"table": "Orders", "range": "B2:B3", "plain": true}),
+        )
+        .unwrap();
+    let column = read["range_headings"][0].clone();
+    let summary = w
+        .agent(
+            "summarize_table",
+            json!({"table": "Orders", "plain": true,
+                "values": [{"column": column, "how": "sum"}]
+            }),
+        )
+        .unwrap();
+    assert_eq!(summary["rows"][1][1], json!(3));
+    w.agent(
+        "sort_table",
+        json!({"table": "Orders", "by": [{"column": column}]}),
+    )
+    .unwrap();
+    assert_eq!(w.input(i, 0, 1), "Milk");
+}
+
+#[test]
+fn mcp_fa2_partial_reads_report_headings_for_the_returned_columns() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Letters",
+        &[
+            ["Kind", "Amount", "B", "Cost"],
+            ["Tea", "2", "30", "1"],
+            ["Milk", "1", "50", "2"],
+            ["Rice", "3", "20", "3"],
+        ],
+    );
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i].hidden_cols.insert(3);
+    });
+    for mode in [json!({}), json!({"plain": true}), json!({"exact": true})] {
+        let mut args = mode;
+        args["table"] = json!("Letters");
+        args["range"] = json!("D2:D4");
+        let read = w.agent("read_table", args).unwrap();
+        assert_eq!(read["headings"], json!(["Kind", "Amount", "B", "Cost"]));
+        assert_eq!(read["range_headings"], json!(["Cost"]));
+        assert_eq!(read["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(read["hidden_columns"], json!(["D"]));
+    }
+    let read = w
+        .agent(
+            "read_table",
+            json!({"table": "Letters", "range": "C2:D4", "plain": true}),
+        )
+        .unwrap();
+    assert_eq!(read["range_headings"], json!(["B", "Cost"]));
+    assert_eq!(read["rows"], json!([[30, 1], [50, 2], [20, 3]]));
+}
+
+#[test]
 fn mcp_c1_reported_series_round_trips_and_ambiguous_letters_are_rejected() {
     let mut w = Window::open();
     w.agent("create_table", json!({"name": "Letters", "rows": [["Category", "A", "B"], ["One", 1, 20], ["Two", 2, 30]]})).unwrap();

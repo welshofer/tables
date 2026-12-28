@@ -119,6 +119,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Columns", "delete-cols", ""),
             Do("Fit Selected Columns", "fit-columns", ""),
             Do("Fit Selected Rows", "fit-rows", ""),
+            Do("Distribute Columns Evenly", "even-cols", ""),
+            Do("Distribute Rows Evenly", "even-rows", ""),
             Line,
             Do("Hide Rows", "hide-rows", ""),
             Do("Hide Columns", "hide-cols", ""),
@@ -788,14 +790,17 @@ impl Canvas {
             "hide-rows" | "hide-cols" => p.can_hide(id == "hide-cols"),
             "show-rows" | "show-cols" => p.has_hidden(id == "show-cols"),
             "copy-style" => self.can_copy_style(),
+            "even-cols" | "even-rows" => self
+                .size_selection(id == "even-cols")
+                .is_some_and(|(_, axes)| axes.len() > 1),
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
-            "undo" => self.history.can_undo(),
-            "redo" => self.history.can_redo(),
+            "undo" => self.sizing.is_some() || self.history.can_undo(),
+            "redo" => self.sizing.is_some() || self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
@@ -845,7 +850,8 @@ impl Canvas {
                 | "reset"
                 | "fit"
                 | "help"
-        ) || (self.wording.is_some() && styles(id));
+        ) || (self.wording.is_some() && styles(id))
+            || (self.sizing.is_some() && matches!(id, "undo" | "redo"));
         if !looking && !id.starts_with("zoom-") {
             self.end_rename(true);
             self.finish(true, tx);
@@ -895,6 +901,7 @@ impl Canvas {
             "add-pivot" => self.add_pivot(tx),
             "add-chart" => self.add_chart(tx),
             "add-text" => self.add_text(tx),
+            "even-cols" | "even-rows" => self.even_sizes(id == "even-cols", tx),
             "edit-caption" => {
                 let i = self.styled_tables()[0];
                 self.begin_caption(self.project().tables[i].id, tx);

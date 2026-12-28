@@ -346,6 +346,12 @@ impl Canvas {
     }
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
+        if self.sizing.is_some() {
+            self.end_size(false, tx);
+            tx.blur();
+            tx.instant();
+            return;
+        }
         self.ranging = None;
         self.end_caption(true);
         self.end_note();

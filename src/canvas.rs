@@ -14,6 +14,7 @@ mod commands;
 mod completion;
 mod continued;
 mod controls;
+mod dimensions;
 mod files;
 mod fill;
 mod filters;
@@ -513,6 +514,8 @@ struct Canvas {
     choice: TextEdit,
     noting: Option<notes::Draft>,
     captioning: Option<captions::Draft>,
+    sizing: Option<dimensions::Draft>,
+    size_inputs: [TextEdit; 2],
     wording: Option<charts::words::Draft>,
     ranging: Option<pivot::options::Draft>,
     /// What Copy Style took.
@@ -630,6 +633,8 @@ impl Canvas {
             choice: TextEdit::new(""),
             noting: None,
             captioning: None,
+            sizing: None,
+            size_inputs: [0, 1].map(|_| TextEdit::new("")),
             wording: None,
             ranging: None,
             look: None,
@@ -700,6 +705,7 @@ impl Canvas {
             || self.moving.is_some()
             || self.editing.is_some()
             || self.captioning.is_some()
+            || self.sizing.is_some()
             || self.chart_data.is_some()
     }
 
@@ -972,6 +978,7 @@ impl Canvas {
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.completion = Default::default();
         self.end_caption(commit);
+        self.end_size(commit, tx);
         self.end_range(commit, tx);
         self.end_note();
         self.end_text();
@@ -1012,6 +1019,7 @@ impl Canvas {
             || self.noting.is_some()
             || self.wording.is_some()
             || self.captioning.is_some()
+            || self.sizing.is_some()
     }
 
     fn command_blocked(&self) -> bool {

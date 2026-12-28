@@ -14,6 +14,7 @@ mod commands;
 mod completion;
 mod continued;
 mod controls;
+mod custom_formats;
 mod dimensions;
 mod duplicates;
 mod files;
@@ -526,6 +527,7 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
+    custom_format: Option<custom_formats::Draft>,
     noting: Option<notes::Draft>,
     duplicates: Option<duplicates::Draft>,
     captioning: Option<captions::Draft>,
@@ -649,6 +651,7 @@ impl Canvas {
             find: Default::default(),
             quick: None,
             choice: TextEdit::new(""),
+            custom_format: None,
             noting: None,
             duplicates: None,
             captioning: None,
@@ -1005,6 +1008,7 @@ impl Canvas {
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.number_open = None;
+        self.end_custom_format(commit, tx);
         self.completion = Default::default();
         self.end_caption(commit);
         self.end_size(commit, tx);
@@ -1041,6 +1045,9 @@ impl Canvas {
 
     /// Whether someone types in a cell, a note or a text box.
     fn is_typing(&self) -> bool {
+        if self.custom_format.is_some() {
+            return true;
+        }
         if self.ranging.is_some() {
             return true;
         }

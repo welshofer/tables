@@ -3,6 +3,176 @@ use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 #[test]
+fn custom_number_formats_leave_untouched_text_and_keep_automatic_precision() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("text");
+    w.keys("007\n");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    let mut nav = KeyEvent::from(Key::Text("a".into()));
+    nav.mods.ctrl = true;
+    w.rt.key(nav);
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-C2");
+    assert_eq!(
+        w.rt.state.project().results.value(0, B2),
+        Value::text("007")
+    );
+    w.rt.click("table-0-B2");
+    w.choose("auto");
+    w.keys("12.5\n");
+    w.rt.click("table-0-B2");
+    w.choose("more-decimals");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12.50");
+    w.choose("custom-format");
+    assert_eq!(w.rt.state.custom_format.as_ref().unwrap().text.text, "0.00");
+    w.keys("0.00 \"kg\"\n");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12.50 kg");
+}
+
+#[test]
+fn custom_number_formats_apply_explicit_examples_and_mixed_selections() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("1/5/2026 7:08 PM\n");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.rt.click("custom-format-examples");
+    w.pick("custom:mmm d, yyyy");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().results.display(0, B2), "Jan 5, 2026");
+    w.choose("pattern:0");
+    w.drag(w.at("table-0-B2"), w.at("table-0-C2"));
+    w.choose("custom-format");
+    w.keys("0");
+    w.rt.click("table-0-C3");
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(
+        t.sheet.style(B2).format,
+        t.sheet.style(Pos::new(2, 1)).format
+    );
+}
+
+#[test]
+fn custom_number_formats_finish_background_clicks_and_separate_following_commands() {
+    let mut w = Window::open();
+    w.drag(w.at("table-0-B2"), w.at("table-0-C2"));
+    w.choose("custom-format");
+    w.keys("0.00");
+    w.drag((240.0, 520.0), (240.0, 520.0));
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800.00");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.0");
+    w.choose("bold");
+    w.shortcut('z');
+    assert!(!w.rt.state.project().tables[0].sheet.style(B2).bold);
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800.0");
+}
+
+#[test]
+fn custom_number_formats_end_drafts_on_undo_canvas_switch_and_replacement() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.000");
+    w.shortcut('z');
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$4,800.00");
+    w.choose("custom-format");
+    w.keys("0.0");
+    w.rt.click("new-canvas");
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.projects[0].results.display(0, B2), "4800.0");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.style(B2).format,
+        Format::Auto
+    );
+    w.press(Key::Escape);
+    w.rt.click("project-0");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.0000");
+    w.rt.update(|s, _| s.project_mut().tables[0].id = uuid::Uuid::new_v4());
+    w.rt.click("table-0-C2");
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800.0");
+}
+
+#[test]
+fn custom_number_formats_preview_apply_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("12.345\n");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.000");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$12.35");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Example: 12.345"))
+    );
+    w.press(Key::Enter);
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12.345");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$12.35");
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12.345");
+    assert_eq!(
+        w.rt.state.project().results.value(0, B2),
+        Value::Num(12.345)
+    );
+}
+
+#[test]
+fn custom_number_formats_cancel_invalid_input_choose_examples_and_finish_on_blur() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.00\"");
+    w.press(Key::Enter);
+    assert!(w.rt.state.custom_format.is_some());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$4,800.00");
+    w.press(Key::Escape);
+    assert!(w.rt.state.custom_format.is_none());
+    w.choose("custom-format");
+    w.press(Key::Tab);
+    assert!(w.rt.state.custom_format.is_some());
+    w.keys(" ");
+    w.pick("custom:0.00E+00");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4.80E+03");
+    w.choose("custom-format");
+    w.keys("0.0");
+    w.rt.click("table-0-C2");
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800.0");
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(2, 1))
+            .format,
+        Format::Currency
+    );
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    w.keys("0.000");
+    w.press(Key::Tab);
+    w.press(Key::Escape);
+    assert!(w.rt.state.custom_format.is_none());
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800.0");
+}
+
+#[test]
 fn numeral_system_formats_copy_undo_and_reopen_without_changing_values() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

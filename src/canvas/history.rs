@@ -361,6 +361,7 @@ impl Canvas {
             tx.instant();
             return;
         }
+        self.custom_format = None;
         self.ranging = None;
         self.end_caption(true);
         self.end_note();

@@ -254,6 +254,99 @@ fn shown(signs: &[Sign]) -> String {
     signs.iter().map(|s| s.0).collect()
 }
 
+/// Checks a pattern before it is used by the custom-format editor.
+pub fn check(pat: &str) -> Result<(), &'static str> {
+    if pat.trim().is_empty() {
+        return Err("Enter a number format.");
+    }
+    if pat.chars().count() > 512 {
+        return Err("Use 512 characters or fewer.");
+    }
+    if super::numeral::Numeral::parse(pat).is_some() {
+        return Err("Choose Numeral System for bases.");
+    }
+    let (mut quoted, mut bracket, mut escaped) = (false, false, false);
+    for c in pat.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '"' && !bracket {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        match c {
+            '\\' | '_' | '*' if !bracket => escaped = true,
+            '[' if !bracket => bracket = true,
+            '[' => return Err("Remove the extra square bracket."),
+            ']' if bracket => bracket = false,
+            ']' => return Err("Remove the extra square bracket."),
+            _ => {}
+        }
+    }
+    if quoted {
+        return Err("Close the quotation marks.");
+    }
+    if bracket {
+        return Err("Close the square brackets.");
+    }
+    if escaped {
+        return Err("Add a character after the escape.");
+    }
+    let all = sections(pat);
+    if all.len() > 4 {
+        return Err("Use at most four sections.");
+    }
+    for section in &all {
+        let code = signs(section);
+        if let Some(at) = code
+            .windows(2)
+            .position(|p| place(&p[0]) && p[1] == ('/', false))
+        {
+            if !code
+                .get(at + 2)
+                .is_some_and(|s| place(s) || s.0.is_ascii_digit())
+            {
+                return Err("Add a denominator after the slash.");
+            }
+            let below: String = code[at + 2..]
+                .iter()
+                .take_while(|s| !s.1 && s.0.is_ascii_digit())
+                .map(|s| s.0)
+                .collect();
+            if !below.is_empty()
+                && below
+                    .parse::<f64>()
+                    .is_ok_and(|n| n <= 0.0 || !n.is_finite())
+            {
+                return Err("Use a denominator above zero.");
+            }
+        }
+        if let Some(at) = code
+            .windows(2)
+            .position(|p| matches!(p, [('E' | 'e', false), ('+' | '-', false)]))
+            && !code.get(at + 2).is_some_and(place)
+        {
+            return Err("Add digits after E.");
+        }
+    }
+    let data = all.iter().any(|section| {
+        let code = signs(section);
+        code.iter().any(place) || dated(&code) || code.contains(&('@', false))
+    });
+    if !data
+        && !pat.contains('"')
+        && !pat.to_lowercase().contains("general")
+        && !all.iter().all(|section| section.is_empty())
+    {
+        return Err("Add a number or date placeholder.");
+    }
+    Ok(())
+}
+
 pub fn text(n: f64, pat: &str) -> String {
     if let Some(numeral) = super::numeral::Numeral::parse(pat) {
         return numeral.show(n);
@@ -498,9 +591,38 @@ fn fraction(n: f64, signs: &[Sign], slash: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pattern, text};
+    use super::{Pattern, check, text};
     use crate::engine::Format;
     use crate::engine::date::serial;
+
+    #[test]
+    fn custom_number_formats_check_unfinished_and_invalid_patterns() {
+        for (pat, message) in [
+            ("", "Enter a number format."),
+            ("0.00\"", "Close the quotation marks."),
+            ("[h:mm", "Close the square brackets."),
+            ("0.0\\", "Add a character after the escape."),
+            ("0;0;0;@;0", "Use at most four sections."),
+            ("# ?/0", "Use a denominator above zero."),
+            ("# ?/", "Add a denominator after the slash."),
+            ("0.00E+", "Add digits after E."),
+        ] {
+            assert_eq!(check(pat), Err(message), "{pat}");
+        }
+        for pat in [
+            ";0.0;0",
+            ";;;",
+            "#,##0.00",
+            "0.0%;(0.0%);\"none\"",
+            "yyyy-mm-dd",
+            "h:mm am/pm",
+            "[h]:mm",
+            "[<0](0.0);0.0",
+            "0.00 \"kg\"",
+        ] {
+            assert!(check(pat).is_ok(), "{pat}");
+        }
+    }
 
     #[test]
     fn numeral_system_formats_show_places_signs_and_complements() {

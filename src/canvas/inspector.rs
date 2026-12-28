@@ -1,5 +1,8 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, controls, formats, numerals, organize, pivot, table_controls, view};
+use super::{
+    Canvas, charts, controls, custom_formats, formats, numerals, organize, pivot, table_controls,
+    view,
+};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -255,6 +258,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("fraction", "Fraction", Format::Number),
         ("numerals", "Numeral", Format::Number),
         ("stepper", "Stepper", Format::Number),
+        ("custom-format", "Custom", Format::Number),
     ];
     let menu = match style.format {
         Format::Menu(own) => Some(own),
@@ -262,13 +266,18 @@ fn cells(s: &Canvas, t: &Theme) -> El {
     };
     let options = formats.iter().map(|&(id, name, f)| {
         let on = match id {
-            "fraction" => formats::fractional(current),
-            "numerals" => crate::engine::numeral::Numeral::of(current).is_some(),
+            "custom-format" => s.custom_format.is_some() || custom_formats::own(current),
+            "fraction" => formats::fractional(current) && s.custom_format.is_none(),
+            "numerals" => {
+                crate::engine::numeral::Numeral::of(current).is_some() && s.custom_format.is_none()
+            }
             "stepper" => style.control.is_some(),
             _ => {
                 f == current.kind()
                     && !formats::fractional(current)
                     && crate::engine::numeral::Numeral::of(current).is_none()
+                    && s.custom_format.is_none()
+                    && !custom_formats::own(current)
             }
         };
         (
@@ -329,6 +338,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .font(font(12.0, 400.0))
                 .color(t.muted)
         }))
+        .children(custom_formats::panel(s, t))
         .children(menu.map(|own| controls::list(s, own, t)))
         .child(
             row()

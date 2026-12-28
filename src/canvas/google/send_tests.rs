@@ -7,6 +7,39 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[test]
+fn custom_number_formats_edit_imported_google_patterns_and_send_them() {
+    let mut source = tab(0, "Sales", &[&["12.345"]]);
+    source["data"][0]["rowData"][0]["values"][0]["userEnteredFormat"]["numberFormat"] =
+        json!({"type":"NUMBER","pattern":"0.0 \"kg\""});
+    let (mut s, mut google) = Canvas::linked(&[source]);
+    s.project_mut().active = (0, Pos::new(0, 0));
+    s.begin_custom_format(&mut Tx::default());
+    assert_eq!(s.custom_format.as_ref().unwrap().text.text, "0.0 \"kg\"");
+    s.custom_format.as_mut().unwrap().text = rune::TextEdit::new("0.00 \"kg\"");
+    s.end_custom_format(true, &mut Tx::default());
+    assert_eq!(s.project().results.display(0, Pos::new(0, 0)), "12.35 kg");
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(
+        google.cell(0, 0, 0)["userEnteredFormat"]["numberFormat"]["pattern"],
+        "0.00 \"kg\""
+    );
+    assert_eq!(s.sends(&mut google), done(0, 0));
+    let mut source = tab(0, "Rates", &[&["0.125"]]);
+    source["data"][0]["rowData"][0]["values"][0]["userEnteredFormat"]["numberFormat"] =
+        json!({"type":"PERCENT","pattern":"0.00%"});
+    let (mut s, _) = Canvas::linked(&[source]);
+    s.project_mut().active = (0, Pos::new(0, 0));
+    s.begin_custom_format(&mut Tx::default());
+    assert_eq!(s.custom_format.as_ref().unwrap().text.text, "0.00%");
+    s.custom_format.as_mut().unwrap().text = rune::TextEdit::new("0.00% \"Annual\"");
+    s.end_custom_format(true, &mut Tx::default());
+    assert_eq!(
+        s.project().results.display(0, Pos::new(0, 0)),
+        "12.50% Annual"
+    );
+}
+
+#[test]
 fn numeral_system_formats_stay_local_while_google_values_and_looks_update() {
     let mut source = tab(0, "Sales", &[&["255", "-10", "=A1"]]);
     source["data"][0]["rowData"][0]["values"][0]["userEnteredFormat"]["numberFormat"] =

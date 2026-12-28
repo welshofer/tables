@@ -388,6 +388,7 @@ fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     w.rt.frame(FRAME);
     w.drag(w.at("table-0-B2"), w.at("table-0-C4"));
     w.rt.click("italic");
+    w.reveal_control("fill-Purple");
     w.rt.click("fill-Purple");
     w.rt.frame(FRAME);
     w.rt.frame(1.0);
@@ -670,6 +671,7 @@ fn a_blank_resized_table_keeps_its_dimensions_and_styling() {
     w.rt.click("inspector-toggle");
     w.rt.click("currency");
     w.rt.click("text-Red");
+    w.reveal_control("fill-Blue");
     w.rt.click("fill-Blue");
     w.rt.click("table-2-title");
     w.reveal_control("table-header");

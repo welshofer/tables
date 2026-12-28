@@ -319,6 +319,8 @@ impl Canvas {
     }
 
     pub(super) fn heading_menu(&mut self, i: usize, target: Target, tx: &mut Tx) {
+        self.project_mut().leave_overview();
+        tx.instant();
         let name = match target {
             Target::Column(c) => format!("col-{c}"),
             Target::Row(r) => format!("row-{r}"),

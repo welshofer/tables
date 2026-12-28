@@ -128,6 +128,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "EVEN" "number" "Rounds away from zero to an even number";
     "EXACT" "text1, text2" "True when texts match exactly";
     "EXP" "power" "e raised to a power";
+    "EXPAND" "array, [rows], [columns], [pad]" "Pads an array to a larger rectangle";
     "EXPON.DIST" "number, rate, cumulative" "Exponential probability or density. For example, model a wait between arrivals.";
     "EXPONDIST" "number, rate, cumulative" "Exponential probability or density. For example, model a wait between arrivals.";
     "F.DIST" "number, degrees1, degrees2, cumulative" "F probability or density. For example, compare variation in two samples.";
@@ -145,6 +146,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FORMULATEXT" "cell" "Shows the formula in a cell. FORMULATEXT(B2) shows what was typed in B2.";
+    "FREQUENCY" "data, bins" "Counts numbers at each bin limit and above the last limit";
     "FTEST" "sample1, sample2" "Compares two samples’ variation. For example, compare two suppliers’ delivery times.";
     "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
     "GAMMA" "number" "Gamma function of a number";
@@ -339,9 +341,11 @@ pub const FUNCTIONS: &[Function] = functions! {
     "WEIBULL" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
     "WEIBULL.DIST" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";
+    "WRAPCOLS" "vector, count, [pad]" "Wraps values down columns";
+    "WRAPROWS" "vector, count, [pad]" "Wraps values across rows";
     "XIRR" "range, dates, [guess]" "Rate of return of dated cash flows";
-    "XLOOKUP" "value, lookup_range, result_range, [if_missing], [match], [search]" "Finds a value and returns its match";
-    "XMATCH" "value, range, [match], [search]" "Position of a value, from either end";
+    "XLOOKUP" "value, lookup_range, result_range, [if_missing], [match], [search]" "Finds a value and returns its cell, row or column";
+    "XMATCH" "value, range, [match], [search]" "Positions of values, from either end";
     "XNPV" "rate, range, dates" "Net present value of dated cash flows";
     "XOR" "condition, …" "True when an odd number of conditions is true";
     "YEAR" "date" "Year of a date";
@@ -812,6 +816,44 @@ impl Args<'_, '_> {
 }
 
 /// How `XLOOKUP` and `XMATCH` look for a value.
+pub(super) fn grid_seek(want: &Value, g: &Grid, kind: f64, search: f64) -> Res<usize> {
+    if g.cols != 1 && g.rows() != 1 {
+        return Err(BAD);
+    }
+    if let Value::Err(e) = want {
+        return Err(*e);
+    }
+    let how = Seek::new(kind, search)?;
+    let blank =
+        |v: &Value| matches!(v, Value::Empty) || matches!(v, Value::Text(s) if s.is_empty());
+    let pattern = Criterion::equals(want);
+    let mut best: Option<(usize, &Value)> = None;
+    for (i, c) in g.cells.iter().enumerate() {
+        let v = &c.value;
+        let fits = if blank(want) {
+            blank(v)
+        } else if std::mem::discriminant(want) != std::mem::discriminant(v) {
+            false
+        } else {
+            match how.kind {
+                2 => pattern.matches(v),
+                0 => v.compare(want).is_eq(),
+                1 => v.compare(want).is_ge(),
+                _ => v.compare(want).is_le(),
+            }
+        };
+        let nearer = best.is_none_or(|(_, b)| match (how.kind, v.compare(b)) {
+            (1, Ordering::Less) | (-1, Ordering::Greater) => true,
+            (1 | -1, Ordering::Equal) | (0 | 2, _) => how.from_end,
+            _ => false,
+        });
+        if fits && nearer {
+            best = Some((i, v));
+        }
+    }
+    best.map(|(i, _)| i).ok_or(ErrorKind::NA)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Seek {
     /// The next smaller value will do (-1), or the next larger (1), or a pattern (2).

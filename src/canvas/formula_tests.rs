@@ -266,6 +266,31 @@ fn text_arrays_calculate_edit_and_reopen_in_a_real_window() {
     drop(w);
     assert_eq!(file.open().rt.state.project().results.display(1, B2), "a|b");
 }
+
+#[test]
+fn shape_arrays_summaries_edit_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-1-B2");
+    w.keys("=SUM(EXPAND(SEQUENCE(2),3,2,0))\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, B2),
+        crate::engine::Value::Num(3.0)
+    );
+    w.rt.click("table-1-B2");
+    w.keys("=SUM(XLOOKUP(2,SEQUENCE(3),SEQUENCE(3,2)))\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, B2),
+        crate::engine::Value::Num(7.0)
+    );
+    w.shortcut('z');
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().results.value(1, B2),
+        crate::engine::Value::Num(3.0)
+    );
+}
 use serde_json::json;
 
 #[test]

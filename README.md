@@ -310,6 +310,8 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 ### Linked formulas
 
+Use `WRAPROWS` or `WRAPCOLS` to arrange a list and `EXPAND` to pad a result to a larger rectangle. `FREQUENCY` counts numbers by bin limits; `XLOOKUP` can return a whole matching row or column, and `XMATCH` can return positions for a row or column of lookup values inside another formula.
+
 Use `LAMBDA` to name a calculation for `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL` or `MAKEARRAY`, such as `=SUM(MAP(B2:B50,LAMBDA(amount,amount*2)))`. Parameter names are offered while typing, and a lambda can be called directly, such as `=LAMBDA(x,x*2)(5)`; deeply nested calls or more than 100,000 callback steps stop with a calculation-limit error.
 
 Inside a callback, `SUMIF`, `AVERAGEIF` and `LOOKUP` need written source and result ranges rather than parameter names. Callback formulas export to Excel as calculated values with a notice.

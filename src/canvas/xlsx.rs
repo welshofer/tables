@@ -109,6 +109,14 @@ fn takes_range(n: &str, i: usize) -> bool {
 }
 fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
     match e {
+        Expr::Call(n, a)
+            if n == "XMATCH" && a.iter().take(2).any(|e| matches!(env.arg(e), Arg::Grid(_))) =>
+        {
+            false
+        }
+        Expr::Call(n, _) if matches!(&**n, "WRAPROWS" | "WRAPCOLS" | "EXPAND" | "FREQUENCY") => {
+            false
+        }
         Expr::Apply(_, _) => false,
         Expr::Call(n, _) if crate::engine::lambda::known(n) => false,
         Expr::Call(n, _) if crate::engine::text_arrays::known(n) => false,

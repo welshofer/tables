@@ -519,6 +519,85 @@ fn array_functions_work_inside_formulas_and_lazy_branches() {
 }
 
 #[test]
+fn shape_arrays_wrap_expand_count_and_lookup_whole_axes() {
+    check(&[
+        (
+            "=TEXTJOIN(\",\",FALSE,IFNA(WRAPROWS(SEQUENCE(5),2),0))",
+            "1,2,3,4,5,0",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,IFNA(WRAPCOLS(SEQUENCE(5),2),0))",
+            "1,3,5,2,4,0",
+        ),
+        ("=COLUMNS(WRAPROWS(SEQUENCE(3),99))", "3"),
+        ("=ROWS(WRAPCOLS(SEQUENCE(3),99))", "3"),
+        ("=SUM(EXPAND(SEQUENCE(2),3,2,0))", "3"),
+        ("=SUM(IFNA(EXPAND(SEQUENCE(2),3,2),0))", "3"),
+        ("=EXPAND(SEQUENCE(2),1)", "#VALUE!"),
+        ("=WRAPROWS(SEQUENCE(2),0)", "#VALUE!"),
+        ("=WRAPCOLS(SEQUENCE(2,2),2)", "#VALUE!"),
+        (
+            "=TEXTJOIN(\",\",FALSE,FREQUENCY(SEQUENCE(5),SEQUENCE(2,1,2,2)))",
+            "2,2,1",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,FREQUENCY(SEQUENCE(5),SEQUENCE(2,1,4,-3)))",
+            "3,1,1",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,FREQUENCY(SEQUENCE(5),SEQUENCE(2,1,2,0)))",
+            "2,0,3",
+        ),
+        ("=SUM(FREQUENCY(B2:B5,SEQUENCE(2)))", "3"),
+        (
+            "=TEXTJOIN(\",\",FALSE,XLOOKUP(\"Pear\",A2:A4,B2:C4))",
+            "10,2",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,XLOOKUP(2,SEQUENCE(1,3),SEQUENCE(2,3)))",
+            "2,5",
+        ),
+        ("=SUM(XLOOKUP(\"Missing\",A2:A4,B2:C4,SEQUENCE(2)))", "3"),
+        ("=SUM(XLOOKUP(\"Pear\",A2:A4,B2:C4,1/0))", "12"),
+        ("=SUM(XLOOKUP(1,SEQUENCE(1),SEQUENCE(2)))", "3"),
+        ("=SUM(XLOOKUP(1,SEQUENCE(1),SEQUENCE(1,2)))", "3"),
+        ("=SUM(XLOOKUP(\"P*\",A2:A4,B2:C4,0,2,-1))", "12"),
+        ("=SUM(XLOOKUP(2.5,SEQUENCE(3),SEQUENCE(3,2),0,1))", "11"),
+        (
+            "=SUM(XLOOKUP(1,SEQUENCE(3,1,1,0),SEQUENCE(3,2),0,0,-1))",
+            "11",
+        ),
+        ("=XLOOKUP(1,SEQUENCE(2),SEQUENCE(3,2),\"none\")", "#VALUE!"),
+        (
+            "=TEXTJOIN(\",\",FALSE,XMATCH(SEQUENCE(3),SEQUENCE(3)))",
+            "1,2,3",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,XMATCH(SEQUENCE(1,3),SEQUENCE(3)))",
+            "1,2,3",
+        ),
+        ("=SUM(XMATCH(SEQUENCE(2,1,2),SEQUENCE(3)))", "5"),
+        ("=COUNTIF(XMATCH(A2:A2,A2:A4),\">0\")", "1"),
+        (
+            "=COUNTIF(XMATCH(UNIQUE(SEQUENCE(2,1,1,0)),SEQUENCE(3)),\">0\")",
+            "1",
+        ),
+        ("=SUM(IFNA(XMATCH(SEQUENCE(3,1,2),SEQUENCE(3)),0))", "5"),
+        ("=ROWS(UNIQUE(SEQUENCE(2,2,1,0),TRUE))", "2"),
+    ]);
+    let s = sheet(&[
+        ("A1", "1"),
+        ("A2", "2"),
+        ("A3", "3"),
+        ("B1", "50%"),
+        ("C1", "=INDEX(EXPAND(A1,1,2,B1),1,2)"),
+        ("C2", "=INDEX(WRAPROWS(A1:A3,2,B1),2,2)"),
+    ]);
+    assert_eq!(shown(&s, "C1"), "50%");
+    assert_eq!(shown(&s, "C2"), "50%");
+}
+
+#[test]
 fn lambda_callbacks_name_values_preserve_grids_and_stop_bad_calls() {
     check(&[
         ("=LAMBDA(x,x*2)(5)", "10"),

@@ -241,6 +241,10 @@ impl Env<'_> {
 
     pub fn arg(&self, e: &Expr) -> Arg {
         match e {
+            Expr::Call(name, args) if super::shape_arrays::known(name) => {
+                super::shape_arrays::call(self, name, args)
+                    .unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+            }
             Expr::Apply(f, args) => super::lambda::apply(self, self.arg(f), args)
                 .unwrap_or_else(|e| Arg::Val(Value::Err(e))),
             Expr::Call(name, args) if super::lambda::known(name) => {

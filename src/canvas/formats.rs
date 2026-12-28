@@ -154,6 +154,9 @@ fn varieties(format: Format) -> Option<&'static [Row]> {
     if fractional(format) {
         return Some(FRACTIONS);
     }
+    if matches!(format, Format::Custom(p) if matches!(p.text(), "[h]:mm" | "[h]:mm:ss")) {
+        return Some(&DATES[DATES.len() - 2..]);
+    }
     match format.kind() {
         Format::Currency => Some(MONEY),
         Format::Date => Some(DATES),
@@ -171,7 +174,12 @@ pub(super) fn is(format: Format, id: &str) -> bool {
         Format::Currency => id == "currency",
         Format::Date => id == "date",
         Format::Number => id == "number",
-        Format::Custom(own) => id.strip_prefix("pattern:") == Some(own.text()),
+        Format::Custom(own) => {
+            let same = |p: &str| p.replace("#,##", "") == own.text().replace("#,##", "");
+            id.strip_prefix("pattern:")
+                .is_some_and(|p| p == own.text() || (own.kind() == Format::Currency && same(p)))
+                || (id == "currency" && same("\"$\"#,##0.00"))
+        }
         _ => false,
     }
 }
@@ -191,6 +199,7 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
             .role("button")
             .label(format!("Style: {label}"))
             .focusable(true)
+            .tab_always(true)
             .w_full()
             .h(30.0)
             .px(10.0)

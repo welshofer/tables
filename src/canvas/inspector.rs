@@ -1,18 +1,30 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
 use super::{
-    Canvas, charts, controls, custom_formats, formats, numerals, organize, pivot, table_controls,
-    view,
+    Canvas, charts, controls, custom_formats, data_formats, formats, numerals, organize, pivot,
+    table_controls, view,
 };
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
 use rune::{Align, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::ScrollBar;
+use rune_kit::{Checkbox, ScrollBar};
 
 pub(super) const WIDTH: f32 = 237.0;
 static RIGHT_PANE: Icon = Icon::svg(
     "inspector",
     r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M12.25 4v12"/></svg>"#,
+);
+static TOP: Icon = Icon::svg(
+    "align-top",
+    r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3h14"/><rect x="4" y="6" width="3" height="11"/><rect x="9" y="6" width="3" height="8"/><rect x="14" y="6" width="3" height="5"/></svg>"#,
+);
+static MIDDLE: Icon = Icon::svg(
+    "align-middle",
+    r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="3" height="14"/><rect x="8.5" y="5" width="3" height="10"/><rect x="14" y="7" width="3" height="6"/><path d="M1 10h18"/></svg>"#,
+);
+static BOTTOM: Icon = Icon::svg(
+    "align-bottom",
+    r#"<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17h14"/><rect x="4" y="3" width="3" height="11"/><rect x="9" y="6" width="3" height="8"/><rect x="14" y="9" width="3" height="5"/></svg>"#,
 );
 
 pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
@@ -243,6 +255,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
             .role("button")
             .label(label)
             .focusable(true)
+            .tab_always(true)
             .checked(on)
             .size(w, 30.0)
             .center()
@@ -257,60 +270,97 @@ fn cells(s: &Canvas, t: &Theme) -> El {
             )
             .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(key, tx))
     };
-    let formats = [
-        ("auto", "Auto", Format::Auto),
-        ("number", "Number", Format::Number),
-        ("currency", "Currency", Format::Currency),
-        ("percent", "Percent", Format::Percent),
-        ("date", "Date", Format::Date),
-        ("text", "Text", Format::Text),
-        ("checkbox", "Checkbox", Format::Checkbox),
-        ("rating", "Rating", Format::Rating),
-        ("fraction", "Fraction", Format::Number),
-        ("numerals", "Numeral", Format::Number),
-        ("stepper", "Stepper", Format::Number),
-        ("custom-format", "Custom", Format::Number),
-        ("slider", "Slider", Format::Number),
-    ];
+    let kind = data_formats::selected(s);
     let menu = match style.format {
-        Format::Menu(own) => Some(own),
+        Format::Menu(own) if kind == "choices" => Some(own),
         _ => None,
     };
-    let options = formats.iter().map(|&(id, name, f)| {
-        let on = match id {
-            "custom-format" => s.custom_format.is_some() || custom_formats::own(current),
-            "fraction" => formats::fractional(current) && s.custom_format.is_none(),
-            "numerals" => {
-                crate::engine::numeral::Numeral::of(current).is_some() && s.custom_format.is_none()
-            }
-            "stepper" => style
-                .control
-                .is_some_and(|c| c.kind() == crate::engine::NumericKind::Stepper),
-            "slider" => style
-                .control
-                .is_some_and(|c| c.kind() == crate::engine::NumericKind::Slider),
-            _ => {
-                f == current.kind()
-                    && !formats::fractional(current)
-                    && crate::engine::numeral::Numeral::of(current).is_none()
-                    && s.custom_format.is_none()
-                    && !custom_formats::own(current)
-            }
-        };
-        (
-            id,
-            name,
-            menu.is_none() && on && (matches!(id, "stepper" | "slider") || style.control.is_none()),
+    let numeric = matches!(kind, "number" | "currency" | "percent");
+    let options = col()
+        .key("data-format-options")
+        .w_full()
+        .gap(8.0)
+        .children(
+            matches!(
+                kind,
+                "number" | "currency" | "date" | "fraction" | "pattern:[h]:mm"
+            )
+            .then(|| formats::style(current, t))
+            .flatten(),
         )
+        .children(
+            (kind == "numerals")
+                .then(|| numerals::panel(current, t))
+                .flatten(),
+        )
+        .children(super::number_options::controls(s, t))
+        .children(custom_formats::panel(s, t))
+        .children(
+            (kind == "custom-format" && s.custom_format.is_none()).then(|| {
+                ui::button(t, "edit-custom-format", "Edit Custom Number Format")
+                    .w_full()
+                    .tab_always(true)
+                    .child(text("Edit Pattern…").font(font(12.0, 500.0)).color(t.text))
+                    .on_press(Canvas::begin_custom_format)
+            }),
+        )
+        .children(menu.map(|own| controls::list(s, own, t)))
+        .children(
+            (numeric || kind == "auto" || kind == "pattern:0.00E+00").then(|| {
+                row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(section("Decimals").grow(1.0))
+                    .child(
+                        button("fewer-decimals", "−", 34.0, false)
+                            .label("Fewer Decimals")
+                            .help("Fewer Decimals")
+                            .disabled(!s.available("fewer-decimals")),
+                    )
+                    .child(
+                        button("more-decimals", "+", 34.0, false)
+                            .label("More Decimals")
+                            .help("More Decimals")
+                            .disabled(!s.available("more-decimals")),
+                    )
+            }),
+        )
+        .children(numeric.then(|| data_formats::grouping(s, t)))
+        .max_h(150.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar(&ui::kit(t));
+    let align = view::alignment(style.align, &p.results.value(i, pos));
+    let alignment = |key: &'static str, cmd: &'static str, label, glyph, on| {
+        ui::icon_button(t, key, label, glyph, on)
+            .size(28.0, 28.0)
+            .tab_always(true)
+            .checked(on)
+            .help(s.command_tip(cmd))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(cmd, tx))
+    };
+    let horizontal = [
+        ("left", "Align Left", &icons::LEFT, HAlign::Left),
+        ("center", "Align Center", &icons::CENTER, HAlign::Center),
+        ("right", "Align Right", &icons::RIGHT, HAlign::Right),
+    ]
+    .map(|(cmd, label, glyph, value)| {
+        alignment(cmd, cmd, label, glyph, align == value).key(format!("cell-{cmd}"))
     });
-    let options: Vec<_> = options
-        .chain([("choices", "Menu", menu.is_some())])
-        .collect();
-    let options = options.chunks(3).map(|group| {
-        let buttons = group
-            .iter()
-            .map(|&(id, name, on)| button(id, name, 64.0, on));
-        row().gap(6.0).children(buttons)
+    let vertical = [
+        ("top", "Align Top", &TOP, VAlign::Top),
+        ("middle", "Align Middle", &MIDDLE, VAlign::Middle),
+        ("bottom", "Align Bottom", &BOTTOM, VAlign::Bottom),
+    ]
+    .map(|(key, label, glyph, value)| {
+        alignment(
+            key,
+            key,
+            label,
+            glyph,
+            style.valign.unwrap_or(VAlign::Middle) == value,
+        )
     });
     let swatches = |fill| {
         let now = if fill { style.fill } else { style.color };
@@ -339,65 +389,40 @@ fn cells(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(section("Data format"))
-        .children(options)
-        .children(
-            style
-                .control
-                .is_none()
-                .then(|| formats::style(current, t))
-                .flatten(),
-        )
-        .children(numerals::panel(current, t))
-        .children(numerals::panel(current, t))
-        .children(super::number_options::controls(s, t))
-        .children(custom_formats::panel(s, t))
-        .children(menu.map(|own| controls::list(s, own, t)))
+        .child(section("Data Format"))
+        .child(data_formats::button(s, t))
+        .child(options)
+        .child(section("Alignment"))
         .child(
             row()
-                .items_center()
-                .mt(4.0)
                 .gap(6.0)
-                .child(section("Decimals").grow(1.0))
                 .child(
-                    button("fewer-decimals", "−", 34.0, false)
-                        .help("Fewer Decimals")
-                        .disabled(!s.available("fewer-decimals")),
+                    ui::tool_group(t)
+                        .role("group")
+                        .label("Horizontal Alignment")
+                        .children(horizontal),
                 )
                 .child(
-                    button("more-decimals", "+", 34.0, false)
-                        .help("More Decimals")
-                        .disabled(!s.available("more-decimals")),
+                    ui::tool_group(t)
+                        .role("group")
+                        .label("Vertical Alignment")
+                        .children(vertical),
                 ),
         )
         .child(
-            row()
-                .gap(6.0)
-                .child(button(
-                    "top",
-                    "Top",
-                    40.0,
-                    style.valign == Some(VAlign::Top),
-                ))
-                .child(button(
-                    "middle",
-                    "Middle",
-                    52.0,
-                    style.valign.unwrap_or(VAlign::Middle) == VAlign::Middle,
-                ))
-                .child(button(
-                    "bottom",
-                    "Bottom",
-                    52.0,
-                    style.valign == Some(VAlign::Bottom),
-                ))
-                .child(button("wrap", "Wrap", 42.0, style.wrap).help("Wrap Text")),
+            Checkbox::new(style.wrap)
+                .label("Wrap Text")
+                .on_toggle_tx(|s: &mut Canvas, tx: &mut Tx| s.act("wrap", tx))
+                .build(&ui::kit(t))
+                .key("wrap")
+                .tab_always(true)
+                .h(24.0),
         )
         .child(rule())
-        .child(section("Text color"))
+        .child(section("Text Color"))
         .child(swatches(false))
         .child(rule())
-        .child(section("Cell fill"))
+        .child(section("Cell Fill"))
         .child(swatches(true))
         .child(rule())
         .child(

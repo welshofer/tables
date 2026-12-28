@@ -1713,7 +1713,7 @@ fn narrow_window_keeps_the_toolbar_and_both_sidebars_usable() {
         "arrange",
         "quick",
         "inspector-toggle",
-        "currency",
+        "data-format",
     ] {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
         assert!(

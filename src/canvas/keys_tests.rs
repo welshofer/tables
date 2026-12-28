@@ -283,9 +283,7 @@ fn polish_objects_inspector_tabs_work_with_keyboard_navigation_off() {
         }
     }
     for key in [
-        "auto",
-        "currency",
-        "choices",
+        "data-format",
         "fewer-decimals",
         "more-decimals",
         "clear-style",

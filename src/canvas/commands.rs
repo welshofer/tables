@@ -245,6 +245,7 @@ impl Canvas {
         if d.phase == Phase::Down {
             self.notice = None;
             if !self.pressing {
+                self.end_custom_format(true, tx);
                 self.end_size(true, tx);
                 self.end_number_field(true, tx);
             }
@@ -625,7 +626,7 @@ impl Canvas {
         self.restyle_with(|style, _| change(style), tx);
     }
 
-    fn restyle_with(&mut self, change: impl Fn(&mut Style, Format), tx: &mut Tx) {
+    pub(super) fn restyle_with(&mut self, change: impl Fn(&mut Style, Format), tx: &mut Tx) {
         if self.project().words().is_some() {
             self.end_rename(true);
             return self.restyle_words(

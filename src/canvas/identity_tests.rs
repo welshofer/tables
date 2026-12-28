@@ -83,6 +83,52 @@ fn a_version_4_library_is_kept_and_nothing_but_the_version_changes() {
 }
 
 #[test]
+fn charts_of_an_older_library_get_ids_without_a_repair_message() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.choose("add-chart");
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let mut old = read(&file);
+    let chart = old["projects"][0]["charts"][0].as_object_mut().unwrap();
+    assert!(chart.remove("id").is_some());
+    old["version"] = 6.into();
+    fs::write(file.path(), old.to_string()).unwrap();
+    let mut w = file.open();
+    assert!(w.rt.state.said.is_none() && w.rt.take_announcements().is_empty());
+    // On disk before anything else happens, so an agent never sees an ID that a crash could lose.
+    let id = w.rt.state.project().charts[0].id;
+    let upgraded = read(&file);
+    assert_eq!(upgraded["version"], persistence::VERSION);
+    assert_eq!(upgraded["projects"][0]["charts"][0]["id"], id.to_string());
+    let kept = file.path().with_extension("v6.json");
+    assert_eq!(fs::read_to_string(kept).unwrap(), old.to_string());
+    assert!(
+        fs::read_dir(file.path().parent().unwrap())
+            .unwrap()
+            .all(|f| !f
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("recovered"))
+    );
+
+    drop(w);
+
+    // Later versions always saved them, and no version saved one twice.
+    let mut lost = old.clone();
+    lost["version"] = 13.into();
+    super::persistence_tests::repaired(&file, lost, "chart identities");
+    let p = old["projects"][0].as_object_mut().unwrap();
+    p.remove("stacking");
+    let charts = p["charts"].as_array_mut().unwrap();
+    charts[0]["id"] = id.to_string().into();
+    charts.push(charts[0].clone());
+    super::persistence_tests::repaired(&file, old, "chart identities");
+}
+
+#[test]
 fn migration_preserves_an_existing_backup_and_retries_a_failed_write() {
     let file = Workspace::new();
     let mut legacy = with_deleted_copy(&file);

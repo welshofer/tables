@@ -606,9 +606,10 @@ impl SavedProject {
 
 impl Workspace {
     // IDs were absent through v3. Never infer a connection from a canvas or tab title.
-    fn migrate(&mut self) -> io::Result<(Option<u32>, bool)> {
+    /// The version it came from, whether charts got new IDs, and whether that was a repair.
+    fn migrate(&mut self) -> io::Result<(Option<u32>, bool, bool)> {
         let mut ids = HashSet::new();
-        let mut repaired = false;
+        let (mut new_ids, mut repaired) = (false, false);
         for c in self
             .projects
             .iter_mut()
@@ -616,13 +617,15 @@ impl Workspace {
             .flat_map(|p| &mut p.charts)
         {
             if c.id.is_nil() || !ids.insert(c.id) {
+                // Charts got their IDs in version 13. Adding them to an older library is no repair.
+                repaired |= self.version >= 13 || !c.id.is_nil();
                 c.id = Uuid::new_v4();
                 ids.insert(c.id);
-                repaired = true;
+                new_ids = true;
             }
         }
         match self.version {
-            VERSION => return Ok((None, repaired)),
+            VERSION => return Ok((None, new_ids, repaired)),
             1..VERSION => (),
             _ => {
                 return Err(invalid(
@@ -648,10 +651,8 @@ impl Workspace {
                 table.id = Uuid::new_v4();
             }
         }
-        Ok((
-            Some(std::mem::replace(&mut self.version, VERSION)),
-            repaired,
-        ))
+        let from = std::mem::replace(&mut self.version, VERSION);
+        Ok((Some(from), new_ids, repaired))
     }
 
     // Check both directions so an invalid identity, mapping or chart resize
@@ -960,12 +961,12 @@ pub(super) fn socket() -> Option<PathBuf> {
 fn decode(bytes: &[u8]) -> io::Result<(Canvas, Option<u32>, bool, String)> {
     let mut repairs = Repairs::default();
     let mut workspace = Workspace::read(bytes, &mut repairs)?;
-    let (from, repaired) = workspace.migrate()?;
+    let (from, new_ids, repaired) = workspace.migrate()?;
     if repaired {
         repairs.changed.insert("chart identities");
     }
     workspace.repair(&mut repairs);
-    Ok((workspace.restore()?, from, repaired, repairs.message()))
+    Ok((workspace.restore()?, from, new_ids, repairs.message()))
 }
 
 impl Canvas {
@@ -1043,7 +1044,7 @@ impl Canvas {
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {
                 let decoded = decode(&bytes);
-                let (s, from, repaired, message) = match decoded {
+                let (s, from, new_ids, message) = match decoded {
                     Ok(decoded) => decoded,
                     Err(error) if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() => {
                         let (state, message) = copies::recover(&path, &bytes, error, choose)?;
@@ -1066,10 +1067,10 @@ impl Canvas {
                         "Your library opened, but its last good copy couldn’t be kept: {error}."
                     ));
                 }
-                if repaired {
+                if new_ids {
                     replace(&path, Workspace::capture(&s), from, true)?;
                 }
-                (s, from.filter(|_| !repaired))
+                (s, from.filter(|_| !new_ids))
             }
             Err(err) if err.kind() == ErrorKind::NotFound => (Self::new(), None),
             Err(err) => return Err(err),

@@ -70,7 +70,11 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
                     return;
                 }
                 if let Some(i) = s.project().chart {
-                    s.project_mut().charts[i].kind = kind;
+                    let chart = &mut s.project_mut().charts[i];
+                    chart.kind = kind;
+                    if kind == ChartKind::Column && !chart.line_series.is_empty() {
+                        chart.stacked = false;
+                    }
                     tx.instant();
                 }
             })
@@ -131,7 +135,11 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
     let mut list = col().w_full().gap(6.0).child(edit_title(t).mb(4.0));
     if chart.kind.stacks() && series > 1 {
         let set: fn(&mut Chart, bool) = |chart, on| chart.stacked = on;
-        list = list.child(toggle("chart-stacked", "Stack Series", chart.stacked, set));
+        list = list.child(
+            toggle("chart-stacked", "Stack Series", chart.stacked, set)
+                .disabled(chart.kind == ChartKind::Column && !chart.line_series.is_empty())
+                .help("Choose Column for every series to turn on stacking."),
+        );
     }
     if !chart.kind.radial() {
         let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
@@ -265,6 +273,16 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
             );
         let item = if !single && !preview {
             super::colors::entry(item, plot, chart, c, format!("chart-color-{c}"))
+        } else {
+            item
+        };
+        let item = if chart.kind == ChartKind::Column && plot.p.tables[plot.table].pivot.is_none() {
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.0)
+                .child(item.w(136.0))
+                .child(super::series::control(plot, chart, c, preview, t))
         } else {
             item
         };

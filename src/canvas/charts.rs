@@ -11,6 +11,7 @@ mod picker;
 mod radial;
 mod resize;
 mod scatter;
+mod series;
 mod steps;
 mod temporal;
 mod ticks;
@@ -24,7 +25,7 @@ use crate::engine::{Format, Pos, Rect, Splice, Style, Tint, Value, col_name, val
 use crate::theme::{Theme, font};
 use rune::{Align, Color, Cursor, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
 pub(super) const MIN_SIZE: [f32; 2] = [300.0, 210.0];
@@ -97,6 +98,7 @@ pub(super) struct Chart {
     pub(super) bounds: [Option<f64>; 2],
     pub(super) axis_titles: [Option<String>; 2],
     pub(super) colors: BTreeMap<u32, Tint>,
+    pub(super) line_series: BTreeSet<u32>,
     pub(super) trend: bool,
     pub(super) trend_details: bool,
     /// Every mark has its value beside it.
@@ -129,6 +131,7 @@ impl Chart {
             bounds: [None; 2],
             axis_titles: [None, None],
             colors: BTreeMap::new(),
+            line_series: BTreeSet::new(),
             trend: false,
             trend_details: false,
             values: false,
@@ -143,6 +146,7 @@ impl Chart {
         self.series = None;
         self.pivot_labels = None;
         self.colors.clear();
+        self.line_series.clear();
         self.table = 0;
         self.range = Rect::cell(Pos::new(0, 0));
     }
@@ -172,6 +176,7 @@ impl Chart {
             bounds,
             axis_titles,
             colors,
+            line_series,
             trend,
             trend_details,
             values,
@@ -193,6 +198,7 @@ impl Chart {
             && *bounds == other.bounds
             && *axis_titles == other.axis_titles
             && *colors == other.colors
+            && *line_series == other.line_series
             && *legend_position == other.legend_position
             && (*trend, *trend_details) == (other.trend, other.trend_details)
     }
@@ -209,6 +215,8 @@ impl Chart {
         self.series = self.series_in(table, range);
         self.colors
             .retain(|col, _| self.table == table && (range.min.col..=range.max.col).contains(col));
+        self.line_series
+            .retain(|col| self.table == table && (range.min.col..=range.max.col).contains(col));
         (self.table, self.range, self.whole, self.unlinked) = (table, range, whole, false);
     }
 
@@ -242,6 +250,7 @@ impl Clone for Chart {
             plot: self.plot.clone(),
             pivot_labels: self.pivot_labels.clone(),
             colors: self.colors.clone(),
+            line_series: self.line_series.clone(),
             ..*self
         }
     }
@@ -307,6 +316,10 @@ impl Project {
                     chart.colors = std::mem::take(&mut chart.colors)
                         .into_iter()
                         .filter_map(|(col, tint)| edit.moved(col).map(|col| (col, tint)))
+                        .collect();
+                    chart.line_series = std::mem::take(&mut chart.line_series)
+                        .into_iter()
+                        .filter_map(|col| edit.moved(col))
                         .collect();
                 }
             } else {

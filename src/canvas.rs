@@ -40,6 +40,7 @@ mod hidden;
 mod history;
 mod html_copy;
 mod inspector;
+mod inspector_pages;
 mod join;
 mod keys;
 mod layers;
@@ -617,6 +618,7 @@ struct Canvas {
     rule_tint: Tint,
     sift: rules::Draft,
     inspector: bool,
+    inspector_arrange: [bool; 5],
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
     drag_origins: Vec<(usize, [f32; 2])>,
@@ -755,6 +757,7 @@ impl Canvas {
             rule_tint: Tint::Red,
             sift: Default::default(),
             inspector: false,
+            inspector_arrange: [false; 5],
             menu: None,
             menus: Default::default(),
             drag_origins: vec![],

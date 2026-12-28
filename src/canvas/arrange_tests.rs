@@ -80,6 +80,7 @@ fn inspector_distributes_then_aligns_the_same_three_tables() {
     assert_eq!(w.rt.state.project().selected.len(), 3);
 
     w.rt.click("inspector-toggle");
+    w.rt.click("inspector-arrange-tab");
     w.rt.click("distribute-horizontal");
     let positions = |w: &Window| [0, 2, 1].map(|i| w.rt.state.project().tables[i].position.get());
     let [[a, top], [b, lower], [c, _]] = positions(&w);

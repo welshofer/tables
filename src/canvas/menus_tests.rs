@@ -1840,7 +1840,7 @@ fn toolbar_escape_returns_to_an_unfinished_cell_after_space_opens_a_menu() {
 }
 
 #[test]
-fn separator_only_submenus_are_disabled_and_the_arrange_inspector_is_named() {
+fn separator_only_submenus_are_disabled_and_the_format_inspector_is_named() {
     let mut w = Window::selecting("chart");
     let items = w.rt.state.menu_items();
     let sizes = items
@@ -1854,7 +1854,7 @@ fn separator_only_submenus_are_disabled_and_the_arrange_inspector_is_named() {
         .iter()
         .find(|e| e.key.as_deref() == Some("inspector-toggle"))
         .unwrap();
-    assert_eq!(toggle.accessible_name.as_deref(), Some("Arrange Inspector"));
+    assert_eq!(toggle.accessible_name.as_deref(), Some("Format Inspector"));
 }
 
 #[test]

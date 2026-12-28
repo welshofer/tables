@@ -75,6 +75,156 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
 }
 
 #[test]
+fn chart_extended_bounds_clip_line_and_area_paths() {
+    for kind in ["line", "area"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["Day", "Amount", "", ""],
+                ["Monday", "-20", "", ""],
+                ["Tuesday", "5", "", ""],
+                ["Wednesday", "40", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        chart_bound(&mut w, "minimum", "0");
+        chart_bound(&mut w, "maximum", "10");
+        let elements = w.rt.elements();
+        let plot = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-plot"))
+            .unwrap();
+        let lines = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-lines"))
+            .unwrap();
+        for axis in 0..2 {
+            assert!(lines.visible[axis] >= plot.rect[axis] - 0.2);
+            assert!(
+                lines.visible[axis] + lines.visible[axis + 2]
+                    <= plot.rect[axis] + plot.rect[axis + 2] + 0.2
+            );
+        }
+        assert!(scatter_ticks(&w, "chart-0-tick-").contains(&"10".to_owned()));
+        assert!(w.rt.find("chart-0-point-B3").is_some());
+    }
+}
+
+#[test]
+fn chart_extended_bounds_clip_scatter_points_and_keep_date_x_axes() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Date", "Amount", "", ""],
+            ["1/1/2026", "-20", "", ""],
+            ["1/2/2026", "0", "", ""],
+            ["1/5/2026", "10", "", ""],
+            ["1/7/2026", "40", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    w.rt.frame(FRAME);
+    let dates = scatter_ticks(&w, "chart-0-x-tick-");
+    let x = w.at("chart-0-point-B3").0;
+    chart_bound(&mut w, "minimum", "0");
+    chart_bound(&mut w, "maximum", "10");
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), dates);
+    assert_eq!(w.at("chart-0-point-B3").0, x);
+    assert!(w.rt.find("chart-0-point-B2").is_none());
+    assert!(w.rt.find("chart-0-point-B5").is_none());
+    let labels = scatter_ticks(&w, "chart-0-tick-");
+    assert!(
+        labels.contains(&"0".to_owned()) && labels.contains(&"10".to_owned()),
+        "{labels:?}"
+    );
+    let elements = w.rt.elements();
+    let plot = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("chart-0-plot"))
+        .unwrap();
+    let point = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("chart-0-point-B3"))
+        .unwrap();
+    assert!(point.visible[3] < point.rect[3]);
+    assert!(point.visible[1] + point.visible[3] <= plot.rect[1] + plot.rect[3] + 0.2);
+}
+
+#[test]
+fn chart_extended_bounds_keep_equal_and_filtered_scatter_values() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Count", "", ""],
+            ["1", "4", "", ""],
+            ["2", "4", "", ""],
+            ["3", "4", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    chart_bound(&mut w, "minimum", "0");
+    for at in ["B2", "B3", "B4"] {
+        assert!(w.rt.find(&format!("chart-0-point-{at}")).is_some(), "{at}");
+    }
+    w.menu("table-0-col-0", "filter:0:2");
+    assert!(w.rt.find("chart-0-point-B2").is_none());
+    assert!(w.rt.find("chart-0-point-B3").is_some());
+    assert!(w.rt.find("chart-0-point-B4").is_none());
+}
+
+#[test]
+fn chart_extended_bounds_keep_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    for kind in ["line", "area", "scatter"] {
+        let file = persistence_tests::Workspace::new();
+        let mut w = file.open();
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.update(|_, tx| tx.focus("chart-value-steps", true));
+        w.rt.frame(FRAME);
+        w.press(Key::Enter);
+        w.pick("minimum");
+        w.keys("0\n");
+        assert!(w.rt.accessibility_action("chart-value-steps", Action::Click, None));
+        w.rt.frame(FRAME);
+        w.pick("maximum");
+        w.keys("3000\n");
+        assert_eq!(
+            w.rt.state.project().charts[0].bounds,
+            [Some(0.0), Some(3000.0)]
+        );
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().charts[0].bounds, [Some(0.0), None]);
+        chart_bound(&mut w, "maximum", "3000");
+        w.shortcut('d');
+        assert!(
+            w.rt.state
+                .project()
+                .charts
+                .iter()
+                .all(|c| c.bounds == [Some(0.0), Some(3000.0)])
+        );
+        w.shortcut('z');
+        w.rt.update(|s, tx| s.leave(tx));
+        drop(w);
+        let w = file.open();
+        assert_eq!(
+            w.rt.state.project().charts[0].bounds,
+            [Some(0.0), Some(3000.0)]
+        );
+    }
+}
+
+#[test]
 fn chart_value_bounds_clip_columns_and_bars_at_the_plot() {
     for kind in ["column", "bar"] {
         let mut w = Window::open();

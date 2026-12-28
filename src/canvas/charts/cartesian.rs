@@ -462,21 +462,24 @@ impl Plot<'_> {
                 marks.push(mark.label(label.clone()).help(label));
             }
         }
-        if line {
-            let lines = canvas(lines).absolute(0.0, 0.0).size(w, h);
-            card = card.child(lines.inert().a11y_hidden());
-        }
+        let lines = line.then(|| {
+            canvas(lines)
+                .key(format!("chart-{i}-lines"))
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .inert()
+                .a11y_hidden()
+        });
         if bounds.iter().any(Option::is_some) {
-            card.child(
-                el().key(format!("chart-{i}-plot"))
-                    .absolute(left, top)
-                    .size(width, height)
-                    .clip_rounded(0.0)
-                    .child(el().absolute(-left, -top).size(w, h).children(marks)),
-            )
+            card.child(super::bounds::clip(
+                el().children(lines).children(marks),
+                [left, top, width, height],
+                [w, h],
+                i,
+            ))
             .children(labels)
         } else {
-            card.children(marks).children(labels)
+            card.children(lines).children(marks).children(labels)
         }
     }
 }

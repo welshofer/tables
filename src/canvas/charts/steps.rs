@@ -59,7 +59,7 @@ impl Canvas {
                     _ => None,
                 } {
                     if s.axis_chart(id).is_none() {
-                        s.notice = Some("Axis limits are available for column and bar charts.");
+                        s.notice = Some("Axis limits aren’t available for this chart type.");
                         tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
                     } else {
                         s.rename(Rename::Axis(id, side), tx);

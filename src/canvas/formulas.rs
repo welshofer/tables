@@ -66,6 +66,14 @@ impl<'a> Links<'a> {
             .collect()
     }
 
+    pub(super) fn outlines(&self, s: &Canvas, i: usize) -> Vec<(Rect, Color)> {
+        if s.editing.is_some() || s.references.enabled {
+            self.highlights(i)
+        } else {
+            vec![]
+        }
+    }
+
     pub(super) fn preview(&self, t: &Theme) -> El {
         let pills = self.chips.iter().map(|(span, ink)| {
             let style = PillStyle::new()

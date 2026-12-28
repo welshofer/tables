@@ -52,6 +52,7 @@ mod overflow;
 mod painter;
 mod persistence;
 mod pivot;
+mod references;
 mod rows;
 mod rules;
 #[cfg(target_os = "macos")]
@@ -553,6 +554,7 @@ struct Canvas {
     search_collapsed: std::collections::HashSet<Uuid>,
     sidebar_hold: Option<sidebar::Hold>,
     find: find::Find,
+    references: references::State,
     quick: Option<crate::quick::Quick>,
     shortcuts: Option<shortcuts::Panel>,
     /// The next choice for a cell with a menu.
@@ -684,6 +686,7 @@ impl Canvas {
             search_collapsed: Default::default(),
             sidebar_hold: None,
             find: Default::default(),
+            references: Default::default(),
             quick: None,
             shortcuts: None,
             choice: TextEdit::new(""),

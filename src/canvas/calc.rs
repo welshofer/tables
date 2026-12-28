@@ -7,7 +7,10 @@ use crate::engine::functions::{FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{cell::RefCell, collections::BTreeMap};
+
+static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// The functions that work on a canvas. COLUMN would give away where a table is on the temporary
 /// sheet.
@@ -17,6 +20,7 @@ pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
 
 #[derive(Default)]
 pub(super) struct Results {
+    pub(super) generation: u64,
     sheet: Sheet,
     calc: Calc,
     bands: Vec<Rect>,
@@ -32,6 +36,7 @@ impl Results {
     }
 
     pub(super) fn run(&mut self, tables: &[Table]) {
+        self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
         match self.prepare(tables) {
             Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
@@ -46,6 +51,7 @@ impl Results {
 
     /// The same as at an earlier moment.
     pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
+        self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
         match self.prepare(tables) {
             Some(changed) => self.calc.changed(&self.sheet, &changed, moment),

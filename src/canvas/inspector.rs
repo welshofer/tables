@@ -147,6 +147,12 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 .flatten(),
         );
         let page = page.children(table.map(|table| col().w_full().child(rule()).child(table)));
+        let page = page.children(p.cells_selected().then(|| {
+            col()
+                .w_full()
+                .child(rule())
+                .child(super::references::panel(s, t))
+        }));
         ("pivot-inspector", "Pivot Table", what, page)
     } else if p.words().is_some() {
         let hint = "Words beside your tables".to_owned();
@@ -434,4 +440,6 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                 .child(button("strike", "Strikethrough", 110.0, style.strike)),
         )
         .children(super::dimensions::controls(s, t))
+        .child(rule())
+        .child(super::references::panel(s, t))
 }

@@ -987,7 +987,7 @@ fn table(
     let palette = table.design.palette(t, tint);
     let selected = project.selected.contains(&i);
     let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
-    let highlights = links.highlights(i);
+    let highlights = links.outlines(s, i);
     let chart_highlight = charts::highlights(s, i, t);
     let mut body = el()
         .role("grid")
@@ -1444,6 +1444,14 @@ fn table(
                 overlay(r)
                     .fill(ink.alpha(if t.dark { 0.18 } else { 0.09 }))
                     .border(1.75, ink)
+                    .radius(3.0),
+            );
+        }
+        for r in s.references.users(project, i) {
+            body = body.child(
+                overlay(r)
+                    .key(format!("reference-dependent-{i}-{}", r.min))
+                    .border(1.5, t.accent)
                     .radius(3.0),
             );
         }

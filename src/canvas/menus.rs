@@ -283,6 +283,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Show Sidebar", "sidebar", "cmd+\\"),
             Do("Show Inspector", "inspector", "cmd+alt+i"),
             Do("Focus Inspector", "focus-inspector", ""),
+            Do("Show References", "show-references", ""),
             Line,
             Do("Quick Actions…", "quick", "cmd+k"),
             Line,
@@ -780,6 +781,7 @@ impl Canvas {
         };
         let styled = cells || words.is_some();
         match id {
+            "show-references" => Some(self.references.enabled),
             "autocomplete" => Some(self.autocompleting),
             "bold" => Some(styled && style.bold),
             "italic" => Some(styled && style.italic),
@@ -992,6 +994,7 @@ impl Canvas {
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
             | "open" | "import" | "add-text" | "shortcuts" => true,
             "autocomplete" => true,
+            "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
             "delete-duplicates" => {
                 self.transpose_choice().is_some()
                     && !self.is_typing()
@@ -1095,6 +1098,7 @@ impl Canvas {
                 | "fit"
                 | "help"
                 | "shortcuts"
+                | "show-references"
         ) || (self.wording.is_some() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1106,6 +1110,15 @@ impl Canvas {
         self.notice = None;
         match id {
             "lock" | "unlock" => self.lock(id == "lock", tx),
+            "show-references" => {
+                self.references.enabled = !self.references.enabled;
+                self.say(if self.references.enabled {
+                    "Formula references are shown. Colored outlines mark inputs; accent outlines mark formulas that use the selected cell."
+                } else {
+                    "Formula references are hidden."
+                }.into(), tx);
+                tx.instant();
+            }
             "script-new" => self.new_script(tx),
             "script-edit" => {
                 if let Some(script) = self.scripts.saved.last() {

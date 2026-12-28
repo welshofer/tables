@@ -190,10 +190,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .on_drop_files(|s: &mut Canvas, paths, tx| {
             let at = tx.drop_point().map(|point| [point.x, point.y]);
             s.dropping = false;
-            s.import_files(paths, at, tx);
+            s.receive_files(paths, at, tx);
         })
         .on_drop_rejected(|s: &mut Canvas, _, tx| {
-            s.say("Drop CSV or tab-separated files to make tables.".into(), tx);
+            s.say("Drop CSV or tab-separated files to make tables, or an Excel workbook to open a new canvas.".into(), tx);
         })
         .on_drop_hover(|s: &mut Canvas, over, _| s.dropping = over)
         .on_magnify(|s: &mut Canvas, ev, tx| {

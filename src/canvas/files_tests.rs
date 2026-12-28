@@ -18,6 +18,12 @@ impl Folder {
         std::fs::write(&path, text).unwrap();
         path
     }
+
+    fn excel(&self, name: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();
+        path
+    }
 }
 
 impl Drop for Folder {
@@ -28,6 +34,141 @@ impl Drop for Folder {
 
 fn said(w: &Window) -> &str {
     w.rt.state.said.as_ref().map_or("", |said| &said.message)
+}
+
+#[test]
+fn excel_open_keyboard_adds_a_canvas_in_one_step_and_reopens_it() {
+    let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("4000");
+    let old = w.rt.state.project().id;
+    w.shortcut('o');
+    w.rt.resolve_file_dialog_files(Some(vec![folder.excel("Orders.xlsx")]))
+        .unwrap();
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let id = p.id;
+    assert_ne!(id, old);
+    assert_eq!(
+        (w.rt.state.projects.len(), p.name.as_str(), p.tables.len()),
+        (2, "Orders", 2)
+    );
+    assert!(p.google.is_none() && p.tables.iter().all(|t| t.sheet_id.is_none()));
+    assert_eq!(p.results.value(1, Pos::new(0, 0)), Value::num(8.25));
+    assert_eq!(said(&w), "Opened Orders. 1 formula uses its saved value.");
+    w.shortcut('z');
+    assert_eq!(
+        (w.rt.state.projects.len(), w.rt.state.project().id),
+        (1, old)
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(0, B2),
+        Value::num(4000.0)
+    );
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().id, id);
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().id, id);
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(1, 0)),
+        Value::text("007")
+    );
+}
+
+#[test]
+fn excel_open_quick_actions_and_drop_use_the_same_path() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.rt.set_system_screen_reader(true);
+    w.shortcut('k');
+    w.keys("open\n");
+    w.rt.resolve_file_dialog_files(Some(vec![folder.excel("Orders.xlsx")]))
+        .unwrap();
+    w.rt.frame(FRAME);
+    let message = "Opened Orders. 1 formula uses its saved value.";
+    assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
+    let (x, y) = w.at("canvas");
+    w.rt.drop_files(vec![folder.excel("Orders.XLSX")], Some((x, y)));
+    w.rt.frame(FRAME);
+    assert_eq!(
+        (
+            w.rt.state.projects.len(),
+            w.rt.state.project().name.as_str()
+        ),
+        (3, "Orders (2)")
+    );
+    assert!(!w.rt.state.dropping);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 2);
+    assert_eq!(w.rt.state.projects[0].tables.len(), 2);
+}
+
+#[test]
+fn excel_open_cancel_bad_and_oversized_files_leave_the_workspace_alone() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.keys("Unfinished");
+    let original = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    let undo = w.rt.state.history.can_undo();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(None).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.input.text, "Unfinished");
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), original);
+    assert_eq!(w.rt.state.history.can_undo(), undo);
+    assert_eq!(w.rt.state.projects.len(), 1);
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![folder.file("Broken.xlsx", "broken")]))
+        .unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(w.rt.state.input.text, "Unfinished");
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), original);
+    assert_eq!(w.rt.state.history.can_undo(), undo);
+    assert!(said(&w).starts_with("Couldn’t open Broken.xlsx."));
+    let big = folder.file("Large.xlsx", "");
+    std::fs::File::options()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    w.rt.update(|s, tx| s.receive_files(&[big], None, tx));
+    assert!(said(&w).ends_with("Excel workbooks must be smaller than 64 MB."));
+    let paths = [folder.excel("One.xlsx"), folder.excel("Two.xlsx")];
+    w.rt.update(|s, tx| s.receive_files(&paths, None, tx));
+    assert_eq!(
+        w.rt.state.notice,
+        Some("Open one Excel workbook at a time.")
+    );
+    assert_eq!(w.rt.state.projects.len(), 1);
+    let retry = folder.file("Retry.xlsx", "");
+    std::fs::File::options()
+        .write(true)
+        .open(&retry)
+        .unwrap()
+        .set_len((64 << 20) + 1)
+        .unwrap();
+    w.rt.update(|s, tx| s.receive_files(&[retry], None, tx));
+    assert_eq!(w.rt.state.notice, None);
+    assert!(said(&w).ends_with("Excel workbooks must be smaller than 64 MB."));
+    let mixed = [
+        folder.file("More.csv", "Name,Cost\nTea,5"),
+        folder.file("Bad.xlsx", "broken"),
+    ];
+    w.rt.update(|s, tx| s.receive_files(&mixed, None, tx));
+    assert_eq!(
+        w.rt.state.notice,
+        Some("Open CSV files and Excel workbooks separately.")
+    );
+    assert_eq!(w.rt.state.projects.len(), 1);
 }
 
 #[test]

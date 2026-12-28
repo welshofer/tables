@@ -117,7 +117,7 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ) => return None,
                 ("ASEC" | "ASECH" | "ACSC" | "ACSCH" | "SEC" | "CSC" | "COT", _) => return None,
                 ("SUBTOTAL" | "AGGREGATE", _) => return None,
-                ("REGEXMATCH" | "REGEXEXTRACT", _) => return None,
+                ("REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE", _) => return None,
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
                 ("INDIRECT", _) => return None,
@@ -326,6 +326,7 @@ mod tests {
         for formula in [
             r#"=REGEXMATCH("ID-42","ID-\d+")"#,
             r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#,
+            r#"=REGEXREPLACE("ID-42","\d+","xx")"#,
         ] {
             assert_eq!(translate(formula, &[]), None);
         }

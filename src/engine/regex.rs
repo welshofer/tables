@@ -1,7 +1,7 @@
 //! A bounded, prioritized matcher. Relative jumps let repetition reuse compiled groups.
 use super::{
     eval::Res,
-    functions::Args,
+    functions::{Args, check_len},
     value::{ErrorKind, Value},
 };
 use std::collections::HashSet;
@@ -95,6 +95,21 @@ impl Parser {
             Err(ErrorKind::Limit)
         } else {
             Ok(code)
+        }
+    }
+    fn number(&mut self) -> Res<usize> {
+        let mut n = 0;
+        let start = self.at;
+        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+            n = n * 10 + (self.pop()? as usize - '0' as usize);
+            if n > 1000 {
+                return Err(ErrorKind::Limit);
+            }
+        }
+        if self.at == start {
+            Err(ErrorKind::Value)
+        } else {
+            Ok(n)
         }
     }
     fn escaped(&mut self) -> Res<Test> {
@@ -199,6 +214,23 @@ impl Parser {
                 self.pop()?;
                 (0, Some(1))
             }
+            Some('{') => {
+                self.pop()?;
+                let min = self.number()?;
+                let max = if self.take(',') {
+                    if self.peek() == Some('}') {
+                        None
+                    } else {
+                        Some(self.number()?)
+                    }
+                } else {
+                    Some(min)
+                };
+                if !self.take('}') || max.is_some_and(|max| max < min) {
+                    return Err(ErrorKind::Value);
+                }
+                (min, max)
+            }
             _ => return Ok(atom),
         };
         if matches!(atom.as_slice(), [Op::Assert(_)]) {
@@ -210,8 +242,13 @@ impl Parser {
             code.extend(atom.clone());
             code = Self::bounded(code)?;
         }
-        for _ in 0..max.map_or(1, |max| max - min) {
-            let skip = atom.len() as isize + if max.is_none() { 2 } else { 1 };
+        let optional = max.map_or(1, |max| max - min);
+        for i in 0..optional {
+            let skip = if max.is_none() {
+                atom.len() + 2
+            } else {
+                (optional - i) * (atom.len() + 1)
+            } as isize;
             code.push(if lazy {
                 Op::Fork(skip, 1)
             } else {
@@ -356,12 +393,60 @@ fn captured<'a>(text: &'a str, bytes: &[usize], captures: &[usize; 20], group: u
         (a, b) => &text[bytes[a]..bytes[b]],
     }
 }
+fn push(out: &mut String, s: &str) -> Res<()> {
+    check_len(out.len().saturating_add(s.len()))?;
+    out.push_str(s);
+    Ok(())
+}
+fn replace(
+    regex: &Regex,
+    text: &str,
+    chars: &[char],
+    bytes: &[usize],
+    replacement: &str,
+    budget: &mut usize,
+) -> Res<String> {
+    let (mut from, mut copied, mut last) = (0, 0, None);
+    let mut out = String::new();
+    while let Some(caps) = regex.find(chars, from, budget)? {
+        let (start, end) = (caps[0], caps[1]);
+        if start != end || last != Some(end) {
+            push(&mut out, &text[bytes[copied]..bytes[start]])?;
+            let mut r = replacement.chars().peekable();
+            while let Some(c) = r.next() {
+                if c != '$' {
+                    push(&mut out, &c.to_string())?;
+                    continue;
+                }
+                match r.next() {
+                    Some('$') => push(&mut out, "$")?,
+                    Some(c) if c.is_ascii_digit() => {
+                        let group = c as usize - '0' as usize;
+                        if group > regex.groups || r.peek().is_some_and(|c| c.is_ascii_digit()) {
+                            return Err(ErrorKind::Value);
+                        }
+                        push(&mut out, captured(text, bytes, &caps, group))?;
+                    }
+                    _ => return Err(ErrorKind::Value),
+                }
+            }
+            copied = end;
+            last = Some(end);
+        }
+        if start == end && end == chars.len() {
+            break;
+        }
+        from = end + usize::from(start == end);
+    }
+    push(&mut out, &text[bytes[copied]..])?;
+    Ok(out)
+}
 pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
-    if !matches!(name, "REGEXMATCH" | "REGEXEXTRACT") {
+    if !matches!(name, "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE") {
         return None;
     }
     Some((|| {
-        if a.len() != 2 {
+        if a.len() != if name == "REGEXREPLACE" { 3 } else { 2 } {
             return Err(ErrorKind::Value);
         }
         let (text, pattern) = (a.text(0)?, a.text(1)?);
@@ -373,6 +458,10 @@ pub(super) fn call(a: &Args<'_, '_>, name: &str) -> Option<Res<Value>> {
             .chain([text.len()])
             .collect();
         let mut budget = 100_000;
+        if name == "REGEXREPLACE" {
+            return replace(&regex, &text, &chars, &bytes, &a.text(2)?, &mut budget)
+                .map(Value::text);
+        }
         if name == "REGEXEXTRACT" && regex.groups > 1 {
             return Err(ErrorKind::Value);
         }

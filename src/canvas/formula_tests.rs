@@ -2,6 +2,46 @@ use super::*;
 use crate::engine::Value;
 
 #[test]
+fn regex_replacement_follows_keyboard_edits_undo_and_reopening() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.select_cell("table-0-D5");
+    w.keys("Order-204\n");
+    w.select_cell("table-1-D5");
+    w.keys("=REGEXREPLACE");
+    assert!(w.rt.find("suggestions").is_some());
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| { n.label().is_some_and(|s| s.contains("dollar sign")) })
+    );
+    w.press(Key::Tab);
+    w.keys("Revenue::D5,\"-(\\d{3})\",\":$1\"\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::text("Order:204")
+    );
+    w.select_cell("table-0-D5");
+    w.keys("Order-205\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::text("Order:205")
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        Value::text("Order:204")
+    );
+    w.wait_save();
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().results.value(1, D5),
+        Value::text("Order:204")
+    );
+}
+
+#[test]
 fn regex_functions_follow_tab_voiceover_edits_undo_and_reopening() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

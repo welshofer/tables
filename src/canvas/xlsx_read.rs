@@ -96,7 +96,13 @@ fn supported(e: &Expr, known: &[String]) -> bool {
                 && (f.args.contains('…') || a.len() <= most)
                 && !matches!(
                     f.name,
-                    "COLUMN" | "DURATION" | "FORMULATEXT" | "SPARK" | "REGEXMATCH" | "REGEXEXTRACT"
+                    "COLUMN"
+                        | "DURATION"
+                        | "FORMULATEXT"
+                        | "SPARK"
+                        | "REGEXMATCH"
+                        | "REGEXEXTRACT"
+                        | "REGEXREPLACE"
                 )
                 && a.iter().all(|e| supported(e, known))
         }),

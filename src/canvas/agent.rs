@@ -2,6 +2,8 @@
 //! people see, and every answer says enough to go on without guessing. Each call that changes
 //! something is one step to undo.
 
+#[path = "agent_arguments.rs"]
+mod arguments;
 #[path = "agent_batch.rs"]
 mod batch;
 #[path = "agent_canvases.rs"]
@@ -298,6 +300,11 @@ pub(super) fn call(
         if let Some(choices) = field["enum"].as_array()
             && !choices.contains(value)
         {
+            if matches!(key.as_str(), "color" | "fill")
+                && let Some(name) = value.as_str()
+            {
+                return Err(arguments::color(name, key, choices));
+            }
             return Err(format!(
                 "For {key}, choose {}.",
                 choices
@@ -316,6 +323,9 @@ pub(super) fn call(
                 field["minimum"], field["maximum"]
             ));
         }
+    }
+    if tool == "summarize_table" {
+        arguments::pivot(&args, &spec["inputSchema"])?;
     }
     if tool != "evaluate_function" {
         for p in &mut s.projects {
@@ -860,10 +870,17 @@ fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
 
 fn summarize(s: &Canvas, a: Summarize) -> Reply {
     for (name, keep) in &a.filter {
-        if let Keep::Rule(test, with) = keep
-            && let Err(why) = super::rules::Draft::of(*test, with).read()
-        {
-            return Err(format!("“{name}”: {why}"));
+        if let Keep::Rule(test, with) = keep {
+            let count = test.values();
+            if with.len() != count {
+                let values = if count == 1 { "value" } else { "values" };
+                return Err(format!(
+                    "For filter.{name}.Rule[1], use {count} {values} to compare. Use Values to match several names."
+                ));
+            }
+            if let Err(why) = super::rules::Draft::of(*test, with).read() {
+                return Err(format!("“{name}”: {why}"));
+            }
         }
     }
     let (p, i) = find(s, &a.table)?;

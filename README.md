@@ -511,6 +511,8 @@ Then ask for something like "Which channel in my Sales overview has the best mar
 
 Agents can run saved scripts with `list_scripts` and `run_script`, then read their output and error line with `read_script_output`. `stop_script` or Escape stops even an endless loop; changes already made stay available to undo. Scripts run in the background and can also be called from Terminal with `tc call run_script '{"script":"Monthly Report"}'`.
 
+If a stopped script made changes, finish with **Keep Changes** or **Undo Changes**; agents use `resolve_script` for the same choice. Invalid pivot options name their field and place with the allowed choices, and an unknown color offers a few nearby names instead of the whole palette.
+
 A saved script’s edits are one undo step, named for the script. If it stops after making changes, choose **Keep Changes** or **Undo Changes**; agents use `resolve_script` with `keep: true` or `false` when `read_script_output` reports `needs_choice`. Other edits wait until that choice is made.
 
 Ask “Show these as euros” or “Make these cells bold.” `format_cells` changes number formats, currency, decimals, colors, alignment, wrapping and text styles using the sparse `Style` fields from `read_table`; several ranges are one Command-Z. It cannot set checkbox, rating or pop-up menu formats: existing controls keep their format and choices, even when `clear: true` resets their look. Literal text and omitted decimals stay unchanged; invalid, unchanged, busy or selection-hiding requests are refused.
@@ -518,6 +520,8 @@ Ask “Show these as euros” or “Make these cells bold.” `format_cells` cha
 Ask “Make the header green” or “Rename this table and fit column C.” `format_table` sets names, headers, a footer, alternating rows, gridlines, colors, widths and frozen headings as one undo step; names must be unique, a footer needs two rows, and each column gets one width. Pivot cells and headings keep following their source.
 
 Ask “Chart this revenue.” `create_chart` adds a linked chart and `change_chart` changes its title, type, data or supported options without moving your view or selection; omitted fields stay as they are. Use `column:B` for a series when a heading conflicts with a column letter; reported series identifiers can be reused. Pie and Donut charts do not offer stacking, value-label or legend settings. `list_canvases` keeps titles in `charts` and adds `objects` with permanent ids and details for charts and text boxes. Older files open with repaired ids saved immediately, and duplicates get new ids.
+
+Charts need visible numbers; Pie and Donut need positive values, and `series` applies only to those two types. Width requests name the hidden columns they left unchanged. `create_text` accepts `title` as well as `text`, but not both.
 
 Ask “Add a bold heading” or “Write an explanation beside these tables.” `create_text` makes a text box with its words, size and bold style; `change_text` changes one by its `text_box` id without moving your view, selection or inspector. Give either `text` or its `title` alias, not both; use `change_chart` for charts. Each change is one undo step and is saved with the canvas.
 

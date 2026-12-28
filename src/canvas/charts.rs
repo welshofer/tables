@@ -622,6 +622,24 @@ pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
     Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref()).radial_column(c)
 }
 
+pub(super) fn has_numbers(p: &Project, c: &Chart) -> bool {
+    let plot = Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref());
+    if matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {
+        let Some(col) = plot.radial_column(c) else {
+            return false;
+        };
+        plot.rows
+            .iter()
+            .any(|r| plot.number(Pos::new(col, *r)).is_some_and(|n| n > 0.0))
+    } else {
+        plot.rows.iter().any(|r| {
+            plot.series
+                .iter()
+                .any(|col| plot.number(Pos::new(*col, *r)).is_some())
+        })
+    }
+}
+
 /// The rows a chart of these cells would show.
 #[cfg(test)]
 pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {

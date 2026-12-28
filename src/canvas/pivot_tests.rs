@@ -2211,7 +2211,8 @@ fn a_pivot_table_follows_what_is_a_heading_or_a_footer_and_what_is_missing() {
     assert_eq!(total(&w), "7");
     w.rt.update(|s, _| s.project_mut().selected = vec![i]);
     w.act("footer");
-    assert_eq!(total(&w), "3");
+    assert_eq!(total(&w), "7");
+    assert!(w.rt.state.project().tables[i].is_footer(4));
     w.rt.frame(FRAME);
     w.reveal_control("table-footer");
     w.rt.click("table-footer");

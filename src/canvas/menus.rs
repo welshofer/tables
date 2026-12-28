@@ -1406,8 +1406,15 @@ impl Canvas {
         let tables = self.styled_tables().to_vec();
         let p = self.project_mut();
         let on = tables.iter().all(|&i| get(&p.tables[i]));
-        for i in tables {
-            set(&mut p.tables[i], !on);
+        if id == "footer" {
+            if let Err(why) = p.set_footers(&tables, !on) {
+                self.notice = Some(why);
+                return;
+            }
+        } else {
+            for i in tables {
+                set(&mut p.tables[i], !on);
+            }
         }
         p.refresh();
     }

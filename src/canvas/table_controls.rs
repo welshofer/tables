@@ -247,12 +247,15 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             )
         }))
         .children(own.then(|| {
-            toggle(
-                "table-footer",
-                "Footer row",
-                |t| t.footer,
-                |t, on| t.footer = on,
-            )
+            let on = selected().all(|table| table.footer);
+            Checkbox::new(on)
+                .indeterminate(!on && selected().any(|table| table.footer))
+                .label("Footer Row")
+                .on_toggle(|s: &mut Canvas| s.toggle_setting("footer"))
+                .build(&kit)
+                .key("table-footer")
+                .w_full()
+                .h(24.0)
         }))
         .child(toggle(
             "table-banded",

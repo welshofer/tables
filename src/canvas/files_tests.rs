@@ -219,6 +219,7 @@ fn excel_cell(sheet: &str, col: char, row: usize) -> &str {
 
 #[test]
 fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
+    use crate::engine::VAlign;
     let (mut w, folder) = (Window::open(), Folder::new());
     let path = folder.file("Budget.xlsx", "Keep this");
     w.run("export-excel");
@@ -234,6 +235,11 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.rt.update(|s, _| {
         let mut t = Table::new("Q1 / Sales", Sheet::default());
         (t.cols, t.rows) = (2, 10);
+        (t.header_col, t.freeze_row, t.freeze_col, t.banded) = (true, true, true, true);
+        t.sheet.set_width(1, 150.0);
+        t.heights.insert(1, 42.0);
+        t.hidden_cols.insert(1);
+        t.hidden_rows.insert(3);
         let inputs = "TRUE|FALSE|1/5/2026|9:30 AM|  =x &<\"'\n\r\t\u{1}_x0001_\u{fffe}|'=literal|''quote|=1/0|=\"=cached\"";
         for (r, input) in inputs.split('|').enumerate() {
             t.sheet.enter(Pos::new(0, r as u32 + 1), input);
@@ -243,6 +249,9 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
             t.sheet.enter(Pos::new(1, r as u32 + 1), input);
         }
         t.sheet.restyle(Rect::cell(B2), |s| {
+            (s.bold, s.italic, s.underline, s.strike, s.wrap) = (true, true, true, true, true);
+            (s.color, s.fill) = (Some(Tint::White), Some(Tint::Green));
+            (s.size, s.align, s.valign) = (Some(20), Some(HAlign::Right), Some(VAlign::Top));
             s.format = Format::Menu(crate::engine::pattern::Pattern::new("12.5%\n25%"));
             s.decimals = Some(2);
         });
@@ -264,7 +273,7 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.keys("export to excel\n");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
-    let message = "Exported 4 tables to Budget.xlsx. Charts and text boxes aren’t included. Notes aren’t included. Highlighting isn’t included. Some formulas were exported as values. Table formatting, sizes, and hidden rows and columns aren’t included.";
+    let message = "Exported 4 tables to Budget.xlsx. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
     assert_eq!(said(&w), message);
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
@@ -274,11 +283,16 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     assert!(!parts["xl/worksheets/sheet4.xml"].contains("<f>"));
     assert!(parts["xl/workbook.xml"].contains("name=\"Q1 - Sales\" sheetId=\"3\" r:id=\"rId3\""));
     let sheet = &parts["xl/worksheets/sheet3.xml"];
-    let expected = r##"t="b"><v>1|t="b"><v>0|<c r="A4" s="1"|<c r="B2" s="4"|<v>46027</v>|_x005F_x0001_|_x0001_|_xFFFE_|&#10;&#13;&#9;|t="inlineStr"><is><t xml:space="preserve">=literal|&apos;quote|t="e"><f>1/0</f><v>#DIV/0!|t="str"><f>&quot;=cached&quot;</f><v>=cached|t="n"><v>2</v>|t="e"><v>#REF!|xml:space="preserve">  =x &amp;&lt;&quot;&apos;"##;
+    let expected = r##"xSplit="1" ySplit="1" topLeftCell="B2"|ht="42"|width="20" customWidth="1" hidden="1"|customHeight="1" hidden="1"|t="b"><v>1|t="b"><v>0|<c r="A4"|<c r="B2"|<v>46027</v>|_x005F_x0001_|_x0001_|_xFFFE_|&#10;&#13;&#9;|t="inlineStr"><is><t xml:space="preserve">=literal|&apos;quote|t="e"><f>1/0</f><v>#DIV/0!|t="str"><f>&quot;=cached&quot;</f><v>=cached|t="n"><v>2</v>|t="e"><v>#REF!|xml:space="preserve">  =x &amp;&lt;&quot;&apos;"##;
     for fragment in expected.split('|') {
         assert!(sheet.contains(fragment), "{fragment}");
     }
     assert!(sheet.contains("t=\"e\"><v>#NAME?"));
+    let style = &parts["xl/styles.xml"];
+    let expected = r##"<b val="1"/><i val="1"/><strike val="1"/><u val="single"/>|<sz val="20"/>|FF000000|FFFFFFFF|FFDFECFF|numFmtId="10"|formatCode="h:mm am/pm"|formatCode="mmm d, yyyy"|formatCode="$#,##0.00"|formatCode="&quot;€&quot;#,##0.00"|numFmtId="49"|horizontal="right" vertical="top" wrapText="1""##;
+    for fragment in expected.split('|') {
+        assert!(style.contains(fragment), "{fragment}");
+    }
 }
 
 #[test]
@@ -327,7 +341,7 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
         }
     }
     let live = r#"=SUMIFS(B1:B4,A1:A4,2,C1:C4,50)|=COUNTIFS(A1:A4,2,C1:C4,50)|=AVERAGEIFS(B1:B4,A1:A4,2,C1:C4,50)|=MAXIFS(B1:B4,A1:A4,2,C1:C4,50)|=MINIFS(B1:B4,A1:A4,2,C1:C4,50)|=LET(items,B1:B4,SUM(items))|=NETWORKDAYS(46027,46057,B1:B4)|=SUM(LET(items,B1:B4,items))|=XLOOKUP(2,A1:A4,B1:B4,"",0,-1)|=XMATCH(2,A1:A4,0,-1)|=TIMEVALUE("6:00 PM")|=FORMULATEXT(A10)|=COUNTIFS(A1:A4,"",C1:C4,60)|=IFERROR(INDEX(B1:B4,MATCH(99,A1:A4,0)),0)|=FORMULATEXT(A10:A11)|=COUNTIF(A14:A15,"*")|=COUNTIF(A14:A15,"")|=COUNTIFS(A14:A15,"")|=SUMIF(A14:A15,"",B14:B15)|=SUMIFS(B14:B15,A14:A15,"")|=COUNTIF(A16:A17,">100")|=SUMIF(A18:A200,"",B18:B200)|=MONTH(A7)|=IF(ISBLANK(A6),"",MONTH(A6))|=IF(ISBLANK(A6),"",TEXT(A6,"mmmm"))|=TEXT(A6,"0.00")|=TEXT(A6,"h:mm")|=TEXT(A7,"mmmm")|=TEXT(A6,"dddd")|=TEXT(A6,"mmm d;;")|=TEXT(A6,"ddd h:mm")|=TEXT(A6,"""Day:"" dddd")"#;
-    let values = r#"=SEARCH(A5,B5)|=DATEVALUE(A7)|=COUNTIFS(A1:A4,A6)|=INDEX(A1:B4,A9,1)|=XLOOKUP(2,A1:A4,B1:C4)|=CEILING(2.6,-2)|=FLOOR(-2.6,-2)|=LET(needle,A5,SEARCH(needle,B5))|=LET(items,B1:B4,items)+1|=hIsToRy::B2|=IFERROR(hIsToRy::B2,42)|=A13|=COUNTIF(A1:A200,"")|=COUNTIFS(A1:A200,"")|=TIMEVALUE(A8)|=IFERROR(SUMIFS(B1:B5,A1:A4,2),0)|=IFERROR(INDEX(A1:B1,,2),0)|=FORMULATEXT(A11)|=FORMULATEXT(A12)|=COUNTIF(A1:A200,"=")|=COUNTIF(A14:A15,"<>")|=COUNTIF(A14:A15,"=")|=FORMULATEXT(A13)|=SUMIF(A16:A17,450,B16:B17)|=COUNTIF(A16:A17,450)|=MONTH(A6)|=YEAR(A9)|=DAY(A6)|=TEXT(A6,"mmmm")|=IF(TRUE,"",MONTH(A6,A9))|=IF(TRUE,"",MONTH(A1:A4))"#;
+    let values = r#"=SEARCH(A5,B5)|=DATEVALUE(A7)|=COUNTIFS(A1:A4,A6)|=INDEX(A1:B4,A9,1)|=XLOOKUP(2,A1:A4,B1:C4)|=CEILING(2.6,-2)|=FLOOR(-2.6,-2)|=LET(needle,A5,SEARCH(needle,B5))|=LET(items,B1:B4,items)+1|=hIsToRy::B2|=IFERROR(hIsToRy::B2,42)|=A13|=COUNTIF(A1:A200,"")|=COUNTIFS(A1:A200,"")|=TIMEVALUE(A8)|=IFERROR(SUMIFS(B1:B5,A1:A4,2),0)|=IFERROR(INDEX(A1:B1,,2),0)|=FORMULATEXT(A11)|=FORMULATEXT(A12)|=COUNTIF(A1:A200,"=")|=COUNTIF(A14:A15,"<>")|=COUNTIF(A14:A15,"=")|=FORMULATEXT(A13)|=SUMIF(A16:A17,450,B16:B17)|=COUNTIF(A16:A17,450)|=MONTH(A6)|=YEAR(A9)|=DAY(A6)|=TEXT(A6,"mmmm")|=IF(TRUE,"",MONTH(A6,A9))|=IF(TRUE,"",MONTH(A1:A4))|=TEXT(A6,"mmm hh:mm")"#;
     let cases: Vec<_> = formulas
         .split('|')
         .chain(live.split('|'))
@@ -337,6 +351,7 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
     for (r, (input, _)) in cases.iter().enumerate() {
         t.sheet.enter(Pos::new(3, r as u32), input);
     }
+
     let mut broken = Table::new("hIsToRy", Sheet::default());
     broken.failed = true;
     broken.sheet.enter(Pos::new(0, 0), "Pivot unavailable");
@@ -372,4 +387,131 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
         missed.is_empty() && !clipped_total,
         "{missed:?}; clipped total: {clipped_total}"
     );
+}
+
+#[test]
+fn excel_shared_style_records_and_row_height_limits_prevent_repaired_files() {
+    use crate::engine::pattern::Pattern;
+    let mut t = Table::new("Limits", Sheet::default());
+    (t.cols, t.rows) = (20, 11);
+    for i in 0..200 {
+        let at = Pos::new(i % 20, i / 20);
+        t.sheet.enter(at, "1");
+        let format = Format::Custom(Pattern::new(&format!("\"unit{i}\"0")));
+        t.sheet.restyle(Rect::cell(at), |s| s.format = format);
+    }
+    t.heights.insert(0, 409.0);
+    let mut p = Project::new("Test".into(), vec![t]);
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    let styles = &parts["xl/styles.xml"];
+    assert!(styles.contains("numFmts count=\"200\""));
+    assert!(styles.contains("fonts count=\"1\"") && styles.contains("fills count=\"3\""));
+    p.tables[0].heights.insert(0, 410.0);
+    assert!(xlsx::workbook(&p).err().is_some_and(|e| e.contains("409")));
+    p.tables[0].heights.clear();
+    let at = Pos::new(0, 10);
+    p.tables[0].sheet.enter(at, "1");
+    let extra = Format::Custom(Pattern::new("\"extra\"0"));
+    p.tables[0]
+        .sheet
+        .restyle(Rect::cell(at), |s| s.format = extra);
+    p.recalculate();
+    assert!(xlsx::workbook(&p).err().is_some_and(|e| e.contains("200")));
+}
+
+#[test]
+fn excel_number_formats_preserve_small_values_empty_currency_and_minute_precision() {
+    let mut t = Table::new("Amounts", Sheet::default());
+    t.sheet.enter(Pos::new(0, 0), "1E-8");
+    t.sheet
+        .restyle(Rect::cell(Pos::new(0, 0)), |s| s.format = Format::Number);
+    t.sheet
+        .restyle(Rect::new(Pos::new(1, 0), Pos::new(1, 2)), |s| {
+            s.format = Format::Currency
+        });
+    t.sheet.enter(B2, "12.34");
+    t.sheet
+        .restyle(Rect::cell(Pos::new(1, 2)), |s| s.decimals = Some(0));
+    t.sheet.enter(Pos::new(2, 0), "1/1/1970 00:01");
+    t.sheet
+        .restyle(Rect::cell(Pos::new(2, 0)), |s| s.format = Format::Date);
+    let p = Project::new("Test".into(), vec![t]);
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    let (sheet, styles) = (&parts["xl/worksheets/sheet1.xml"], &parts["xl/styles.xml"]);
+    let format = |col, row| {
+        let c = excel_cell(sheet, col, row);
+        let i = c
+            .split_once("s=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+            .parse::<usize>()
+            .unwrap();
+        let xf = styles
+            .split_once("<cellXfs ")
+            .unwrap()
+            .1
+            .split("<xf ")
+            .nth(i + 1)
+            .unwrap();
+        xf.split_once("numFmtId=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0
+    };
+    assert_eq!(format('A', 1), "0");
+    assert_eq!(format('B', 1), format('B', 2));
+    assert_ne!(format('B', 1), format('B', 3));
+    assert!(styles.contains("formatCode=\"$#,##0.00\""));
+    assert!(styles.contains("formatCode=\"mmm d, yyyy h:mm am/pm\""));
+}
+
+#[test]
+fn excel_font_and_fill_limits_are_checked_across_the_workbook() {
+    let mut t = Table::new("Fonts", Sheet::default());
+    (t.cols, t.rows, t.sheet.header) = (20, 27, false);
+    for i in 0..512 {
+        let at = Pos::new(i % 20, i / 20);
+        t.sheet.enter(at, "1");
+        t.sheet.restyle(Rect::cell(at), |s| {
+            (s.bold, s.italic, s.underline, s.strike) =
+                (i & 1 != 0, i & 2 != 0, i & 4 != 0, i & 8 != 0);
+            s.size = Some(6 + (i / 16) as u8);
+        });
+    }
+    let mut p = Project::new("Test".into(), vec![t]);
+    assert!(xlsx::workbook(&p).is_ok());
+    let at = Pos::new(12, 25);
+    p.tables[0].sheet.enter(at, "1");
+    p.tables[0]
+        .sheet
+        .restyle(Rect::cell(at), |s| s.size = Some(38));
+    p.recalculate();
+    assert!(xlsx::workbook(&p).err().is_some_and(|e| e.contains("512")));
+    let mut t = Table::new("Fills", Sheet::default());
+    (t.cols, t.rows) = (20, 20);
+    let colors = Tint::shades()
+        .chain(Tint::ALL)
+        .chain([Tint::Black, Tint::White])
+        .take(254);
+    for (i, tint) in colors.enumerate() {
+        t.sheet
+            .restyle(Rect::cell(Pos::new(i as u32 % 20, i as u32 / 20)), |s| {
+                s.fill = Some(tint)
+            });
+    }
+    let mut p = Project::new("Test".into(), vec![t]);
+    assert!(xlsx::workbook(&p).is_ok());
+    (p.tables[0].banded, p.tables[0].footer) = (true, true);
+    p.tables.extend(Tint::ALL.map(|tint| {
+        let mut t = Table::new("Colors", Sheet::default());
+        (t.tint, t.banded, t.footer) = (tint, true, true);
+        t
+    }));
+    p.recalculate();
+    assert!(xlsx::workbook(&p).err().is_some_and(|e| e.contains("256")));
 }

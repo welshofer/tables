@@ -7,6 +7,7 @@ use rune::{
     Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::ScrollBar;
+use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -117,6 +118,19 @@ struct Match {
 enum Object {
     Table(usize),
     Chart(usize),
+    Missing(bool, Uuid),
+}
+
+struct HeldProject {
+    by_name: bool,
+    expanded: bool,
+    objects: Vec<(bool, Uuid)>,
+}
+
+pub(super) struct Hold {
+    query: String,
+    until: f64,
+    projects: HashMap<Uuid, HeldProject>,
 }
 
 fn chart_name(s: &Canvas, i: usize, j: usize) -> &str {
@@ -133,6 +147,37 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
         .iter()
         .enumerate()
         .filter_map(move |(i, project)| {
+            if let Some(hold) = s.sidebar_hold.as_ref().filter(|h| h.query == q) {
+                let held = hold.projects.get(&project.id)?;
+                let objects: HashMap<_, _> = project
+                    .tables
+                    .iter()
+                    .enumerate()
+                    .map(|(j, t)| (t.id, Object::Table(j)))
+                    .chain(
+                        project
+                            .charts
+                            .iter()
+                            .enumerate()
+                            .map(|(j, c)| (c.id, Object::Chart(j))),
+                    )
+                    .collect();
+                return Some(Match {
+                    project: i,
+                    by_name: held.by_name,
+                    expanded: held.expanded,
+                    objects: held
+                        .objects
+                        .iter()
+                        .map(|&(chart, id)| {
+                            objects
+                                .get(&id)
+                                .copied()
+                                .unwrap_or(Object::Missing(chart, id))
+                        })
+                        .collect(),
+                });
+            }
             let by_name = q.is_empty() || project.name.to_lowercase().contains(&q);
             // Searching reveals matches without changing saved disclosure state.
             let expanded = if q.is_empty() {
@@ -184,6 +229,7 @@ fn search(s: &Canvas, t: &Theme) -> El {
         .h_full()
         .on_edit(|s: &mut Canvas| &mut s.search)
         .on_input_change(|s: &mut Canvas, tx: &mut Tx| {
+            s.sidebar_hold = None;
             s.search_collapsed.clear();
             tx.scroll_to_instant("canvas-list", 0.0, 0.0);
         })
@@ -202,6 +248,7 @@ fn search(s: &Canvas, t: &Theme) -> El {
                     let (id, chart) = match hit.objects[0] {
                         Object::Table(j) => (p.tables[j].id, false),
                         Object::Chart(j) => (p.charts[j].id, true),
+                        Object::Missing(chart, id) => (id, chart),
                     };
                     s.open_object(p.id, id, chart, tx);
                 }
@@ -232,6 +279,7 @@ fn search(s: &Canvas, t: &Theme) -> El {
             .child(icon(&icons::CLOSE, 13.0).color(t.muted))
             .on_press(|s: &mut Canvas, tx: &mut Tx| {
                 s.search.clear();
+                s.sidebar_hold = None;
                 s.search_collapsed.clear();
                 tx.scroll_key_to(format!("project-{}", s.current), 0.0);
             }),
@@ -260,10 +308,23 @@ fn entry(s: &Canvas, t: &Theme, hit: Match) -> El {
                 Object::Table(j) if i == s.current => format!("jump-table-{j}").into(),
                 Object::Table(j) => format!("jump-table-{i}-{j}").into(),
                 Object::Chart(j) => format!("jump-chart-{}", s.projects[i].charts[j].id).into(),
+                Object::Missing(true, id) => format!("jump-chart-{id}").into(),
+                Object::Missing(false, id) => format!("jump-table-removed-{id}").into(),
             },
             move |s: &Canvas, r| match rows[r] {
                 Object::Table(j) => table_row(s, &theme, i, j),
                 Object::Chart(j) => chart_row(s, &theme, i, j),
+                Object::Missing(chart, id) => {
+                    let project = s.projects[i].id;
+                    el().role("button")
+                        .label("This object isn’t there any more.")
+                        .h(ROW_HEIGHT)
+                        .w_full()
+                        .focusable(true)
+                        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                            s.open_object(project, id, chart, tx)
+                        })
+                }
             },
         );
     col().w_full().child(header).child(tables)
@@ -290,6 +351,7 @@ fn disclosure(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         .press(t.press)
         .child(icon(glyph, 12.0).color(t.secondary))
         .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.sidebar_hold = None;
             let project = &mut s.projects[i];
             if s.search.text.trim().is_empty() {
                 project.tables_expanded = !expanded;
@@ -501,7 +563,26 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
                 .font(font(12.5, if active { 600.0 } else { 400.0 }))
                 .color(if active { t.text } else { t.secondary }),
         )
-        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.open_object(project, id, true, tx))
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.hold_sidebar(tx);
+            s.open_object(project, id, true, tx);
+        })
+        .preserve_focus_on_press(s.renaming.is_some())
+        .on_double_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.sidebar_hold = None;
+            let Some((p, j)) = s.object_at(project, id, true, tx) else {
+                return;
+            };
+            if p != s.current {
+                s.switch_project(p, tx);
+            }
+            s.open_object(project, id, true, tx);
+            if s.project().charts[j].kind == ChartKind::Text {
+                s.edit_text(tx);
+            } else {
+                s.rename(Rename::Chart(j), tx);
+            }
+        })
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.chart_menu(project, id, at, tx));
     if active {
         return item.current(Current::True);
@@ -510,6 +591,63 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
 }
 
 impl Canvas {
+    fn hold_sidebar(&mut self, tx: &mut Tx) {
+        // A first click can commit a draft or cancel a preview and otherwise move the next target.
+        let query = self.search.text.trim().to_lowercase();
+        if query.is_empty() {
+            return;
+        }
+        let until = tx.clock() + 2.0 * tx.double_click_interval();
+        if let Some(hold) = &mut self.sidebar_hold
+            && hold.query == query
+            && hold.until >= tx.clock()
+        {
+            hold.until = until;
+        } else {
+            self.sidebar_hold = None;
+            let projects = matching(self)
+                .map(|hit| {
+                    let p = &self.projects[hit.project];
+                    let objects = hit
+                        .objects
+                        .iter()
+                        .map(|&object| match object {
+                            Object::Table(j) => (false, p.tables[j].id),
+                            Object::Chart(j) => (true, p.charts[j].id),
+                            Object::Missing(chart, id) => (chart, id),
+                        })
+                        .collect();
+                    (
+                        p.id,
+                        HeldProject {
+                            by_name: hit.by_name,
+                            expanded: hit.expanded,
+                            objects,
+                        },
+                    )
+                })
+                .collect();
+            self.sidebar_hold = Some(Hold {
+                query,
+                until,
+                projects,
+            });
+        }
+        tx.wake_at(until);
+    }
+
+    pub(super) fn release_sidebar(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let Some(hold) = &self.sidebar_hold else {
+            return false;
+        };
+        if clock >= hold.until {
+            self.sidebar_hold = None;
+            return true;
+        }
+        tx.wake_at(hold.until);
+        false
+    }
+
     /// Duplicates or deletes the open canvas.
     pub(super) fn canvas_action(&mut self, id: &str, tx: &mut Tx) {
         project_pick(self, self.current, Some(id), tx);

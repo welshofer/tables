@@ -756,7 +756,8 @@ impl Canvas {
         #[cfg(target_os = "macos")]
         self.live_start();
         let hushed = self.hush(clock, tx);
-        self.autosave(clock, tx) || hushed || moved || made_way
+        let released = self.release_sidebar(clock, tx);
+        self.autosave(clock, tx) || hushed || moved || made_way || released
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {

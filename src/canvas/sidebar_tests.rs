@@ -563,6 +563,8 @@ fn sidebar_object_menus_voiceover_and_shift_f10_reach_the_same_menu() {
         rt.frame(FRAME);
         menu_pick(&mut rt, "duplicate");
         assert_eq!(rt.state.project().charts.len(), 3);
+        // This is another selection click, not the newly supported double-click.
+        rt.frame(1.0);
         rt.click(&chart_key(&rt, 0, i));
         rt.frame(FRAME);
         let mut event: rune::KeyEvent = Key::Function(10).into();
@@ -608,4 +610,139 @@ fn sidebar_object_menus_overview_reopens_source_without_replacing_the_range() {
     rt.frame(FRAME);
     assert_eq!(rt.state.project().zoom, 1.0);
     assert_eq!(rt.state.chart_data, pending);
+}
+
+fn clicks_window() -> Runtime<Canvas> {
+    let mut rt = objects_window();
+    rt.state.project_mut().charts[0].table = 0;
+    rt.state.project_mut().charts[0].title = None;
+    rt.state.project_mut().charts[1].title = Some("Revenue notes".into());
+    rt.click(&chart_key(&rt, 0, 0));
+    rt.frame(FRAME);
+    rt.click("chart-edit");
+    rt.frame(FRAME);
+    let (x, y) = rt.find("table-1-A1").unwrap();
+    let (end_x, end_y) = rt.find("table-1-C3").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(end_x, end_y);
+    rt.frame(FRAME);
+    rt.pointer_up(end_x, end_y);
+    rt.frame(FRAME);
+    rt.click("canvas-search");
+    rt.key(Key::Text("Revenue".into()).into());
+    rt.frame(FRAME);
+    rt
+}
+
+#[test]
+fn sidebar_object_clicks_keep_the_target_when_a_preview_is_canceled() {
+    let mut rt = clicks_window();
+    let (x, y) = rt.find(&chart_key(&rt, 0, 1)).unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.project().words(), Some(1));
+    assert!(rt.state.wording.is_some());
+    rt.key(Key::Text("Edited".into()).into());
+    rt.key(Key::Escape.into());
+    rt.frame(FRAME);
+    assert_eq!(
+        rt.state.project().charts[1].title.as_deref(),
+        Some("Edited")
+    );
+    assert!(rt.state.project().charts[0].title.is_none());
+}
+
+#[test]
+fn sidebar_object_clicks_keep_the_target_when_another_text_draft_is_kept() {
+    let mut rt = objects_window();
+    rt.update(|s, tx| {
+        s.project_mut().charts[1].title = Some("Plan A".into());
+        s.duplicate_objects(tx);
+        s.project_mut().charts[2].title = Some("Plan B".into());
+        s.duplicate_objects(tx);
+        s.project_mut().charts[3].title = Some("Plan C".into());
+    });
+    rt.frame(FRAME);
+    rt.click("canvas-search");
+    rt.key(Key::Text("Plan".into()).into());
+    rt.frame(FRAME);
+    let key = chart_key(&rt, 0, 1);
+    choose(&mut rt, &key, "edit-object");
+    rt.key(Key::Text("Done".into()).into());
+    rt.frame(FRAME);
+    let (x, y) = rt.find(&chart_key(&rt, 0, 2)).unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.project().words(), Some(2));
+    assert_eq!(rt.state.wording.as_ref().unwrap().text.text, "Plan B");
+    assert_eq!(rt.state.project().charts[1].title.as_deref(), Some("Done"));
+}
+
+#[test]
+fn sidebar_object_clicks_release_results_and_accept_a_new_query() {
+    let mut rt = clicks_window();
+    let chart = chart_key(&rt, 0, 0);
+    rt.click(&chart_key(&rt, 0, 1));
+    rt.frame(FRAME);
+    assert!(rt.find(&chart).is_none());
+    rt.frame(4.0);
+    rt.frame(FRAME);
+    assert!(rt.find(&chart).is_some());
+    rt.click("canvas-search");
+    rt.key(Key::Command('a').into());
+    rt.key(Key::Text("Summary".into()).into());
+    rt.frame(FRAME);
+    assert!(rt.find(&chart).is_none());
+    assert!(rt.find("jump-table-1").is_some());
+    let mut rt = clicks_window();
+    let key = chart_key(&rt, 0, 1);
+    rt.click(&key);
+    rt.frame(FRAME);
+    rt.update(|s, _| {
+        s.project_mut().charts.remove(1);
+        s.project_mut().chart = None;
+    });
+    rt.frame(FRAME);
+    rt.click(&key);
+    rt.frame(FRAME);
+    assert_eq!(rt.state.notice, Some("This object isn’t there any more."));
+    assert_eq!(rt.state.project().charts.len(), 1);
+}
+
+#[test]
+fn sidebar_object_clicks_keep_the_target_when_a_chart_title_draft_is_kept() {
+    let mut rt = window();
+    rt.click("jump-table-0");
+    rt.update(|s, tx| {
+        s.act("add-chart", tx);
+        s.project_mut().charts[0].title = Some("Plan A".into());
+        s.duplicate_objects(tx);
+        s.project_mut().charts[1].title = Some("Plan B".into());
+        s.duplicate_objects(tx);
+        s.project_mut().charts[2].title = Some("Plan C".into());
+    });
+    rt.frame(FRAME);
+    rt.click("canvas-search");
+    rt.key(Key::Text("Plan".into()).into());
+    rt.frame(FRAME);
+    let key = chart_key(&rt, 0, 0);
+    choose(&mut rt, &key, "rename-chart");
+    rt.key(Key::Text("Final".into()).into());
+    rt.frame(FRAME);
+    let (x, y) = rt.find(&chart_key(&rt, 0, 1)).unwrap();
+    for _ in 0..2 {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(FRAME);
+    }
+    assert_eq!(rt.state.project().chart, Some(1));
+    assert!(rt.state.renaming == Some(Rename::Chart(1)));
+    assert_eq!(rt.state.title.text, "Plan B");
+    assert_eq!(rt.state.project().charts[0].title.as_deref(), Some("Final"));
 }

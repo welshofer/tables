@@ -38,6 +38,31 @@ impl Drop for Workspace {
 }
 
 #[test]
+fn sidebar_object_clicks_rename_undo_and_reopen() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.run("add-chart");
+    w.run("add-text");
+    w.keys("Plan\x1b");
+    let key = format!("jump-chart-{}", w.rt.state.project().charts[0].id);
+    let (x, y) = w.at(&key);
+    for _ in 0..2 {
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_up(x, y);
+        w.rt.frame(FRAME);
+    }
+    assert!(w.rt.state.renaming == Some(Rename::Chart(0)));
+    w.keys("Sales\n");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().chart_title(0), "Revenue");
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().chart_title(0), "Sales");
+}
+
+#[test]
 fn autosave_restores_the_view_styles_and_live_formulas_without_a_close_event() {
     let file = Workspace::new();
     let mut w = file.open();

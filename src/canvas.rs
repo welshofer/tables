@@ -508,6 +508,7 @@ struct Canvas {
     sidebar: bool,
     search: TextEdit,
     search_collapsed: std::collections::HashSet<Uuid>,
+    sidebar_hold: Option<sidebar::Hold>,
     find: find::Find,
     quick: Option<crate::quick::Quick>,
     /// The next choice for a cell with a menu.
@@ -628,6 +629,7 @@ impl Canvas {
             sidebar: true,
             search: TextEdit::new(""),
             search_collapsed: Default::default(),
+            sidebar_hold: None,
             find: Default::default(),
             quick: None,
             choice: TextEdit::new(""),

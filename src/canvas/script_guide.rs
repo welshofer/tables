@@ -3,13 +3,17 @@
 use super::Canvas;
 use crate::theme::{Theme, font};
 use crate::ui;
-use rune::{Align, El, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, Side, Tx, col, row, text};
+use rune::{
+    Align, El, Key, KeyEvent, LiveRegion, Mods, ScrollSpec, Side, Span, Tx, col, rich, row, text,
+};
 use rune_kit::ScrollBar;
 use uuid::Uuid;
 
 struct Section {
     title: String,
     text: String,
+    /// Where names from scripts stand in the text.
+    names: Vec<[usize; 2]>,
     code: String,
 }
 
@@ -31,9 +35,11 @@ impl Panel {
                 let (title, body) = section.split_once('\n')?;
                 let (words, example) = body.split_once("```js\n")?;
                 let (code, _) = example.split_once("\n```")?;
+                let (text, names) = named(words.trim());
                 Some(Section {
                     title: title.trim().into(),
-                    text: words.split_whitespace().collect::<Vec<_>>().join(" "),
+                    text,
+                    names,
                     code: code.into(),
                 })
             })
@@ -46,6 +52,18 @@ impl Panel {
     }
 }
 
+/// Text without its backticks, and what stood between them.
+fn named(words: &str) -> (String, Vec<[usize; 2]>) {
+    let (mut text, mut names) = (String::new(), vec![]);
+    for (i, part) in words.split('`').enumerate() {
+        if i % 2 == 1 {
+            names.push([text.len(), text.len() + part.len()]);
+        }
+        text.push_str(part);
+    }
+    (text, names)
+}
+
 impl Canvas {
     pub(super) fn show_script_guide(&mut self, tx: &mut Tx) {
         let focus = self.quick_focus.take().or_else(|| {
@@ -56,7 +74,7 @@ impl Canvas {
                 .map(|key| (key, tx.focus_visible()))
         });
         self.script_guide = Some(Panel::new(focus, self.project().id));
-        tx.focus("scripting-guide-list", true);
+        tx.focus("scripting-guide-list", false);
         tx.instant();
     }
 }
@@ -108,7 +126,9 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(16.0)
+        .px(8.0)
+        .pt(3.0)
+        .gap(20.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -117,7 +137,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         let copy = ui::button(t, &format!("guide-copy-{i}"), "Copy")
             .label(format!("Copy {} Example", section.title))
             .help("Copy this example without running it")
-            .px(8.0)
+            .px(10.0)
+            .fill(t.field)
             .child(text("Copy").font(font(12.0, 400.0)).color(t.text))
             .on_press(move |s: &mut Canvas, tx: &mut Tx| copy(s, i, tx))
             .on_key(move |s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx| {
@@ -143,18 +164,25 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                     .wrap(),
             )
             .child(copy);
+        let name = |[start, end]: [usize; 2]| Span {
+            start: start as u32,
+            end: end as u32,
+            mono: true,
+            size: Some(12.0),
+            ..Span::default()
+        };
+        let names = section.names.iter().copied().map(name).collect();
         list = list.child(
             col()
                 .w_full()
                 .gap(8.0)
                 .child(heading)
                 .child(
-                    text(&section.text)
+                    rich(&section.text, names)
                         .key(format!("guide-text-{i}"))
                         .font(font(13.0, 400.0))
                         .color(t.text)
-                        .w_full()
-                        .wrap(),
+                        .w_full(),
                 )
                 .child(
                     text(&section.code)
@@ -172,7 +200,10 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     }
     let done = ui::button(t, "guide-done", "Done")
         .px(10.0)
-        .child(text("Done").font(font(13.0, 400.0)).color(t.text))
+        .min_w(72.0)
+        .default_button()
+        .fill(t.accent)
+        .child(text("Done").font(font(13.0, 600.0)).color(t.on_accent))
         .help("Close Scripting Guide (Escape)")
         .on_press(dismiss)
         .on_key(|s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx| {
@@ -191,7 +222,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             .anchored("toolbar", Side::Bottom, Align::Center, 6.0)
             .modal_tx(true, dismiss)
             .size(740.0_f32.min(w - 24.0), (h - 112.0).min(600.0))
-            .padding(16.0)
+            .px(8.0)
+            .py(16.0)
             .on_key(key)
             .child(
                 col()
@@ -201,10 +233,11 @@ pub(super) fn view(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                     .child(
                         text("Scripting Guide")
                             .font(font(16.0, 600.0))
-                            .color(t.text),
+                            .color(t.text)
+                            .px(8.0),
                     )
                     .child(list.scroll_bar(&ui::kit(t)))
-                    .child(row().w_full().justify_end().child(done)),
+                    .child(row().w_full().px(8.0).justify_end().child(done)),
             ),
     )
 }

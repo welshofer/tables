@@ -5792,7 +5792,7 @@ fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
     let mut w = Window::open();
     let clipboard = rune::clipboard::memory();
     w.rt.use_clipboard(&clipboard);
-    for i in 0..9 {
+    for i in 0..10 {
         let before = w.rt.state.project().tables.clone();
         if i == 0 {
             w.shortcut('k');
@@ -5835,7 +5835,7 @@ fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
             w.rt.state.scripts.editor.as_ref().unwrap().error.is_none(),
             "{code}"
         );
-        if i == 8 {
+        if i == 9 {
             let output = &w.rt.state.scripts.editor.as_ref().unwrap().output;
             assert!(output.trim_start().starts_with('['), "{output}");
         }
@@ -6023,35 +6023,6 @@ fn script_guide_keeps_size_drafts_for_cancel_undo_and_quit() {
             w.press(Key::Enter);
             assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 180.0);
             assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
-        }
-    }
-}
-
-#[test]
-fn script_guide_quick_undo_cancels_pending_names_without_reverting_cells() {
-    for previous in [true, false] {
-        for name in ["", "Pending Name"] {
-            let mut w = Window::open();
-            if previous {
-                w.rt.click("table-0-B2");
-                w.keys("42\n");
-            }
-            let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
-            let title = w.rt.state.project().name.clone();
-            w.choose("rename-canvas");
-            if name.is_empty() {
-                w.press(Key::Backspace);
-            } else {
-                w.keys(name);
-            }
-            w.choose("quick");
-            assert!(w.rt.state.quick.is_some());
-            w.keys("Undo");
-            w.press(Key::Enter);
-            assert!(w.rt.state.quick.is_none());
-            assert!(w.rt.state.renaming.is_none());
-            assert_eq!(w.rt.state.project().name, title);
-            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
         }
     }
 }

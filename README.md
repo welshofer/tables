@@ -491,12 +491,12 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
-MCP reading tools describe their result fields with `outputSchema` and return the same JSON as `structuredContent`, alongside the unchanged text reply. Pictures keep their image block and put only metadata in structured content. Every Canvas tool has a readable title and hints for reading, destructive changes and repeatability; replacing or clearing content and formatting is marked destructive. `format_table` is not safe to retry by name after renaming: use table ids. Opening a canvas is not read-only. `read_script_output` can consume chunks, so that entire tool requires Read and Change rather than promising read-only access.
-
 Use `show_canvas` to get a PNG of a canvas, table or chart at a chosen pixel size. It fits the app’s real views in light mode without opening a window or changing your camera, data or undo; large canvases use the overview. Close Edit Data before requesting a picture; graphics failures return an error rather than closing the app. MCP returns an image block and metadata, while scripts and the command line return the PNG as base64 in `data`. Pictures are made in memory, not in the source folder or the folder where the app was started.
 
 Choose Help > Agents… to allow local agents to Read and Change (the default), Read Only, or turn them Off on this Mac. Read Only also prevents switching canvases; agents can inspect an inactive table by its id without moving your view. The setting is saved separately from canvases, takes effect on the next call, and hides disallowed tools. The panel works with Tab, Space and Escape; unreadable settings disable agent access rather than replacing the file.
 Access choices share one segmented control; the panel fits its contents and scrolls longer lists, with **Done** always at the bottom right. Return finishes without changing access; Space activates a focused segment.
+
+Tools that read describe their results (`outputSchema`) and return them as `structuredContent` as well as text; a picture comes as an image with its name and size. Every tool has a title and says whether it only reads, whether it can replace or delete something, and whether it is safe to repeat. `format_table` isn’t safe to repeat by name once it renamed the table, so use its id.
 
 The same panel can connect Claude Desktop and an existing Codex configuration, keeping the classic Tables connection and other settings. It backs up each existing file before changing it and never replaces unreadable or malformed settings, unresolved settings links, or a connection whose server fields changed meanwhile. Open Codex once to create its configuration first. Restart the assistant afterward. Copy Command supplies the local MCP command for Claude Code, Cursor, VS Code, Copilot and other assistants; those configurations are not edited automatically.
 
@@ -609,7 +609,7 @@ Choose **Help → Scripting Guide**, or find it in Quick Actions, to read and co
 <!-- scripting-guide:start -->
 #### Run and Output
 
-Choose Scripts → New Script…, paste an example and choose Run (Command-R). All changes of one app run are one undo step; Stop or Escape interrupts it. print writes a line and prints objects as JSON; args holds Terminal arguments. Examples use the first table on the open canvas. Check names and ranges before running an example that writes.
+Choose Scripts → New Script…, paste an example and choose Run (Command-R). `print` writes a line and shows objects as JSON; `args` holds the arguments given in Terminal. All changes of one run are one undo step, and Stop or Escape ends it. The examples use the first table on the open canvas, so check names and ranges before you run one that writes.
 
 ```js
 print("Hello from Tables.");
@@ -618,7 +618,7 @@ print("Arguments:", args);
 
 #### Canvases and Charts
 
-canvas is the open canvas. canvases gives a fresh list with names, ids, tables, charts and an open flag. canvasNamed finds a canvas by name or id; use an id if several have the same name. A canvas’s tables and charts are fresh lists. Charts have ids and titles; use tools for chart changes.
+`canvas` is the open canvas, and `canvases` lists all of them with their names, ids and which one is `open`. `canvasNamed` finds one by name or id; use the id if several have the same name. `tables` lists its tables, `objects` its charts, function plots and text with their ids, kinds and titles, and `charts` just the titles. Every list is a fresh one. Change charts with `tool`, described below.
 
 ```js
 for (const page of canvases) {
@@ -626,12 +626,22 @@ for (const page of canvases) {
 }
 const page = canvasNamed(canvas.id);
 print(page.tables.map(table => table.name));
-print(page.charts.map(chart => [chart.title, chart.id]));
+print(page.objects.map(object => [object.kind, object.title, object.id]));
+```
+
+#### Function Plots
+
+`canvas.addPlot` draws one to six functions of x. `xRange` sets both ends of the x axis; in `yRange`, `null` keeps an end automatic. The new plot is in `objects`, too.
+
+```js
+const plot = canvas.addPlot(["sin(x)", "cos(x)"],
+    {xRange: [-5, 5], yRange: [-2, null], title: "Waves"});
+print(plot.id, plot.title);
 ```
 
 #### Tables
 
-canvas.table finds a table by name or id. A table has a name, id, size and used range; pivot_of identifies a pivot source when present. Reads include the whole table, even if it is large. Use fresh lists after changing objects.
+`canvas.table` finds a table by name or id. A table has a `name`, an `id`, a `size` and the range in use, `used`; `pivot_of` names the source of a pivot table. Tables are read whole, however large they are. Get fresh lists after you change something.
 
 ```js
 const table = canvas.table(canvas.tables[0].id);
@@ -642,7 +652,7 @@ print(table.rows.slice(0, 2));
 
 #### Cells
 
-table.cell gives a single cell. value is its number, text, true, false or null; text is the displayed text and cannot be set. Dates are ISO text such as “2026-03-01”; a timestamp needs a time after the T. Set value as if typing: “=A2*2” is a formula, “12%” a percentage and an apostrophe keeps text literal. input gives exact-copy text; setting it preserves the value or formula regardless of the cell’s format. Set value to null to empty a cell.
+`cell` gives a single cell. Its `value` is a number, text, `true`, `false` or `null`, and `text` is what the cell shows, which can’t be set. Dates are text such as “2026-03-01”; a timestamp needs a time after the T. Setting `value` works like typing: “=A2*2” is a formula, “12%” a percentage, and an apostrophe keeps text as it is. `null` empties the cell. `input` is what was typed; set it to copy a value or formula exactly, whatever the cell’s format.
 
 ```js
 const cell = canvas.tables[0].cell("B2");
@@ -653,7 +663,7 @@ print(cell.value);
 
 #### Ranges
 
-table.range gives a rectangle such as B2:C3. values is a list of rows; inputs gives exact-copy text in the same shape. Set either with rows that fit the rectangle. Numbers are values, not formatted text. clear empties the cells while keeping formatting and notes.
+`range` gives a rectangle such as B2:C3. `values` is a list of rows, and `inputs` has what was typed in the same shape. Set either with rows that fit the rectangle. Numbers are values, not formatted text. `clear` empties the cells and keeps their formatting and notes.
 
 ```js
 const cells = canvas.tables[0].range("B2:C3");
@@ -664,7 +674,7 @@ print(cells.inputs);
 
 #### Headings and Records
 
-header gives the displayed headings. columns lists full-column ranges with a name; find locates one by heading or letter, including the header and footer. Empty or repeated headings use column letters as keys. rows contains one object per record and excludes declared header and footer rows. add accepts an object by heading or a list of rows. Omitted headings keep formulas shared by earlier rows; an explicit empty string or null stays blank.
+`header` has the headings as shown. `columns` lists whole columns with their `name`, and `find` finds one by heading or letter; both include the header and footer. `rows` gives one object per row, without header and footer, using the headings as names. Empty or repeated headings use column letters. `add` takes an object by heading or a list of rows. Headings you leave out keep the formulas shared by the rows above; an empty string or `null` stays blank.
 
 ```js
 const table = canvas.tables[0];
@@ -676,7 +686,7 @@ table.add({[first.name]: "New Record"});
 
 #### Create a Table
 
-canvas.addTable creates a named table from rows of values. header and footer are optional true or false settings. Choose a name not already on the canvas; this example finds a fresh name. Text values count as typed, so prefix formula-like literal text with an apostrophe.
+`canvas.addTable` makes a table from a name and rows of values. `header` and `footer` can be `true` or `false`. The name must be a new one, which this example finds. Text counts as typed, so put an apostrophe before text that looks like a formula.
 
 ```js
 const names = canvas.tables.map(table => table.name.toLowerCase());
@@ -689,7 +699,7 @@ print(table.name);
 
 #### Familiar Method Names
 
-getTable and getTables are equivalent to table and tables. getRange and getCell match range and cell. getValues, setValues, getValue and setValue match values and value; getInputs and setInputs match inputs. getDisplayValues and getDisplayValue read displayed text. clearContent matches clear, and addRows matches add. Set methods return the range for chaining.
+Names from other spreadsheets work, too: `getTable`, `getTables`, `getRange` and `getCell` are `table`, `tables`, `range` and `cell`. `getValues`, `setValues`, `getValue` and `setValue` are `values` and `value`, `getInputs` and `setInputs` are `inputs`, and `getDisplayValues` and `getDisplayValue` give the text shown. `clearContent` is `clear`, and `addRows` is `add`. The set methods return the range, so calls can be chained.
 
 ```js
 const table = canvas.getTable(canvas.getTables()[0].id);
@@ -700,7 +710,7 @@ print(table.getCell("B2").getValue());
 
 #### Tools and Errors
 
-tool runs an agent tool with a name and a JSON object. Use Terminal’s tools command to list available actions such as inserting rows, sorting, formatting and adding charts. summarize_table reads grouped totals without changing the canvas. Use try and catch to handle a tool error; an unhandled error stops a script and shows its line below the editor. After an error with changes, choose Keep Changes or Undo Changes. An error in a written formula stays in that cell. JavaScript has no direct access to files, the network or other programs. In Terminal, use tables --canvas run report.js; add --one-step for grouped undo.
+`tool` runs any tool that agents have, with its name and an object. `tables --canvas tools` in Terminal lists them: inserting rows, sorting, formatting, adding charts and more. `summarize_table` totals rows by group without changing anything. Use `try` and `catch` to handle a tool’s error; otherwise the script stops, its line is marked, and you choose Keep Changes or Undo Changes. A mistake in a formula stays in its cell. Scripts have no access to files, the network or other programs. In Terminal, `tables --canvas run report.js` runs a file; add `--one-step` for a single undo step.
 
 ```js
 const table = canvas.tables[0];

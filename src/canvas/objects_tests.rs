@@ -133,6 +133,206 @@ fn html_copy_blank_cells_and_multiple_tables_keep_their_structure() {
 
 const D2: Pos = Pos::new(3, 1);
 
+fn object_counts(w: &Window) -> (usize, usize) {
+    let p = w.rt.state.project();
+    (p.tables.len(), p.charts.len())
+}
+
+#[test]
+fn mixed_clipboard_duplicates_every_kind_preserves_sources_order_and_reopens() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.act("add-chart");
+    w.act("add-text");
+    w.keys("Heading\x1b");
+    w.act("shape-oval");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.select_objects(p.layer_order());
+    });
+    let order = w.rt.state.project().layer_order();
+    let at = w.rt.state.project().tables[0].position.get();
+    w.shortcut('d');
+    let p = w.rt.state.project();
+    assert_eq!(object_counts(&w), (4, 6));
+    assert_eq!(p.charts[3].table, 2);
+    assert_eq!(p.tables[2].position.get(), at.map(|v| v + 24.0));
+    assert_eq!(p.charts[4].title.as_deref(), Some("Heading"));
+    assert!(p.tables[3].sheet.input(B2).contains("Revenue copy"));
+    let selected = p.object_selection();
+    assert_eq!(&p.layer_order()[5..], selected);
+    w.shortcut('z');
+    assert_eq!(object_counts(&w), (2, 3));
+    assert_eq!(w.rt.state.project().layer_order(), order);
+    w.act("redo");
+    drop(w);
+    let w = file.open();
+    assert_eq!(object_counts(&w), (4, 6));
+}
+
+#[test]
+fn mixed_clipboard_cross_canvas_paste_keeps_copied_sources_and_unlinks_missing_ones() {
+    for cells in [false, true] {
+        let mut w = Window::open();
+        let clipboard = rune::clipboard::memory();
+        w.rt.use_clipboard(&clipboard);
+        w.rt.click("table-0-title");
+        w.act("add-chart");
+        w.act("shape-rectangle");
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.select_objects(
+                p.charts
+                    .iter()
+                    .map(|c| layers::Layer::Chart(c.id))
+                    .collect(),
+            );
+        });
+        w.rt.click("canvas-search");
+        w.keys("Query");
+        w.shortcut('a');
+        w.shortcut('c');
+        w.act("delete");
+        assert_eq!(w.rt.state.project().charts.len(), 2);
+        assert_eq!(clipboard.text().unwrap().as_str(), "Query");
+        w.rt.click("clear-search");
+        w.press(Key::Tab);
+        w.shortcut('c');
+        assert!(clipboard.text().unwrap().contains("Revenue"));
+        w.shortcut('n');
+        w.keys("Destination\n");
+        w.shortcut('v');
+        let p = w.rt.state.project();
+        assert_eq!((p.charts.len(), p.object_selection().len()), (2, 2));
+        assert!(p.charts[0].unlinked);
+        assert!(p.charts[1].shape.is_some());
+        w.rt.click("project-0");
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let mut all = p.layer_order();
+            all.retain(|l| *l != layers::Layer::Table(p.tables[1].id));
+            p.select_objects(all);
+        });
+        w.shortcut('c');
+        w.rt.click("project-1");
+        let source = w.rt.state.project().tables.len();
+        w.shortcut('v');
+        let p = w.rt.state.project();
+        assert_eq!(p.charts[2].table, source);
+        assert!(!p.charts[2].unlinked);
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().charts.len(), 2);
+        w.rt.click("project-0");
+        let rows = ["Quarter", "Q1", "Q2", "Q3", "Q4"].map(|q| [q, "10"]);
+        let source = w.with_table("Quarters", &rows);
+        w.go(source, 0, 1);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.charts[0].table = source;
+            p.charts[0].range = Rect::new(Pos::new(0, 1), Pos::new(1, 3));
+            p.charts[0].whole = [false; 2];
+            p.select_objects(
+                p.charts
+                    .iter()
+                    .map(|c| layers::Layer::Chart(c.id))
+                    .collect(),
+            );
+        });
+        w.shortcut('c');
+        let key = |part| format!("table-{source}-{part}");
+        if cells {
+            w.drag(w.at(&key("A2")), w.at(&key("B4")));
+            let from = w.at(&key("move-cells-top"));
+            w.drag(from, w.at(&key("A3")));
+        } else {
+            w.drag(w.at(&key("row-1")), w.at(&key("row-3")));
+            w.act("move-rows-down");
+        }
+        w.shortcut('v');
+        assert!(w.rt.state.project().charts[2].unlinked);
+        let before = object_counts(&w);
+        w.rt.paste("A\tB\n1\t2");
+        w.rt.frame(FRAME);
+        w.press(Key::Delete);
+        assert_eq!(object_counts(&w), before);
+    }
+}
+
+#[test]
+fn mixed_clipboard_cut_delete_lock_undo_and_pivots_are_atomic() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.rt.update(|_, tx| tx.copy("Keep this clipboard."));
+    w.rt.click("table-0-title");
+    w.act("add-chart");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.select_objects(vec![
+            layers::Layer::Table(p.tables[0].id),
+            layers::Layer::Chart(p.charts[0].id),
+        ]);
+        p.tables[0].locked = true;
+    });
+    w.shortcut('x');
+    w.press(Key::Delete);
+    assert_eq!(object_counts(&w), (2, 1));
+    assert_eq!(clipboard.text().unwrap().as_str(), "Keep this clipboard.");
+    w.rt.update(|s, _| s.project_mut().tables[0].locked = false);
+    let mut strike: KeyEvent = Key::Command('x').into();
+    strike.mods.shift = true;
+    strike.mods.cmd = true;
+    w.rt.key(strike);
+    assert_eq!(object_counts(&w), (2, 1));
+    assert_eq!(clipboard.text().unwrap().as_str(), "Keep this clipboard.");
+    w.shortcut('x');
+    assert_eq!(object_counts(&w), (1, 0));
+    w.shortcut('z');
+    w.shortcut('v');
+    assert_eq!(object_counts(&w), (3, 2));
+    assert_eq!(w.rt.state.project().charts[1].table, 2);
+    w.shortcut('z');
+    w.act("delete");
+    assert_eq!(object_counts(&w), (1, 0));
+    w.shortcut('z');
+    w.rt.click("table-0-title");
+    w.act("add-pivot");
+    w.act("add-chart");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.select_objects(vec![
+            layers::Layer::Chart(p.charts[0].id),
+            layers::Layer::Chart(p.charts[1].id),
+        ]);
+    });
+    w.shortcut('d');
+    assert!(!w.rt.state.project().charts[3].unlinked);
+    w.shortcut('z');
+    w.shortcut('c');
+    w.act("fit");
+    w.rt.click("table-2-title");
+    w.act("plain-table");
+    w.shortcut('v');
+    assert!(w.rt.state.project().charts[3].unlinked);
+    w.shortcut('z');
+    w.shortcut('z');
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.select_objects(vec![
+            layers::Layer::Chart(p.charts[1].id),
+            layers::Layer::Table(p.tables[2].id),
+        ]);
+    });
+    w.shortcut('x');
+    assert_eq!(object_counts(&w), (3, 2));
+    w.shortcut('d');
+    assert_eq!(object_counts(&w), (3, 2));
+    w.shortcut('k');
+    w.keys("Delete\n");
+    assert_eq!(object_counts(&w), (2, 1));
+}
+
 #[test]
 fn tables_from_cells_review_inferred_totals_keep_visible_amounts() {
     let mut w = Window::open();

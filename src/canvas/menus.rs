@@ -996,6 +996,9 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if !self.project().mixed.is_empty() && id == "delete" && self.menus.text_focused {
+            return false;
+        }
         if matches!(id, "undo" | "redo")
             && self.history.agent_title(id == "redo").is_some()
             && (self.is_typing() || self.command_blocked() || self.link_draft || !self.settled())
@@ -1014,6 +1017,13 @@ impl Canvas {
                     | "help"
                     | "quick"
                     | "duplicate-canvas"
+                    | "new"
+                    | "copy"
+                    | "cut"
+                    | "paste"
+                    | "duplicate"
+                    | "delete"
+                    | "delete-tables"
             )
         {
             return false;
@@ -1118,7 +1128,8 @@ impl Canvas {
         let cells = p.cells_selected() && p.active_visible();
         let mut tables = self.styled_tables().iter();
         let pivot = p.chart.is_none() && tables.any(|&i| p.tables[i].pivot.is_some());
-        let whole = !p.cells_selected() && matches!(id, "delete" | "paste-style");
+        let whole = !p.cells_selected() && matches!(id, "delete" | "paste-style")
+            || !p.mixed.is_empty() && matches!(id, "copy" | "cut" | "paste");
         if pivot && !whole && pivot::changes_cells(id) {
             return false;
         }
@@ -1223,7 +1234,8 @@ impl Canvas {
             }
             "plain-table" => p.chosen_pivot().is_some() && !self.is_typing(),
             "delete" => cells || !p.cells_selected(),
-            "delete-tables" => !p.selected.is_empty(),
+            "copy" | "cut" | "paste" if !p.mixed.is_empty() => !self.is_typing(),
+            "delete-tables" => !p.selected.is_empty() || !p.mixed.is_empty(),
             "duplicate" => !p.cells_selected(),
             "fill-down" | "fill-right" => self.can_fill_selection(id == "fill-right"),
             "function" => cells && p.style().format != Format::Text,
@@ -1437,6 +1449,8 @@ impl Canvas {
             "function" => self.browse_functions(tx),
             _ if id.starts_with("total-") => self.insert_total(id, tx),
             "duplicate" => self.duplicate_objects(tx),
+            "copy" | "cut" if !self.project().mixed.is_empty() => self.copy_mixed(id == "cut", tx),
+            "paste" if !self.project().mixed.is_empty() => tx.request_paste(),
             "fill-down" | "fill-right" => self.fill_selection(id == "fill-right", tx),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
                 self.move_command(id, tx)

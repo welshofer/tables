@@ -1311,6 +1311,7 @@ impl Canvas {
             return false;
         }
         if !self.project().mixed.is_empty()
+            && !tx.text_focused()
             && !(ev.mods.cmd || ev.mods.ctrl)
             && let Some((dx, dy)) = grid::arrow(&ev.key)
         {
@@ -1318,15 +1319,29 @@ impl Canvas {
             self.nudge_mixed([dx as f32 * step, dy as f32 * step], tx);
             return true;
         }
-        if !self.project().mixed.is_empty()
-            && matches!(
-                ev.key,
-                Key::Delete | Key::Backspace | Key::Enter | Key::Command('d' | 'c' | 'x' | 'v')
-            )
-        {
-            self.notice = Some("Select one object to use this command.");
-            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
-            return true;
+        if !self.project().mixed.is_empty() && !tx.text_focused() {
+            if matches!(ev.key, Key::Command('c' | 'x' | 'd' | 'v'))
+                && (ev.mods.shift || ev.mods.alt || ev.mods.ctrl)
+            {
+                self.unavailable_mixed(tx);
+                return true;
+            }
+            let id = match ev.key {
+                Key::Delete | Key::Backspace => Some("delete"),
+                Key::Command('c') => Some("copy"),
+                Key::Command('x') => Some("cut"),
+                Key::Command('d') => Some("duplicate"),
+                Key::Command('v') => Some("paste"),
+                Key::Enter => {
+                    self.unavailable_mixed(tx);
+                    return true;
+                }
+                _ => None,
+            };
+            if let Some(id) = id {
+                self.act(id, tx);
+                return true;
+            }
         }
         if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
             && let Some(id) = tx

@@ -86,6 +86,12 @@ pub(super) fn controls(t: &Theme) -> El {
 
 impl Project {
     pub(super) fn locked_selection(&self) -> bool {
+        if !self.mixed.is_empty() {
+            return self
+                .object_selection()
+                .iter()
+                .any(|&l| self.object_locked(l));
+        }
         if let Some(i) = self.chart {
             return self.charts[i].locked;
         }

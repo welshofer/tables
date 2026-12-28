@@ -481,7 +481,8 @@ impl Canvas {
     }
 
     pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
-        if self.unavailable_mixed(tx) {
+        if !self.project().mixed.is_empty() {
+            self.delete_mixed(tx);
             return;
         }
         if self.refuse_locked(self.project().locked_selection(), tx) {

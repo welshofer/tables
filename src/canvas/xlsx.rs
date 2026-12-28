@@ -1,14 +1,16 @@
-use super::{Project, Table, names};
+use super::{Project, Table, names, view};
 use crate::engine::eval::{Arg, Env};
 use crate::engine::parse::{self, Expr, Tok};
 use crate::engine::value::ErrorKind;
-use crate::engine::{Format, Pos, Value, functions};
+use crate::engine::{Format, HAlign, Pos, Style, VAlign, Value, functions, pattern::Pattern};
+use crate::theme::theme;
 use std::fmt::Write;
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const LARGE: &str = "This canvas is too large for Excel.";
 type Written<T> = Result<T, &'static str>;
+type Paint = (Style, Option<u32>, u32, String);
 macro_rules! append {
     ($out:ident => $part:literal) => {
         let _ = write!($out, $part);
@@ -167,7 +169,7 @@ fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
                     // Seven has zero's weekday and time, but different calendar fields.
                     !dates || value(0).as_num() != Ok(0.0) ||
                         crate::engine::pattern::Pattern::new(format).kind() != Format::Date ||
-                        crate::engine::date::hours_only(format) ||
+                        crate::engine::date::elapsed(format) ||
                         crate::engine::date::pattern(0.0, format) == crate::engine::date::pattern(7.0, format)
                 }
                 "COUNTIF" | "SUMIF" | "AVERAGEIF" => value(1) != Value::Empty &&
@@ -349,22 +351,124 @@ fn cell(at: Pos, value: &Value, f: Option<&str>, style: usize, format: Format) -
         "<c r=\"{at}\" s=\"{style}\" t=\"{kind}\">{body}</c>"
     ))
 }
-fn styles() -> String {
-    let mut xfs = String::new();
-    for id in [0, 14, 22, 20, 10, 49] {
-        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>");
+fn number_format(style: Style, value: &Value) -> String {
+    if let Format::Custom(p) = style.format {
+        return style
+            .decimals
+            .map_or(p, |d| p.with_decimals(d))
+            .text()
+            .into();
     }
-    format!(
-        "<styleSheet xmlns=\"{NS}\"><fonts count=\"1\"><font><sz val=\"13\"/><name val=\"Arial\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"6\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
-    )
+    let shown = crate::engine::value::display(value, style.format, style.decimals);
+    if matches!(style.format, Format::Number | Format::Auto)
+        && style.decimals.is_none()
+        && shown.contains(['E', 'e'])
+        && matches!(value, Value::Num(_))
+    {
+        return "General".into();
+    }
+    let places = shown.split_once('.').map_or(0, |(_, d)| {
+        d.chars().take_while(char::is_ascii_digit).count().min(12) as u8
+    });
+    let code = match style.format {
+        Format::Text => "@",
+        Format::Number => "#,##0",
+        Format::Currency => "$#,##0",
+        Format::Percent => "0%",
+        Format::Date if matches!(value, Value::Num(n) if (n.fract() * 86_400.0).round() >= 60.0) => {
+            "mmm d, yyyy h:mm am/pm"
+        }
+        Format::Date => "mmm d, yyyy",
+        _ if style.decimals.is_some() => "0",
+        _ => "General",
+    };
+    let places = if style.format == Format::Currency {
+        2
+    } else {
+        places
+    };
+    Pattern::new(code)
+        .with_decimals(style.decimals.unwrap_or(places))
+        .text()
+        .into()
+}
+fn rgb(c: rune::Color) -> u32 {
+    u32::from_str_radix(&c.hex()[1..7], 16).unwrap()
+}
+fn share<T: PartialEq>(all: &mut Vec<T>, value: T) -> usize {
+    let i = all
+        .iter()
+        .position(|old| *old == value)
+        .unwrap_or(all.len());
+    if i == all.len() {
+        all.push(value);
+    }
+    i
+}
+fn styles(paints: &[Paint]) -> Written<String> {
+    let n = paints.len();
+    let (mut codes, mut fonts, mut colors, mut xfs) = (vec![], vec![], vec![], String::new());
+    let mut fills = "<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>".to_owned();
+    for (s, bg, ink, code) in paints {
+        let id = match &**code {
+            "General" => 0,
+            "0" => 1,
+            "0.00" => 2,
+            "#,##0" => 3,
+            "#,##0.00" => 4,
+            "0%" => 9,
+            "0.00%" => 10,
+            "@" => 49,
+            _ => share(&mut codes, code.clone()) + 164,
+        };
+        let [bold, italic, strike] = [s.bold, s.italic, s.strike].map(u8::from);
+        let underline = if s.underline { "single" } else { "none" };
+        let size = s.points();
+        let font = format!(
+            "<font><b val=\"{bold}\"/><i val=\"{italic}\"/><strike val=\"{strike}\"/><u val=\"{underline}\"/><sz val=\"{size}\"/><color rgb=\"FF{ink:06X}\"/><name val=\"Arial\"/></font>"
+        );
+        let font = share(&mut fonts, font);
+        let fill = bg.map_or(0, |bg| share(&mut colors, bg) + 2);
+        let horizontal = format!("{:?}", s.align.unwrap_or(HAlign::Left)).to_lowercase();
+        let vertical = match s.valign {
+            Some(VAlign::Top) => "top",
+            Some(VAlign::Bottom) => "bottom",
+            _ => "center",
+        };
+        let wrap = u8::from(s.wrap);
+        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{horizontal}\" vertical=\"{vertical}\" wrapText=\"{wrap}\"/></xf>");
+    }
+    let (num_count, font_count, fills_count) = (codes.len(), fonts.len(), colors.len() + 2);
+    if num_count > 200 {
+        return Err("Excel supports up to 200 custom number formats. Use fewer formats.");
+    }
+    if font_count > 512 {
+        return Err("Excel supports up to 512 fonts. Use fewer text styles or colors.");
+    }
+    if fills_count > 256 {
+        return Err("Excel supports up to 256 fills. Use fewer background colors.");
+    }
+    let mut nums = String::new();
+    for (i, code) in codes.iter().enumerate() {
+        let id = i + 164;
+        append!(nums => "<numFmt numFmtId=\"{id}\" formatCode=\"{code}\"/>");
+    }
+    for bg in colors {
+        append!(fills => "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{bg:06X}\"/><bgColor indexed=\"64\"/></patternFill></fill>");
+    }
+    let fonts = fonts.join("");
+    Ok(format!(
+        "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+    ))
 }
 struct Writer<'a> {
     project: &'a Project,
     names: Vec<String>,
+    paints: Vec<Paint>,
     skipped: [bool; 4],
 }
 impl Writer<'_> {
-    fn cell(&mut self, i: usize, at: Pos) -> Written<String> {
+    fn cell(&mut self, i: usize, at: Pos, slot: u32) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
         let value = if t.failed && at != Pos::new(0, 0) {
@@ -374,19 +478,36 @@ impl Writer<'_> {
         };
         let input = t.sheet.input(at);
         let mut style = t.sheet.style(at);
+        if !t.rules.is_empty() {
+            t.highlighter()(at, &value, &p.results.display(i, at), &mut style);
+        }
         if matches!(style.format, Format::Auto | Format::Menu(_)) {
             style.format = p.results.format(i, at);
         }
-        let index = match style.format.kind() {
-            Format::Date if matches!(style.format, Format::Custom(p) if crate::engine::date::hours_only(p.text())) => {
-                3
+        style.align = Some(view::alignment(style.align, &value));
+        style.wrap |= input.contains('\n');
+        let theme = theme(false, false);
+        let fill = style.fill.map(|f| theme.fill(f)).or_else(|| {
+            if (t.sheet.header && at.row == 0) || (t.header_col && at.col == 0) {
+                Some(theme.fill(t.tint))
+            } else if t.is_footer(at.row) {
+                Some(theme.bg.mix(theme.fill(t.tint), 0.6))
+            } else if t.banded && slot % 2 == 0 {
+                Some(theme.bg.mix(theme.fill(t.tint), 0.42))
+            } else {
+                None
             }
-            Format::Date if matches!(value, Value::Num(n) if n.fract() != 0.0) => 2,
-            Format::Date => 1,
-            Format::Percent => 4,
-            Format::Text => 5,
-            _ => 0,
+        });
+        let ink = match (&value, style.color) {
+            (Value::Err(_), _) => theme.danger,
+            (_, Some(f)) => theme.ink(f),
+            _ => theme.text_on(style.fill),
         };
+        let code = text(&number_format(style, &value))?;
+        let index = share(&mut self.paints, (style, fill.map(rgb), rgb(ink), code));
+        if self.paints.len() > 60_000 {
+            return Err(LARGE);
+        }
         let is_formula =
             !t.failed && t.pivot.is_none() && t.sheet.cell(at).is_some_and(|c| c.is_formula());
         let f = is_formula
@@ -402,13 +523,41 @@ impl Writer<'_> {
         let t = &p.tables[i];
         self.skipped[2] |= !t.rules.is_empty();
         let last = Pos::new(t.cols - 1, t.rows - 1);
+        let grid = u8::from(t.gridlines);
         let mut out = String::new();
-        append!(out => "<worksheet xmlns=\"{NS}\"><dimension ref=\"A1:{last}\"/><sheetData>");
+        append!(out => "<worksheet xmlns=\"{NS}\"><dimension ref=\"A1:{last}\"/><sheetViews><sheetView workbookViewId=\"0\" showGridLines=\"{grid}\">");
+        if t.freeze_col || t.freeze_row {
+            let (x, y) = (u8::from(t.freeze_col), u8::from(t.freeze_row));
+            let top = Pos::new(x.into(), y.into());
+            let pane = match (x, y) {
+                (1, 1) => "bottomRight",
+                (1, _) => "topRight",
+                _ => "bottomLeft",
+            };
+            append!(out => "<pane xSplit=\"{x}\" ySplit=\"{y}\" topLeftCell=\"{top}\" activePane=\"{pane}\" state=\"frozen\"/>");
+        }
+        let h = view::CELL_H;
+        append!(out => "</sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"{h}\"/><cols>");
+        for c in 0..t.cols {
+            let width = t.sheet.width(c) * 4.0 / 30.0;
+            let col = c + 1;
+            let hidden = u8::from(t.hidden_cols.contains(&c));
+            append!(out => "<col min=\"{col}\" max=\"{col}\" width=\"{width}\" customWidth=\"1\" hidden=\"{hidden}\"/>");
+        }
+        out += "</cols><sheetData>";
         for r in 0..t.rows {
             let row = r + 1;
-            append!(out => "<row r=\"{row}\">");
+            let height = t.heights.get(&r).or(t.fitted.get(&r)).copied().unwrap_or(h);
+            if height > 409.0 {
+                return Err(
+                    "Excel supports row heights up to 409 points. Make these rows shorter.",
+                );
+            }
+            let slot = t.row_slot(r);
+            let hidden = u8::from(!t.row_visible(r));
+            append!(out => "<row r=\"{row}\" ht=\"{height}\" customHeight=\"1\" hidden=\"{hidden}\">");
             for c in 0..t.cols {
-                out += &self.cell(i, Pos::new(c, r))?;
+                out += &self.cell(i, Pos::new(c, r), slot)?;
             }
             out += "</row>";
         }
@@ -422,6 +571,7 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     let mut writer = Writer {
         project: p,
         names: sheet_names(&p.tables),
+        paints: vec![(Style::default(), None, 0x1d1d1f, "General".into())],
         skipped: [!p.charts.is_empty(), false, false, false],
     };
     let (mut entries, mut sheets, mut rels, mut types) =
@@ -444,11 +594,11 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     ));
     entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{package}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
-    entries.push(("xl/styles.xml".into(), styles()));
+    entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
     let limits = [
         " Charts and text boxes aren’t included.",
         " Notes aren’t included.",
-        " Highlighting isn’t included.",
+        " Highlighting was exported as colors, not rules.",
         " Some formulas were exported as values.",
     ];
     let notice: String = limits
@@ -456,10 +606,7 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
         .zip(writer.skipped)
         .map(|(text, skipped)| if skipped { text } else { "" })
         .collect();
-    Ok((
-        zip(entries)?,
-        notice + " Table formatting, sizes, and hidden rows and columns aren’t included.",
-    ))
+    Ok((zip(entries)?, notice))
 }
 fn crc(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;

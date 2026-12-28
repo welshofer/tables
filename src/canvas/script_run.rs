@@ -64,6 +64,7 @@ impl Canvas {
             return;
         }
         self.commit_script_name(tx);
+        self.scripts.agent_client = None;
         let name = self
             .scripts
             .editor

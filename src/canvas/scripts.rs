@@ -62,6 +62,8 @@ pub(super) struct State {
     #[cfg(target_os = "macos")]
     pub agent_run: bool,
     #[cfg(target_os = "macos")]
+    pub agent_client: Option<String>,
+    #[cfg(target_os = "macos")]
     pub last: Option<serde_json::Value>,
 }
 

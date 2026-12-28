@@ -338,10 +338,19 @@ pub(super) fn call(
             return Err(super::locks::LOCKED.into());
         }
     }
-    match tool {
+    let before = s.history.serial;
+    let target = super::agent_changes::target(s, tool, &args);
+    let pivots = super::agent_changes::edited_pivots(s, &args);
+    let reply = match tool {
         #[cfg(target_os = "macos")]
         "list_scripts" | "run_script" | "run_script_source" | "read_script_output"
-        | "stop_script" | "resolve_script" => script_tools::call(s, tool, args, tx),
+        | "stop_script" | "resolve_script" => {
+            let reply = script_tools::call(s, tool, args, tx);
+            if tool == "run_script" && reply.is_ok() {
+                s.scripts.agent_client = Some(who.clone());
+            }
+            reply
+        }
         "list_canvases" => {
             from::<Nothing>(args)?;
             Ok(list(s))
@@ -369,7 +378,14 @@ pub(super) fn call(
         "create_canvas" | "open_canvas" | "rename_canvas" | "duplicate_canvas"
         | "delete_canvas" => canvases::call(s, tool, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
+    };
+    if let Ok(value) = &reply
+        && !s.agent_staging
+        && s.history.serial != before
+    {
+        super::agent_changes::changed(s, tool, &who, target, value, &pivots, tx);
     }
+    reply
 }
 
 fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {
@@ -446,7 +462,7 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
 }
 
 /// A canvas by its id or name.
-fn canvas(s: &Canvas, name: Option<&str>) -> Result<usize, String> {
+pub(super) fn canvas(s: &Canvas, name: Option<&str>) -> Result<usize, String> {
     let Some(name) = name else {
         return Ok(s.current);
     };
@@ -463,7 +479,7 @@ fn canvas(s: &Canvas, name: Option<&str>) -> Result<usize, String> {
 }
 
 /// A table by its id, or by its name: on the open canvas first, and then on all the others.
-fn find(s: &Canvas, table: &str) -> Result<(usize, usize), String> {
+pub(super) fn find(s: &Canvas, table: &str) -> Result<(usize, usize), String> {
     let mut named = vec![];
     for (p, project) in s.projects.iter().enumerate() {
         for (i, t) in project.tables.iter().enumerate() {

@@ -18,6 +18,8 @@ mod inspect;
 mod organize;
 #[path = "agent_plots.rs"]
 mod plot_tools;
+#[path = "agent_protocol.rs"]
+mod protocol;
 #[path = "agent_structure.rs"]
 mod structural;
 #[path = "agent_table_format.rs"]
@@ -268,7 +270,7 @@ fn all_tools() -> Vec<Json> {
     tools.extend(canvases::tools());
     #[cfg(target_os = "macos")]
     tools.push(super::agent_picture::tool());
-    tools
+    protocol::describe(tools)
 }
 
 /// Runs one tool.

@@ -491,6 +491,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+MCP reading tools describe their result fields with `outputSchema` and return the same JSON as `structuredContent`, alongside the unchanged text reply. Pictures keep their image block and put only metadata in structured content. Every Canvas tool has a readable title and hints for reading, destructive changes and repeatability; replacing or clearing content and formatting is marked destructive. `format_table` is not safe to retry by name after renaming: use table ids. Opening a canvas is not read-only. `read_script_output` can consume chunks, so that entire tool requires Read and Change rather than promising read-only access.
+
 Use `show_canvas` to get a PNG of a canvas, table or chart at a chosen pixel size. It fits the app’s real views in light mode without opening a window or changing your camera, data or undo; large canvases use the overview. Close Edit Data before requesting a picture; graphics failures return an error rather than closing the app. MCP returns an image block and metadata, while scripts and the command line return the PNG as base64 in `data`. Pictures are made in memory, not in the source folder or the folder where the app was started.
 
 Choose Help > Agents… to allow local agents to Read and Change (the default), Read Only, or turn them Off on this Mac. Read Only also prevents switching canvases; agents can inspect an inactive table by its id without moving your view. The setting is saved separately from canvases, takes effect on the next call, and hides disallowed tools. The panel works with Tab, Space and Escape; unreadable settings disable agent access rather than replacing the file.

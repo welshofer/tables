@@ -41,6 +41,311 @@ use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
+fn schema_accepts(schema: &Json, value: &Json) -> bool {
+    if let Some(choices) = schema["anyOf"].as_array() {
+        return choices.iter().any(|s| schema_accepts(s, value));
+    }
+    let kind = |s: &str| match s {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        "number" => value.is_number(),
+        "integer" => value.as_f64().is_some_and(|n| n.fract() == 0.0),
+        _ => false,
+    };
+    if schema["type"].as_str().is_some_and(|s| !kind(s))
+        || schema["type"]
+            .as_array()
+            .is_some_and(|a| !a.iter().any(|s| kind(s.as_str().unwrap())))
+        || schema["enum"]
+            .as_array()
+            .is_some_and(|a| !a.contains(value))
+    {
+        return false;
+    }
+    if let Some(obj) = value.as_object() {
+        if schema["required"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|key| !obj.contains_key(key.as_str().unwrap())))
+        {
+            return false;
+        }
+        for (key, value) in obj {
+            let property = schema["properties"]
+                .get(key)
+                .unwrap_or(&schema["additionalProperties"]);
+            if property.is_object() && !schema_accepts(property, value) {
+                return false;
+            }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        if schema["minItems"]
+            .as_u64()
+            .is_some_and(|n| items.len() < n as usize)
+            || schema["maxItems"]
+                .as_u64()
+                .is_some_and(|n| items.len() > n as usize)
+        {
+            return false;
+        }
+        if schema["items"].is_object() && items.iter().any(|v| !schema_accepts(&schema["items"], v))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn mcp_mc11_name_based_table_renames_are_not_advertised_as_idempotent() {
+    let mut w = Window::open();
+    let original = w.rt.state.project().id;
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = tools.iter().find(|t| t["name"] == "format_table").unwrap();
+    assert_eq!(tool["annotations"]["idempotentHint"], false);
+    w.agent(
+        "duplicate_canvas",
+        json!({"canvas":original,"name":"February"}),
+    )
+    .unwrap();
+    let args = json!({"table":"Revenue","name":"Net sales"});
+    w.agent("format_table", args.clone()).unwrap();
+    assert_eq!(w.rt.state.projects[0].tables[0].name, "Revenue");
+    w.agent("format_table", args).unwrap();
+    assert_eq!(w.rt.state.projects[0].tables[0].name, "Net sales");
+    assert_eq!(w.rt.state.projects[1].tables[0].name, "Net sales");
+}
+
+#[test]
+fn mcp_mc11_clearing_text_titles_and_formatting_has_destructive_hints() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    for name in [
+        "change_text",
+        "change_chart",
+        "format_cells",
+        "format_table",
+        "rename_canvas",
+    ] {
+        assert_eq!(
+            tools.iter().find(|t| t["name"] == name).unwrap()["annotations"]["destructiveHint"],
+            true,
+            "{name}"
+        );
+    }
+    let text = w.agent("create_text", json!({"text":"Heading"})).unwrap();
+    w.agent("change_text", json!({"text_box":text["id"],"text":""}))
+        .unwrap();
+    assert_eq!(
+        w.rt.state.project().charts[0]
+            .title
+            .as_deref()
+            .unwrap_or_default(),
+        ""
+    );
+    let chart = w
+        .agent("create_chart", json!({"table":"Revenue","title":"Sales"}))
+        .unwrap();
+    w.agent("change_chart", json!({"chart":chart["id"],"title":""}))
+        .unwrap();
+    assert!(w.rt.state.project().charts[1].title.is_none());
+    w.agent(
+        "format_cells",
+        json!({"table":"Revenue","range":"A2","bold":true,"color":"Red"}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table":"Revenue","range":"A2","clear":true}),
+    )
+    .unwrap();
+    let style = w.rt.state.project().tables[0].sheet.style(Pos::new(0, 1));
+    assert!(!style.bold && style.color.is_none());
+}
+
+#[test]
+fn mcp_mc11_reading_schemas_match_real_replies_without_changing_legacy_text_or_styles() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name":"Empty"})).unwrap();
+    for (tool, args) in [
+        (
+            "create_plot",
+            json!({"functions":["x"], "y_range":[0, null]}),
+        ),
+        ("create_chart", json!({"table":"Revenue"})),
+        ("create_text", json!({"text":"Heading"})),
+    ] {
+        w.agent(tool, args).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    w.saved_script("print('hello');");
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let mut calls = vec![
+        ("list_canvases", json!({})),
+        ("read_table", json!({"table":"Revenue","styles":true})),
+        ("read_table", json!({"table":"Empty","styles":true})),
+        ("read_table", json!({"table":"Revenue","plain":true})),
+        ("summarize_table", json!({"table":"Revenue","by":["A"]})),
+        (
+            "evaluate_function",
+            json!({"function":"sqrt(x)","x":[-1,4]}),
+        ),
+        (
+            "check_formula",
+            json!({"table":"Revenue","cell":"D2","formula":"=1/0"}),
+        ),
+        ("find_cells", json!({"table":"Revenue","query":"Online"})),
+        ("describe_functions", json!({"name":"SUM"})),
+    ];
+    #[cfg(target_os = "macos")]
+    calls.extend([
+        ("list_scripts", json!({})),
+        ("read_script_output", json!({})),
+    ]);
+    for (name, args) in calls {
+        let raw = w.agent(name, args).unwrap();
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert!(tool["outputSchema"].is_object(), "{name}");
+        let reply = crate::mcp::tool_result(tool, Ok(raw.clone()), false);
+        assert!(
+            schema_accepts(&tool["outputSchema"], &reply["structuredContent"]),
+            "{name}"
+        );
+        assert_eq!(
+            reply["content"][0]["text"].as_str().unwrap(),
+            raw.to_string()
+        );
+        assert_eq!(reply["structuredContent"], raw);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc11_picture_metadata_and_errors_keep_original_content_blocks() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let image = tools.iter().find(|t| t["name"] == "show_canvas").unwrap();
+    let raw = w
+        .agent(
+            "show_canvas",
+            json!({"table":"Revenue","width":600,"height":400}),
+        )
+        .unwrap();
+    let reply = crate::mcp::tool_result(image, Ok(raw), true);
+    assert_eq!(reply["content"][0]["type"], "image");
+    assert_eq!(reply["content"][0]["mimeType"], "image/png");
+    assert!(reply["content"][0]["data"].is_string());
+    assert!(reply["structuredContent"].get("data").is_none());
+    assert!(schema_accepts(
+        &image["outputSchema"],
+        &reply["structuredContent"]
+    ));
+    assert_eq!(
+        serde_json::from_str::<Json>(reply["content"][1]["text"].as_str().unwrap()).unwrap(),
+        reply["structuredContent"]
+    );
+    let reader = tools.iter().find(|t| t["name"] == "read_table").unwrap();
+    let error = crate::mcp::tool_result(reader, Err("Not found.".into()), false);
+    assert_eq!(error["isError"], true);
+    assert_eq!(error["content"][0]["text"], "Not found.");
+    assert!(error.get("structuredContent").is_none());
+    let classic = crate::mcp::tool("read_table", "Classic", true, &[], json!({}));
+    let old = crate::mcp::tool_result(&classic, Ok(json!({"name":"Classic"})), false);
+    assert!(old.get("structuredContent").is_none());
+    assert_eq!(old["content"][0]["text"], r#"{"name":"Classic"}"#);
+}
+
+#[test]
+fn mcp_mc11_annotations_describe_actual_navigation_repeated_creation_and_deletion() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
+    for t in &tools {
+        assert!(
+            t["annotations"]["title"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        for key in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
+            assert!(t["annotations"][key].is_boolean());
+        }
+    }
+    assert_eq!(tool("read_table")["annotations"]["readOnlyHint"], true);
+    assert_eq!(tool("create_text")["annotations"]["idempotentHint"], false);
+    assert_eq!(tool("create_text")["annotations"]["destructiveHint"], false);
+    for _ in 0..2 {
+        w.agent("create_text", json!({"text":"Heading"})).unwrap();
+    }
+    assert_eq!(w.rt.state.project().charts.len(), 2);
+    assert_eq!(tool("edit_rows")["annotations"]["destructiveHint"], true);
+    assert_eq!(tool("edit_rows")["annotations"]["idempotentHint"], false);
+    let rows = w.rt.state.project().tables[0].rows;
+    for _ in 0..2 {
+        w.agent(
+            "edit_rows",
+            json!({"table":"Revenue","range":"3:3","action":"delete"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(w.rt.state.project().tables[0].rows, rows - 2);
+    assert_eq!(tool("format_cells")["annotations"]["idempotentHint"], true);
+    let args = json!({"table":"Revenue","range":"B2","bold":true});
+    w.agent("format_cells", args.clone()).unwrap();
+    let before = w.rt.state.project().tables[0].clone();
+    assert!(w.agent("format_cells", args).is_err());
+    assert!(w.rt.state.project().tables[0].same(&before));
+    let id = w.rt.state.project().id;
+    w.agent("create_canvas", json!({"name":"Other"})).unwrap();
+    assert_eq!(tool("open_canvas")["annotations"]["readOnlyHint"], false);
+    assert_eq!(tool("open_canvas")["annotations"]["idempotentHint"], true);
+    for _ in 0..2 {
+        w.agent("open_canvas", json!({"canvas":id})).unwrap();
+    }
+    assert_eq!(w.rt.state.project().id, id);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc11_consuming_script_output_is_not_advertised_or_permitted_as_read_only() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let run = w.agent("run_script_source", json!({"source":"print('first'); for (let i=0;i<1000;i++) print('next');","name":"Stream","stream":true})).unwrap();
+    let id = &run["script"];
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let out = w
+            .agent("read_script_output", json!({"script":id,"consume":true}))
+            .unwrap();
+        if out["chunk"].as_str().unwrap().contains("first") {
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let next = w
+        .agent("read_script_output", json!({"script":id,"consume":true}))
+        .unwrap();
+    assert!(!next["chunk"].as_str().unwrap().contains("first"));
+    let settings = file.path().with_file_name("agents.json");
+    w.rt.state.agents.path = Some(settings.clone());
+    std::fs::write(&settings, r#"{"access":"Read Only"}"#).unwrap();
+    assert!(
+        !agent::tools_for(&w.rt.state.agents)
+            .iter()
+            .any(|t| t["name"] == "read_script_output")
+    );
+    assert!(
+        w.agent("read_script_output", json!({"script":id,"consume":true}))
+            .is_err()
+    );
+    std::fs::write(&settings, r#"{"access":"Read and Change"}"#).unwrap();
+    w.agent("stop_script", json!({"script":id})).unwrap();
+    w.finish_script();
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 fn plot_tools_scripts_create_plots_validate_ranges_and_read_current_objects() {

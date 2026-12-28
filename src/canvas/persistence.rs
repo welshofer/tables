@@ -45,7 +45,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 25 column and bar charts had no typed value-axis limits.
 // Before 26 charts and text boxes could not be locked.
 // Before 27 pivot layout could not be chosen.
-pub(super) const VERSION: u32 = 29;
+// Before 30 charts had no axis titles.
+pub(super) const VERSION: u32 = 30;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -135,6 +136,8 @@ struct SavedChart {
     steps: Option<u8>,
     #[serde(default)]
     bounds: [Option<f64>; 2],
+    #[serde(default)]
+    axis_titles: [Option<String>; 2],
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -329,6 +332,7 @@ impl SavedProject {
                     grid_lines: c.grid_lines,
                     steps: c.steps,
                     bounds: c.bounds,
+                    axis_titles: c.axis_titles.clone(),
                     values: c.values,
                     whole: c.whole,
                 })
@@ -493,6 +497,9 @@ impl SavedProject {
             chart.grid_lines = c.grid_lines;
             chart.steps = c.steps;
             chart.bounds = c.bounds;
+            chart.axis_titles = c
+                .axis_titles
+                .map(|name| name.filter(|name| !name.trim().is_empty()));
             chart.whole = c.whole;
             chart.fit();
             p.charts.push(chart);
@@ -1025,7 +1032,7 @@ impl Canvas {
         let scripted = self.script_poll(clock, tx);
         #[cfg(not(target_os = "macos"))]
         let scripted = false;
-        if let Some(super::Rename::Axis(id, _)) = self.renaming
+        if let Some(super::Rename::Axis(id, _) | super::Rename::AxisTitle(id, _)) = self.renaming
             && self.axis_chart(id).is_none()
         {
             self.end_rename(false);

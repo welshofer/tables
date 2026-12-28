@@ -1107,7 +1107,10 @@ impl Canvas {
     fn field_draft(&self) -> bool {
         self.sizing.is_some()
             || self.number_draft.is_some()
-            || matches!(self.renaming, Some(super::Rename::Axis(..)))
+            || matches!(
+                self.renaming,
+                Some(super::Rename::Axis(..) | super::Rename::AxisTitle(..))
+            )
     }
 
     fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
@@ -1134,6 +1137,9 @@ impl Canvas {
     pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
         if !self.can_act(id, tx) {
             return;
+        }
+        if id == "delete" && matches!(self.renaming, Some(super::Rename::AxisTitle(..))) {
+            self.end_rename(false);
         }
         // Keep a cell or name being typed before anything moves, except to look around.
         let looking = matches!(

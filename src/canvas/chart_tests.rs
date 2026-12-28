@@ -75,6 +75,234 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
 }
 
 #[test]
+fn chart_axis_titles_show_for_each_kind_and_fit_small_cards() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        chart_bound(&mut w, "x-title", "Day");
+        chart_bound(&mut w, "y-title", "Amount ($)");
+        for size in [charts::MIN_SIZE, charts::SIZE, [600.0, 400.0]] {
+            w.rt.update(|s, _| s.project_mut().charts[0].size = size);
+            w.rt.frame(FRAME);
+            let elements = w.rt.elements();
+            for (axis, expected) in [("x", "Day"), ("y", "Amount ($)")] {
+                let key = format!("chart-0-{axis}-title");
+                let title = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(&key))
+                    .unwrap();
+                assert_eq!(title.text.as_deref(), Some(expected));
+                assert!(!title.text_cut, "{kind}: {axis}: {size:?}");
+            }
+        }
+        assert!(chart_says(&w, "X Axis: Day") && chart_says(&w, "Y Axis: Amount ($)"));
+    }
+}
+
+#[test]
+fn chart_axis_titles_use_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.update(|_, tx| tx.focus("chart-value-steps", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("x-title");
+    w.keys("Channel\n");
+    assert!(w.rt.accessibility_action("chart-value-steps", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("y-title");
+    w.keys("Revenue\n");
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].axis_titles,
+        [Some("Channel".to_owned()), None]
+    );
+    chart_bound(&mut w, "y-title", "Revenue");
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.axis_titles == [Some("Channel".to_owned()), Some("Revenue".to_owned())])
+    );
+    w.shortcut('z');
+    w.rt.click("chart-value-steps");
+    w.pick("y-title");
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    assert!(w.rt.find("chart-0-y-title").is_none());
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].axis_titles,
+        [Some("Channel".to_owned()), Some("Revenue".to_owned())]
+    );
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("axis_titles");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(
+        file.open().rt.state.project().charts[0].axis_titles,
+        [None, None]
+    );
+}
+
+#[test]
+fn chart_axis_titles_cancel_undo_escape_and_changed_chart_drafts() {
+    use rune::a11y::{Action, ActionData};
+    let mut w = Window::open();
+    w.tool("add-chart");
+    chart_bound(&mut w, "x-title", "Time");
+    w.rt.click("chart-value-steps");
+    w.pick("y-title");
+    w.keys("Draft");
+    w.shortcut('z');
+    assert!(w.rt.state.renaming.is_none());
+    assert!(w.rt.state.project().charts[0].axis_titles[1].is_none());
+    w.rt.click("chart-value-steps");
+    w.pick("y-title");
+    w.keys("Another");
+    w.press(Key::Escape);
+    assert!(w.rt.state.project().charts[0].axis_titles[1].is_none());
+    for action in ["delete", "chart-delete", "context-menu", "voiceover-menu"] {
+        chart_bound(&mut w, "y-title", "Month");
+        w.rt.click("chart-value-steps");
+        w.pick("y-title");
+        w.keys("Da");
+        if action == "delete" {
+            w.rt.update(|s, tx| s.act("delete", tx));
+            w.rt.frame(FRAME);
+        } else if action == "context-menu" {
+            w.menu("chart-0", "delete");
+        } else if action == "voiceover-menu" {
+            let tree = w.rt.accessibility_tree();
+            let node = &tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.author_id() == Some("chart-0"))
+                .unwrap()
+                .1;
+            let menu = node
+                .custom_actions()
+                .iter()
+                .find(|a| a.description == "Menu for Chart")
+                .unwrap()
+                .id;
+            assert!(w.rt.accessibility_action(
+                "chart-0",
+                Action::CustomAction,
+                Some(ActionData::CustomAction(menu))
+            ));
+            w.rt.frame(FRAME);
+            w.pick("delete");
+        } else {
+            w.rt.click(action);
+            w.rt.frame(FRAME);
+        }
+        assert!(w.rt.state.project().charts.is_empty());
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().charts[0].axis_titles[1],
+            Some("Month".to_owned())
+        );
+    }
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.update(|s, _| s.project_mut().chart = Some(0));
+    w.rt.frame(FRAME);
+    w.rt.click("chart-value-steps");
+    w.pick("y-title");
+    w.keys("Changed");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.charts.remove(0);
+        p.chart = Some(0);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.renaming.is_none());
+    assert_eq!(w.rt.state.project().charts[0].axis_titles, [None, None]);
+}
+
+#[test]
+fn chart_axis_titles_keep_saved_object_layers_when_upgrading() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    let layers = &mut saved["projects"][0]["stacking"];
+    layers.as_array_mut().unwrap().reverse();
+    let expected = layers.clone();
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    let mut w = file.open();
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(saved["projects"][0]["stacking"], expected);
+}
+
+#[test]
+fn chart_axis_titles_keep_automatic_intervals_and_scatter_limits() {
+    for (kind, size) in [
+        ("column", charts::SIZE),
+        ("bar", [480.0, 260.0]),
+        ("scatter", [600.0, 400.0]),
+        ("column", [424.0, 500.0]),
+    ] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Amount", "", ""],
+                ["1", "10", "", ""],
+                ["2", "50", "", ""],
+                ["3", "90", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.update(|s, _| s.project_mut().charts[0].size = size);
+        w.rt.frame(FRAME);
+        let y = scatter_ticks(&w, "chart-0-tick-");
+        let x = scatter_ticks(&w, "chart-0-x-tick-");
+        chart_bound(&mut w, "x-title", "Day");
+        chart_bound(&mut w, "y-title", "Amount");
+        assert_eq!(scatter_ticks(&w, "chart-0-tick-"), y, "{kind}");
+        assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), x, "{kind}");
+        chart_bound(&mut w, "x-title", " ");
+        chart_bound(&mut w, "y-title", " ");
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Profit", "", ""],
+                ["1", if size[1] == 500.0 { "-5" } else { "-10" }, "", ""],
+                ["2", "30", "", ""],
+                ["3", if size[1] == 500.0 { "95" } else { "70" }, "", ""],
+            ],
+        );
+        let ticks = scatter_ticks(&w, "chart-0-tick-");
+        chart_bound(&mut w, "x-title", "Day");
+        assert_eq!(scatter_ticks(&w, "chart-0-tick-"), ticks, "{kind}");
+    }
+}
+
+#[test]
 fn chart_extended_bounds_clip_line_and_area_paths() {
     for kind in ["line", "area"] {
         let mut w = Window::open();

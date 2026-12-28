@@ -331,6 +331,8 @@ Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where sp
 
 Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly spaced value-axis intervals, or **Automatic** to fit the chart’s size. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The choice is copied, saved and undone, and marks stop at the plot’s edge; scatter charts keep their X axis unchanged.
 
+Choose **X Axis Title** or **Y Axis Title** from **Axis** to name what each axis measures. Press Return to finish or Escape to cancel; an empty title removes it. Titles are copied, saved and undone with the chart.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

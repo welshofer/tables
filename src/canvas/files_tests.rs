@@ -1626,6 +1626,7 @@ fn regex_functions_export_values_not_different_excel_regex_formulas() {
     for formula in [
         r#"=REGEXMATCH("ID-42","ID-\d+")"#,
         r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#,
+        r#"=REGEXREPLACE("ID-42","\d+","xx")"#,
     ] {
         assert_eq!(xlsx::formula(formula, &p, 0, &names), None);
     }

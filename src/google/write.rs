@@ -31,7 +31,11 @@ fn local_regex(input: &str) -> bool {
                 name.push(c.to_ascii_uppercase());
             }
             while chars.next_if(|c| c.is_whitespace()).is_some() {}
-            if chars.peek() == Some(&'(') && matches!(name.as_str(), "REGEXMATCH" | "REGEXEXTRACT")
+            if chars.peek() == Some(&'(')
+                && matches!(
+                    name.as_str(),
+                    "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE"
+                )
             {
                 return true;
             }
@@ -334,6 +338,7 @@ mod tests {
         for formula in [
             r#"=REGEXMATCH("ID-42","ID-\d+")"#,
             r#"=REGEXEXTRACT(Shifts!A2,"ID-(\d+)")"#,
+            r#"=REGEXREPLACE(Shifts!A2,"\d+",":$0")"#,
         ] {
             let local = BTreeMap::from([(at, Input::Formula(formula.into()))]);
             assert!(

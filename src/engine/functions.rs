@@ -334,6 +334,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "REDUCE" "initial, array, lambda" "Combines cells into one result";
     "REGEXEXTRACT" "text, pattern" "Extracts the first match or a single capture group. For example, get an order number with -(\\d+).";
     "REGEXMATCH" "text, pattern" "True when text matches a regular expression. For example, check an order code with ^ID-\\d+$; use (?i) to ignore case.";
+    "REGEXREPLACE" "text, pattern, replacement" "Replaces every match. For example, use $1 to keep a capture group and $$ for a dollar sign.";
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";

@@ -1838,6 +1838,70 @@ fn durations_build_convert_and_preserve_long_signed_subsecond_spans() {
 }
 
 #[test]
+fn regex_replacement_preserves_captures_dollars_and_empty_matches() {
+    check(&[
+        (
+            r#"=REGEXREPLACE("Doe, Jane; Roe, Jill","(\w+),\s*(\w+)","$2 $1")"#,
+            "Jane Doe; Jill Roe",
+        ),
+        (r#"=REGEXREPLACE("café-42","(\d+)","$1x")"#, "café-42x"),
+        (r#"=REGEXREPLACE("a12 b3","\d+","[$0]")"#, "a[12] b[3]"),
+        (r#"=REGEXREPLACE("1-2","(\d)","$$$1")"#, "$1-$2"),
+        (
+            r#"=REGEXREPLACE("123456789","(1)(2)(3)(4)(5)(6)(7)(8)(9)","$9$1")"#,
+            "91",
+        ),
+        (r#"=REGEXREPLACE("ab","","-")"#, "-a-b-"),
+        (r#"=REGEXREPLACE("aba","a*","x")"#, "xbx"),
+        (r#"=REGEXREPLACE("abc","^|$","!")"#, "!abc!"),
+        (r#"=REGEXREPLACE("abc","\d+","x")"#, "abc"),
+        (r#"=REGEXREPLACE("a","a","$9")"#, "#VALUE!"),
+        (r#"=REGEXREPLACE("a","(a)","$10")"#, "#VALUE!"),
+        (r#"=REGEXREPLACE("a","a",1/0)"#, "#DIV/0!"),
+        (r#"=REGEXREPLACE("a","a")"#, "#VALUE!"),
+        (
+            r#"=REGEXREPLACE(REPT("a",1200),".",REPT("b",1000))"#,
+            "#VALUE!",
+        ),
+    ]);
+}
+
+#[test]
+fn regex_replacement_counted_patterns_are_bounded_and_select_expected_text() {
+    check(&[
+        (
+            r#"=REGEXREPLACE("Alexandra Elizabeth Montgomery","([^,]{1,100}), (.+)","$2 $1")"#,
+            "Alexandra Elizabeth Montgomery",
+        ),
+        (
+            r#"=REGEXREPLACE("Montgomery, Alexandra Elizabeth","([^,]{1,100}), (.+)","$2 $1")"#,
+            "Alexandra Elizabeth Montgomery",
+        ),
+        (r#"=REGEXMATCH("ID-204","^ID-\d{3}$")"#, "TRUE"),
+        (r#"=REGEXMATCH("ID-2040","^ID-\d{3}$")"#, "FALSE"),
+        (r#"=REGEXEXTRACT("aaab","a{2,4}?")"#, "aa"),
+        (r#"=REGEXEXTRACT("aaab","a{2,4}")"#, "aaa"),
+        (r#"=REGEXEXTRACT("aaaa","a{2,}")"#, "aaaa"),
+        (r#"=REGEXEXTRACT("aaaa","a{2,}?")"#, "aa"),
+        (r#"=REGEXEXTRACT("b","a{0}")"#, ""),
+        (r#"=REGEXREPLACE("ababab","(ab){2,3}","<$1>")"#, "<ab>"),
+        (r#"=REGEXMATCH("a","a{3,2}")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("a","a{}")"#, "#VALUE!"),
+    ]);
+    for formula in [
+        r#"=REGEXMATCH("a","a{1001}")"#,
+        r#"=REGEXMATCH("a","(?:abcde){1000}")"#,
+        r#"=REGEXREPLACE(REPT("a",1000),"a{1000}b","x")"#,
+    ] {
+        let s = sheet(&[("A1", formula)]);
+        assert_eq!(
+            calc(&s).value(pos("A1")),
+            Value::Err(super::value::ErrorKind::Limit)
+        );
+    }
+}
+
+#[test]
 fn regex_functions_match_and_capture_everyday_text() {
     check(&[
         (

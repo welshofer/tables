@@ -88,6 +88,7 @@ impl Pivot {
             && self.rows == was.rows
             && self.cols == was.cols
             && self.values == was.values
+            && self.calculated == was.calculated
             && self.filter == was.filter
             && self.layout == was.layout
     }
@@ -120,6 +121,8 @@ impl Pivot {
             shift(&mut order, n, id);
             shift(&mut self.values, n, id);
             self.remap_values(|n| order.iter().position(|old| *old == n));
+            self.calculated
+                .retain(|col, _| self.values.iter().any(|m| m.col == *col));
         } else {
             let [own, other] = self.groups(part);
             let every = Every::DATES.into_iter().find(|e| e.name() == id);
@@ -317,11 +320,22 @@ impl Canvas {
         }
         let free = self.project().free_fields(i, part).into_iter();
         let Some(was) = self.opened(i) else { return };
-        let menu = free.fold(PopupMenu::new(), |menu, (col, name)| {
+        let mut menu = free.fold(PopupMenu::new(), |menu, (col, name)| {
             menu.item(PopupItem::new(col.to_string(), name))
         });
+        if part == Part::Values {
+            menu = menu
+                .separator()
+                .item(PopupItem::new("calculated", "Calculated Value…"));
+        }
         let key = format!("pivot-add-{}", part.key());
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
+            if id == Some("calculated") {
+                if let Some(i) = s.still(&was, tx) {
+                    s.begin_calculation(i, was.pivot.values.len(), tx);
+                }
+                return;
+            }
             let picked = id.and_then(|id| id.parse().ok());
             let Some(col) = picked else { return };
             let Some(i) = s.still(&was, tx) else { return };
@@ -368,8 +382,13 @@ impl Canvas {
         };
         let mut menu = PopupMenu::new();
         if let Some(now) = pivot.values.get(n).filter(|_| part == Part::Values) {
-            for how in How::ALL {
-                menu = menu.item(PopupItem::new(how.name(), how.name()).checked(how == now.how));
+            if pivot.calculated.contains_key(&now.col) {
+                menu = menu.item(PopupItem::new("calculation", "Edit Calculation…"));
+            } else {
+                for how in How::ALL {
+                    menu =
+                        menu.item(PopupItem::new(how.name(), how.name()).checked(how == now.how));
+                }
             }
             let show = ShowAs::ALL
                 .into_iter()
@@ -415,9 +434,12 @@ impl Canvas {
                 .values
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| v.col < source.t.cols)
+                .filter(|(_, v)| v.col < source.t.cols || pivot.calculated.contains_key(&v.col))
             {
-                let name = self.project().field_name(source.i, value.col);
+                let name = pivot.calculated.get(&value.col).map_or_else(
+                    || self.project().field_name(source.i, value.col),
+                    |c| c.name.clone(),
+                );
                 let title = format!("By “{} of {name}”", value.how.name());
                 for (name, way) in [("Largest First", true), ("Smallest First", false)] {
                     let id = format!("sort:{m}:{way}");
@@ -462,7 +484,9 @@ impl Canvas {
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
             let Some(id) = id else { return };
             if let Some(i) = s.still(&was, tx) {
-                if let Some(to) = drag::destination(id) {
+                if id == "calculation" {
+                    s.begin_calculation(i, n, tx);
+                } else if let Some(to) = drag::destination(id) {
                     s.move_field(i, part, n, to, to.len(&was.pivot), tx);
                 } else if id == Every::Range(10.0).name() {
                     let g = match part {
@@ -486,6 +510,14 @@ impl Canvas {
     }
 
     fn set_range(&mut self, tx: &mut Tx) {
+        if self
+            .ranging
+            .as_ref()
+            .is_some_and(|d| d.part == Part::Values)
+        {
+            self.set_calculated(tx);
+            return;
+        }
         let size = self
             .ranging
             .as_ref()
@@ -504,6 +536,66 @@ impl Canvas {
             };
             self.change_pivot(i, change, tx);
         }
+        tx.blur();
+    }
+
+    fn begin_calculation(&mut self, i: usize, n: usize, tx: &mut Tx) {
+        if self.busy() || self.pressing {
+            return;
+        }
+        let Some(was) = self.opened(i) else {
+            return;
+        };
+        let text = self
+            .project()
+            .group_source(i)
+            .map_or(String::new(), |source| {
+                was.pivot.calculation_text(&source, n)
+            });
+        let mut text = TextEdit::new(text);
+        text.set_selection(0, text.text.len());
+        self.ranging = Some(Draft {
+            was,
+            part: Part::Values,
+            n,
+            text,
+        });
+        tx.focus("pivot-range", false);
+        tx.instant();
+    }
+
+    fn set_calculated(&mut self, tx: &mut Tx) {
+        let d = self.ranging.as_ref().unwrap();
+        let Some(i) = d.was.at(self.project()) else {
+            self.ranging = None;
+            self.refuse(STALE, tx);
+            return;
+        };
+        let mut next = d.was.pivot.clone();
+        let Some(source) = self.project().group_source(i) else {
+            return;
+        };
+        if d.n < d.was.pivot.values.len()
+            && d.text.text == d.was.pivot.calculation_text(&source, d.n)
+        {
+            self.ranging = None;
+            tx.blur();
+            tx.instant();
+            return;
+        }
+        if let Err(why) = next.set_calculation(&source, d.n, &d.text.text) {
+            self.refuse(why, tx);
+            return;
+        }
+        self.ranging = None;
+        self.change_pivot(
+            i,
+            move |p| {
+                p.values = next.values;
+                p.calculated = next.calculated;
+            },
+            tx,
+        );
         tx.blur();
     }
 
@@ -663,13 +755,16 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
     let (Some(pivot), Some(source)) = (&p.tables[i].pivot, p.pivot_source(i)) else {
         return col();
     };
-    let name = |col| match col < p.tables[source].cols {
-        true => p.field_name(source, col),
-        false => pivot
-            .heads
-            .get(&col)
-            .map(|s| s.split('\0').next().unwrap().to_owned())
-            .unwrap_or_else(|| "Unavailable Field".into()),
+    let name = |col| match pivot.calculated.get(&col) {
+        Some(c) => c.name.clone(),
+        None => match col < p.tables[source].cols {
+            true => p.field_name(source, col),
+            false => pivot
+                .heads
+                .get(&col)
+                .map(|s| s.split('\0').next().unwrap().to_owned())
+                .unwrap_or_else(|| "Unavailable Field".into()),
+        },
     };
     let was = Rc::new(s.opened(i).unwrap());
     let valid = |n: &usize| pivot.filter[*n].0 < p.tables[source].cols;
@@ -684,7 +779,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
         (name, None)
     };
     let parts = Part::ALL.map(|part| {
-        let fields: Vec<_> = match part {
+        let mut fields: Vec<_> = match part {
             Part::Rows => pivot.rows.iter().map(group).collect(),
             Part::Cols => pivot.cols.iter().map(group).collect(),
             Part::Values => {
@@ -704,6 +799,13 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 .map(|n| (name(pivot.filter[*n].0), None))
                 .collect(),
         };
+        if part == Part::Values
+            && s.ranging
+                .as_ref()
+                .is_some_and(|d| d.part == part && d.n == fields.len() && d.at(p) == Some(i))
+        {
+            fields.push(("Calculation".into(), None));
+        }
         let empty = fields.is_empty();
         let fields = fields.into_iter().enumerate().map(|(n, (name, how))| {
             let n = if part == Part::Filter { filters[n] } else { n };
@@ -738,7 +840,11 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 Some(d) => {
                     let input = text_input(&d.text, font(12.0, 400.0))
                         .key("pivot-range")
-                        .label(format!("Range Size for {name}"))
+                        .label(if part == Part::Values {
+                            "Calculated Value".into()
+                        } else {
+                            format!("Range Size for {name}")
+                        })
                         .single_line()
                         .align_y(Align::Center)
                         .h(26.0)
@@ -764,7 +870,15 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                     row()
                         .grow(1.0)
                         .items_center()
-                        .child(small("Range Size".into(), t.muted))
+                        .child(small(
+                            if part == Part::Values {
+                                "Calculation"
+                            } else {
+                                "Range Size"
+                            }
+                            .into(),
+                            t.muted,
+                        ))
                         .child(input)
                 }
                 None => choose,
@@ -776,6 +890,14 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 t.muted,
             )
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                if part == Part::Values
+                    && n >= s.project().tables[i].pivot.as_ref().unwrap().values.len()
+                {
+                    s.ranging = None;
+                    tx.blur();
+                    tx.instant();
+                    return;
+                }
                 s.change_pivot(i, |pivot| pivot.change(part, n, "remove"), tx);
             });
             let field = row()

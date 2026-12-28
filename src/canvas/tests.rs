@@ -45,6 +45,8 @@ mod notes_tests;
 mod objects_tests;
 #[path = "persistence_tests.rs"]
 mod persistence_tests;
+#[path = "pivot_calculated_tests.rs"]
+mod pivot_calculated_tests;
 #[path = "pivot_chart_tests.rs"]
 mod pivot_chart_tests;
 #[path = "pivot_data_tests.rs"]

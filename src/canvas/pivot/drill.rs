@@ -95,7 +95,9 @@ impl Basis {
 
     pub(in crate::canvas) fn follow(&mut self, mut to: impl FnMut(u32) -> Option<u32>) {
         for field in self.fields.iter_mut().flatten() {
-            field.value.col = to(field.value.col).unwrap_or(u32::MAX);
+            if field.value.col < super::calculated::FIRST {
+                field.value.col = to(field.value.col).unwrap_or(u32::MAX);
+            }
             for (col, _, _) in field.group.iter_mut().flatten() {
                 *col = to(*col).unwrap_or(u32::MAX);
             }

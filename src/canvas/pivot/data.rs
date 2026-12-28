@@ -1,3 +1,4 @@
+use super::calculated::{Calculations, Calculator};
 use super::{Every, Group, How, Key, Measure, ShowAs, Source, Tallies, Tally};
 use crate::canvas::names;
 use crate::engine::eval::{Computed, Res};
@@ -19,6 +20,8 @@ pub(in crate::canvas) struct Data {
     values: Vec<(Vec<String>, How, ShowAs, Format)>,
     tallies: Tallies,
     shown: BTreeMap<[Option<Vec<Key>>; 2], Vec<Computed>>,
+    cols: Vec<u32>,
+    calculated: Calculations,
 }
 
 impl Data {
@@ -30,8 +33,15 @@ impl Data {
         looks: &[Style],
         tallies: Tallies,
         shown: BTreeMap<[Option<Vec<Key>>; 2], Vec<Computed>>,
+        calculated: &Calculations,
     ) -> Self {
-        let name = |col| source.t.field(source.results, source.i, col);
+        let name = |col| {
+            calculated.get(&col).map_or_else(
+                || source.t.field(source.results, source.i, col),
+                |c| c.name.clone(),
+            )
+        };
+        let cols = values.iter().map(|m| m.col).collect();
         let fields = fields.map(|fields| {
             fields
                 .iter()
@@ -65,6 +75,8 @@ impl Data {
             values,
             tallies,
             shown,
+            cols,
+            calculated: calculated.clone(),
         }
     }
 
@@ -147,6 +159,33 @@ impl crate::engine::pivot::Source for Data {
                 .and_then(|(_, values)| values.get(m))
                 .cloned()
                 .ok_or(ErrorKind::NA);
+        }
+        if self.calculated.contains_key(&self.cols[m]) {
+            let mut all = vec![Tally::default(); self.values.len()];
+            let mut merge = |values: &[Tally]| {
+                all.iter_mut()
+                    .zip(values)
+                    .for_each(|(to, from)| to.merge(from))
+            };
+            if wanted.is_empty() {
+                if let Some(values) = self.tallies.get(&[None, None]) {
+                    merge(values);
+                }
+            } else {
+                for (_, values) in leaves {
+                    merge(values);
+                }
+            }
+            let base: Vec<_> = all
+                .iter()
+                .zip(&self.values)
+                .map(|(t, (_, how, ..))| t.result(*how))
+                .collect();
+            let calculator = Calculator::new(&self.cols, &self.calculated);
+            return Ok(Computed {
+                value: calculator.values(&base)[m].clone(),
+                format: *format,
+            });
         }
         let mut tally = Tally::default();
         if wanted.is_empty() {

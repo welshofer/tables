@@ -151,7 +151,12 @@ impl Canvas {
         if at > to.len(&next) {
             return;
         }
-        let Some(source) = p.group_source(i).filter(|s| col < s.t.cols) else {
+        let calculated = next.calculated.contains_key(&col);
+        if calculated && (from != Part::Values || to != Part::Values) {
+            self.refuse("Calculated values stay in Values.", tx);
+            return;
+        }
+        let Some(source) = p.group_source(i).filter(|s| col < s.t.cols || calculated) else {
             self.refuse("This source field is no longer available.", tx);
             return;
         };
@@ -238,12 +243,16 @@ impl Canvas {
         if next.same_definition(p.tables[i].pivot.as_ref().unwrap()) {
             return;
         }
-        let name = p.field_name(source.i, col);
+        let name = next
+            .calculated
+            .get(&col)
+            .map_or_else(|| p.field_name(source.i, col), |c| c.name.clone());
         self.change_pivot(
             i,
             move |pivot| {
                 (pivot.rows, pivot.cols, pivot.values, pivot.filter) =
                     (next.rows, next.cols, next.values, next.filter);
+                pivot.calculated = next.calculated;
             },
             tx,
         );
@@ -280,8 +289,9 @@ pub(super) fn source(s: &Canvas, was: Rc<Opened>, part: Part, n: usize, node: El
                 && !s.is_typing()
                 && s.ranging.is_none()
                 && s.project().chosen_pivot() == Some(i)
-                && col < s.project().group_source(i)?.t.cols)
-                .then(|| DragPayload::new(field))
+                && (col < s.project().group_source(i)?.t.cols
+                    || check.pivot.calculated.contains_key(&col)))
+            .then(|| DragPayload::new(field))
         })
         .on_payload_drag_start(move |s: &mut Canvas, _, tx| {
             s.field_drag = Some(Carry {

@@ -167,6 +167,7 @@ fn all_tools() -> Vec<Json> {
                 "rows": groups,
                 "by": groups,
                 "columns": groups,
+                "calculated": {"type":"array","items":{"type":"string"},"description":"Named arithmetic using aggregates and earlier calculations, such as Profit = Sales - Costs."},
                 "filter": {"type":"object","description":"Map column names to {\"Without\":[\"name\"]} to exclude values (new values count), {\"Values\":[\"name\"]} to include only these, or {\"Rule\":[\"More\",[\"10\"]]} for a numeric rule; Less also accepts dates."},
                 "layout": {"type":"object","properties":{
                     "grand_totals":{"type":"array","items":{"type":"boolean"},"minItems":2,"maxItems":2,
@@ -776,6 +777,8 @@ struct Summarize {
     #[serde(default)]
     values: Vec<Wanted>,
     #[serde(default)]
+    calculated: Vec<String>,
+    #[serde(default)]
     filter: BTreeMap<String, Keep>,
     #[serde(default)]
     layout: Layout,
@@ -891,7 +894,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         })
     });
     let mut seen = vec![];
-    let pivot = Pivot {
+    let mut pivot = Pivot {
         source: t.id,
         rows: groups(&a.rows)?,
         cols: groups(&a.columns)?,
@@ -904,6 +907,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
             .collect::<Result<_, String>>()?,
         layout: a.layout,
         auto_widths: Default::default(),
+        calculated: Default::default(),
     };
     let cols = pivot.data_fields().collect();
     let source = Source {
@@ -912,6 +916,9 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         results,
         cols,
     };
+    for definition in &a.calculated {
+        pivot.set_calculation(&source, pivot.values.len(), definition)?;
+    }
     let made = pivot.make(&source, MAX_TABLE_COLS, false)?;
     // As if it stood on a canvas of its own.
     let mut table = Table::new("Summary", Sheet::default());

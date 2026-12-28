@@ -114,6 +114,7 @@ impl Canvas {
             && !p.tables[p.active.0].hides(p.range())
             && self.editing.is_none()
             && self.chart_data.is_none()
+            && self.carrying.is_none()
     }
 
     pub(super) fn can_fill_selection(&self, right: bool) -> bool {

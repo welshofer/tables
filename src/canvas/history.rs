@@ -420,6 +420,7 @@ impl Canvas {
         !self.initial_layout
             && self.resizing.is_none()
             && self.moving.is_none()
+            && self.carrying.is_none()
             && self.drag_origins.is_empty()
             && self.slider_drag.is_none()
     }

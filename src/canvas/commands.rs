@@ -378,7 +378,7 @@ impl Canvas {
         at: impl Into<PopupAnchor>,
         tx: &mut Tx,
     ) {
-        if self.moving.is_some() {
+        if self.moving.is_some() || self.carrying.is_some() {
             return;
         }
         self.deselect_chart();

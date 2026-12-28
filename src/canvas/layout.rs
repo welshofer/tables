@@ -384,6 +384,7 @@ impl Canvas {
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.moving.is_some()
+            || self.carrying.is_some()
     }
 
     pub(super) fn zoom_at(&mut self, next: f32, at: [f32; 2], tx: &mut Tx) {

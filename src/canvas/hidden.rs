@@ -83,6 +83,13 @@ impl Table {
         (from..end).filter(free).take(n).collect()
     }
 
+    pub(super) fn axes(&self, r: Rect) -> [Vec<u32>; 2] {
+        [
+            self.landing(r.min.col, r.max.col + 1, r.cols() as usize, true),
+            self.landing(r.min.row, r.max.row + 1, r.rows() as usize, false),
+        ]
+    }
+
     /// Whether someone hid a part of these cells.
     pub(super) fn hides(&self, r: Rect) -> bool {
         let any = |hidden: &BTreeSet<u32>, min, max| hidden.range(min..=max).next().is_some();

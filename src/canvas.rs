@@ -7,6 +7,7 @@ mod agent_settings;
 mod calc;
 mod canvas_order;
 mod captions;
+mod carrying;
 mod charts;
 mod clean;
 #[cfg(unix)]
@@ -633,6 +634,7 @@ struct Canvas {
     /// The dot at the selection's corner while it is being pulled.
     pull: Option<fill::Pull>,
     moving: Option<moving::Heading>,
+    carrying: Option<carrying::Cells>,
     renaming: Option<Rename>,
     title: TextEdit,
     dots: rune::Pixels,
@@ -761,6 +763,7 @@ impl Canvas {
             put_away: (vec![], (0, Pos::new(0, 0)), None),
             pull: None,
             moving: None,
+            carrying: None,
             renaming: None,
             title: TextEdit::new(""),
             dots: view::dot_tile(),
@@ -812,6 +815,7 @@ impl Canvas {
             || self.pull.is_some()
             || self.moving.is_some()
             || self.slider_drag.is_some()
+            || self.carrying.is_some()
             || self.editing.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
@@ -1224,6 +1228,7 @@ impl Canvas {
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.moving.is_some()
+            || self.carrying.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
             || self.slider_drag.is_some()

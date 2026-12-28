@@ -22,6 +22,7 @@ use super::value::{self, ErrorKind, Format, Value};
 mod cycles;
 #[path = "incremental.rs"]
 mod incremental;
+pub(crate) use incremental::targets as implicit_targets;
 
 /// A cell's colour, saved by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

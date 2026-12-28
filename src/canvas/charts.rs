@@ -62,6 +62,7 @@ impl ChartKind {
 pub(super) struct Chart {
     pub(super) id: uuid::Uuid,
     pub(super) locked: bool,
+    pub(super) shape: Option<super::shapes::Spec>,
     pub(super) kind: ChartKind,
     // Absolute source column for pie and donut. Switching back to a
     // multi-series type keeps this preference without narrowing the range.
@@ -93,6 +94,7 @@ impl Chart {
         Self {
             id: uuid::Uuid::new_v4(),
             locked: false,
+            shape: None,
             kind: ChartKind::default(),
             series: None,
             table,
@@ -127,6 +129,7 @@ impl Chart {
         let Self {
             id,
             locked,
+            shape,
             kind,
             series,
             table,
@@ -147,6 +150,7 @@ impl Chart {
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
             && *locked == other.locked
+            && *shape == other.shape
             && (*range, *whole) == (other.range, other.whole)
             && position.get() == other.position.get()
             && *size == other.size
@@ -218,7 +222,10 @@ impl Project {
     pub(super) fn chart_title(&self, i: usize) -> &str {
         let chart = &self.charts[i];
         let table = self.tables.get(chart.table).filter(|_| !chart.unlinked);
-        let named = table.map_or(chart.kind.title(), |table| &table.name);
+        let named = chart.shape.map_or_else(
+            || table.map_or(chart.kind.title(), |table| &table.name),
+            |s| s.kind.title(),
+        );
         chart.title.as_deref().unwrap_or(named)
     }
 
@@ -449,7 +456,10 @@ pub(super) fn title(s: &Canvas, i: usize) -> &str {
     let p = s.project();
     let chart = &p.charts[i];
     chart.title.as_deref().unwrap_or_else(|| {
-        source(s, i).map_or(chart.kind.title(), |(table, _)| &p.tables[table].name)
+        chart.shape.map_or_else(
+            || source(s, i).map_or(chart.kind.title(), |(table, _)| &p.tables[table].name),
+            |s| s.kind.title(),
+        )
     })
 }
 
@@ -860,13 +870,23 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
     if p.words().is_some() {
         let hint = match s.wording {
             _ if p.locked_selection() => super::locks::LOCKED,
+            _ if p.charts[p.chart.unwrap()]
+                .shape
+                .is_some_and(|s| !s.kind.closed()) =>
+            {
+                "Drag inside to move or drag an edge to resize"
+            }
             Some(_) => "Press Esc when you are done",
             None => "Double-click the text or press Return to edit it",
         };
         let hint = text(hint).font(font(13.0, 450.0)).color(t.muted);
         let bar = row().w_full().h(36.0).px(14.0).items_center().gap(12.0);
         return bar
-            .child(text("Text").font(font(12.0, 550.0)).color(t.accent))
+            .child(
+                text(p.charts[p.chart.unwrap()].object_kind())
+                    .font(font(12.0, 550.0))
+                    .color(t.accent),
+            )
             .child(el().size(1.0, 16.0).fill(t.edge))
             .child(hint);
     }
@@ -919,7 +939,11 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         return super::locks::controls(t);
     }
     if p.words().is_some() {
-        return words::controls(s, t);
+        return if p.charts[p.chart.unwrap()].shape.is_some() {
+            super::shapes::controls(s, t)
+        } else {
+            words::controls(s, t)
+        };
     }
     let chart = &p.charts[p.chart.unwrap()];
     let mut section = col().w_full().gap(10.0).child(picker::types(chart.kind, t));

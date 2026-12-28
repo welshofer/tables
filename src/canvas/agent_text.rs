@@ -63,6 +63,14 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         p
     };
     free(s, p, tx)?;
+    if target.is_some_and(|i| {
+        s.projects[p].charts[i]
+            .shape
+            .is_some_and(|s| !s.kind.closed())
+    }) && (a.text.is_some() || a.title.is_some())
+    {
+        return Err("This shape doesn’t contain text.".into());
+    }
     if a.text.is_some() && a.title.is_some() {
         return Err("Give either text or title for a text box, not both.".into());
     }

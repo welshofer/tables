@@ -214,6 +214,9 @@ impl Workspace {
                 map_json(&mut p["active"][0], &map);
                 if let Some(charts) = p.get_mut("charts").and_then(Value::as_array_mut) {
                     for chart in charts {
+                        if let Some(shape) = chart.get("shape").filter(|v| !v.is_null()) {
+                            serde_json::from_value::<crate::canvas::shapes::Spec>(shape.clone())?;
+                        }
                         if chart.is_object() {
                             or_default(&mut chart["id"], Uuid::nil(), r);
                         }
@@ -378,7 +381,11 @@ impl Workspace {
                     .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
                 r.set(&mut c.position, at, "chart positions");
                 for (axis, value) in c.size.iter_mut().enumerate() {
-                    if c.kind == ChartKind::Text && axis == 1 && value.is_finite() {
+                    if c.kind == ChartKind::Text
+                        && c.shape.is_none()
+                        && axis == 1
+                        && value.is_finite()
+                    {
                         continue;
                     }
                     let least = match c.kind {

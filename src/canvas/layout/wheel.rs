@@ -66,6 +66,23 @@ impl Canvas {
             }
             return true;
         }
+        if self.wording.is_some()
+            && ev.dy.abs() >= ev.dx.abs()
+            && let Some(i) = self.project().chart
+            && self.project().charts[i].shape.is_some()
+        {
+            let p = self.project();
+            let c = &p.charts[i];
+            let [x, y] = c.position.get();
+            let [px, py] = p.pan.get();
+            if ev.x >= (x + px) * p.zoom
+                && ev.x <= (x + px + c.size[0]) * p.zoom
+                && ev.y >= (y + py) * p.zoom
+                && ev.y <= (y + py + c.size[1]) * p.zoom
+            {
+                return false;
+            }
+        }
         let dot = self.dot();
         let p = self.project_mut();
         let [x, y] = p.pan.get();

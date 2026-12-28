@@ -46,7 +46,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 26 charts and text boxes could not be locked.
 // Before 27 pivot layout could not be chosen.
 // Before 30 charts had no axis titles.
-pub(super) const VERSION: u32 = 31;
+// Before 32 there were no canvas shapes.
+pub(super) const VERSION: u32 = 32;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -109,6 +110,8 @@ fn default_zoom() -> f32 {
 
 #[derive(Serialize, Deserialize)]
 struct SavedChart {
+    #[serde(default)]
+    shape: Option<super::shapes::Spec>,
     #[serde(default, deserialize_with = "chart_id")]
     id: Uuid,
     #[serde(default)]
@@ -317,6 +320,7 @@ impl SavedProject {
             charts: charts
                 .iter()
                 .map(|c| SavedChart {
+                    shape: c.shape,
                     id: c.id,
                     locked: c.locked,
                     source: SavedSource::new(c.table, c.range),
@@ -486,6 +490,7 @@ impl SavedProject {
             }
             let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
             chart.id = c.id;
+            chart.shape = c.shape;
             chart.locked = c.locked;
             chart.size = c.size;
             chart.unlinked = c.unlinked;
@@ -592,6 +597,18 @@ impl Workspace {
     // Check both directions so an invalid identity, mapping or chart resize
     // cannot replace a good file. Recently Deleted retains its identities.
     fn validate(&self) -> io::Result<()> {
+        if self
+            .projects
+            .iter()
+            .chain(&self.deleted)
+            .flat_map(|p| &p.charts)
+            .any(|c| {
+                c.shape
+                    .is_some_and(|s| c.kind != ChartKind::Text || !(1..=8).contains(&s.width))
+            })
+        {
+            return Err(invalid("Invalid canvas shape."));
+        }
         let mut ids = HashSet::new();
         let mut objects = HashSet::new();
         for (i, script) in self.scripts.iter().enumerate() {
@@ -661,7 +678,9 @@ impl Workspace {
                 for (axis, value) in c.size.iter().enumerate() {
                     let least = match c.kind {
                         // As high as its words are, which is worked out again when it opens.
-                        ChartKind::Text if axis == 1 && value.is_finite() => continue,
+                        ChartKind::Text if c.shape.is_none() && axis == 1 && value.is_finite() => {
+                            continue;
+                        }
                         ChartKind::Text => charts::words::LEAST,
                         _ => charts::MIN_SIZE[axis],
                     };

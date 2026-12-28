@@ -635,6 +635,42 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn canvas_shapes_reopen_copy_and_reject_invalid_shape_metadata() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("shape-rounded");
+    w.press(Key::Enter);
+    w.keys("Saved heading\x1b");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].shape.unwrap().kind,
+        shapes::Kind::RoundedRectangle
+    );
+    w.menu("project-0", "duplicate");
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Saved heading")
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    for width in [
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!("bad"),
+    ] {
+        json["projects"][0]["charts"][0]["shape"]["width"] = width;
+        let bytes = serde_json::to_vec(&json).unwrap();
+        fs::write(file.path(), &bytes).unwrap();
+        assert!(Canvas::open(file.path()).is_err());
+        assert_eq!(fs::read(file.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn canvas_order_reopens_and_remaps_a_pending_cut_to_its_canvas() {
     let file = Workspace::new();
     let mut w = file.open();

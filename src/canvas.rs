@@ -70,6 +70,7 @@ mod script_menu;
 #[cfg(target_os = "macos")]
 mod script_run;
 mod scripts;
+mod shapes;
 mod shortcuts;
 mod sidebar;
 mod sliders;

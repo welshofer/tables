@@ -82,6 +82,9 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         out["unlinked"] = json!(true);
     }
     out["locked"] = json!(c.locked);
+    if let Some(shape) = c.shape {
+        out["shape"] = json!(shape.kind.title());
+    }
     out
 }
 

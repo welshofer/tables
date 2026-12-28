@@ -218,6 +218,136 @@ fn tx1_document_check_skips_generated_pivot_cells() {
     assert!(w.rt.state.editing.is_some());
 }
 
+#[test]
+fn canvas_shapes_insert_all_kinds_and_edit_closed_shapes_without_changing_size() {
+    let mut w = Window::open();
+    for (command, kind) in [
+        "shape-rectangle",
+        "shape-rounded",
+        "shape-oval",
+        "shape-line",
+        "shape-arrow",
+    ]
+    .into_iter()
+    .zip(shapes::Kind::ALL)
+    {
+        w.rt.click("insert");
+        w.pick(command);
+        let i = w.rt.state.project().charts.len() - 1;
+        assert_eq!(w.rt.state.project().charts[i].shape.unwrap().kind, kind);
+        let size = w.rt.state.project().charts[i].size;
+        w.press(Key::Enter);
+        if kind.closed() {
+            w.keys("A heading\x1b");
+            assert_eq!(
+                w.rt.state.project().charts[i].title.as_deref(),
+                Some("A heading")
+            );
+        } else {
+            assert!(w.rt.state.wording.is_none());
+            assert_eq!(w.rt.state.notice, Some("This shape doesn’t contain text."));
+            w.rt.click("inspector-toggle");
+            w.reveal_control("shape-line-None");
+            w.rt.click("shape-line-None");
+            assert!(
+                !shapes::paint(
+                    &w.rt.state.project().charts[i],
+                    &crate::theme::theme(false, false)
+                )
+                .unwrap()
+                .is_empty()
+            );
+            w.rt.click("inspector-toggle");
+        }
+        assert_eq!(w.rt.state.project().charts[i].size, size);
+        let tree = w.rt.accessibility_tree();
+        let key = format!("chart-{i}");
+        let node = &tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(&key))
+            .unwrap()
+            .1;
+        assert!(node.label().unwrap().contains(kind.title()));
+    }
+}
+
+#[test]
+fn canvas_shapes_palette_resize_duplicate_lock_and_undo_use_object_paths() {
+    let mut w = Window::open();
+    w.act("shape-oval");
+    w.rt.click("inspector-toggle");
+    w.reveal_control("shape-line-Red");
+    w.rt.click("shape-line-Red");
+    w.rt.click("shape-width-4");
+    let spec = w.rt.state.project().charts[0].shape.unwrap();
+    assert_eq!((spec.stroke, spec.width), (Some(Tint::Red), 4));
+    let from = w.at("chart-0-resize-se");
+    w.drag(from, (from.0 + 40.0, from.1 + 20.0));
+    let c = &w.rt.state.project().charts[0];
+    assert!(c.size[0] > 200.0 && c.size[1] > 140.0);
+    w.rt.update(|s, _| s.project_mut().charts[0].size[1] = 60.0);
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    for (n, line) in [
+        "First line",
+        "Second line",
+        "Third line",
+        "Fourth line",
+        "Fifth line",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if n > 0 {
+            let mut key: rune::KeyEvent = Key::Enter.into();
+            key.mods.alt = true;
+            w.rt.key(key);
+            w.rt.frame(FRAME);
+        }
+        w.keys(line);
+    }
+    assert_eq!(
+        w.rt.state
+            .wording
+            .as_ref()
+            .unwrap()
+            .text
+            .text
+            .lines()
+            .count(),
+        5
+    );
+    assert!(w.rt.scroll_offset_f64("shape-editor-scroll").unwrap().1 > 0.0);
+    w.act("fit");
+    let before = w.rt.scroll_offset_f64("shape-editor-scroll").unwrap().1;
+    let pan = w.rt.state.project().pan.get();
+    let at = w.at("shape-editor-scroll");
+    w.rt.wheel_event(WheelEvent::new(0.0, 20.0).precise(true).at(at.0, at.1));
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.scroll_offset_f64("shape-editor-scroll").unwrap().1 < before,
+        "scroll {before} -> {:?}; pan {pan:?} -> {:?}; point {at:?}; shape {:?}",
+        w.rt.scroll_offset_f64("shape-editor-scroll"),
+        w.rt.state.project().pan.get(),
+        w.rt.state.project().charts[0].position.get()
+    );
+    assert_eq!(w.rt.state.project().pan.get(), pan);
+    w.keys("\x1b");
+    w.reveal_control("words-delete");
+    w.rt.click("words-delete");
+    assert!(w.rt.state.project().charts[0].title.is_none());
+    assert_eq!(w.rt.state.project().charts[0].shape, Some(spec));
+    w.shortcut('d');
+    assert_eq!(w.rt.state.project().charts[1].shape, Some(spec));
+    w.shortcut('z');
+    w.act("lock");
+    let before = w.rt.state.project().charts[0].clone();
+    w.press(Key::Right);
+    w.act("delete");
+    assert!(before.same(&w.rt.state.project().charts[0]));
+}
+
 fn words(w: &Window) -> &Chart {
     w.rt.state.project().charts.last().unwrap()
 }

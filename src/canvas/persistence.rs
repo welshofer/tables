@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
-const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
+pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Older builds would silently drop what they don't know: identities and the last sync baseline
 // before 4, and notes, hidden rows, row heights, footers, rules and more before 5. Before 6 a
 // canvas had no edges, and its objects could be anywhere. Before 7 there were no pivot tables, and
@@ -877,6 +877,7 @@ impl Canvas {
         s.initial_layout = self.initial_layout;
         s.viewport = self.viewport;
         s.agent_staging = true;
+        s.agents = self.agents.clone();
         #[cfg(target_os = "macos")]
         {
             s.scripts.calling = self.scripts.calling;

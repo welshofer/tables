@@ -323,6 +323,7 @@ const BAR: &[(&str, &[Row])] = &[
         "Help",
         &[
             Do("Keyboard Shortcuts", "shortcuts", ""),
+            Do("Agents…", "agents", ""),
             Do("Tables Canvas Help", "help", ""),
             Do("Recent Notices…", "notices", ""),
         ],
@@ -919,6 +920,19 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if self.agents.visible {
+            return false;
+        }
+        if id == "agents" {
+            #[cfg(target_os = "macos")]
+            if self.google.open {
+                return false;
+            }
+            return self.settled()
+                && !self.command_blocked()
+                && !self.is_typing()
+                && self.duplicates.is_none();
+        }
         if self.notices.panel.is_some() {
             return false;
         }
@@ -1137,6 +1151,7 @@ impl Canvas {
                 }.into(), tx);
                 tx.instant();
             }
+            "agents" => self.show_agents(tx),
             "script-new" => self.new_script(tx),
             "script-edit" => {
                 if let Some(script) = self.scripts.saved.last() {

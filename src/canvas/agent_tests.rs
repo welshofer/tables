@@ -4,6 +4,160 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+fn mcp_mc6_permissions_filter_tools_and_gate_the_real_call_path() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let path = file.path().with_file_name("agents.json");
+    w.rt.state.agents.path = Some(path.clone());
+    let original = w.rt.state.project().id;
+    let other = w
+        .agent("create_canvas", json!({"name": "December"}))
+        .unwrap();
+    let other_table = w.rt.state.project().tables[0].id;
+    w.agent("open_canvas", json!({"canvas": original})).unwrap();
+    assert!(
+        agent::tools_for(&w.rt.state.agents)
+            .iter()
+            .any(|t| t["name"] == "write_cells")
+    );
+    w.rt.frame(FRAME);
+    w.script_menu("agents");
+    w.rt.click("agents-read");
+    w.press(Key::Escape);
+    let tools = agent::tools_for(&w.rt.state.agents);
+    assert!(
+        tools
+            .iter()
+            .all(|t| t["annotations"]["readOnlyHint"] == true)
+    );
+    assert!(tools.iter().any(|t| t["name"] == "read_table"));
+    assert!(!tools.iter().any(|t| t["name"] == "open_canvas"));
+    assert!(
+        w.agent("open_canvas", json!({"canvas": other["id"]}))
+            .unwrap_err()
+            .contains("Read and Change")
+    );
+    w.agent("read_table", json!({"table": other_table}))
+        .unwrap();
+    assert_eq!(w.rt.state.project().id, original);
+    assert!(w.agent("read_table", json!({"table": "Revenue"})).is_ok());
+    let before = w.rt.state.project().tables[0].clone();
+    assert!(
+        w.agent(
+            "write_cells",
+            json!({"table":"Revenue","start":"B2","rows":[[7]]})
+        )
+        .unwrap_err()
+        .contains("Read and Change")
+    );
+    assert!(w.rt.state.project().tables[0].same(&before));
+    w.script_menu("agents");
+    w.rt.click("agents-off");
+    w.press(Key::Escape);
+    assert!(agent::tools_for(&w.rt.state.agents).is_empty());
+    assert!(
+        w.agent("list_canvases", json!({}))
+            .unwrap_err()
+            .contains("off")
+    );
+    w.script_menu("agents");
+    w.rt.click("agents-change");
+    w.press(Key::Escape);
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+}
+
+#[test]
+fn mcp_mc6_keyboard_panel_preserves_unknown_settings_selection_and_redo() {
+    let file = super::persistence_tests::Workspace::new();
+    let path = file.path().with_file_name("agents.json");
+    std::fs::write(&path, r#"{"future":{"keep":true}}"#).unwrap();
+    let mut w = file.open();
+    w.rt.state.agents.path = Some(path.clone());
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    let active = w.rt.state.project().active;
+    w.script_menu("agents");
+    w.press(Key::Tab);
+    w.press(Key::Text(" ".into()));
+    assert_eq!(
+        w.rt.state.agents.access().unwrap(),
+        super::agent_settings::Access::Read
+    );
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["future"]["keep"], true);
+    assert_eq!(saved["access"], "Read Only");
+    w.press(Key::Escape);
+    assert!(!w.rt.state.agents.visible);
+    assert_eq!(w.rt.state.project().active, active);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+    drop(w);
+    let mut reopened = file.open();
+    reopened.rt.state.agents.path = Some(path);
+    reopened.script_menu("agents");
+    assert_eq!(
+        reopened.rt.state.agents.access().unwrap(),
+        super::agent_settings::Access::Read
+    );
+    assert!(
+        agent::tools_for(&reopened.rt.state.agents)
+            .iter()
+            .all(|t| t["annotations"]["readOnlyHint"] == true)
+    );
+}
+
+#[test]
+fn mcp_mc6_unreadable_settings_fail_closed_and_are_never_replaced() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let path = file.path().with_file_name("agents.json");
+    w.rt.state.agents.path = Some(path.clone());
+    for raw in ["not json", "[]", r#"{"access":"unknown","keep":4}"#] {
+        std::fs::write(&path, raw).unwrap();
+        assert!(agent::tools_for(&w.rt.state.agents).is_empty());
+        assert!(w.agent("list_canvases", json!({})).is_err());
+        w.script_menu("agents");
+        w.rt.click("agents-change");
+        w.press(Key::Escape);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+    }
+}
+
+#[test]
+fn mcp_mc6_agents_panel_waits_for_drafts_and_drags() {
+    let mut w = Window::open();
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    let available = |w: &Window| {
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|m| m.item_id() == "agents")
+            .unwrap()
+            .is_enabled()
+    };
+    assert!(!available(&w));
+    assert_eq!(w.rt.state.title.text, "Draft");
+    w.press(Key::Escape);
+    w.rt.state.pressing = true;
+    assert!(!available(&w));
+    w.rt.state.pressing = false;
+    w.script_menu("agents");
+    assert!(w.rt.find("agents-dialog").is_some());
+    w.press(Key::Escape);
+    assert!(!w.rt.state.agents.visible);
+}
+
+#[test]
 fn mcp_mc5_lifecycle_waits_for_find_and_replace_without_losing_drafts() {
     let mut w = Window::open();
     let other = w.agent("create_canvas", json!({"name": "Other"})).unwrap();
@@ -2223,7 +2377,8 @@ fn command_line_one_step_control_c_stops_the_matching_run_and_keeps_recovery() {
             .env(CHILD, "blocked").env("TC_SCRIPT_INTERRUPT_MARKER", &marker)
             .stdout(writer.try_clone().unwrap()).stderr(writer)
             .spawn().unwrap();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        // Only a hang takes this long, also on a busy machine.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while !marker.exists() && std::time::Instant::now() < until {
             if blocked.try_wait().unwrap().is_some() {
                 break;

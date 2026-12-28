@@ -30,7 +30,11 @@ impl Project {
         let mut movers: Vec<Mover> = vec![];
         let mut moved = false;
         for (i, (position, size)) in all {
-            if self.tables.get(i).is_some_and(|t| t.locked) {
+            if self.tables.get(i).is_some_and(|t| t.locked)
+                || i.checked_sub(self.tables.len())
+                    .and_then(|i| self.charts.get(i))
+                    .is_some_and(|c| c.locked)
+            {
                 continue;
             }
             let mut at = position.get();

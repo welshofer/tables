@@ -60,6 +60,7 @@ impl ChartKind {
 
 pub(super) struct Chart {
     pub(super) id: uuid::Uuid,
+    pub(super) locked: bool,
     pub(super) kind: ChartKind,
     // Absolute source column for pie and donut. Switching back to a
     // multi-series type keeps this preference without narrowing the range.
@@ -89,6 +90,7 @@ impl Chart {
     pub(super) fn new(table: usize, range: Rect, position: [f32; 2]) -> Self {
         Self {
             id: uuid::Uuid::new_v4(),
+            locked: false,
             kind: ChartKind::default(),
             series: None,
             table,
@@ -121,6 +123,7 @@ impl Chart {
     pub(super) fn same(&self, other: &Self) -> bool {
         let Self {
             id,
+            locked,
             kind,
             series,
             table,
@@ -139,6 +142,7 @@ impl Chart {
             values,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
+            && *locked == other.locked
             && (*range, *whole) == (other.range, other.whole)
             && position.get() == other.position.get()
             && *size == other.size
@@ -291,6 +295,9 @@ impl Canvas {
     }
 
     pub(in crate::canvas) fn edit_chart(&mut self, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         self.project_mut().leave_overview();
         let p = self.project();
         let Some(i) = p.chart else { return };
@@ -340,7 +347,10 @@ impl Canvas {
         true
     }
 
-    fn apply_chart(&mut self, tx: &mut Tx) {
+    pub(in crate::canvas) fn apply_chart(&mut self, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         let data = self.chart_data.take();
         let data = data.filter(|data| self.project().has_cells(*data));
         if let (Some(i), Some((table, range))) = (self.project().chart, data) {
@@ -366,6 +376,9 @@ impl Canvas {
     }
 
     pub(super) fn remove_chart(&mut self, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         // Undo brings back what was typed until now.
         self.end_rename(true);
         self.end_text();
@@ -383,6 +396,9 @@ impl Canvas {
         };
         if ev.mods.ctrl || ev.mods.cmd {
             return false;
+        }
+        if ev.key != Key::Escape && self.refuse_locked(self.project().charts[i].locked, tx) {
+            return true;
         }
         match ev.key {
             Key::Enter if self.project().words().is_some() => self.edit_text(tx),
@@ -764,7 +780,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
             };
             (
                 chart.id,
-                resize::handles(card, t, i, chart.size, selected, false),
+                resize::handles(card, t, i, chart.size, selected, false, chart.locked),
             )
         })
         .collect()
@@ -790,6 +806,7 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     if p.words().is_some() {
         let hint = match s.wording {
+            _ if p.locked_selection() => super::locks::LOCKED,
             Some(_) => "Press Esc when you are done",
             None => "Double-click the text or press Return to edit it",
         };
@@ -841,6 +858,9 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
 
 pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
+    if p.locked_selection() {
+        return super::locks::controls(t);
+    }
     if p.words().is_some() {
         return words::controls(s, t);
     }

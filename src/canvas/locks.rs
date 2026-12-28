@@ -17,6 +17,7 @@ fn reading(id: &str) -> bool {
             | "import"
             | "autocomplete"
             | "find"
+            | "google"
             | "lock"
             | "unlock"
             | "undo"
@@ -82,8 +83,8 @@ pub(super) fn controls(t: &Theme) -> El {
 
 impl Project {
     pub(super) fn locked_selection(&self) -> bool {
-        if self.chart.is_some() {
-            return false;
+        if let Some(i) = self.chart {
+            return self.charts[i].locked;
         }
         if self.selected.is_empty() {
             return self.tables[self.active.0].locked;
@@ -92,7 +93,7 @@ impl Project {
     }
 
     pub(super) fn has_locks(&self) -> bool {
-        self.tables.iter().any(|t| t.locked)
+        self.tables.iter().any(|t| t.locked) || self.charts.iter().any(|c| c.locked)
     }
 }
 
@@ -116,8 +117,8 @@ impl Canvas {
 
     pub(super) fn can_lock(&self, lock: bool) -> bool {
         let p = self.project();
-        if p.chart.is_some() {
-            return false;
+        if let Some(i) = p.chart {
+            return p.charts[i].locked != lock;
         }
         let tables = if p.selected.is_empty() {
             std::slice::from_ref(&p.active.0)
@@ -128,14 +129,22 @@ impl Canvas {
     }
 
     pub(super) fn lock(&mut self, lock: bool, tx: &mut Tx) {
+        if lock && self.project().chart.is_some() && self.chart_data.is_some() {
+            self.apply_chart(tx);
+            self.record();
+        }
         let p = self.project_mut();
-        let tables = if p.selected.is_empty() {
-            vec![p.active.0]
+        if let Some(i) = p.chart {
+            p.charts[i].locked = lock;
         } else {
-            p.selected.clone()
-        };
-        for i in tables {
-            p.tables[i].locked = lock;
+            let tables = if p.selected.is_empty() {
+                vec![p.active.0]
+            } else {
+                p.selected.clone()
+            };
+            for i in tables {
+                p.tables[i].locked = lock;
+            }
         }
         self.changed();
         tx.announce(

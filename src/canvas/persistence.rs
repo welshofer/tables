@@ -42,7 +42,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 23 chart value-axis steps were always automatic.
 // Before 24 tables could not be locked.
 // Before 25 column and bar charts had no typed value-axis limits.
-pub(super) const VERSION: u32 = 25;
+// Before 26 charts and text boxes could not be locked.
+pub(super) const VERSION: u32 = 26;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -105,6 +106,8 @@ fn default_zoom() -> f32 {
 struct SavedChart {
     #[serde(default, deserialize_with = "chart_id")]
     id: Uuid,
+    #[serde(default)]
+    locked: bool,
     #[serde(flatten)]
     source: SavedSource,
     position: [f32; 2],
@@ -305,6 +308,7 @@ impl SavedProject {
                 .iter()
                 .map(|c| SavedChart {
                     id: c.id,
+                    locked: c.locked,
                     source: SavedSource::new(c.table, c.range),
                     position: c.position.get(),
                     size: c.size,
@@ -464,6 +468,7 @@ impl SavedProject {
             }
             let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
             chart.id = c.id;
+            chart.locked = c.locked;
             chart.size = c.size;
             chart.unlinked = c.unlinked;
             chart.kind = c.kind;

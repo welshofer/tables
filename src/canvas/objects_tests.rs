@@ -4,6 +4,113 @@ use crate::engine::HAlign;
 const D2: Pos = Pos::new(3, 1);
 
 #[test]
+fn chart_object_locks_keep_geometry_and_data_but_allow_undo_and_duplicate() {
+    let mut w = Window::open();
+    w.act("add-chart");
+    let sidebar = format!("jump-chart-{}", w.rt.state.project().charts[0].id);
+    w.menu(&sidebar, "lock");
+    w.shortcut('z');
+    assert!(!w.rt.state.project().charts[0].locked);
+    w.act("redo");
+    w.shortcut('d');
+    assert!(w.rt.state.project().charts[1].locked);
+    w.shortcut('z');
+    let before = w.rt.state.project().charts[0].clone();
+    let from = w.at("chart-0");
+    w.drag(from, (from.0 + 70.0, from.1 + 70.0));
+    w.press(Key::Right);
+    w.act("delete");
+    w.rt.update(|s, tx| s.edit_chart(tx));
+    assert!(before.same(&w.rt.state.project().charts[0]));
+    assert!(w.rt.state.chart_data.is_none());
+    assert!(w.rt.find("chart-0-lock").is_some());
+    assert!(w.rt.find("chart-0-resize-se").is_none());
+    w.rt.click("unlock-object");
+    w.press(Key::Right);
+    assert!(!before.same(&w.rt.state.project().charts[0]));
+}
+
+#[test]
+fn chart_object_locks_protect_text_with_inspector_focus_and_unlock_for_typing() {
+    let mut w = Window::open();
+    w.act("add-text");
+    w.keys("Heading\x1b");
+    w.shortcut('l');
+    w.press(Key::Function(6));
+    w.shortcut('b');
+    assert!(!w.rt.state.project().charts[0].style.bold);
+    w.press(Key::Escape);
+    w.press(Key::Enter);
+    w.keys("wrong");
+    w.act("delete");
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Heading")
+    );
+    assert!(w.rt.state.wording.is_none());
+    w.rt.click("unlock-object");
+    w.press(Key::Enter);
+    w.keys("New heading\x1b");
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("New heading")
+    );
+}
+
+#[test]
+fn chart_object_locks_refuse_agents_and_nearby_growth_and_keep_source_preview() {
+    use serde_json::json;
+    let mut w = Window::open();
+    w.act("add-chart");
+    let original = w.rt.state.project().charts[0].range;
+    w.rt.update(|s, tx| {
+        s.edit_chart(tx);
+        s.chart_data = Some((0, Rect::new(B2, Pos::new(2, 3))));
+    });
+    w.act("lock");
+    let p = w.rt.state.project();
+    assert_eq!(p.charts[0].range, Rect::new(B2, Pos::new(2, 3)));
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].range,
+        Rect::new(B2, Pos::new(2, 3))
+    );
+    assert!(!w.rt.state.project().charts[0].locked);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].range, original);
+    w.act("redo");
+    w.act("redo");
+    let p = w.rt.state.project();
+    let id = p.charts[0].id;
+    assert_eq!(
+        w.agent("change_chart", json!({"chart":id, "title":"Wrong"}))
+            .unwrap_err(),
+        locks::LOCKED
+    );
+    let description = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(description["canvases"][0]["objects"][0]["locked"], true);
+    w.rt.update(|s, _| {
+        let p = s.project();
+        p.charts[0]
+            .position
+            .set([p.tables[0].size()[0] + layout::GAP, 0.0]);
+    });
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().charts[0].position.get();
+    w.rt.click("table-0-add-column");
+    assert_eq!(w.rt.state.project().charts[0].position.get(), before);
+    w.act("add-text");
+    w.keys("Note\x1b");
+    w.act("lock");
+    let id = w.rt.state.project().charts[1].id;
+    assert_eq!(
+        w.agent("change_text", json!({"text_box":id, "text":"Wrong"}))
+            .unwrap_err(),
+        locks::LOCKED
+    );
+}
+
+#[test]
 fn object_locks_protect_table_edits_geometry_and_deletion_until_unlock() {
     let mut w = Window::open();
     w.menu("jump-table-0", "lock");
@@ -85,6 +192,14 @@ fn object_locks_refuse_agents_and_a_pending_cut_without_changing_cells() {
             json!({"table":"Revenue", "start":"B2", "rows":[[7]]}),
         ),
         ("format_table", json!({"table":"Revenue", "name":"Changed"})),
+        (
+            "sort_table",
+            json!({"table":"Revenue", "by":[{"column":"B"}]}),
+        ),
+        (
+            "filter_table",
+            json!({"table":"Revenue", "filters":[{"column":"A", "values":["Online"]}]}),
+        ),
         (
             "edit_rows",
             json!({"table":"Revenue", "action":"delete", "range":"2:2"}),

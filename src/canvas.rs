@@ -911,6 +911,7 @@ impl Canvas {
     fn rename(&mut self, target: Rename, tx: &mut Tx) {
         let locked = match target {
             Rename::Table(i) => self.project().tables[i].locked,
+            Rename::Chart(i) => self.project().charts[i].locked,
             _ => false,
         };
         if self.refuse_locked(locked, tx) {

@@ -2,7 +2,7 @@
 //! leading edge (-1), trailing edge (1), or stay fixed (0).
 use super::{Canvas, ChartKind, MAX_SIZE, MIN_SIZE, Rename, words::LEAST};
 use crate::theme::Theme;
-use rune::{Cursor, Drag, El, Phase, Tx, el};
+use rune::{Cursor, Drag, El, Phase, Tx, el, icon};
 
 /// The edges and corners to drag. The height of a text box follows from its width.
 pub(super) fn handles(
@@ -12,7 +12,18 @@ pub(super) fn handles(
     [w, h]: [f32; 2],
     selected: bool,
     words: bool,
+    locked: bool,
 ) -> El {
+    if locked {
+        return card.child(
+            icon(&crate::canvas::locks::ICON, 15.0)
+                .key(format!("chart-{i}-lock"))
+                .label("Locked")
+                .color(t.accent)
+                .absolute(w - 18.0, 2.0)
+                .inert(),
+        );
+    }
     use Cursor::{ResizeEw, ResizeNesw, ResizeNs, ResizeNwse};
     // The entire edge accepts a drag. Leave its ends for the larger corner
     // targets and keep the same keys when a press raises an unselected card.
@@ -86,6 +97,14 @@ impl Canvas {
         d: &mut Drag,
         tx: &mut Tx,
     ) {
+        if self.project().charts[i].locked {
+            if d.phase == Phase::Down {
+                self.select_chart(i, tx);
+            }
+            self.pressing = d.phase != Phase::Up;
+            self.refuse_locked(true, tx);
+            return;
+        }
         if d.phase == Phase::Down {
             self.select_chart(i, tx);
             let p = self.project();

@@ -298,7 +298,14 @@ pub(super) fn call(
     let who = spoken(client);
     if matches!(
         tool,
-        "write_cells" | "add_rows" | "format_cells" | "format_table" | "edit_rows" | "edit_columns"
+        "write_cells"
+            | "add_rows"
+            | "format_cells"
+            | "format_table"
+            | "edit_rows"
+            | "edit_columns"
+            | "sort_table"
+            | "filter_table"
     ) && let Some(table) = args["table"].as_str()
     {
         let (p, i) = find(s, table)?;

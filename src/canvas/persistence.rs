@@ -1,6 +1,7 @@
 //! One atomic snapshot per workspace. Tables on a canvas can depend on each
 //! other, so a rename and the formulas that follow it must land together.
 
+mod recovery;
 mod save;
 
 use super::charts::{self, Chart, ChartKind};
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
+use recovery::Repairs;
 use rune::{CloseResponse, Live, MessageButton, MessageDialog, QuitResponse, Tx};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -471,8 +473,7 @@ impl SavedProject {
 }
 
 impl Workspace {
-    // IDs were absent through v3. Never regenerate an ID lost from a v4 file,
-    // or infer a connection from a canvas or tab title.
+    // IDs were absent through v3. Never infer a connection from a canvas or tab title.
     fn migrate(&mut self) -> io::Result<(Option<u32>, bool)> {
         let mut ids = HashSet::new();
         let mut repaired = false;
@@ -708,6 +709,8 @@ pub(super) struct Autosave {
     job: Option<save::Job>,
     #[cfg(test)]
     gate: Option<save::Gate>,
+    notice: Option<String>,
+    force: bool,
 }
 
 // A window that just closed can hold the lock a moment longer: a process it
@@ -749,10 +752,15 @@ fn keep_original(path: &Path, version: u32) -> io::Result<()> {
     }
 }
 
-fn replace(path: &Path, workspace: &Workspace, migrating_from: Option<u32>) -> io::Result<()> {
+fn replace(
+    path: &Path,
+    workspace: Workspace,
+    migrating_from: Option<u32>,
+    force: bool,
+) -> io::Result<()> {
     workspace.validate()?;
-    let bytes = serde_json::to_vec(workspace)?;
-    if migrating_from.is_none() && fs::read(path).is_ok_and(|old| old == bytes) {
+    let bytes = serde_json::to_vec(&workspace)?;
+    if !force && migrating_from.is_none() && fs::read(path).is_ok_and(|old| old == bytes) {
         return Ok(());
     }
     write_over(path, &bytes, || {
@@ -809,13 +817,28 @@ impl Canvas {
             .open(path.with_extension("lock"))?;
         acquire(&lock)?;
         // Only a missing workspace starts the sample. Never replace unreadable user data.
+        let mut notice = None;
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {
-                let mut workspace = serde_json::from_slice::<Workspace>(&bytes)?;
+                let mut repairs = Repairs::default();
+                let mut workspace = Workspace::read(&bytes, &mut repairs)?;
                 let (from, repaired) = workspace.migrate()?;
-                let s = workspace.restore()?;
                 if repaired {
-                    replace(&path, &Workspace::capture(&s), from)?;
+                    repairs.changed.insert("chart identities");
+                }
+                workspace.repair(&mut repairs);
+                let s = workspace.restore()?;
+                let message = repairs.message();
+                if !message.is_empty() {
+                    let backup = path.with_extension(format!("recovered-{}.json", Uuid::new_v4()));
+                    fs::hard_link(&path, &backup)?;
+                    notice = Some(format!(
+                        "{message} A copy of your library as it was is in {}.",
+                        backup.display()
+                    ));
+                }
+                if repaired {
+                    replace(&path, Workspace::capture(&s), from, true)?;
                 }
                 (s, from.filter(|_| !repaired))
             }
@@ -825,7 +848,7 @@ impl Canvas {
         s.storage = Some(Autosave {
             path,
             _lock: lock,
-            dirty: s.initial_layout || migrating_from.is_some(),
+            dirty: s.initial_layout || migrating_from.is_some() || notice.is_some(),
             migrating_from,
             pending: s.pending_projects(),
             deadline: None,
@@ -836,6 +859,8 @@ impl Canvas {
             job: None,
             #[cfg(test)]
             gate: None,
+            force: notice.is_some(),
+            notice,
         });
         Ok(s)
     }
@@ -869,6 +894,11 @@ impl Canvas {
         let scripted = false;
         let p = &self.projects[self.current];
         let _ = self.ranging.take_if(|d| d.at(p).is_none());
+        let notice = self.storage.as_mut().and_then(|s| s.notice.take());
+        let repaired = notice.is_some();
+        if let Some(notice) = notice {
+            self.say(notice, tx);
+        }
         let made_way = self.record();
         let moved = self.say_selection(tx);
         let noticed = self.observe_notice(tx);
@@ -877,7 +907,14 @@ impl Canvas {
         self.live_start();
         let hushed = self.hush(clock, tx);
         let released = self.release_sidebar(clock, tx);
-        self.autosave(clock, tx) || hushed || moved || made_way || released || scripted || noticed
+        self.autosave(clock, tx)
+            || hushed
+            || moved
+            || made_way
+            || released
+            || scripted
+            || noticed
+            || repaired
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {
@@ -955,7 +992,12 @@ impl Canvas {
             return;
         };
         let revision = store.revision;
-        let result = replace(&store.path, &Workspace::capture(self), store.migrating_from);
+        let result = replace(
+            &store.path,
+            Workspace::capture(self),
+            store.migrating_from,
+            store.force,
+        );
         self.save_result(revision, self.pending_projects(), result, tx);
     }
 
@@ -971,6 +1013,7 @@ impl Canvas {
             Ok(()) => {
                 store.pending = pending;
                 store.migrating_from = None;
+                store.force = false;
                 store.dirty = store.revision != revision;
                 store.first_dirty = if store.dirty {
                     Some(store.after_snapshot.take().unwrap_or(tx.clock()))

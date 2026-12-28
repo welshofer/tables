@@ -32,6 +32,7 @@ impl Job {
     ) -> io::Result<Self> {
         let path = store.path.clone();
         let version = store.migrating_from;
+        let force = store.force;
         #[cfg(test)]
         let gate = store.gate.take();
         #[cfg(test)]
@@ -46,7 +47,7 @@ impl Job {
                         .map_err(io::Error::other)?;
                     go.recv().map_err(io::Error::other)?;
                 }
-                replace(&path, &workspace, version)
+                replace(&path, workspace, version, force)
             })?;
         // A test that doesn't hold the save back finds the file written, however busy the machine is.
         #[cfg(test)]

@@ -168,6 +168,10 @@ Canvas reopens your last project, including zoom, table positions and sizes, for
 
 The workspace is `~/Library/Application Support/com.github.welshofer.tables.canvas.v4/canvases.json`. It autosaves about 400 ms after a pause, and at most five seconds after the first unsaved change even if you keep editing or dragging. An unfinished draft and a drag preview stay out of that save; your committed changes are saved in the background without interrupting them. Encoding and writing run in the background, and an unchanged file isn’t written again. Closing or quitting commits the current cell or valid rename, waits for a save already in progress, and saves your latest changes before closing. Only one instance can open the workspace. The app never merges other libraries on its own. When it upgrades a file from an older version, it keeps the original beside it, for example as `canvases.v5.json`. Canvases from before version 6 keep their arrangement and move to the corner as a whole. Older builds don’t open the upgraded file, so they can’t drop what they don’t know, such as notes and hidden rows. Scripted and headless previews use temporary data.
 
+If a saved entry is damaged, Tables Canvas keeps the rest of your library, repairs what it can, and says what changed at the bottom of the window. It keeps an untouched copy beside the library and tells you where it is; files that aren’t readable JSON or come from a newer version are never replaced.
+
+After a repair, automatic sending to Google Sheets is off. Review your changes before sending them or turning it back on.
+
 ### Canvases and tables
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.

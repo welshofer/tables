@@ -50,7 +50,9 @@ pub(super) fn lines(text: &str, style: &Style, width: f32) -> usize {
 
 /// Heights from a file, without those that no one could have made.
 pub(super) fn sound(heights: BTreeMap<u32, f32>, rows: u32) -> BTreeMap<u32, f32> {
-    let heights = heights.into_iter().filter(|(row, _)| *row < rows);
+    let heights = heights
+        .into_iter()
+        .filter(|(row, h)| *row < rows && h.is_finite());
     heights
         .map(|(row, h)| (row, h.clamp(LOWEST, HIGHEST)))
         .collect()

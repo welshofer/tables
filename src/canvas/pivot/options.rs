@@ -1,10 +1,12 @@
 //! The inspector of a pivot table: which columns of its source become its rows and its columns, and
 //! which ones are summed up.
 
+pub(in crate::canvas) mod drag;
+
 use super::{Every, Group, How, Measure, Order, Pivot, ShowAs, Source, Top, changes_cells};
 use crate::canvas::filters::Keep;
 use crate::canvas::rules::{remove, small};
-use crate::canvas::{Canvas, Project, Table, names};
+use crate::canvas::{Canvas, Project, names};
 use crate::engine::{Pos, Value, col_name};
 use crate::theme::{Theme, font, icons};
 use rune::{
@@ -12,9 +14,10 @@ use rune::{
     text, text_input,
 };
 use rune_kit::Checkbox;
+use std::rc::Rc;
 use uuid::Uuid;
 
-const STALE: &str = "The pivot table changed while the menu was open. Choose again.";
+const STALE: &str = "The pivot table changed. Choose again.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -42,6 +45,15 @@ impl Part {
             Self::Cols => "Columns",
             Self::Values => "Values",
             Self::Filter => "Filter",
+        }
+    }
+
+    fn len(self, pivot: &Pivot) -> usize {
+        match self {
+            Self::Rows => pivot.rows.len(),
+            Self::Cols => pivot.cols.len(),
+            Self::Values => pivot.values.len(),
+            Self::Filter => pivot.filter.len(),
         }
     }
 }
@@ -221,10 +233,25 @@ impl Project {
 /// A pivot table as it was when a menu of its fields opened. Meanwhile someone else may change
 /// it, or its source.
 struct Opened {
+    project: Uuid,
     table: Uuid,
     pivot: Pivot,
     /// How often columns had moved on the canvas by then.
     reshaped: u64,
+}
+
+impl Opened {
+    fn at(&self, p: &Project) -> Option<usize> {
+        if p.id != self.project || p.reshaped != self.reshaped {
+            return None;
+        }
+        p.tables.iter().position(|t| {
+            t.id == self.table
+                && t.pivot
+                    .as_ref()
+                    .is_some_and(|pivot| pivot.same_definition(&self.pivot))
+        })
+    }
 }
 
 pub(in crate::canvas) struct Draft {
@@ -251,6 +278,7 @@ impl Canvas {
         let table = &self.project().tables[i];
         let pivot = table.pivot.clone()?;
         Some(Opened {
+            project: self.project().id,
             table: table.id,
             pivot,
             reshaped: self.project().reshaped,
@@ -259,15 +287,7 @@ impl Canvas {
 
     /// Where a menu's pivot table is, if its fields are still the same.
     fn still(&mut self, was: &Opened, tx: &mut Tx) -> Option<usize> {
-        let p = self.project();
-        let same = |t: &Table| {
-            t.id == was.table
-                && t.pivot
-                    .as_ref()
-                    .is_some_and(|pivot| pivot.same_definition(&was.pivot))
-        };
-        let i = p.tables.iter().position(same);
-        let i = i.filter(|_| p.reshaped == was.reshaped);
+        let i = was.at(self.project());
         if i.is_none() {
             self.refuse(STALE, tx);
         }
@@ -292,6 +312,9 @@ impl Canvas {
     }
 
     fn add_field(&mut self, i: usize, part: Part, tx: &mut Tx) {
+        if self.busy() || self.pressing {
+            return;
+        }
         let free = self.project().free_fields(i, part).into_iter();
         let Some(was) = self.opened(i) else { return };
         let menu = free.fold(PopupMenu::new(), |menu, (col, name)| {
@@ -327,6 +350,9 @@ impl Canvas {
 
     /// The menu of one field.
     fn choose_field(&mut self, i: usize, part: Part, n: usize, tx: &mut Tx) {
+        if self.busy() || self.pressing {
+            return;
+        }
         if part == Part::Filter {
             self.choose_pivot_filter(i, n, tx);
             return;
@@ -429,12 +455,16 @@ impl Canvas {
             Part::Values => menu,
             Part::Filter => menu,
         };
-        menu = menu.separator().item(PopupItem::new("remove", "Remove"));
+        menu = drag::moves(menu, part)
+            .separator()
+            .item(PopupItem::new("remove", "Remove"));
         let key = format!("pivot-{}-{n}", part.key());
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
             let Some(id) = id else { return };
             if let Some(i) = s.still(&was, tx) {
-                if id == Every::Range(10.0).name() {
+                if let Some(to) = drag::destination(id) {
+                    s.move_field(i, part, n, to, to.len(&was.pivot), tx);
+                } else if id == Every::Range(10.0).name() {
                     let g = match part {
                         Part::Cols => was.pivot.cols[n],
                         _ => was.pivot.rows[n],
@@ -509,14 +539,22 @@ impl Canvas {
             menu = menu
                 .item(PopupItem::new(format!("is:{n}"), label).checked(keep.passes(value, shown)));
         }
-        menu = menu.separator().item(PopupItem::new("remove", "Remove"));
+        menu = drag::moves(menu, Part::Filter)
+            .separator()
+            .item(PopupItem::new("up", "Move Up").enabled(n > 0))
+            .item(PopupItem::new("down", "Move Down").enabled(n + 1 < was.pivot.filter.len()))
+            .item(PopupItem::new("remove", "Remove"));
         tx.popup_menu(
             menu,
             format!("pivot-filter-{n}"),
             move |s: &mut Canvas, id, tx| {
                 let Some(id) = id else { return };
                 let Some(i) = s.still(&was, tx) else { return };
-                if id == "remove" {
+                if let Some(to) = drag::destination(id) {
+                    s.move_field(i, Part::Filter, n, to, to.len(&was.pivot), tx);
+                    return;
+                }
+                if ["up", "down", "remove"].contains(&id) {
                     s.change_pivot(i, |p| p.change(Part::Filter, n, id), tx);
                     return;
                 }
@@ -633,6 +671,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             .map(|s| s.split('\0').next().unwrap().to_owned())
             .unwrap_or_else(|| "Unavailable Field".into()),
     };
+    let was = Rc::new(s.opened(i).unwrap());
     let valid = |n: &usize| pivot.filter[*n].0 < p.tables[source].cols;
     let filters: Vec<_> = (0..pivot.filter.len()).filter(valid).collect();
     let group = |g: &Group| {
@@ -673,7 +712,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 .key(format!("pivot-{}-{n}", part.key()))
                 .role("button")
                 .label(format!("{what}. {}", part.title()))
-                .help("Change this field")
+                .help("Drag to move this field, or click to change it.")
                 .focusable(true)
                 .grow(1.0)
                 .min_w(0.0)
@@ -690,6 +729,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 .children(how.map(|how| small(how.name().into(), t.accent)))
                 .child(icon(&icons::CHEVRON, 12.0).color(t.muted))
                 .on_press(move |s: &mut Canvas, tx: &mut Tx| s.choose_field(i, part, n, tx));
+            let choose = drag::source(s, was.clone(), part, n, choose);
             let range = s
                 .ranging
                 .as_ref()
@@ -738,14 +778,15 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
                 s.change_pivot(i, |pivot| pivot.change(part, n, "remove"), tx);
             });
-            row()
+            let field = row()
                 .w_full()
                 .pr(3.0)
                 .items_center()
                 .radius(6.0)
                 .fill(t.field)
                 .child(choose)
-                .child(remove)
+                .child(remove);
+            drag::target(s, i, part, Some(n), part.len(pivot), field, t)
         });
         let hint = match part {
             Part::Rows => "One row for each different value",
@@ -755,7 +796,9 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
         };
         let hint = empty.then(|| {
             let hint = text(hint).font(font(11.5, 400.0)).color(t.muted);
-            hint.w_full().wrap()
+            hint.key(format!("pivot-hint-{}", part.key()))
+                .w_full()
+                .wrap()
         });
         let none = part != Part::Values && p.free_fields(i, part).is_empty();
         let add = el()
@@ -773,19 +816,30 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             false => add,
         };
         let title = text(part.title()).font(font(12.0, 550.0)).color(t.muted);
-        col()
+        let section = col()
             .w_full()
             .gap(6.0)
             .mb(10.0)
             .child(
                 row()
+                    .key(format!("pivot-header-{}", part.key()))
                     .w_full()
                     .items_center()
                     .child(title.grow(1.0))
                     .child(add),
             )
-            .children(fields)
-            .children(hint)
+            .child(
+                col()
+                    .key(format!("pivot-fields-{}", part.key()))
+                    .w_full()
+                    .children(fields),
+            )
+            .children(hint);
+        drag::target(s, i, part, None, part.len(pivot), section, t)
     });
-    col().w_full().children(parts).child(layout(s, i, t))
+    col()
+        .key(format!("pivot-fields-{}", p.tables[i].id))
+        .w_full()
+        .children(parts)
+        .child(layout(s, i, t))
 }

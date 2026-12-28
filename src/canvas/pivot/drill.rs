@@ -1,4 +1,4 @@
-use super::{Group, Key, Pivot, Source};
+use super::{Every, Group, Key, Measure, Pivot, Source};
 use crate::actions::constant;
 use crate::canvas::{
     Canvas, Table,
@@ -6,6 +6,7 @@ use crate::canvas::{
 };
 use crate::engine::{Cell, Format, Pos, Sheet, Style, Value, value};
 use rune::{LiveRegion, Tx};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 fn copied(value: Value, mut style: Style, source: &Sheet, at: Pos) -> Cell {
@@ -35,6 +36,27 @@ pub(in crate::canvas) struct Basis {
     cols: Vec<Option<Vec<Key>>>,
     left: usize,
     each: usize,
+    fields: Vec<Option<Column>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Column {
+    group: Option<Vec<(u32, Every, Key)>>,
+    value: Measure,
+}
+
+impl Column {
+    fn same_group(&self, other: &Self) -> bool {
+        match (&self.group, &other.group) {
+            (Some(a), Some(b)) => a.len() == b.len() && a.iter().all(|item| b.contains(item)),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.same_group(other) && self.value == other.value
+    }
 }
 
 impl Basis {
@@ -43,13 +65,131 @@ impl Basis {
         cols: Vec<Option<Vec<Key>>>,
         left: usize,
         each: usize,
+        groups: &[Group],
+        values: &[&Measure],
     ) -> Self {
+        let mut fields = vec![None; left];
+        for key in &cols {
+            let group = key.as_ref().map(|keys| {
+                groups
+                    .iter()
+                    .zip(keys)
+                    .map(|(g, key)| (g.col, g.every, key.clone()))
+                    .collect()
+            });
+            fields.extend(values.iter().map(|m| {
+                Some(Column {
+                    group: group.clone(),
+                    value: (*m).clone(),
+                })
+            }));
+        }
         Self {
             rows,
             cols,
             left,
             each,
+            fields,
         }
+    }
+
+    pub(in crate::canvas) fn follow(&mut self, mut to: impl FnMut(u32) -> Option<u32>) {
+        for field in self.fields.iter_mut().flatten() {
+            field.value.col = to(field.value.col).unwrap_or(u32::MAX);
+            for (col, _, _) in field.group.iter_mut().flatten() {
+                *col = to(*col).unwrap_or(u32::MAX);
+            }
+        }
+    }
+
+    pub(super) fn column(&self, before: &Self, col: u32) -> Option<u32> {
+        let was = before.fields.get(col as usize)?.as_ref()?;
+        let values = |basis: &Self| {
+            basis.fields[basis.left..]
+                .iter()
+                .take(basis.each)
+                .flatten()
+                .map(|field| field.value.clone())
+                .collect::<Vec<_>>()
+        };
+        let (old, new) = (values(before), values(self));
+        if old.len() == new.len()
+            && old.iter().zip(&new).all(|(a, b)| a.col == b.col)
+            && old.iter().zip(&new).filter(|(a, b)| a != b).count() == 1
+        {
+            let slot = (col as usize - before.left) % before.each;
+            return self.fields.iter().enumerate().find_map(|(n, field)| {
+                let field = field.as_ref()?;
+                (n >= self.left && (n - self.left) % self.each == slot && field.same_group(was))
+                    .then_some(n as u32)
+            });
+        }
+        let count = before.fields[..col as usize]
+            .iter()
+            .filter(|field| field.as_ref().is_some_and(|field| field.same(was)))
+            .count();
+        let found = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| field.as_ref().is_some_and(|field| field.same(was)))
+            .nth(count)
+            .map(|(col, _)| col);
+        let exact = || {
+            self.fields
+                .iter()
+                .position(|field| field.as_ref().is_some_and(|field| field.same(was)))
+        };
+        let found = found.or_else(|| (self.each < before.each).then(exact).flatten());
+        if self.each < before.each {
+            return found.map(|col| col as u32);
+        }
+        let found = found.or_else(|| {
+            let alike = |field: &&Option<Column>| {
+                field
+                    .as_ref()
+                    .is_some_and(|field| field.same_group(was) && field.value.col == was.value.col)
+            };
+            let count = before.fields[..col as usize].iter().filter(alike).count();
+            self.fields
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| alike(field))
+                .nth(count)
+                .map(|(col, _)| col)
+        });
+        let found = found.or_else(exact);
+        found.map(|col| col as u32)
+    }
+
+    pub(super) fn range(&self, before: &Self, (from, to): (u32, u32)) -> Option<(u32, u32)> {
+        if self.fields == before.fields {
+            return Some((from, to));
+        }
+        let groups = before.cols.iter().any(Option::is_some)
+            && from < (before.left + before.each * before.cols.len().saturating_sub(1)) as u32;
+        let mapped: BTreeSet<_> = (from..=to)
+            .filter_map(|col| {
+                if groups
+                    && before
+                        .fields
+                        .get(col as usize)
+                        .and_then(|field| field.as_ref())
+                        .is_some_and(|field| field.group.is_none())
+                {
+                    return None;
+                }
+                if (col as usize) < before.left {
+                    Some(col.min(self.left.saturating_sub(1) as u32))
+                } else {
+                    self.column(before, col)
+                }
+            })
+            .collect();
+        let (first, last) = (*mapped.first()?, *mapped.last()?);
+        (first..=last)
+            .all(|col| (col as usize) < self.left || mapped.contains(&col))
+            .then_some((first, last))
     }
 
     fn at(&self, at: Pos) -> Option<(&Option<Vec<Key>>, &Option<Vec<Key>>)> {

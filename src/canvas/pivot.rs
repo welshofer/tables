@@ -715,7 +715,7 @@ impl Made {
             header_col: t.header_col,
             footer: t.footer,
             grouped: t.groups(),
-            basis: None,
+            basis: t.basis.clone(),
         }
     }
 }
@@ -1427,6 +1427,8 @@ impl Pivot {
                 stacks.iter().map(|stack| stack.cloned()).collect(),
                 left,
                 values.len(),
+                &across,
+                &values,
             )),
         })
     }
@@ -1723,7 +1725,7 @@ impl Project {
             circular = self.circular();
         }
         for (i, before) in pivots.into_iter().zip(before) {
-            self.settle(i, before.groups());
+            self.settle(i, &before);
         }
     }
 
@@ -1746,7 +1748,8 @@ impl Project {
 
     /// Lets what points at the cells of a pivot table follow them. That waits for the end, since it
     /// can be smaller for a round.
-    fn settle(&mut self, i: usize, old: [[u32; 3]; 2]) {
+    fn settle(&mut self, i: usize, before: &Table) {
+        let old = before.groups();
         let t = &mut self.tables[i];
         t.hidden_rows.clear();
         t.hidden_cols.clear();
@@ -1781,14 +1784,38 @@ impl Project {
         let new = t.groups();
         let charts = self.charts.iter_mut();
         for chart in charts.filter(|c| c.table == i && !c.unlinked) {
+            let selected = chart.series.and_then(|col| match before.basis.as_ref() {
+                Some(old) => t.basis.as_ref()?.column(old, col),
+                None => Some(col),
+            });
             let (min, max) = (chart.range.min, chart.range.max);
-            let cols = follow((min.col, max.col), chart.whole[0], old[0], new[0]);
-            let rows = follow((min.row, max.row), chart.whole[1], old[1], new[1]);
+            let mut cols = follow((min.col, max.col), chart.whole[0], old[0], new[0]);
+            if chart.whole[0] && min.col == old[0][0] {
+                cols.0 = new[0][0].min(cols.1);
+            }
+            if !chart.whole[0]
+                && let Some((was, now)) = before.basis.as_ref().zip(t.basis.as_ref())
+            {
+                match now.range(was, (min.col, max.col)) {
+                    Some(span) => cols = span,
+                    None => {
+                        chart.unlink();
+                        continue;
+                    }
+                }
+            }
+            let data = |t: &Table, [start, end, total]: [u32; 3]| {
+                [start, if t.header_col { end } else { total }, total]
+            };
+            let rows = follow(
+                (min.row, max.row),
+                chart.whole[1],
+                data(before, old[1]),
+                data(t, new[1]),
+            );
             let (min, max) = (Pos::new(cols.0, rows.0), Pos::new(cols.1, rows.1));
             chart.range = Rect::new(min, max);
-            chart
-                .series
-                .take_if(|col| !(min.col..=max.col).contains(col));
+            chart.series = selected.filter(|col| (min.col..=max.col).contains(col));
         }
         if self.active.0 == i {
             self.active.1 = t.clamp(self.active.1);
@@ -1805,10 +1832,16 @@ impl Project {
     /// Pivot tables follow the columns of a table when it gets some or loses some.
     pub(super) fn splice_pivots(&mut self, source: usize, edit: Splice) {
         let id = self.tables[source].id;
-        let pivots = self.tables.iter_mut().filter_map(|t| t.pivot.as_mut());
-        pivots
-            .filter(|p| p.source == id)
-            .for_each(|p| p.follow(|col| edit.moved(col)));
+        for t in &mut self.tables {
+            if let Some(p) = &mut t.pivot
+                && p.source == id
+            {
+                p.follow(|col| edit.moved(col));
+                if let Some(basis) = &mut t.basis {
+                    basis.follow(|col| edit.moved(col));
+                }
+            }
+        }
     }
 
     /// Pivot tables whose source is gone keep what they show, as ordinary tables, and are named.

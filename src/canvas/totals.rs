@@ -269,6 +269,7 @@ impl Canvas {
                 return;
             }
         }
+        self.history.name = Some("Insert Total".into());
         let p = self.project_mut();
         let i = p.active.0;
         let mut existing = true;

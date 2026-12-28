@@ -380,7 +380,7 @@ impl Window {
     }
 
     // From the menu bar as it is now. A dimmed item can't be chosen.
-    fn item(&self, id: &str) -> MenuItem<Canvas> {
+    pub(super) fn item(&self, id: &str) -> MenuItem<Canvas> {
         let mut items = flatten(&self.rt.state.menu_items()).into_iter();
         items.find(|i| i.item_id() == id).unwrap()
     }
@@ -877,6 +877,8 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "paste-transposed"
                             | "paste-formats"
                             | "notices"
+                            | "undo"
+                            | "redo"
                     )
             })
             .cloned()
@@ -937,6 +939,13 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             if id == "transpose-table" {
                 w.rt.click("add-table");
                 w.rt.frame(FRAME);
+            }
+            if matches!(id.as_str(), "undo" | "redo") {
+                w.rt.frame(FRAME);
+                w.choose("add-table");
+            }
+            if id == "redo" {
+                w.choose("undo");
             }
             // Help opens a browser and Google Sheets a dialog.
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {
@@ -1766,4 +1775,141 @@ fn fx4_open_menus_keep_object_ids_not_reused_indices() {
         w.rt.state.notice,
         Some("The selection changed. Choose the command again.")
     );
+}
+
+#[test]
+fn shortcuts_come_from_menus_search_and_navigate_with_voiceover_and_escape() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    let selection = w.rt.state.input.range();
+    w.choose("shortcuts");
+    assert!(w.rt.find("keyboard-shortcuts").is_some());
+    assert!(!w.rt.state.available("add-table"));
+    w.keys("sum");
+    let all = w.rt.elements();
+    let sum = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("shortcut-total-sum"))
+        .unwrap();
+    assert_eq!(sum.accessible_name.as_deref(), Some("Total: Sum, ⇧⌘T"));
+    assert!(w.rt.find("shortcut-bold").is_none());
+    w.keys("\x1b");
+    assert!(w.rt.state.shortcuts.is_none());
+    assert_eq!(w.rt.state.input.range(), selection);
+    assert!(w.rt.state.editing.is_some());
+    w.keys("3\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(B2), "123");
+    w.choose("shortcuts");
+    w.keys("zoom");
+    w.press(Key::Down);
+    let tree = w.rt.accessibility_tree();
+    let search = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("shortcuts-search"))
+        .unwrap();
+    let selected = search.1.active_descendant().unwrap();
+    assert!(
+        tree.nodes
+            .iter()
+            .find(|(id, _)| *id == selected)
+            .unwrap()
+            .1
+            .label()
+            .unwrap()
+            .contains("Zoom Out")
+    );
+    w.press(Key::Escape);
+    w.choose("shortcuts");
+    w.keys("not a shortcut");
+    assert!(w.rt.find("shortcuts-empty").is_some());
+    w.rt.click("close-shortcuts");
+    assert!(w.rt.state.shortcuts.is_none());
+}
+
+#[test]
+fn shortcuts_panel_fits_three_widths_and_both_themes_without_hiding_tools() {
+    for dark in [false, true] {
+        for (width, height) in [(740.0, 440.0), (1000.0, 640.0), (1330.0, 740.0)] {
+            let rt = build().headless_runtime((width, height), Env::new(dark, 2.0));
+            let mut w = Window { rt };
+            w.rt.frame(FRAME);
+            w.rt.click("inspector-toggle");
+            w.choose("shortcuts");
+            let (rect, _) = w.rt.presented("keyboard-shortcuts").unwrap();
+            assert!(rect[0] >= 0.0 && rect[0] + rect[2] <= width);
+            assert!(rect[1] >= view::BAR && rect[1] + rect[3] <= height);
+            w.keys("sum");
+            let y = w.at("shortcuts-search").1;
+            assert!(w.at("shortcut-total-sum").1 - y < 80.0);
+            w.press(Key::Escape);
+            assert!(w.rt.find("insert").is_some() && w.rt.find("arrange").is_some());
+        }
+    }
+}
+
+#[test]
+fn shortcuts_key_queries_match_modifiers_and_whole_key_names() {
+    for (query, found, absent) in [
+        ("command shift t", "total-sum", "redo"),
+        ("option up", "row-above", "row-below"),
+        ("control f5", "extra-1", "extra-0"),
+        ("command -", "zoom-out", "zoom-in"),
+    ] {
+        let mut w = Window::open();
+        w.choose("shortcuts");
+        w.keys(query);
+        assert!(w.rt.find(&format!("shortcut-{found}")).is_some());
+        assert!(w.rt.find(&format!("shortcut-{absent}")).is_none());
+    }
+}
+
+#[test]
+fn shortcuts_keep_name_drafts_and_block_stale_menu_commands() {
+    for id in ["rename-canvas", "table-0-rename"] {
+        let mut w = Window::open();
+        w.rt.click(id);
+        w.keys("Sales");
+        let add = w.item("add-table");
+        w.choose("shortcuts");
+        assert!(w.rt.state.renaming.is_some() && !w.enabled("add-table"));
+        w.rt.update(|s, tx| _ = add.invoke(s, tx));
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+        w.press(Key::Escape);
+        w.keys("2026\n");
+        let p = w.rt.state.project();
+        let names = [&p.name, &p.tables[0].name];
+        assert_eq!(names[usize::from(id != "rename-canvas")], "Sales2026");
+    }
+}
+
+#[test]
+fn shortcuts_return_the_toolbar_focus_ring_as_it_was() {
+    for ring in [false, true] {
+        let mut w = Window::open();
+        w.rt.update(|_, tx| tx.focus("insert", ring));
+        w.rt.frame(FRAME);
+        w.choose("shortcuts");
+        w.press(Key::Escape);
+        w.rt.update(|_, tx| assert_eq!((tx.focused(), tx.focus_visible()), (Some("insert"), ring)));
+    }
+}
+
+#[test]
+fn shortcuts_keep_caption_drafts_so_backspace_cannot_delete_the_table() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.choose("show-caption");
+    w.choose("edit-caption");
+    w.keys("Sales");
+    w.choose("shortcuts");
+    assert!(w.rt.state.captioning.is_some());
+    w.press(Key::Escape);
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(w.rt.state.project().tables[0].caption, "Sale");
 }

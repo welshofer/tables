@@ -253,6 +253,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             effects,
         ));
     let mut root = row().w_full().h_full().on_paste(Canvas::paste);
+    root = root.on_focus_within_change(|s: &mut Canvas, _, tx| s.refresh_menus(tx));
     if s.sidebar {
         root = root.child(ui::material(
             sidebar::sidebar(s, &t, lights),
@@ -276,6 +277,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(super::split::panel(s, &t, w, h));
     root = root.children(super::scripts::panel(s, &t, w, h));
     root = root.children(super::notices::panel(s, &t, w, h));
+    root = root.children(super::shortcuts::view(s, &t, w, h));
     #[cfg(target_os = "macos")]
     {
         root = root.children(super::google::panel::dialog(s, &t));
@@ -656,6 +658,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
         .key("toolbar")
         .role("toolbar")
         .label("Canvas tools")
+        .on_focus_within_change(|s: &mut Canvas, _, tx| s.refresh_menus(tx))
         .on_key(Canvas::toolbar_key)
         .w_full()
         .h(BAR)
@@ -786,7 +789,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     .on_edit(|s: &mut Canvas| &mut s.title)
     .on_input_key(Canvas::rename_key)
     .on_focus_change(move |s: &mut Canvas, on, _| {
-        if !on && s.renaming == Some(target) && s.menu.is_none() {
+        if !on && s.renaming == Some(target) && s.menu.is_none() && s.shortcuts.is_none() {
             s.end_rename(true);
         }
     })

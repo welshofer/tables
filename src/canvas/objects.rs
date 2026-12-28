@@ -288,6 +288,7 @@ impl Canvas {
             if !self.clipboard_active(tx) || self.project().cells_selected() {
                 return false;
             }
+            self.history.name = Some("Paste".into());
             self.paste_new_table(text, tx);
             return true;
         }
@@ -337,6 +338,7 @@ impl Canvas {
                 }
             }
         }
+        self.history.name = Some("Paste".into());
         if self.add_tables(tables, tx)
             && let Some(clip) = &mut self.table_clip
         {

@@ -53,6 +53,7 @@ mod rules;
 #[cfg(target_os = "macos")]
 mod script_run;
 mod scripts;
+mod shortcuts;
 mod sidebar;
 mod split;
 mod spoken;
@@ -282,7 +283,9 @@ impl Clone for Table {
 pub(super) fn run() {
     // Rendering a snapshot or playing a script must never edit someone's work.
     if rune::is_headless() {
-        build().run();
+        let app = build();
+        let s = Canvas::new().with_menus(app.handle());
+        app.with_state(s).run();
         return;
     }
     match Canvas::launch() {
@@ -540,6 +543,7 @@ struct Canvas {
     sidebar_hold: Option<sidebar::Hold>,
     find: find::Find,
     quick: Option<crate::quick::Quick>,
+    shortcuts: Option<shortcuts::Panel>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     custom_format: Option<custom_formats::Draft>,
@@ -668,6 +672,7 @@ impl Canvas {
             sidebar_hold: None,
             find: Default::default(),
             quick: None,
+            shortcuts: None,
             choice: TextEdit::new(""),
             custom_format: None,
             noting: None,
@@ -1044,6 +1049,7 @@ impl Canvas {
             return;
         }
         if commit && self.raw() != self.input.text {
+            self.history.name = Some("Typing".into());
             let plain = self.project().style().format == Format::Text;
             let text = match self.input.text.as_str() {
                 text if plain => text.into(),
@@ -1103,6 +1109,7 @@ impl Canvas {
             || self.menu.is_some()
             || self.functions.is_some()
             || self.quick.is_some()
+            || self.shortcuts.is_some()
             || !self.drag_origins.is_empty()
     }
 

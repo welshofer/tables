@@ -638,7 +638,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                         .on_edit_opt(|s: &mut Canvas| s.ranging.as_mut().map(|d| &mut d.text))
                         .on_submit(Canvas::set_range)
                         .on_focus_change(|s: &mut Canvas, on, tx| {
-                            if !on {
+                            if !on && s.shortcuts.is_none() {
                                 s.end_range(false, tx);
                             }
                         })

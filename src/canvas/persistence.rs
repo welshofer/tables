@@ -932,7 +932,7 @@ impl Canvas {
         let made_way = self.record();
         let moved = self.say_selection(tx);
         let noticed = self.observe_notice(tx);
-        self.refresh_menus();
+        self.refresh_menus(tx);
         #[cfg(target_os = "macos")]
         self.live_start();
         let hushed = self.hush(clock, tx);

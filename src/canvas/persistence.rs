@@ -881,7 +881,6 @@ impl Canvas {
             s.scripts.calling = self.scripts.calling;
         }
         for (copy, original) in s.projects.iter_mut().zip(&self.projects) {
-            copy.spliced = original.spliced.clone();
             copy.reshaped = original.reshaped;
             copy.results.at(original.results.moment(), &copy.tables);
             copy.refresh();

@@ -204,6 +204,7 @@ fn apply(
     let before = s.project().active;
     s.record();
     let project = &mut s.projects[p];
+    project.moves.extend(next.moves);
     project.tables = next.tables;
     project.charts = next.charts;
     project.results = next.results;

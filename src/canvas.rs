@@ -347,6 +347,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         poll: Some(Canvas::poll),
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
+    .on_key_capture(Canvas::cancel_copy_key)
     .tab_visits_controls(true)
     .in_window_popup_menus(rune::is_headless())
     .transparent(cfg!(target_os = "macos"))
@@ -396,8 +397,8 @@ struct Project {
     results: calc::Results,
     decimal_cache: Cell<Option<formats::DecimalCache>>,
     number_cache: std::cell::RefCell<Option<number_options::Cache>>,
-    /// Rows and columns that were added or deleted lately, for cells that someone has cut.
-    spliced: Vec<(usize, crate::engine::Splice)>,
+    /// Rows and columns that changed places lately, for cells that someone has cut.
+    moves: Vec<(Uuid, clipboard::CellMove)>,
     /// How often columns may have moved, to tell that a number of one is out of date.
     reshaped: u64,
     zoom: f32,
@@ -437,7 +438,7 @@ impl Project {
             results: calc::Results::default(),
             decimal_cache: Cell::new(None),
             number_cache: Default::default(),
-            spliced: vec![],
+            moves: vec![],
             reshaped: 0,
             zoom: 1.0,
             pan: Live::new([0.0; 2]),

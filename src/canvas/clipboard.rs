@@ -402,6 +402,7 @@ impl Clipboard {
 
 impl Canvas {
     pub(super) fn invalidate_move(&mut self, cols: bool, [first, last]: [u32; 2]) {
+        self.forget_object_source(self.project().tables[self.project().active.0].id);
         if let Some(c) = &mut self.clip
             && c.cut
             && (c.project, c.table) == (self.current, self.projects[self.current].active.0)
@@ -590,6 +591,10 @@ impl Canvas {
     }
 
     pub(super) fn copy(&mut self, cut: bool, tx: &mut Tx) {
+        if !self.project().mixed.is_empty() {
+            self.copy_mixed(cut, tx);
+            return;
+        }
         self.copy_cells(cut, true, tx);
     }
 
@@ -729,6 +734,9 @@ impl Canvas {
         (p.tables, p.charts) = (draft.tables, draft.charts);
         (p.active, p.far) = ((i, at), (at != last).then_some(last));
         p.recalculate();
+        if !copy {
+            self.forget_object_source(self.project().tables[source].id);
+        }
         if let Some(pending) = &mut self.clip
             && pending.cut
             && pending.project == self.current

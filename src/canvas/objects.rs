@@ -1,5 +1,7 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
+mod group;
+
 use super::{Canvas, Project, Rename, Table, clipboard, count, files, layout::held, names, pivot};
 use crate::engine::{Pos, delimited};
 use rune::{Live, PopupItem, PopupMenu, Tx};
@@ -21,6 +23,8 @@ pub(super) struct Tables {
     sources: Vec<(Uuid, Vec<String>)>,
     reshaped: u64,
     values: Option<clipboard::Clipboard>,
+    charts: Vec<group::ChartCopy>,
+    order: Vec<super::layers::Layer>,
 }
 
 impl Tables {
@@ -126,6 +130,7 @@ impl Project {
         if tables.iter().map(|t| t.cols).sum::<u32>() > self.free_columns() {
             return Err(NO_ROOM);
         }
+        self.mixed.clear();
         self.selected.clear();
         self.far = None;
         self.chart = None;
@@ -169,7 +174,8 @@ impl Project {
 
 impl Canvas {
     pub(super) fn delete_tables(&mut self, tx: &mut Tx) {
-        if self.unavailable_mixed(tx) {
+        if !self.project().mixed.is_empty() {
+            self.delete_mixed(tx);
             return;
         }
         if self.refuse_locked(self.project().locked_selection(), tx) {
@@ -231,7 +237,8 @@ impl Canvas {
     }
 
     pub(super) fn duplicate_objects(&mut self, tx: &mut Tx) {
-        if self.unavailable_mixed(tx) {
+        if !self.project().mixed.is_empty() {
+            self.duplicate_mixed(tx);
             return;
         }
         self.end_rename(true);
@@ -264,7 +271,8 @@ impl Canvas {
     }
 
     pub(super) fn copy_tables(&mut self, cut: bool, tx: &mut Tx) {
-        if self.unavailable_mixed(tx) {
+        if !self.project().mixed.is_empty() {
+            self.copy_mixed(cut, tx);
             return;
         }
         if cut && self.refuse_locked(self.project().locked_selection(), tx) {
@@ -308,6 +316,8 @@ impl Canvas {
             sources,
             reshaped,
             values,
+            charts: vec![],
+            order: vec![],
         });
     }
 
@@ -318,6 +328,15 @@ impl Canvas {
             .table_clip
             .as_ref()
             .is_some_and(|c| super::clipboard::same_text(&c.text, text));
+        if ours
+            && self
+                .table_clip
+                .as_ref()
+                .is_some_and(|c| !c.charts.is_empty())
+        {
+            self.paste_mixed(tx);
+            return true;
+        }
         if !ours {
             self.table_clip = None;
             if !self.clipboard_active(tx) || self.project().cells_selected() {

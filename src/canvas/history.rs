@@ -515,6 +515,9 @@ impl Canvas {
         let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
             return false;
         };
+        for (_, id, _) in &moves {
+            self.forget_object_source(*id);
+        }
         self.check_cut_cells(None);
         if let Some((.., earlier)) = &mut self.history.group {
             earlier.extend(moves);

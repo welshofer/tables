@@ -57,10 +57,11 @@ impl Grid {
 }
 
 pub(super) fn known(name: &str) -> bool {
-    matches!(
-        name,
-        "SEQUENCE" | "FILTER" | "SORT" | "UNIQUE" | "TRANSPOSE"
-    )
+    super::ranges::known(name)
+        || matches!(
+            name,
+            "SEQUENCE" | "FILTER" | "SORT" | "UNIQUE" | "TRANSPOSE"
+        )
 }
 pub(super) fn lazy(name: &str) -> bool {
     matches!(
@@ -74,6 +75,9 @@ fn chosen(env: &Env<'_>, e: &Expr) -> Arg {
 }
 
 pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
+    if super::ranges::known(name) || name == "SORT" && args.len() != 4 {
+        return super::ranges::call(env, name, args);
+    }
     let a = Args { env, args };
     let bad = ErrorKind::Value;
     match name {
@@ -90,8 +94,33 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             } else {
                 (1, a.int(1)?)
             };
-            if r < 1 || c < 1 || r > i64::from(g.rows()) || c > i64::from(g.cols) {
+            if r < 0 || c < 0 || r > i64::from(g.rows()) || c > i64::from(g.cols) {
                 return Err(ErrorKind::Ref);
+            }
+            if r == 0 || c == 0 {
+                let rows = if r == 0 {
+                    (0..g.rows()).collect()
+                } else {
+                    vec![r as u32 - 1]
+                };
+                let cols = if c == 0 {
+                    (0..g.cols).collect()
+                } else {
+                    vec![c as u32 - 1]
+                };
+                let out = super::ranges::select(&g, &rows, &cols);
+                let cells = out
+                    .cells
+                    .iter()
+                    .cloned()
+                    .map(|mut c| {
+                        if c.value == Value::Empty {
+                            c.value = Value::Num(0.0);
+                        }
+                        c
+                    })
+                    .collect();
+                return Ok(Arg::Grid(Grid::new(out.cols, cells)));
             }
             return Ok(zero(Arg::One(g.at(r as u32 - 1, c as u32 - 1).clone())));
         }

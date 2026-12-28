@@ -103,6 +103,13 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("NORM.S.DIST", _) => return None,
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
+                ("SORTBY" | "TAKE" | "DROP" | "CHOOSEROWS" | "CHOOSECOLS", _) => return None,
+                ("INDEX", _)
+                    if !matches!(args.get(1), Some(Expr::Num(n)) if *n >= 1.0)
+                        || !matches!(args.get(2), Some(Expr::Num(n)) if *n >= 1.0) =>
+                {
+                    return None;
+                }
                 ("CONCAT", _) if args.len() != 2 => return None,
                 ("FILTER", _) if args.len() != 2 => return None,
                 ("IF" | "CHOOSE" | "SWITCH", _)
@@ -114,18 +121,20 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                     return None;
                 }
                 ("SORT", _)
-                    if args.len() != 3
-                        || one(&args[1], names).is_none()
-                        || !matches!(
-                            &args[2],
-                            Expr::Bool(_)
-                                | Expr::Num(0.0 | 1.0)
-                                | Expr::Binary(
-                                    Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge,
-                                    _,
-                                    _
-                                )
-                        ) =>
+                    if args.len() < 3
+                        || args.len().is_multiple_of(2)
+                        || args.iter().skip(2).step_by(2).any(|arg| {
+                            !matches!(
+                                arg,
+                                Expr::Bool(_)
+                                    | Expr::Num(0.0 | 1.0)
+                                    | Expr::Binary(
+                                        Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge,
+                                        _,
+                                        _
+                                    )
+                            )
+                        }) =>
                 {
                     return None;
                 }
@@ -143,12 +152,16 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                     && matches!(args.get(1), None | Some(Expr::Num(1.0) | Expr::Missing));
                 return Some(if single { Gives::One } else { Gives::Array });
             }
+            if matches!(name.as_str(), "HSTACK" | "VSTACK" | "TOCOL" | "TOROW") {
+                return Some(Gives::Array);
+            }
             if matches!(name.as_str(), "FILTER" | "SORT" | "UNIQUE" | "TRANSPOSE") {
                 return Some(match given.first() {
                     Some(Gives::One) => Gives::One,
                     Some(Gives::Cells(r)) if r.start.row.is_none() || r.start.col.is_none() => {
                         return None;
                     }
+                    Some(g @ Gives::Cells(_)) if name == "SORT" => *g,
                     Some(Gives::Cells(r)) if r.rect().is_single() => Gives::One,
                     _ => Gives::Array,
                 });
@@ -301,7 +314,21 @@ mod tests {
             "=ROWS(A:A)",
             "=ROUND(1.25,1,1)",
             "=SUM(SORT(A1:C3,1,1-2))",
-            "=IFERROR(INDEX(SORT(A1:A2,B1:B2,TRUE),1,1),A1)",
+            "=SUM(SORTBY(A1:A3,B1:B3))",
+            "=SUM(TAKE(A1:A3,1))",
+            "=SUM(DROP(A1:A3,1))",
+            "=HSTACK(A1,B1:B3)",
+            "=CHOOSEROWS(A:A,-1)",
+            "=CHOOSEROWS(SORT(A2:A4,B2:B4,FALSE,C2:C4,TRUE),1)",
+            "=CHOOSEROWS(VSTACK(A2:A4,B2:B4),D1)",
+            "=CHOOSEROWS(SORT(VSTACK(A2:A4,B2:B4),1,TRUE),D1)",
+            "=CHOOSECOLS(HSTACK(A2:B2,C2:D2),1)",
+            "=CHOOSEROWS(INDEX(A:B,0,D1),E1)",
+            "=SUM(INDEX(A1:B3,0,1))",
+            "=SUM(INDEX(SORT(B2:C3,A2:A3,FALSE),1))",
+            "=SUM(INDEX(SORT(B2:C3,A2:A3,FALSE),1,))",
+            "=SUM(CHOOSEROWS(A:B,-1))",
+            "=SUM(CHOOSECOLS(1:3,-1))",
             "=COLUMNS(TRANSPOSE(A:A))",
             "=COLUMNS(TRANSPOSE(A:A+0))",
             "=ROWS(IF(B1,A:A+0,A1))",
@@ -336,6 +363,9 @@ mod tests {
             "=SUM(1,2,3,4,5)",
             "=SUM(FILTER(A1:A3,B1:B3>100))",
             "=ROWS(UNIQUE(A1:A3))",
+            "=IFERROR(INDEX(SORT(A1:A2,B1:B2,TRUE),1,1),A1)",
+            "=SUM(SORT(A1:C3,2,FALSE,3,TRUE))",
+            "=SUM(HSTACK(A1:A3,B1:B3))",
             "=TRANSPOSE(SEQUENCE(1))",
             r#"=TEXTJOIN(", ",TRUE,SORT(A1:C3,2,FALSE))"#,
             r#"=TEXTJOIN("-",FALSE,A1:A3)"#,

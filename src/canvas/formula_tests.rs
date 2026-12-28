@@ -249,6 +249,54 @@ fn cell_links_keyboard_menu_works_in_a_single_column_table() {
     assert_eq!(clipboard.text().unwrap().as_str(), "mailto:a@example.com");
 }
 use crate::theme::theme;
+use serde_json::json;
+
+#[test]
+fn array_range_summaries_edit_undo_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.agent(
+        "create_table",
+        json!({"name":"Ranges","header_row":false,
+        "rows":[["=SUM(HSTACK(SEQUENCE(2),SEQUENCE(2)))"]]}),
+    )
+    .unwrap();
+    let at = Pos::new(0, 0);
+    assert_eq!(w.rt.state.project().results.display(2, at), "6");
+    w.rt.click("jump-table-2");
+    w.rt.click("table-2-A1");
+    w.keys("=SUM(DROP(SEQUENCE(4),1))\n");
+    assert_eq!(w.rt.state.project().results.display(2, at), "9");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(2, at), "6");
+    w.agent(
+        "create_table",
+        json!({"name":"Names","rows":[["Name"],["Amy"],["Zoe"]]}),
+    )
+    .unwrap();
+    w.agent(
+        "create_table",
+        json!({"name":"Scores","rows":[["Name","Score"],["Amy",1],["Zoe",0]]}),
+    )
+    .unwrap();
+    let ranked = Pos::new(3, 4);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[1]
+            .sheet
+            .enter(ranked, "=INDEX(SORT(Names::A2:A3,Scores::B2:B3,FALSE),1)");
+        p.recalculate();
+    });
+    assert_eq!(w.rt.state.project().results.display(1, ranked), "Amy");
+    w.rt.update(|s, tx| {
+        s.project_mut().active = (4, Pos::new(0, 2));
+        s.command("delete-rows", tx);
+    });
+    assert_eq!(w.rt.state.project().results.display(1, ranked), "#VALUE!");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().results.display(2, at), "6");
+}
 
 #[test]
 fn sp1_computed_offset_targets_recover_after_undo() {

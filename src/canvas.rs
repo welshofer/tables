@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod agent;
 mod calc;
+mod canvas_order;
 mod captions;
 mod charts;
 mod clean;
@@ -1201,6 +1202,16 @@ impl Canvas {
         }
         if self.command_blocked() {
             return false;
+        }
+        if (ev.key == Key::ContextMenu || ev.key == Key::Function(10) && ev.mods.shift)
+            && let Some(id) = tx
+                .focused()
+                .and_then(|key| key.strip_prefix("canvas-open-"))
+                .and_then(|id| Uuid::parse_str(id).ok())
+            && let Some(i) = self.projects.iter().position(|p| p.id == id)
+        {
+            self.canvas_menu(id, format!("project-{i}"), tx);
+            return true;
         }
         if ev.key == Key::Command('l') && !ev.mods.shift {
             let id = if ev.mods.alt || !self.can_lock(true) {

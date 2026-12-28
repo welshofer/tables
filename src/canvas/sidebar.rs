@@ -3,8 +3,8 @@ use crate::engine::Sheet;
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
 use rune::{
-    Align, Current, Cursor, El, GrowthSpec, Icon, PointerPress, PopupItem, PopupMenu, ScrollSpec,
-    Tx, col, el, icon, row, text, text_input,
+    Align, Current, Cursor, El, GrowthSpec, Icon, PointerPress, ScrollSpec, Tx, col, el, icon, row,
+    text, text_input,
 };
 use rune_kit::ScrollBar;
 use std::collections::HashMap;
@@ -178,6 +178,7 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
                         .collect(),
                 });
             }
+
             let by_name = q.is_empty() || project.name.to_lowercase().contains(&q);
             // Searching reveals matches without changing saved disclosure state.
             let expanded = if q.is_empty() {
@@ -224,6 +225,10 @@ fn matching(s: &Canvas) -> impl Iterator<Item = Match> {
                 objects,
             })
         })
+}
+
+pub(super) fn visible_canvases(s: &Canvas) -> Vec<Uuid> {
+    matching(s).map(|hit| s.projects[hit.project].id).collect()
 }
 
 fn search(s: &Canvas, t: &Theme) -> El {
@@ -300,9 +305,12 @@ fn search(s: &Canvas, t: &Theme) -> El {
 
 fn entry(s: &Canvas, t: &Theme, hit: Match) -> El {
     let i = hit.project;
+    let group = col()
+        .key(format!("canvas-group-{}", s.projects[i].id))
+        .w_full();
     let header = project_header(s, t, i, hit.expanded);
     if !hit.expanded {
-        return header;
+        return group.child(header);
     }
     // Only mount names in and near the sidebar viewport, even when several
     // large spreadsheets are open at the same time.
@@ -339,7 +347,7 @@ fn entry(s: &Canvas, t: &Theme, hit: Match) -> El {
                 }
             },
         );
-    col().w_full().child(header).child(tables)
+    group.child(header).child(tables)
 }
 
 fn disclosure(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
@@ -379,6 +387,7 @@ fn disclosure(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
 
 fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
     let project = &s.projects[i];
+    let id = project.id;
     let current = i == s.current;
     let mut count = match project.tables.len() {
         1 => "1 table".to_string(),
@@ -411,29 +420,17 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
     }
     let item = item
         .on_secondary_press(move |s: &mut Canvas, at: PointerPress, tx: &mut Tx| {
-            let mut menu = PopupMenu::new();
-            if s.projects[i].google.is_some() {
-                menu = menu
-                    .item(PopupItem::new("google-update", "Update from Google Sheets"))
-                    .item(PopupItem::new(
-                        "google-compare",
-                        "Compare with Google Sheets…",
-                    ))
-                    .item(PopupItem::new("google-visit", "Open in Google Sheets"))
-                    .separator();
-            }
-            let menu = menu
-                .item(PopupItem::new("duplicate", "Duplicate"))
-                .separator()
-                .item(PopupItem::new("delete", "Delete").destructive(true));
-            tx.popup_menu(menu, at, move |s: &mut Canvas, picked, tx| {
-                project_pick(s, i, picked, tx)
-            });
+            s.canvas_menu(id, at, tx);
+        })
+        .on_payload_drop_as(move |s: &mut Canvas, source: &super::canvas_order::Dragged, point, tx| {
+            s.pressing = false;
+            s.move_canvas(source.0, id, point.y < 25.0, tx);
         })
         .pl(3.0)
         .child(disclosure(s, t, i, expanded))
         .child(
             col()
+                .key(format!("canvas-open-{id}"))
                 .role("button")
                 .label(format!("{}, {count}", project.name))
                 .help(&project.name)
@@ -443,8 +440,26 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
                 .pr(4.0)
                 .py(8.0)
                 .gap(2.0)
-                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.switch_project(i, tx))
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                    s.end_range(false, tx);
+                    s.switch_project(i, tx);
+                })
                 .on_double_press(Canvas::rename_project)
+                .preserve_focus_on_press(s.is_typing() || s.editing.is_some())
+                .a11y_action("menu", "Menu for Canvas", move |s: &mut Canvas, tx: &mut Tx| {
+                    s.canvas_menu(id, format!("canvas-open-{id}"), tx);
+                })
+                .draggable(move |s: &Canvas| {
+                    (!s.pressing && !s.panning && !s.command_blocked() && s.projects.len() > 1)
+                        .then(|| rune::DragPayload::new(super::canvas_order::Dragged(id)))
+                })
+                .drag_preview_label(project.name.clone())
+                .on_payload_drag_start(|s: &mut Canvas, _, _| s.pressing = true)
+                .on_payload_drag_end(move |s: &mut Canvas, _, tx| {
+                    s.pressing = false;
+                    s.restore_canvas_focus(id, tx);
+                    tx.instant();
+                })
                 .child(
                     text(&project.name)
                         .font(font(13.0, 600.0))

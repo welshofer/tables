@@ -624,6 +624,7 @@ struct Canvas {
     /// The inspector shows its second page.
     organizing: bool,
     draft: rules::Draft,
+    calendar_day: i64,
     rule_tint: Tint,
     sift: rules::Draft,
     inspector: bool,
@@ -766,6 +767,7 @@ impl Canvas {
             elsewhere: false,
             organizing: false,
             draft: Default::default(),
+            calendar_day: rules::dates::now().floor() as i64,
             rule_tint: Tint::Red,
             sift: Default::default(),
             inspector: false,

@@ -68,7 +68,7 @@ impl Canvas {
         };
         self.changed();
         tx.scroll_into_view("filter-test");
-        tx.focus("filter-value-0", false);
+        self.sift.focus("filter", tx);
         tx.instant();
     }
 
@@ -132,6 +132,8 @@ impl Canvas {
                     == Some(&keep)
                 {
                     self.sift.applied();
+                    tx.scroll_into_view("filter-add");
+                    tx.focus("filter-add", true);
                 }
             }
             Err(missing) => self.notice = Some(missing),
@@ -342,7 +344,20 @@ fn filter(s: &Canvas, t: &Theme) -> El {
         .child(section(format!("Filter by {}", p.column_title(i, column))))
         .child(choose)
         .child(fields)
-        .child(finish(t, "filter-add", "Show Only These Rows").on_press(Canvas::add_filter))
+        .child(
+            finish(t, "filter-add", "Show Only These Rows")
+                .on_press(Canvas::add_filter)
+                .on_key(|s: &mut Canvas, ev, tx| {
+                    if ev.mods == rune::Mods::default()
+                        && (ev.key == rune::Key::Enter
+                            || matches!(&ev.key, rune::Key::Text(t) if t == " "))
+                    {
+                        s.add_filter(tx);
+                        return true;
+                    }
+                    false
+                }),
+        )
         .child(
             row()
                 .w_full()

@@ -135,7 +135,10 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
             Chart::new(i, charts::default_range(&s.projects[p].tables[i]), [0.0; 2])
         }
     };
-    if c.unlinked && a.table.is_none() && (a.range.is_some() || a.series.is_some()) {
+    if c.unlinked
+        && a.table.is_none()
+        && (a.range.is_some() || a.series.is_some() || a.kind.is_some())
+    {
         return Err("Give a table to choose data for a chart without a source.".into());
     }
     if a.table.is_some() || a.range.is_some() {
@@ -154,8 +157,26 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         };
         c.set_source(table, range, t.covered(range));
     }
+    let changing_data = target.is_none()
+        || a.table.is_some()
+        || a.range.is_some()
+        || a.kind.is_some()
+        || a.series.is_some();
+    if let Some(kind) = &a.kind {
+        c.kind = from(json!(kind.to_ascii_lowercase()))?;
+    }
     if let Some(series) = &a.series {
+        if !matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {
+            return Err(
+                "Use series only for Pie and Donut charts, where it chooses the values.".into(),
+            );
+        }
         let available = charts::numeric_series(&s.projects[p], &c);
+        if available.is_empty() {
+            return Err(
+                "There are no visible numbers to show. Choose a range containing numbers.".into(),
+            );
+        }
         c.series = Some(
             Some(column(&s.projects[p], c.table, series)?)
                 .filter(|col| available.contains(col))
@@ -170,9 +191,6 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
                     )
                 })?,
         );
-    }
-    if let Some(kind) = a.kind {
-        c.kind = from(json!(kind.to_ascii_lowercase()))?;
     }
     if c.kind == ChartKind::Function {
         return Err("Use Insert → Function Plot to add a function plot.".into());
@@ -198,6 +216,14 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     }
     if let Some(title) = a.title {
         c.title = Some(title).filter(|s| !s.trim().is_empty());
+    }
+    if changing_data && !c.unlinked && !charts::has_numbers(&s.projects[p], &c) {
+        return Err(if matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {
+            "Pie and Donut charts need positive numbers. Choose another range or series."
+        } else {
+            "There are no visible numbers to show. Choose a range containing numbers."
+        }
+        .into());
     }
     if target.is_some_and(|i| c.same(&s.projects[p].charts[i])) {
         return Err("Nothing changed. Choose a title, kind, table, range or chart option.".into());

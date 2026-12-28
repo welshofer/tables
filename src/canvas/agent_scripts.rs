@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Json> {
         ),
         tool(
             "stop_script",
-            "Stop the running script. Changes already made are kept.",
+            "Stop the running script. If it made changes, choose Keep Changes or Undo Changes next; agents use resolve_script.",
             false,
             &[],
             json!({"script":{"type":"string","description":"Stop only this run if it is still current."}}),

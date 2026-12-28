@@ -536,6 +536,11 @@ fn mcp_mc7_chart_and_text_records_follow_their_owning_canvas() {
         .agent("create_canvas", json!({"name":"Forecast"}))
         .unwrap();
     let source = w.rt.state.project().tables[0].id;
+    w.agent(
+        "write_cells",
+        json!({"table":source,"start":"A1","rows":[["Item","Amount"],["Forecast",1]]}),
+    )
+    .unwrap();
     let chart = w
         .agent("create_chart", json!({"table":source,"title":"Old"}))
         .unwrap();
@@ -2405,6 +2410,142 @@ fn mcp_f1_null_format_cannot_clear_literal_text() {
 }
 
 #[test]
+fn fa5_pivot_option_errors_name_the_place_and_allowed_choices() {
+    let mut w = Window::open();
+    for (fields, place, allowed) in [
+        (
+            json!({"values":[{"column":"Sales","how":"minimum"}]}),
+            "values[0].how",
+            "min",
+        ),
+        (
+            json!({"rows":[{"column":"Channel","every":"fortnight"}]}),
+            "rows[0].every",
+            "month",
+        ),
+        (
+            json!({"values":[{"column":"Sales","how":"sum","show_as":"share"}]}),
+            "values[0].show_as",
+            "grand_total",
+        ),
+        (
+            json!({"layout":{"grand_totals":[true]}}),
+            "layout.grand_totals",
+            "2",
+        ),
+        (
+            json!({"filter":{"Sales":{"Rule":["Wrong",["1"]]}}}),
+            "filter.Sales.Rule[0]",
+            "More",
+        ),
+        (
+            json!({"rows":["Channel"],"filter":{"Channel":{"Rule":["Is",["Online","Retail"]]}}}),
+            "filter.Channel.Rule[1]",
+            "Values",
+        ),
+        (
+            json!({"filter":{"Sales":{"Bogus":["1"]}}}),
+            "filter.Sales",
+            "Without",
+        ),
+    ] {
+        let mut args = fields;
+        args["table"] = json!("Revenue");
+        let error = w.agent("summarize_table", args).unwrap_err();
+        assert!(error.contains(place) && error.contains(allowed), "{error}");
+    }
+}
+
+#[test]
+fn fa5_unknown_colors_offer_short_nearby_choices() {
+    let mut w = Window::open();
+    let error = w
+        .agent(
+            "format_cells",
+            json!({"table":"Revenue","range":"B2","fill":"Bleu"}),
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("Blue") && error.contains("Try") && error.len() < 250,
+        "{error}"
+    );
+}
+
+#[test]
+fn fa5_charts_refuse_missing_numbers_before_creating_anything() {
+    let mut replies = vec![];
+    for kind in ["Column", "Bar", "Line", "Area", "Pie", "Donut"] {
+        let mut w = Window::open();
+        w.with_table(
+            "Words",
+            &[["Name", "Words"], ["Ali", "Hello"], ["Bo", "Goodbye"]],
+        );
+        replies.push(w.agent("create_chart", json!({"table":"Words","kind":kind})));
+    }
+    assert!(replies.iter().all(Result::is_err), "{replies:?}");
+}
+
+#[test]
+fn fa5_series_is_refused_where_it_has_no_effect() {
+    let mut w = Window::open();
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    let error = w.agent(
+        "create_chart",
+        json!({"table":"Revenue","kind":"Column","series":"B"}),
+    );
+    assert!(error.is_err(), "{error:?}");
+    assert!(error.unwrap_err().contains("Pie"));
+    assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+}
+
+#[test]
+fn fa5_create_text_accepts_title_and_keeps_conflicts_atomic() {
+    let mut w = Window::open();
+    let made = w
+        .agent("create_text", json!({"title":"Quarterly results"}))
+        .unwrap();
+    assert_eq!(made["text"], "Quarterly results");
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    assert!(
+        w.agent("create_text", json!({"text":"First","title":"Second"}))
+            .unwrap_err()
+            .contains("not both")
+    );
+    assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
+fn fa5_table_widths_name_the_hidden_columns_left_unchanged() {
+    let mut w = Window::open();
+    let i = w.with_table("Widths", &[["A", "B", "C"], ["1", "2", "3"]]);
+    w.agent(
+        "edit_columns",
+        json!({"table":"Widths","range":"B:B","action":"hide"}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables[i].clone();
+    let reply = w
+        .agent(
+            "format_table",
+            json!({"table":"Widths","widths":{"A":180,"B":200}}),
+        )
+        .unwrap();
+    assert_eq!(reply["hidden_columns"], json!(["B"]));
+    assert_eq!(
+        w.rt.state.project().tables[i].sheet.width(1),
+        before.sheet.width(1)
+    );
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[i]));
+    let error = w
+        .agent("format_table", json!({"table":"Widths","widths":{"B":200}}))
+        .unwrap_err();
+    assert!(error.contains("B") && error.contains("hidden"), "{error}");
+}
+
+#[test]
 fn mcp_fa2_summaries_refuse_ambiguous_headings() {
     let mut w = Window::open();
     w.with_table(
@@ -2809,12 +2950,12 @@ fn mcp_c1_charts_are_linked_and_edit_without_moving_the_person() {
     assert_eq!(made["range"], "A1:D5");
     assert_eq!(made["table"], json!(w.rt.state.project().tables[0].id));
     let edit = json!({"chart": made["id"], "kind": "Bar", "title": "Margin",
-        "range": "A1:D4", "series": "C", "stacked": true, "values": true, "legend": false});
+        "range": "A1:D4", "stacked": true, "values": true, "legend": false});
     w.agent("change_chart", edit).unwrap();
     let p = w.rt.state.project();
     let c = &p.charts[0];
     assert!(c.kind == charts::ChartKind::Bar && c.stacked && c.values && !c.legend);
-    assert_eq!(c.series, Some(2));
+    assert_eq!(c.series, None);
     assert!(place == history::Place::of(p));
     assert_eq!((p.pan.get(), w.rt.state.inspector), view);
     assert!(w.cli(&["list"], None).unwrap().contains("Chart: Margin"));
@@ -2825,7 +2966,7 @@ fn mcp_c1_charts_are_linked_and_edit_without_moving_the_person() {
 }
 
 #[test]
-fn mcp_c1_title_edits_leave_deleted_and_partial_pivot_sources_alone() {
+fn fa5_title_edits_leave_deleted_sources_but_kind_changes_need_data() {
     let mut w = Window::open();
     let made = w
         .agent("create_chart", json!({"table": "Revenue"}))
@@ -2838,6 +2979,11 @@ fn mcp_c1_title_edits_leave_deleted_and_partial_pivot_sources_alone() {
     )
     .unwrap();
     assert!(w.rt.state.project().charts[0].unlinked);
+    assert!(
+        w.agent("change_chart", json!({"chart":made["id"],"kind":"Pie"}))
+            .unwrap_err()
+            .contains("table")
+    );
     assert!(
         w.agent("change_chart", json!({"chart": made["id"], "range": "A1"}))
             .is_err()
@@ -4795,8 +4941,14 @@ fn script_runner_agents_locate_errors_and_keep_completed_edits() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn script_runner_agents_stop_an_endless_loop_without_losing_source() {
+fn fa5_script_runner_agents_stop_an_endless_loop_without_losing_source() {
     let mut w = Window::open();
+    let stop = agent::tools_for(&w.rt.state.agents)
+        .into_iter()
+        .find(|t| t["name"] == "stop_script")
+        .unwrap();
+    let description = stop["description"].as_str().unwrap();
+    assert!(description.contains("Keep Changes") && description.contains("Undo Changes"));
     let source = "while (true) {} canvas.table('Revenue').cell('B2').value = 999;";
     let id = w.saved_script(source);
     for escape in [false, true] {

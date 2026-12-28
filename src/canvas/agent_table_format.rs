@@ -86,6 +86,11 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
         ("freeze-row", a.freeze_row),
         ("freeze-col", a.freeze_column),
     ];
+    let hidden: Vec<_> = widths
+        .iter()
+        .filter(|(col, _)| !t.col_visible(*col))
+        .map(|(col, _)| col_name(*col))
+        .collect();
     let changed = a.name.as_deref().is_some_and(|name| name.trim() != t.name)
         || a.color.is_some_and(|color| color != t.tint)
         || settings
@@ -97,6 +102,12 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
                     != column_width(w.unwrap_or_else(|| project.fitted_width(i, col)))
         });
     if !changed {
+        if !hidden.is_empty() {
+            return Err(format!(
+                "Nothing changed. Columns {} are hidden; show them to set their widths.",
+                hidden.join(", ")
+            ));
+        }
         return Err(
             "Nothing changed. Choose a name, table style, widths or frozen headers.".into(),
         );
@@ -134,5 +145,9 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
         before,
         tx,
     );
-    Ok(report(s, p, i, None, &[]))
+    let mut reply = report(s, p, i, None, &[]);
+    if !hidden.is_empty() {
+        reply["hidden_columns"] = json!(hidden);
+    }
+    Ok(reply)
 }

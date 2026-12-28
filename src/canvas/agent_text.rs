@@ -10,11 +10,12 @@ pub(super) fn tools() -> Vec<Json> {
         "size": {"type": "integer", "minimum": 6, "maximum": 96, "description": "Text size in points. Default: 20."},
         "bold": {"type": "boolean", "description": "Bold text. Default: false."}
     });
-    [("create_text", "Add a text box for a heading or explanation without moving the person’s view, selection or inspector.", "text", "canvas text size bold"),
+    [("create_text", "Add a text box for a heading or explanation without moving the person’s view, selection or inspector.", "", "canvas text title size bold"),
      ("change_text", "Change a text box by id. Omitted fields stay as they are; no change is an error. Use change_chart for charts.", "text_box", "text_box text title size bold")]
         .into_iter().map(|(name, description, required, keys)| {
             let properties = keys.split_whitespace().map(|key| (key.into(), fields[key].clone())).collect::<Map<_, _>>();
-            mcp::tool(name, description, false, &[required], Json::Object(properties))
+            let required: Vec<_> = (!required.is_empty()).then_some(required).into_iter().collect();
+            mcp::tool(name, description, false, &required, Json::Object(properties))
         }).collect()
 }
 
@@ -43,7 +44,7 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) -> Reply {
     let mut target = None;
     let p = if tool == "create_text" {
-        if a.text.is_none() {
+        if a.text.is_none() && a.title.is_none() {
             return Err("Give the text for a text box.".into());
         }
         canvas(s, a.canvas.as_deref())?

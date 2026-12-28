@@ -57,7 +57,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 41 function plots had no chosen axis ranges.
 // Before 42 column charts could not combine columns and lines.
 // Before 43 charts had no logarithmic axes.
-pub(super) const VERSION: u32 = 43;
+// Before 44 filters and highlighting had no top and bottom values.
+pub(super) const VERSION: u32 = 44;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;

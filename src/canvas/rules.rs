@@ -2,6 +2,7 @@
 
 mod compare;
 pub(super) mod dates;
+pub(super) mod population;
 pub(super) use compare::Comparison;
 
 use super::{Canvas, Table, charts};
@@ -44,11 +45,13 @@ pub(super) enum Test {
     ThisMonth,
     ThisYear,
     LastDays,
+    Top,
+    Bottom,
 }
 
 impl Test {
     /// With the words the inspector uses, in its order. A line goes before the text tests.
-    pub(super) const ALL: [(Self, &'static str); 20] = [
+    pub(super) const ALL: [(Self, &'static str); 22] = [
         (Self::More, "Greater than"),
         (Self::AtLeast, "At least"),
         (Self::Less, "Less than"),
@@ -69,6 +72,8 @@ impl Test {
         (Self::ThisMonth, "This Month"),
         (Self::ThisYear, "This Year"),
         (Self::LastDays, "In the Last Days"),
+        (Self::Top, "Top Values"),
+        (Self::Bottom, "Bottom Values"),
     ];
 
     fn title(self) -> &'static str {
@@ -100,6 +105,10 @@ impl Test {
             self,
             Self::Today | Self::ThisWeek | Self::ThisMonth | Self::ThisYear | Self::LastDays
         )
+    }
+
+    pub(super) fn population(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
     }
 }
 
@@ -175,10 +184,18 @@ pub(super) fn passes(test: Test, values: &[String], value: &Value, shown: &str) 
         Test::Today | Test::ThisWeek | Test::ThisMonth | Test::ThisYear | Test::LastDays => {
             unreachable!()
         }
+        Test::Top | Test::Bottom => false,
     }
 }
 
 pub(super) fn describe(test: Test, values: &[String]) -> String {
+    if matches!(test, Test::Top | Test::Bottom) {
+        return format!(
+            "{} {} Values",
+            if test == Test::Top { "Top" } else { "Bottom" },
+            values.first().map_or("", String::as_str)
+        );
+    }
     if test == Test::Exact {
         return format!(
             "Matches Exactly “{}”",
@@ -214,17 +231,39 @@ impl Rule {
 
 impl Table {
     /// Prepare comparisons once for all the visible cells of a table.
-    pub(super) fn highlighter(&self) -> impl Fn(Pos, &Value, &str, &mut Style) + '_ {
+    pub(super) fn highlighter(
+        &self,
+        results: &super::calc::Results,
+        i: usize,
+    ) -> impl Fn(Pos, &Value, &str, &mut Style) + '_ {
         let rules: Vec<_> = self
             .rules
             .iter()
-            .map(|rule| (rule, Comparison::new(rule.test, &rule.values)))
+            .map(|rule| {
+                (
+                    rule,
+                    Comparison::new(rule.test, &rule.values),
+                    rule.test
+                        .population()
+                        .then(|| results.population(self, i, rule.area, true)),
+                )
+            })
             .collect();
         move |at, value, shown, style| {
-            let mut matches = rules.iter().filter(|(rule, _)| rule.rect().contains(at));
+            let mut matches = rules.iter().filter(|(rule, _, _)| rule.rect().contains(at));
             if let Some(rule) = matches
-                .find(|(_, compare)| compare.passes(value, shown))
-                .map(|(rule, _)| *rule)
+                .find(|(_, compare, stats)| {
+                    stats.as_ref().map_or_else(
+                        || compare.passes(value, shown),
+                        |stats| {
+                            stats.rows.contains(&at.row)
+                                && at.col >= u32::from(self.header_col)
+                                && !self.hidden_rows.contains(&at.row)
+                                && compare.population(stats, value)
+                        },
+                    )
+                })
+                .map(|(rule, _, _)| *rule)
             {
                 style.fill = rule.fill.or(style.fill);
                 style.color = rule.color.or(style.color);
@@ -302,6 +341,9 @@ impl Draft {
         if self.test == Test::LastDays && dates::days(&values).is_none() {
             return Err("Enter a whole number of days from 1 to 36,500.");
         }
+        if matches!(self.test, Test::Top | Test::Bottom) && population::count(&values).is_none() {
+            return Err("Enter a whole number of values from 1 to 200,000.");
+        }
         if self.test.numeric() && values.iter().any(|v| number(v).is_none()) {
             return Err("Type a number, an amount or a date.");
         }
@@ -337,7 +379,7 @@ impl Draft {
                 let menu = Test::ALL.iter().enumerate();
                 let menu = menu.fold(PopupMenu::new(), |menu, (n, &(kind, title))| {
                     let menu = match n {
-                        8 | 13 | 15 => menu.separator(),
+                        8 | 13 | 15 | 20 => menu.separator(),
                         _ => menu,
                     };
                     menu.item(PopupItem::new(title, title).checked(kind == test))
@@ -359,7 +401,9 @@ impl Draft {
                 );
             });
         let fields = (0..test.values()).map(|n| {
-            let label = if test == Test::LastDays {
+            let label = if matches!(test, Test::Top | Test::Bottom) {
+                "Count"
+            } else if test == Test::LastDays {
                 "Days"
             } else if n == 0 {
                 "Value"
@@ -582,6 +626,9 @@ mod tests {
         let mut results = super::super::calc::Results::default();
         results.run(std::slice::from_ref(&table));
         for (test, _) in Test::ALL {
+            if test.population() {
+                continue;
+            }
             for values in [["5", "9"], ["Jan 1, 2026", "Jan 6, 2026"], ["'5", "rent"]] {
                 table.rules = vec![Rule {
                     area: [0, 0, 0, 29],
@@ -591,7 +638,7 @@ mod tests {
                     color: None,
                     bold: false,
                 }];
-                let highlight = table.highlighter();
+                let highlight = table.highlighter(&results, 0);
                 for row in 0..30 {
                     let at = Pos::new(0, row);
                     let (value, shown) = (results.value(0, at), results.display(0, at));

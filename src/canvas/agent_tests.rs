@@ -410,6 +410,86 @@ fn mcp_mc12_bad_selectors_dimensions_and_busy_calls_do_not_change_anything() {
     assert!(crate::mcp::image_result(Err("No picture.".into()))["isError"] == true);
 }
 
+fn tb6b_rows(w: &Window, i: usize) -> Vec<u32> {
+    w.rt.state.project().tables[i].visible_rows().collect()
+}
+
+#[test]
+fn tb6b_population_summary_filters_are_refused_instead_of_silently_empty() {
+    let mut w = Window::open();
+    let args = json!({"table": "Revenue", "values": [{"column": "Sales", "how": "sum"}], "plain": true,
+        "filter": {"Sales": {"Rule": ["Top", ["2"]]}}});
+    let error = w.agent("summarize_table", args).unwrap_err();
+    assert!(!error.contains("filter_table"));
+}
+
+#[test]
+fn tb6b_review_ranks_include_generated_formula_results() {
+    let mut w = Window::open();
+    let rows = json!([["Sales", "Sorted"], [10, "=SORT(A2:A4)"], [20], [30]]);
+    w.agent("create_table", json!({"name": "Spilled", "rows": rows}))
+        .unwrap();
+    let args =
+        json!({"table": "Spilled", "filters": [{"column": "B", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 2), vec![0, 3]);
+}
+
+#[test]
+fn tb6b_agent_ranks_keep_ties_skip_totals_and_validate_counts() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Item", "Amount"],
+        ["a", 10],
+        ["b", 20],
+        ["c", 20],
+        ["d", 30],
+        ["Total", "=SUM(B2:B5)"]
+    ]);
+    w.agent("create_table", json!({"name": "Amounts", "rows": rows}))
+        .unwrap();
+    for (test, values, seen) in [
+        ("Top", vec!["2"], vec![0, 2, 3, 4, 5]),
+        ("Bottom", vec!["2"], vec![0, 1, 2, 3, 5]),
+    ] {
+        let args = json!({"table": "Amounts", "filters": [{"column": "B", "test": test, "values": values}]});
+        w.agent("filter_table", args).unwrap();
+        assert_eq!(tb6b_rows(&w, 2), seen);
+    }
+    let before = w.rt.state.project().tables[2].clone();
+    for value in ["0", "-1", "1.5", "200001"] {
+        let args = json!({"table": "Amounts", "filters": [{"column": "B", "test": "Top", "values": [value]}]});
+        assert!(w.agent("filter_table", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+    }
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].hidden_rows.insert(4);
+        p.refresh();
+    });
+    let args =
+        json!({"table": "Amounts", "filters": [{"column": "B", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 2), vec![0, 2, 3, 5]);
+    let before = w.rt.state.project().tables[2].filter.clone();
+    w.rt.update(|s, tx| {
+        s.project_mut().active = (2, B2);
+        let menu = s
+            .project()
+            .filter_menu(rune::PopupMenu::new(), commands::Target::Column(1));
+        assert!(menu.find("filter:1:1").is_none());
+        s.command("filter:1:1", tx);
+    });
+    assert_eq!(w.rt.state.project().tables[2].filter, before);
+    let rows = json!([["Amount"], ["=0.1+0.2"], [0.3], [0.1]]);
+    w.agent("create_table", json!({"name": "Decimals", "rows": rows}))
+        .unwrap();
+    let args =
+        json!({"table": "Decimals", "filters": [{"column": "A", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 3), vec![0, 1, 2]);
+}
+
 fn connections_window(file: &super::persistence_tests::Workspace) -> (Window, std::path::PathBuf) {
     let home = file.path().with_file_name("assistant-home");
     let apps = home.join("Applications");

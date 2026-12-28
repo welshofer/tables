@@ -507,7 +507,7 @@ impl Writer<'_> {
         let input = t.sheet.input(at);
         let mut style = t.sheet.style(at);
         if !t.rules.is_empty() {
-            t.highlighter()(at, &value, &p.results.display(i, at), &mut style);
+            t.highlighter(&p.results, i)(at, &value, &p.results.display(i, at), &mut style);
         }
         if matches!(style.format, Format::Auto | Format::Menu(_)) {
             style.format = p.results.format(i, at);

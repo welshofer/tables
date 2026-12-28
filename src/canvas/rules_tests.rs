@@ -11,7 +11,7 @@ impl Window {
         let p = self.rt.state.project();
         let mut style = p.tables[0].sheet.style(at);
         let (value, shown) = (p.results.value(0, at), p.results.display(0, at));
-        p.tables[0].highlighter()(at, &value, &shown, &mut style);
+        p.tables[0].highlighter(&p.results, 0)(at, &value, &shown, &mut style);
         style.fill
     }
 }
@@ -131,6 +131,30 @@ fn tb6a_last_days_validates_whole_days_and_includes_the_entire_last_day() {
 }
 
 #[test]
+fn tb6b_review_header_columns_do_not_compete_with_sales() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet.clear(Rect::new(Pos::new(0, 0), Pos::new(3, 5)));
+        t.header_col = true;
+        for (row, year, amount) in [(1, "2024", "10"), (2, "2025", "20")] {
+            t.sheet.enter(Pos::new(0, row), year);
+            t.sheet.enter(Pos::new(1, row), amount);
+        }
+        p.recalculate();
+        p.active = (0, Pos::new(0, 1));
+        p.far = Some(Pos::new(1, 2));
+    });
+    w.rt.update(|s, tx| s.act("highlight", tx));
+    w.rt.click("rule-test");
+    w.pick("Top Values");
+    w.keys("1\n");
+    assert_eq!(w.fill(Pos::new(1, 2)), Some(Tint::Red));
+    assert_eq!(w.fill(Pos::new(0, 2)), None);
+}
+
+#[test]
 fn tb6a_exact_text_matches_leading_zeroes_in_filters_and_highlights() {
     let mut w = Window::open();
     w.rt.update(|s, _| {
@@ -212,6 +236,42 @@ fn tb6a_midnight_waits_for_an_order_edit_to_finish_or_cancel() {
         assert_eq!(t.sheet.input(Pos::new(1, 0)), "");
         assert_eq!(t.visible_rows().collect::<Vec<_>>(), vec![0, 3, 5]);
     }
+}
+
+#[test]
+fn tb6b_highlighting_uses_body_ranks_and_reuses_unchanged_statistics() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].footer = true;
+        for (row, value) in [(1, "10"), (2, "20"), (3, "20"), (4, "30")] {
+            p.tables[0].sheet.enter(Pos::new(1, row), value);
+        }
+        p.recalculate();
+        p.active = (0, Pos::new(1, 0));
+        p.far = Some(Pos::new(1, 5));
+    });
+    w.rt.update(|s, tx| s.act("highlight", tx));
+    w.rt.click("rule-test");
+    w.pick("Top Values");
+    w.keys("1\n");
+    assert_eq!(w.fill(Pos::new(1, 4)), Some(Tint::Red));
+    assert_eq!(w.fill(B2), None);
+    assert_eq!(w.fill(Pos::new(1, 5)), None);
+    rules::population::BUILDS.with(|n| n.set(0));
+    for _ in 0..5 {
+        w.rt.frame(FRAME);
+        _ = w.fill(B2);
+    }
+    assert_eq!(rules::population::BUILDS.with(|n| n.get()), 0);
+    w.rt.click("table-0-B2");
+    w.keys("100\n");
+    assert_eq!(w.fill(B2), Some(Tint::Red));
+    w.shortcut('z');
+    assert_eq!(w.fill(B2), None);
+    drop(w);
+    assert_eq!(file.open().fill(Pos::new(1, 4)), Some(Tint::Red));
 }
 
 #[test]

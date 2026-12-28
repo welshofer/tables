@@ -321,7 +321,7 @@ impl Canvas {
             return;
         }
         let name = format!("{}: {}", t.name, labels.join(", "));
-        let highlight = t.highlighter();
+        let highlight = t.highlighter(&p.results, source.i);
         let mut sheet = Sheet::default();
         for col in 0..t.cols {
             let mut style = if t.sheet.header {

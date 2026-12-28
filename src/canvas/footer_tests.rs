@@ -7,6 +7,34 @@ const A5: Pos = Pos::new(0, 4);
 const FB2_ORDERS: [[&str; 2]; 3] = [["Item", "Amount"], ["First", "10"], ["Second", "20"]];
 
 #[test]
+fn tb6b_review_top_values_can_receive_a_visible_total() {
+    let mut w = Window::open();
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables[0]
+            .sheet
+            .clear(Rect::new(Pos::new(0, 0), Pos::new(3, 5)));
+        for (row, value) in [(1, "10"), (2, "20"), (3, "30")] {
+            p.tables[0].sheet.enter(Pos::new(1, row), value);
+        }
+        p.recalculate();
+        p.keep_rows(
+            0,
+            1,
+            Some(filters::Keep::Rule(rules::Test::Top, vec!["2".into()])),
+        );
+        p.active = (0, Pos::new(1, 2));
+        p.far = Some(Pos::new(1, 3));
+        s.act("total-sum", tx);
+    });
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(1, 4)),
+        Value::Num(50.0)
+    );
+    assert!(w.rt.state.project().tables[0].row_visible(4));
+}
+
+#[test]
 fn fb2_footer_preserves_the_last_entry_in_filters_pivots_and_totals() {
     let mut w = Window::open();
     let i = w.with_table("Orders", &FB2_ORDERS);

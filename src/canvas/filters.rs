@@ -1,11 +1,13 @@
 //! Filtering only changes which rows are drawn. Cell addresses and formulas
 //! continue to use the original row numbers.
+use super::rules::population::Population;
 use super::rules::{Test, describe, passes};
 use super::{Project, Table, commands::Target};
 use crate::engine::{Pos, Rect, Value, col_name};
 use rune::{PopupItem, PopupMenu};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// The rows a table shows: those that pass the test of every column that has one.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -57,14 +59,20 @@ impl From<Saved> for Filter {
 }
 
 impl Keep {
-    fn prepared(&self) -> (bool, impl Fn(&Value, &str) -> bool + '_) {
+    fn prepared(
+        &self,
+        stats: Option<Arc<Population>>,
+    ) -> (bool, impl Fn(&Value, &str) -> bool + '_) {
         let compare = match self {
             Self::Rule(test, values) => Some(super::rules::Comparison::new(*test, values)),
             _ => None,
         };
         let text = compare.as_ref().is_none_or(|c| c.needs_text());
         (text, move |value, shown| match &compare {
-            Some(compare) => compare.passes(value, shown),
+            Some(compare) => stats.as_ref().map_or_else(
+                || compare.passes(value, shown),
+                |stats| compare.population(stats, value),
+            ),
             None => self.passes(value, shown),
         })
     }
@@ -300,6 +308,25 @@ impl Project {
             t.keep_some();
             let cols = t.cols;
             t.filter = (t.filter.take()).and_then(|f| f.moved(|c| (c < cols).then_some(c)));
+            let populations: BTreeMap<_, _> = t
+                .filter
+                .as_ref()
+                .into_iter()
+                .flat_map(|f| &f.columns)
+                .filter(|(_, keep)| matches!(keep, Keep::Rule(test, _) if test.population()))
+                .map(|(col, _)| {
+                    (
+                        *col,
+                        self.results
+                            .population(t, i, [*col, *col, 0, t.rows - 1], false),
+                    )
+                })
+                .collect();
+            let closing = if populations.is_empty() {
+                None
+            } else {
+                t.closing_row()
+            };
             let Some(filter) = &mut t.filter else {
                 continue;
             };
@@ -307,11 +334,11 @@ impl Project {
             let criteria: Vec<_> = filter
                 .columns
                 .iter()
-                .map(|(col, keep)| (*col, keep.prepared()))
+                .map(|(col, keep)| (*col, keep.prepared(populations.get(col).cloned())))
                 .collect();
             for r in 0..t.rows {
                 let header = r == 0 && (t.sheet.header || t.freeze_row);
-                let kept = header || (t.footer && r > 0 && r + 1 == t.rows);
+                let kept = header || (t.footer && r > 0 && r + 1 == t.rows) || closing == Some(r);
                 let keep = criteria.iter().all(|(col, (text, matches))| {
                     let at = Pos::new(*col, r);
                     let shown = if *text {
@@ -416,6 +443,12 @@ impl Project {
             ));
         let values = |col: u32| {
             let chosen = t.filter.as_ref().and_then(|f| f.on(col));
+            if matches!(chosen, Some(Keep::Rule(test, _)) if test.population()) {
+                return PopupMenu::new().item(PopupItem::new(
+                    format!("filter-more:{col}"),
+                    "Several Values or a Rule…",
+                ));
+            }
             let has = |value: &str| matches!(chosen, Some(Keep::Values(v)) if v.contains(value));
             let filled = matches!(chosen, Some(Keep::Rule(Test::Filled, _)));
             let mut choices = PopupMenu::new()
@@ -481,6 +514,11 @@ impl Project {
                 let Some(col) = col.parse::<u32>().ok().filter(|&c| c < table.cols) else {
                     return;
                 };
+                if matches!(table.filter.as_ref().and_then(|f| f.on(col)),
+                    Some(Keep::Rule(test, _)) if test.population())
+                {
+                    return;
+                }
                 let keep = match which {
                     "filled" => Keep::Rule(Test::Filled, vec![]),
                     "blank" => Keep::only(String::new()),

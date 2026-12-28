@@ -874,6 +874,12 @@ fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
 
 fn summarize(s: &Canvas, a: Summarize) -> Reply {
     for (name, keep) in &a.filter {
+        if matches!(keep, Keep::Rule(test, _) if test.population()) {
+            return Err(
+                "Summaries can’t use this condition. Total only the visible rows explicitly."
+                    .into(),
+            );
+        }
         if let Keep::Rule(test, with) = keep {
             let count = test.values();
             if with.len() != count {

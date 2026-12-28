@@ -24,6 +24,9 @@ impl<'a> Comparison<'a> {
     }
 
     pub(in crate::canvas) fn needs_text(&self) -> bool {
+        if self.test.population() {
+            return false;
+        }
         match self.test {
             Test::Today
             | Test::ThisWeek
@@ -41,10 +44,22 @@ impl<'a> Comparison<'a> {
         }
     }
 
+    pub(in crate::canvas) fn population(
+        &self,
+        stats: &super::population::Population,
+        value: &Value,
+    ) -> bool {
+        let count = self.numbers[0]
+            .filter(|n| *n >= 1.0 && n.fract() == 0.0)
+            .map(|n| n as usize);
+        stats.passes(self.test, count, value)
+    }
+
     pub(in crate::canvas) fn passes(&self, value: &Value, shown: &str) -> bool {
         if self.test.relative() {
             return matches!((value, self.dates), (Value::Num(n), Some((start, end))) if *n >= start && *n < end);
         }
+
         let n = match value {
             Value::Num(n) => Some(*n),
             _ => None,

@@ -523,6 +523,7 @@ impl Project {
 
     /// After a change that no formula sees, such as which rows are headings.
     fn refresh(&mut self) {
+        self.results.populations.get_mut().clear();
         self.refresh_pivots();
         self.refresh_filters();
         self.fit_rows();

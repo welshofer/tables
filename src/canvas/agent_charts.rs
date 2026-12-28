@@ -1,6 +1,5 @@
 use super::*;
 use crate::canvas::charts::{self, Chart, ChartKind};
-use crate::engine::refs::col_index;
 
 pub(super) fn tools() -> Vec<Json> {
     let fields = json!({
@@ -74,7 +73,7 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         };
         out["series"] = series.map_or(Json::Null, |col| {
             let letter = col_name(col);
-            json!(if series_column(p, c.table, &letter).ok() == Some(col) {
+            json!(if column(p, c.table, &letter).ok() == Some(col) {
                 letter
             } else {
                 format!("column:{letter}")
@@ -158,7 +157,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     if let Some(series) = &a.series {
         let available = charts::numeric_series(&s.projects[p], &c);
         c.series = Some(
-            Some(series_column(&s.projects[p], c.table, series)?)
+            Some(column(&s.projects[p], c.table, series)?)
                 .filter(|col| available.contains(col))
                 .ok_or_else(|| {
                     format!(
@@ -224,23 +223,4 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     let verb = if target.is_some() { "changed" } else { "added" };
     done(s, format!("{who} {verb} {what}."), before, tx);
     Ok(describe(&s.projects[p], i))
-}
-
-fn series_column(p: &Project, i: usize, name: &str) -> Result<u32, String> {
-    let t = &p.tables[i];
-    if let Some(letter) = name.trim().strip_prefix("column:") {
-        return col_index(letter)
-            .filter(|col| *col < t.cols)
-            .ok_or_else(|| "Use a column letter after column:, such as column:B.".into());
-    }
-    if let Some(letter) = col_index(name.trim()).filter(|col| *col < t.cols)
-        && (0..t.cols)
-            .any(|col| col != letter && names::same(&t.field(&p.results, i, col), name.trim()))
-    {
-        return Err(format!(
-            "“{name}” also names a different heading. Use column:{} for the column.",
-            col_name(letter)
-        ));
-    }
-    column(p, i, name)
 }

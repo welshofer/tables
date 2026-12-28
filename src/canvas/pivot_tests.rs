@@ -477,8 +477,9 @@ fn pivot_layout_uses_produced_measures_and_preserves_single_summary_charts() {
         let p = w.rt.state.project();
         assert_eq!(p.charts[0].range, range);
         assert_eq!(charts::plotted(p, j, range), [1]);
-        let read = w
-            .summary(json!({"table":"Measures Pivot Pivot","values":[{"column":"A","how":"sum"}]}));
+        let read = w.summary(
+            json!({"table":"Measures Pivot Pivot","values":[{"column":"column:B","how":"sum"}]}),
+        );
         assert_eq!(read[1], "Grand Total | 10");
     }
     w.rt.click("pivot-grand-cols");
@@ -490,8 +491,9 @@ fn pivot_layout_uses_produced_measures_and_preserves_single_summary_charts() {
     assert_eq!(charts::plotted(w.rt.state.project(), j, range), [1]);
     w.rt.update(|s, _| s.project_mut().selected = vec![i + 1]);
     w.act("delete");
-    let read =
-        w.summary(json!({"table":"Measures Pivot Pivot","values":[{"column":"A","how":"sum"}]}));
+    let read = w.summary(
+        json!({"table":"Measures Pivot Pivot","values":[{"column":"column:B","how":"sum"}]}),
+    );
     assert_eq!(read[1], "Grand Total | 10");
 }
 

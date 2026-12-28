@@ -3,7 +3,6 @@ use crate::canvas::{
     filters::Keep,
     rules::{Draft, Test},
 };
-use crate::engine::refs::col_index;
 
 pub(super) fn tools() -> Vec<Json> {
     vec![
@@ -15,7 +14,7 @@ pub(super) fn tools() -> Vec<Json> {
             json!({
                 "table": {"type": "string"},
                 "by": {"type": "array", "items": {"type": "object", "properties": {
-                    "column": {"type": "string", "description": "Column letter, such as B."},
+                    "column": {"type": "string", "description": "Column heading or letter. Use column:B if a heading conflicts with a letter."},
                     "descending": {"type": "boolean", "description": "Default: false, ascending."}
                 }, "required": ["column"], "additionalProperties": false}}
             }),
@@ -28,7 +27,7 @@ pub(super) fn tools() -> Vec<Json> {
             json!({
                 "table": {"type": "string"},
                 "filters": {"type": "array", "items": {"type": "object", "properties": {
-                    "column": {"type": "string", "description": "Column letter, such as A."},
+                    "column": {"type": "string", "description": "Column heading or letter. Use column:B if a heading conflicts with a letter."},
                     "test": {"enum": Test::ALL.map(|(test, _)| test), "description": "Omit for an exact list of displayed values. Between and Outside need two values; Empty and Filled none; other tests one."},
                     "values": {"type": "array", "items": {"type": "string"}, "maxItems": 100, "description": "Displayed choices, or comparison inputs such as 100, $5 or 2026-03-01."}
                 }, "required": ["column", "values"], "additionalProperties": false}}
@@ -74,10 +73,13 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(d).map(Some)
 }
 
-fn col(t: &Table, name: &str, seen: &mut Vec<u32>) -> Result<u32, String> {
-    let c = col_index(name.trim())
-        .filter(|col| *col < t.cols)
-        .ok_or_else(|| format!("Use a column letter from A to {}.", col_name(t.cols - 1)))?;
+pub(super) fn col(
+    project: &Project,
+    i: usize,
+    name: &str,
+    seen: &mut Vec<u32>,
+) -> Result<u32, String> {
+    let c = column(project, i, name)?;
     if seen.contains(&c) {
         return Err("Give each column only once; A and a are the same column.".into());
     }
@@ -113,12 +115,7 @@ pub(super) fn sort(s: &mut Canvas, a: Sort, who: &str, tx: &mut Tx) -> Reply {
     let mut seen = vec![];
     let keys =
         a.by.iter()
-            .map(|key| {
-                Ok((
-                    col(&next.tables[i], &key.column, &mut seen)?,
-                    key.descending,
-                ))
-            })
+            .map(|key| Ok((col(&next, i, &key.column, &mut seen)?, key.descending)))
             .collect::<Result<Vec<_>, String>>()?;
     next.tables[i].sort = keys;
     if !next.tables[i].sort.is_empty() {
@@ -144,7 +141,7 @@ pub(super) fn filter(s: &mut Canvas, a: Filters, who: &str, tx: &mut Tx) -> Repl
         .filters
         .into_iter()
         .map(|c| {
-            let col = col(&next.tables[i], &c.column, &mut seen)?;
+            let col = col(&next, i, &c.column, &mut seen)?;
             if c.values.len() > 100 {
                 return Err("Give at most 100 values for a column.".into());
             }

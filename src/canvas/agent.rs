@@ -26,6 +26,7 @@ use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Layout, Measure, Order, Pivot, ShowAs, Source, Top};
 use super::{Canvas, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
+use crate::engine::refs::col_index;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{editable, parse_literal};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Value, col_name, date, parse};
@@ -97,7 +98,7 @@ fn all_tools() -> Vec<Json> {
     });
     let groups = json!({
         "type": "array",
-        "description": "Columns to group by, by heading or letter. Use names for unique values, or objects to group dates or number ranges.",
+        "description": "Columns to group by, by heading or letter. Use column:B if a heading conflicts with a letter. Use names for unique values, or objects to group dates or number ranges.",
         "items": {"oneOf": [
             {"type": "string"},
             {"type": "object", "properties": {
@@ -133,7 +134,8 @@ fn all_tools() -> Vec<Json> {
         tool(
             "read_table",
             "Read a table's cells. `rows` holds what each cell shows. `inputs` holds what was \
-             entered, such as the formula, for cells where that differs.",
+             entered, such as the formula, for cells where that differs. With a header row, \
+             headings names the whole table and range_headings names the returned columns.",
             true,
             &["table"],
             json!({
@@ -684,7 +686,7 @@ fn read(s: &Canvas, a: Read) -> Reply {
         "header_column": t.header_col,
         "footer_row": t.footer,
     });
-    if a.plain && t.sheet.header {
+    if t.sheet.header {
         out["headings"] = (0..t.cols)
             .map(|col| json!(project.results.display(i, Pos::new(col, 0))))
             .collect();
@@ -697,6 +699,10 @@ fn read(s: &Canvas, a: Read) -> Reply {
     let last = r.max.row;
     if !a.all {
         r.max.row = last.min(r.min.row + (READ_LIMIT / r.cols()).max(1) - 1);
+    }
+    if let Some(headings) = out["headings"].as_array() {
+        let matching = json!(&headings[r.min.col as usize..=r.max.col as usize]);
+        out["range_headings"] = matching;
     }
     let (mut inputs, mut styles, mut notes) = (Map::new(), Map::new(), Map::new());
     let mut rows = vec![];
@@ -788,18 +794,36 @@ struct Wanted {
 /// A column by its heading, or by its letter.
 fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
     let t = &project.tables[i];
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name.as_str();
+    if let Some(letter) = name.strip_prefix("column:") {
+        return col_index(letter)
+            .filter(|col| *col < t.cols)
+            .ok_or_else(|| "Use a column letter after column:, such as column:B.".into());
+    }
     let field = |col| t.field(&project.results, i, col);
     let fields: Vec<_> = (0..t.cols).map(field).collect();
-    let mut named = (0..t.cols).filter(|col| names::same(&fields[*col as usize], name.trim()));
-    let letter = (0..t.cols).find(|col| names::same(&col_name(*col), name.trim()));
+    let letter = col_index(name).filter(|col| *col < t.cols);
+    if let Some(letter) = letter
+        && fields
+            .iter()
+            .enumerate()
+            .any(|(col, heading)| col as u32 != letter && names::same(heading, name))
+    {
+        return Err(format!(
+            "“{name}” also names a different heading. Use column:{} for the column.",
+            col_name(letter)
+        ));
+    }
+    let mut named = (0..t.cols).filter(|col| names::same(&fields[*col as usize], name));
     match (named.next(), named.next(), letter) {
         (Some(col), None, _) | (_, _, Some(col)) => Ok(col),
         (Some(_), Some(_), _) => Err(format!(
-            "Several columns of “{}” are headed {name:?}. Use a letter.",
+            "Several columns of “{}” are headed “{name}”. Use a letter, such as column:B.",
             t.name
         )),
         (None, ..) => Err(format!(
-            "“{}” has no column {name:?}. It has {}.",
+            "“{}” has no column “{name}”. It has {}.",
             t.name,
             fields.join(", ")
         )),
@@ -850,6 +874,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
             show_as: v.show_as,
         })
     });
+    let mut seen = vec![];
     let pivot = Pivot {
         source: t.id,
         rows: groups(&a.rows)?,
@@ -859,7 +884,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         filter: a
             .filter
             .iter()
-            .map(|(name, keep)| Ok((column(project, i, name)?, keep.clone())))
+            .map(|(name, keep)| Ok((organize::col(project, i, name, &mut seen)?, keep.clone())))
             .collect::<Result<_, String>>()?,
         layout: a.layout,
         auto_widths: Default::default(),

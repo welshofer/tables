@@ -269,6 +269,8 @@ Select a chart and choose **Chart type** in the right sidebar. **Column** (the d
 
 Turn off **Grid Lines** in the chart inspector for a cleaner plot; axis labels, marks and the zero axis stay visible. The choice is copied, saved and undone with the chart.
 
+Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where space is tight, they use **$15K** or smaller text to keep nearby balances distinct, without moving the plot or changing its dates.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

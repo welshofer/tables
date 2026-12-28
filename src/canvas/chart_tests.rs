@@ -28,6 +28,218 @@ fn scatter_ticks(w: &Window, key: &str) -> Vec<String> {
 }
 
 #[test]
+fn chart_currency_axes_group_thousands_and_keep_negative_signs() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Amount", "", ""],
+                [
+                    if kind == "scatter" { "0" } else { "High" },
+                    "$15000",
+                    "",
+                    "",
+                ],
+                [
+                    if kind == "scatter" { "1" } else { "Low" },
+                    "-$5000",
+                    "",
+                    "",
+                ],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.frame(FRAME);
+        let labels = scatter_ticks(&w, "chart-0-tick-");
+        assert!(labels.contains(&"$15,000".into()), "{kind}: {labels:?}");
+        assert!(labels.contains(&"-$5,000".into()), "{kind}: {labels:?}");
+        assert!(
+            w.rt.elements()
+                .iter()
+                .filter(|e| e
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("chart-0-tick-")))
+                .all(|e| !e.text_cut),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn chart_currency_axes_keep_nearby_balances_precise_and_visible() {
+    for (low, middle, high, minimum, maximum) in [
+        ("$123456", "$123456.50", "$123457", 123456.0, 123457.0),
+        ("$1000000", "$1000010", "$1000030", 1000000.0, 1000030.0),
+    ] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Balance", "", ""],
+                ["0", low, "", ""],
+                ["1", middle, "", ""],
+                ["2", high, "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click("chart-type-scatter");
+        for height in [charts::SIZE[1], 320.0] {
+            w.rt.update(|s, _| s.project_mut().charts[0].size[1] = height);
+            w.rt.frame(FRAME);
+            let labels = scatter_ticks(&w, "chart-0-tick-");
+            assert!(labels.len() >= 3, "{labels:?}");
+            assert_eq!(
+                labels.len(),
+                labels.iter().collect::<HashSet<_>>().len(),
+                "{labels:?}"
+            );
+            for label in &labels {
+                let number = label.trim_start_matches('$').replace(',', "");
+                let (number, factor) = match number.chars().last().unwrap() {
+                    'K' => (&number[..number.len() - 1], 1e3),
+                    'M' => (&number[..number.len() - 1], 1e6),
+                    _ => (&*number, 1.0),
+                };
+                let value = number.parse::<f64>().unwrap() * factor;
+                assert!(
+                    value >= minimum - 1e-6 && value <= maximum + 1e-6,
+                    "{labels:?}"
+                );
+            }
+            assert!(
+                labels.iter().any(|s| s.contains(',') || s.ends_with('M')),
+                "{labels:?}"
+            );
+            assert!(
+                w.rt.elements()
+                    .iter()
+                    .filter(|e| e
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("chart-0-tick-")))
+                    .all(|e| !e.text_cut),
+                "{labels:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chart_currency_axes_fit_large_payments_and_custom_currency_refunds() {
+    for kind in ["column", "bar", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Amount", "", ""],
+                [
+                    if kind == "scatter" { "0" } else { "Payment" },
+                    "$1000000000",
+                    "",
+                    "",
+                ],
+                [
+                    if kind == "scatter" { "1" } else { "Refund" },
+                    "-$500000000",
+                    "",
+                    "",
+                ],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        w.rt.frame(FRAME);
+        let labels = scatter_ticks(&w, "chart-0-tick-");
+        assert!(labels.iter().any(|s| s.ends_with('B')), "{labels:?}");
+        assert!(labels.iter().any(|s| s.starts_with("-$")), "{labels:?}");
+        if kind != "scatter" {
+            assert!(labels.contains(&"$0.625B".into()), "{labels:?}");
+        }
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Amount", "", ""],
+                [
+                    if kind == "scatter" { "0" } else { "Payment" },
+                    "$123456.78",
+                    "",
+                    "",
+                ],
+                [
+                    if kind == "scatter" { "1" } else { "Refund" },
+                    "-$123456.78",
+                    "",
+                    "",
+                ],
+            ],
+        );
+        w.rt.update(|s, _| {
+            s.project_mut().tables[0].sheet.restyle(
+                Rect::new(Pos::new(1, 1), Pos::new(1, 2)),
+                |style| {
+                    style.format = Format::Custom(crate::engine::pattern::Pattern::new("€#,##0.00"))
+                },
+            );
+            s.project_mut().recalculate();
+        });
+        w.rt.frame(FRAME);
+        let labels: Vec<_> =
+            w.rt.elements()
+                .into_iter()
+                .filter(|e| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("chart-0-tick-"))
+                })
+                .collect();
+        assert!(
+            labels
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|s| s.starts_with("-€"))),
+            "{kind}"
+        );
+        assert!(labels.iter().all(|e| !e.text_cut), "{kind}: {labels:?}");
+    }
+}
+
+#[test]
+fn chart_currency_axes_do_not_change_dates_when_amounts_gain_cents() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Date", "Balance", "", ""],
+            ["1/1/2026", "$12000", "", ""],
+            ["1/7/2026", "$15000", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    w.rt.update(|s, _| s.project_mut().charts[0].size[0] = 450.0);
+    w.rt.frame(FRAME);
+    let dates = scatter_ticks(&w, "chart-0-x-tick-");
+    let x = w.at("chart-0-point-B3").0;
+    w.rt.click("table-0-B3");
+    w.keys("15000.25\n");
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), dates);
+    assert_eq!(w.at("chart-0-point-B3").0, x);
+    assert!(
+        scatter_ticks(&w, "chart-0-tick-")
+            .iter()
+            .any(|s| s.contains(','))
+    );
+    w.shortcut('z');
+    assert_eq!(scatter_ticks(&w, "chart-0-x-tick-"), dates);
+}
+
+#[test]
 fn chart_grid_lines_keep_labels_marks_and_keyboard_voiceover_access() {
     use rune::a11y::Action;
     let file = persistence_tests::Workspace::new();

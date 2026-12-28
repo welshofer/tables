@@ -96,7 +96,7 @@ fn range(expr: &Expr, names: &BTreeMap<String, Rect>) -> Option<Rect> {
 #[derive(Default)]
 pub(super) struct Dependencies {
     intervals: BTreeMap<(u32, u32), BTreeSet<Pos>>,
-    volatile: BTreeSet<Pos>,
+    pub(super) volatile: BTreeSet<Pos>,
 }
 
 impl Dependencies {
@@ -137,7 +137,7 @@ impl Dependencies {
         }
     }
 
-    fn readers(&self, at: Pos) -> impl Iterator<Item = Pos> + '_ {
+    pub(super) fn readers(&self, at: Pos) -> impl Iterator<Item = Pos> + '_ {
         let mut node = at.row + MAX_ROWS.next_power_of_two();
         let nodes = std::iter::from_fn(move || {
             let next = (node > 0).then_some(node);
@@ -169,6 +169,20 @@ impl Calc {
     pub(crate) fn changed(&mut self, sheet: &Sheet, changed: &[Pos], moment: (u64, f64)) {
         self.began = moment;
         self.last_summary.set(None);
+        if self.spilling
+            || changed.iter().any(|p| {
+                sheet.cell(*p).is_some_and(|c| {
+                    c.is_formula()
+                        && super::spill::possible(
+                            &crate::engine::parse::parse(&c.input[1..])
+                                .unwrap_or_else(crate::engine::parse::Expr::Err),
+                        )
+                })
+            })
+        {
+            self.work(sheet, moment.1);
+            return;
+        }
         for &at in changed {
             if let Some(old) = self.formulas.remove(&at) {
                 self.dependencies.edit(at, &old, false);

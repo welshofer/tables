@@ -22,6 +22,7 @@ pub enum ErrorKind {
     Array,
     Limit,
     Callback,
+    Spill,
 }
 
 impl ErrorKind {
@@ -49,6 +50,7 @@ impl ErrorKind {
             Self::Array => "#VALUE!",
             Self::Limit => "#NUM!",
             Self::Callback => "#VALUE!",
+            Self::Spill => "#SPILL!",
         }
     }
 
@@ -65,6 +67,7 @@ impl ErrorKind {
             Self::Array => "This result needs several cells.",
             Self::Limit => "This formula needs too much calculation.",
             Self::Callback => "This callback can’t use a named range with this function.",
+            Self::Spill => "This result needs more room.",
         }
     }
 }

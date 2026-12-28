@@ -382,7 +382,7 @@ Inside a callback, `SUMIF`, `AVERAGEIF` and `LOOKUP` need written source and res
 
 Use `TEXTSPLIT` to split text into rows and columns, or Google’s `SPLIT` for columns. `TEXTBEFORE` and `TEXTAFTER` select text around a delimiter; negative instance numbers count from the end, and optional fallbacks handle missing delimiters.
 
-Use `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` and `TRANSPOSE` inside formulas, such as `=SUM(FILTER(B2:B50,B2:B50>100))` or `=ROWS(UNIQUE(A2:A50))`. Arithmetic and comparisons work on whole ranges, and `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE` and `LET` keep their results without calculating unused branches. For now, a whole formula that returns several cells says “This result needs several cells.”
+Use `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE` and `TRANSPOSE` inside formulas, such as `=SUM(FILTER(B2:B50,B2:B50>100))` or `=ROWS(UNIQUE(A2:A50))`. Arithmetic and comparisons work on whole ranges, and `IF`, `IFERROR`, `IFNA`, `IFS`, `SWITCH`, `CHOOSE` and `LET` keep their results without calculating unused branches. Several-cell results fill empty cells to the right and below inside their table. A blocked result or a table that is too small shows `#SPILL!`; nothing is overwritten or grown automatically.
 
 Use `TAKE`, `DROP`, `CHOOSECOLS` and `CHOOSEROWS` to select part of a result, `HSTACK` and `VSTACK` to join results, and `TOCOL` or `TOROW` to read them in one line. `SORTBY` sorts by separate column ranges, `SORT` accepts additional column-and-order pairs, and zero in `INDEX` returns a whole row or column; use these inside another formula, such as `=SUM(TAKE(SORT(B2:B50),5))`.
 

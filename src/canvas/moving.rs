@@ -158,6 +158,9 @@ impl Order {
 impl Project {
     pub(super) fn moving_range(&self, cols: bool) -> Result<Rect, &'static str> {
         let (mut r, t) = (self.structure_range(), &self.tables[self.active.0]);
+        if t.locked {
+            return Err(super::locks::LOCKED);
+        }
         let whole = match cols {
             true => r.rows() == t.rows,
             false => r.min.col == t.first_col() && r.max.col + 1 == t.cols,
@@ -347,6 +350,10 @@ impl Canvas {
                 });
                 self.pressing = true;
                 self.notice = None;
+            } else if self.project().tables[i].locked {
+                self.pointer(i, target, d.into(), tx);
+                self.refuse_locked(true, tx);
+                return;
             }
         }
         let Some(m) = &mut self.moving else {

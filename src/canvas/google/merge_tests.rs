@@ -104,6 +104,18 @@ impl Canvas {
 }
 
 #[test]
+fn object_locks_allow_google_updates_without_unlocking() {
+    let mut s = Canvas::imports(&[sales("10", "20")]);
+    let mut tx = Tx::default();
+    s.act("lock", &mut tx);
+    assert!(s.project().tables[0].locked);
+    s.arrives(2, &[sales("15", "20")]).unwrap();
+    assert_eq!(s.cell(0, B2), "15");
+    assert!(s.project().tables[0].locked);
+    assert_eq!(s.agreed(), (2, false));
+}
+
+#[test]
 fn a_formula_that_comes_out_differently_here_keeps_the_value_google_shows() {
     let formulas = [
         ("=SUM(1,2)", json!({"numberValue": 99})),

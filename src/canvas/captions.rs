@@ -30,6 +30,9 @@ impl Canvas {
         let Some(i) = p.tables.iter().position(|t| t.id == id && t.show_caption) else {
             return;
         };
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            return;
+        }
         self.deselect_chart();
         self.project_mut().leave_overview();
         let room = self.world_viewport();

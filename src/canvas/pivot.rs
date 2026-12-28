@@ -1762,6 +1762,9 @@ pub(super) fn changes_cells(id: &str) -> bool {
 impl Canvas {
     /// Says why nothing happens when someone wants to change the cells of a pivot table.
     pub(super) fn is_fixed(&mut self, tx: &mut Tx) -> bool {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return true;
+        }
         let fixed = self.project().in_pivot();
         if fixed {
             self.refuse(FIXED, tx);

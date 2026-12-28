@@ -296,6 +296,16 @@ pub(super) fn call(
         }
     }
     let who = spoken(client);
+    if matches!(
+        tool,
+        "write_cells" | "add_rows" | "format_cells" | "format_table" | "edit_rows" | "edit_columns"
+    ) && let Some(table) = args["table"].as_str()
+    {
+        let (p, i) = find(s, table)?;
+        if s.projects[p].tables[i].locked {
+            return Err(super::locks::LOCKED.into());
+        }
+    }
     match tool {
         #[cfg(target_os = "macos")]
         "list_scripts" | "run_script" | "read_script_output" | "stop_script" | "resolve_script" => {
@@ -505,6 +515,7 @@ fn list(s: &Canvas) -> Json {
             json!({
                 "id": t.id,
                 "name": t.name,
+                "locked": t.locked,
                 "size": all(t).to_string(),
                 "used": used(t).map(|r| r.to_string()),
                 "pivot_of": project.pivot_source(i).map(|i| &project.tables[i].name),

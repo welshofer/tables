@@ -470,6 +470,35 @@ impl Canvas {
 
     pub(super) fn drag(&mut self, table: Option<usize>, d: &mut Drag, tx: &mut Tx) {
         let extend = d.press_mods.shift || d.press_mods.cmd;
+        if let Some(i) = table {
+            let p = self.project();
+            let locked = p.tables[i].locked
+                || (p.selected.contains(&i) || extend)
+                    && p.selected.iter().any(|&j| p.tables[j].locked);
+            if locked {
+                if d.phase == Phase::Down {
+                    self.end_rename(true);
+                    self.finish(true, tx);
+                    self.deselect_chart();
+                    tx.blur();
+                }
+                self.pressing = d.phase != Phase::Up;
+                if d.phase == Phase::Up && !d.cancelled() {
+                    self.raise(i);
+                    let p = self.project_mut();
+                    p.far = None;
+                    if !extend {
+                        p.selected = vec![i];
+                    } else if !p.selected.contains(&i) {
+                        p.selected.push(i);
+                    } else if d.dx.hypot(d.dy) <= DRAG_THRESHOLD {
+                        p.selected.retain(|&j| j != i);
+                    }
+                }
+                self.refuse_locked(true, tx);
+                return;
+            }
+        }
         if d.phase == Phase::Down {
             self.notice = None;
             self.end_rename(true);
@@ -591,6 +620,9 @@ impl Canvas {
     }
 
     pub(super) fn add_end(&mut self, i: usize, cols: bool, tx: &mut Tx) {
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            return;
+        }
         // A drag that is stopped puts back the size it began with.
         let dragging = self.pressing || self.pull.is_some() || !self.drag_origins.is_empty();
         if dragging || self.resizing.is_some() || self.project().tables[i].pivot.is_some() {
@@ -623,6 +655,10 @@ impl Canvas {
     }
 
     pub(super) fn resize(&mut self, i: usize, axis: Option<bool>, d: &mut Drag, tx: &mut Tx) {
+        if self.refuse_locked(self.project().tables[i].locked, tx) {
+            self.pressing = d.phase != Phase::Up;
+            return;
+        }
         if d.phase == Phase::Down {
             self.notice = None;
             self.deselect_chart();

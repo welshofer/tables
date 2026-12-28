@@ -30,6 +30,9 @@ impl Project {
         let mut movers: Vec<Mover> = vec![];
         let mut moved = false;
         for (i, (position, size)) in all {
+            if self.tables.get(i).is_some_and(|t| t.locked) {
+                continue;
+            }
             let mut at = position.get();
             let here = at[axis];
             let across = [at[1 - axis], at[1 - axis] + size[1 - axis]];

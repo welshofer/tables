@@ -235,6 +235,9 @@ const BAR: &[(&str, &[Row])] = &[
     (
         "Arrange",
         &[
+            Do("Lock", "lock", "cmd+l"),
+            Do("Unlock", "unlock", "cmd+alt+l"),
+            Line,
             Do("Bring to Front", "bring-front", "cmd+shift+f"),
             Do("Bring Forward", "bring-forward", "cmd+alt+shift+f"),
             Do("Send Backward", "send-backward", "cmd+alt+shift+b"),
@@ -888,6 +891,9 @@ impl Canvas {
         if self.notices.panel.is_some() {
             return false;
         }
+        if self.locked_command(id) {
+            return false;
+        }
         if id.starts_with("script-") && (self.pressing || self.panning) {
             return false;
         }
@@ -923,6 +929,9 @@ impl Canvas {
             return false;
         }
         let p = self.project();
+        if matches!(id, "lock" | "unlock") {
+            return self.can_lock(id == "lock");
+        }
         let cells = p.cells_selected() && p.active_visible();
         let mut tables = self.styled_tables().iter();
         let pivot = p.chart.is_none() && tables.any(|&i| p.tables[i].pivot.is_some());
@@ -1022,6 +1031,9 @@ impl Canvas {
         if id.starts_with("total-") && (self.is_typing() || (tx.text_focused() && !tx.blur)) {
             return false;
         }
+        if self.refuse_locked(self.locked_command(id), tx) {
+            return false;
+        }
         if !self.available(id) {
             if pivot::changes_cells(id) && self.is_fixed(tx) {
                 return false;
@@ -1063,6 +1075,7 @@ impl Canvas {
         }
         self.notice = None;
         match id {
+            "lock" | "unlock" => self.lock(id == "lock", tx),
             "script-new" => self.new_script(tx),
             "script-edit" => {
                 if let Some(script) = self.scripts.saved.last() {

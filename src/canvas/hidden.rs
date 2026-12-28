@@ -240,6 +240,9 @@ fn mark(
         .cursor(Cursor::Pointer)
         .child(dots.fill(t.fill(Tint::Green)).inert())
         .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            if s.refuse_locked(s.project().tables[i].locked, tx) {
+                return;
+            }
             s.finish(true, tx);
             let p = s.project_mut();
             let t = &mut p.tables[i];

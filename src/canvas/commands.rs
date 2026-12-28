@@ -478,6 +478,9 @@ impl Canvas {
     }
 
     pub(super) fn command(&mut self, id: &str, tx: &mut Tx) {
+        if self.refuse_locked(self.locked_command(id), tx) {
+            return;
+        }
         self.notice = None;
         if pivot::changes_cells(id) && self.is_fixed(tx) {
             return;

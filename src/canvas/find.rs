@@ -178,7 +178,10 @@ impl Canvas {
     /// shows the words, as in $4,800 typed as 4800.
     fn replacement(&self, (table, at): Hit) -> Option<Cell> {
         let table = &self.project().tables[table];
-        let cell = table.sheet.cell(at).filter(|_| table.pivot.is_none())?;
+        let cell = table
+            .sheet
+            .cell(at)
+            .filter(|_| table.pivot.is_none() && !table.locked)?;
         let (old, new) = (&self.find.query.text, &self.find.replacement.text);
         let input = replaced(&cell.input, old, new).filter(|_| !cell.is_formula())?;
         Some(Cell {
@@ -221,8 +224,9 @@ impl Canvas {
         let mut said = format!("Replaced text in {}.", count(done, "cell"));
         if left > 0 {
             let left = count(left, "cell");
-            said +=
-                &format!(" Left {left}, where a formula, format or pivot table makes the text.");
+            said += &format!(
+                " Left {left}, where a formula, format or pivot table makes the text, or the table is locked."
+            );
         }
         self.hide_find(tx);
         self.say(said, tx);

@@ -40,7 +40,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 21 tables, charts and text boxes had no shared drawing order.
 // Before 22 their groups couldn't be sorted, limited or filtered.
 // Before 23 chart value-axis steps were always automatic.
-pub(super) const VERSION: u32 = 23;
+// Before 24 tables could not be locked.
+pub(super) const VERSION: u32 = 24;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -192,6 +193,8 @@ struct SavedTable {
     #[serde(skip_serializing_if = "Option::is_none")]
     sheet_id: Option<i32>,
     name: String,
+    #[serde(default)]
+    locked: bool,
     sheet: SheetData,
     #[serde(default = "shown")]
     show_title: bool,
@@ -244,6 +247,7 @@ impl SavedProject {
                 id: t.id,
                 sheet_id: t.sheet_id,
                 name: t.name.clone(),
+                locked: t.locked,
                 show_title: t.show_title,
                 show_caption: t.show_caption,
                 caption: t.caption.clone(),
@@ -394,6 +398,7 @@ impl SavedProject {
                 id: t.id,
                 sheet_id: t.sheet_id,
                 name: t.name,
+                locked: t.locked,
                 show_title: t.show_title,
                 show_caption: t.show_caption,
                 caption: t.caption,

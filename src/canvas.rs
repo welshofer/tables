@@ -33,6 +33,7 @@ mod keys;
 mod layers;
 mod layout;
 mod links;
+mod locks;
 mod menus;
 mod moving;
 mod names;
@@ -97,6 +98,7 @@ struct Table {
     id: Uuid,
     sheet_id: Option<i32>,
     name: String,
+    locked: bool,
     show_title: bool,
     show_caption: bool,
     caption: String,
@@ -151,6 +153,7 @@ impl Table {
             id: Uuid::new_v4(),
             sheet_id: None,
             name: name.to_owned(),
+            locked: false,
             show_title: true,
             show_caption: false,
             caption: String::new(),
@@ -198,6 +201,7 @@ impl Table {
             id,
             sheet_id: _,
             name,
+            locked,
             show_title,
             show_caption,
             caption,
@@ -226,6 +230,7 @@ impl Table {
         } = self;
         *id == other.id
             && *name == other.name
+            && *locked == other.locked
             && (*show_title, *show_caption) == (other.show_title, other.show_caption)
             && *caption == other.caption
             && sheet.same(&other.sheet)
@@ -251,6 +256,7 @@ impl Clone for Table {
             id: self.id,
             sheet_id: self.sheet_id,
             name: self.name.clone(),
+            locked: self.locked,
             show_title: self.show_title,
             show_caption: self.show_caption,
             caption: self.caption.clone(),
@@ -898,6 +904,13 @@ impl Canvas {
     }
 
     fn rename(&mut self, target: Rename, tx: &mut Tx) {
+        let locked = match target {
+            Rename::Table(i) => self.project().tables[i].locked,
+            _ => false,
+        };
+        if self.refuse_locked(locked, tx) {
+            return;
+        }
         self.end_rename(true);
         self.finish(true, tx);
         self.renaming = Some(target);
@@ -1017,6 +1030,10 @@ impl Canvas {
     }
 
     fn write(&mut self, text: &str) {
+        if self.project().tables[self.project().active.0].locked {
+            self.notice = Some(locks::LOCKED);
+            return;
+        }
         let project = self.project_mut();
         let (i, p) = project.active;
         let range = project.range();
@@ -1137,6 +1154,15 @@ impl Canvas {
         }
         if self.command_blocked() {
             return false;
+        }
+        if ev.key == Key::Command('l') && !ev.mods.shift {
+            let id = if ev.mods.alt || !self.can_lock(true) {
+                "unlock"
+            } else {
+                "lock"
+            };
+            self.act(id, tx);
+            return true;
         }
         if ev.mods.shift
             && let Key::Command(c @ ('f' | 'b')) = ev.key
@@ -1345,7 +1371,7 @@ impl Canvas {
             match &ev.key {
                 Key::Backspace | Key::Delete => self.delete_tables(tx),
                 key => match grid::arrow(key) {
-                    Some(delta) => self.nudge_tables(delta, ev.mods.shift),
+                    Some(delta) => self.nudge_tables(delta, ev.mods.shift, tx),
                     None => return false,
                 },
             }

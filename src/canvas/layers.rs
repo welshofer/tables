@@ -99,6 +99,7 @@ impl Project {
 impl Canvas {
     pub(super) fn can_layer(&self, id: &str) -> bool {
         if self.pressing
+            || self.project().locked_selection()
             || self.panning
             || self.resizing.is_some()
             || self.pull.is_some()

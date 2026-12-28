@@ -328,6 +328,16 @@ impl Canvas {
             self.clip = None;
         }
         let clip = self.clip.as_ref();
+        if clip.is_some_and(|c| {
+            c.cut
+                && c.project == self.current
+                && !values_only
+                && !formats_only
+                && self.projects[c.project].tables[c.table].locked
+        }) {
+            self.refuse(super::locks::LOCKED, tx);
+            return;
+        }
         if formats_only && clip.is_none() {
             self.refuse("Copy cells in Tables to paste only their formats.", tx);
             return;

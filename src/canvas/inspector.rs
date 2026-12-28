@@ -183,6 +183,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
             table_controls::controls(s, t),
         )
     };
+    let controls = if p.locked_selection() {
+        super::locks::controls(t)
+    } else {
+        controls
+    };
     row()
         .key("inspector-content")
         .role("toolbar")

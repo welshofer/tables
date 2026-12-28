@@ -87,6 +87,9 @@ impl Project {
     }
 
     pub(super) fn change_structure_range(&mut self, id: &str, r: Rect) -> Result<(), &'static str> {
+        if self.tables[self.active.0].locked {
+            return Err(super::locks::LOCKED);
+        }
         let Some(splice) = self.restructuring_range(id, r)? else {
             if let Some((col, descending)) = self.sorting(id)? {
                 self.sort_rows(col, descending)?;

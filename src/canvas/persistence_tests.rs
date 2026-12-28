@@ -635,6 +635,34 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn mixed_objects_canvas_copies_remap_selection_and_positions_reopen() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("shape-arrow");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.select_objects(vec![
+            layers::Layer::Table(p.tables[0].id),
+            layers::Layer::Chart(p.charts[0].id),
+        ]);
+    });
+    w.press(Key::Right);
+    w.act("duplicate-canvas");
+    let p = w.rt.state.project();
+    assert!(p.mixed.contains(&layers::Layer::Table(p.tables[0].id)));
+    assert!(p.mixed.contains(&layers::Layer::Chart(p.charts[0].id)));
+    let positions = [p.tables[0].position.get(), p.charts[0].position.get()];
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(
+        [p.tables[0].position.get(), p.charts[0].position.get()],
+        positions
+    );
+}
+
+#[test]
 fn canvas_shapes_reopen_copy_and_reject_invalid_shape_metadata() {
     let file = Workspace::new();
     let mut w = file.open();

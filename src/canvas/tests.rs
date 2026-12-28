@@ -85,6 +85,17 @@ struct Window {
     rt: Runtime<Canvas>,
 }
 
+impl Window {
+    fn hold_mods(&mut self, mods: Mods) {
+        self.rt.physical_key_input_with_modifier(
+            rune::PhysicalInput::Modifiers(mods),
+            None,
+            None,
+            None,
+        );
+    }
+}
+
 impl Drop for Window {
     fn drop(&mut self) {
         if self.rt.state.storage.is_some() {

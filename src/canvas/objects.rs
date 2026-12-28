@@ -169,6 +169,9 @@ impl Project {
 
 impl Canvas {
     pub(super) fn delete_tables(&mut self, tx: &mut Tx) {
+        if self.unavailable_mixed(tx) {
+            return;
+        }
         if self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }
@@ -228,6 +231,9 @@ impl Canvas {
     }
 
     pub(super) fn duplicate_objects(&mut self, tx: &mut Tx) {
+        if self.unavailable_mixed(tx) {
+            return;
+        }
         self.end_rename(true);
         self.finish(true, tx);
         let step = |[x, y]: [f32; 2]| [x + OFFSET, y + OFFSET];
@@ -258,6 +264,9 @@ impl Canvas {
     }
 
     pub(super) fn copy_tables(&mut self, cut: bool, tx: &mut Tx) {
+        if self.unavailable_mixed(tx) {
+            return;
+        }
         if cut && self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }

@@ -28,6 +28,7 @@ pub(super) struct Place {
     active: (usize, Pos),
     far: Option<Pos>,
     selected: Vec<usize>,
+    mixed: Vec<super::layers::Layer>,
     chart: Option<usize>,
 }
 
@@ -238,12 +239,20 @@ impl Content {
 }
 
 impl Place {
+    pub(super) fn restore_selection(&self, p: &mut Project) {
+        p.active = self.active;
+        p.far = self.far;
+        p.selected.clone_from(&self.selected);
+        p.chart = self.chart;
+        p.mixed.clone_from(&self.mixed);
+    }
     pub(super) fn of(p: &Project) -> Self {
         Self {
             order: p.order.clone(),
             active: p.active,
             far: p.far,
             selected: p.selected.clone(),
+            mixed: p.mixed.clone(),
             chart: p.chart,
         }
     }
@@ -274,10 +283,7 @@ impl Page {
             }
         }
         p.order.clone_from(&self.place.order);
-        p.active = self.place.active;
-        p.far = self.place.far;
-        p.selected.clone_from(&self.place.selected);
-        p.chart = self.place.chart;
+        self.place.restore_selection(p);
         p.reshaped += 1;
         p.results.at(self.moment, &p.tables);
         p.refresh();
@@ -479,6 +485,7 @@ impl Canvas {
     /// Whether a change made now can be a step of its own.
     pub(super) fn settled(&self) -> bool {
         !self.initial_layout
+            && self.mixed_gesture.is_none()
             && self.resizing.is_none()
             && self.moving.is_none()
             && self.carrying.is_none()

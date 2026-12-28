@@ -76,6 +76,7 @@ pub(super) fn handles(
 
 impl Canvas {
     pub(in crate::canvas) fn select_chart(&mut self, i: usize, tx: &mut Tx) {
+        self.project_mut().mixed.clear();
         self.end_rename(true);
         self.finish(true, tx);
         self.notice = None;
@@ -97,6 +98,20 @@ impl Canvas {
         d: &mut Drag,
         tx: &mut Tx,
     ) {
+        if edges.is_some() && self.unavailable_mixed(tx) {
+            return;
+        }
+        if edges.is_none()
+            && self.mixed_drag(
+                Some(crate::canvas::layers::Layer::Chart(
+                    self.project().charts[i].id,
+                )),
+                d,
+                tx,
+            )
+        {
+            return;
+        }
         if self.project().charts[i].locked {
             if d.phase == Phase::Down {
                 self.select_chart(i, tx);

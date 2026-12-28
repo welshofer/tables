@@ -929,7 +929,9 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
     let table = &p.tables[i];
     let [w, h] = table.size().map(|v| v * p.zoom);
     let ink = t.ink(table.tint);
-    let active = p.selected.contains(&i) || (p.cells_selected() && p.active.0 == i);
+    let active = p.selected.contains(&i)
+        || (p.cells_selected() && p.active.0 == i)
+        || p.mixed.contains(&super::layers::Layer::Table(table.id));
     let mut card = el()
         .key(format!("table-{i}"))
         .role("button")
@@ -943,7 +945,22 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
         .border(1.0, ink.alpha(if active { 1.0 } else { 0.45 }))
         .hover(t.bg.mix(ink, 0.25))
         .cursor(Cursor::ZoomIn)
-        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.jump_table(i, tx))
+        .on_drag(move |s: &mut Canvas, d, tx: &mut Tx| {
+            if !s.mixed_drag(
+                Some(super::layers::Layer::Table(s.project().tables[i].id)),
+                d,
+                tx,
+            ) && d.phase == rune::Phase::Up
+                && !d.cancelled()
+                && d.dx.hypot(d.dy) <= super::layout::DRAG_THRESHOLD
+            {
+                if s.chart_data.is_some() {
+                    s.edit_chart(tx);
+                } else {
+                    s.jump_table(i, tx);
+                }
+            }
+        })
         .on_secondary_press(move |s: &mut Canvas, at, tx| s.table_menu(i, at, tx));
     // A tall stack can fit in a very narrow strip. Keep the names legible in the empty space to
     // the right of a table, up to the next object there or the end of the window. There is none if
@@ -982,11 +999,7 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
                 .truncate_fade(),
         );
     }
-    if s.is_at(At::Table(i)) {
-        card.a11y_focused()
-    } else {
-        card
-    }
+    s.reachable(card, At::Table(i))
 }
 
 /// How far from the window a cell can be whose text runs on into it.
@@ -1015,7 +1028,10 @@ fn table(
     let tint = table.tint;
     let color = t.ink(tint);
     let palette = table.design.palette(t, tint);
-    let selected = project.selected.contains(&i);
+    let selected = project.selected.contains(&i)
+        || project
+            .mixed
+            .contains(&super::layers::Layer::Table(table.id));
     let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
     let highlights = links.outlines(s, i);
     let chart_highlight = charts::highlights(s, i, t);

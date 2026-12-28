@@ -397,6 +397,108 @@ fn tables_from_cells_respect_hidden_columns_drafts_and_canvas_limits() {
 }
 
 #[test]
+fn mixed_objects_shift_click_move_and_keyboard_keep_relative_positions_and_undo() {
+    let mut w = Window::open();
+    w.act("shape-rectangle");
+    w.act("fit");
+    w.rt.click("table-0-title");
+    w.hold_mods(Mods::SHIFT);
+    w.rt.click("chart-0");
+    w.hold_mods(Mods::default());
+    assert_eq!(w.rt.state.project().object_selection().len(), 2);
+    let positions = |w: &Window| {
+        let p = w.rt.state.project();
+        [p.tables[0].position.get(), p.charts[0].position.get()]
+    };
+    let p = w.rt.state.project();
+    let before = positions(&w);
+    let by = [40.0 / p.zoom, 20.0 / p.zoom];
+    let from = w.at("chart-0");
+    let to = (from.0 + 40.0, from.1 + 20.0);
+    w.drag(from, to);
+    assert_eq!(positions(&w), before.map(|[x, y]| [x + by[0], y + by[1]]));
+    w.shortcut('z');
+    assert_eq!(positions(&w), before);
+    w.press(Key::Right);
+    assert_eq!(positions(&w), before.map(|[x, y]| [x + 1.0, y]));
+    let mut key: rune::KeyEvent = Key::Right.into();
+    key.mods = Mods::SHIFT;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    assert_eq!(positions(&w), before.map(|[x, y]| [x + 11.0, y]));
+}
+
+#[test]
+fn mixed_objects_shift_selects_all_kinds_and_locked_objects_stop_the_move() {
+    let mut w = Window::open();
+    w.act("shape-oval");
+    w.act("add-text");
+    w.keys("Note\x1b");
+    w.act("fit");
+    w.rt.click("table-0-title");
+    w.act("add-chart");
+    w.act("fit");
+    w.rt.click("table-0-title");
+    w.hold_mods(Mods::SHIFT);
+    for key in ["table-1-title", "chart-0", "chart-1", "chart-2"] {
+        w.rt.click(key);
+    }
+    w.hold_mods(Mods::default());
+    assert_eq!(w.rt.state.project().object_selection().len(), 5);
+    w.rt.update(|s, _| s.project_mut().tables[0].locked = true);
+    let places = |w: &Window| {
+        let p = w.rt.state.project();
+        p.object_selection()
+            .into_iter()
+            .filter_map(|l| p.object_box(l))
+            .collect::<Vec<_>>()
+    };
+    let before = places(&w);
+    w.press(Key::Right);
+    let mut key: rune::KeyEvent = Key::Right.into();
+    key.mods = Mods::ALT;
+    w.rt.key(key);
+    let from = w.at("chart-0");
+    w.drag(from, (from.0 + 40.0, from.1 + 20.0));
+    assert_eq!(places(&w), before);
+    assert_eq!(w.rt.state.notice, Some(locks::LOCKED));
+}
+
+#[test]
+fn mixed_objects_cancel_preserves_cells_and_chart_previews_do_not_change_targets() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    let mut key: KeyEvent = Key::Right.into();
+    key.mods = Mods::SHIFT;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    let far = w.rt.state.project().far;
+    w.hold_mods(Mods::SHIFT);
+    let (x, y) = w.at("table-1-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y);
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().far, far);
+    assert!(w.rt.state.project().selected.is_empty());
+    w.hold_mods(Mods::default());
+    w.act("add-chart");
+    w.act("fit");
+    w.rt.click("table-0-title");
+    w.act("add-chart");
+    w.act("fit");
+    w.rt.click("chart-0-title");
+    w.rt.click("chart-edit");
+    let before = w.rt.state.project().charts[1].clone();
+    w.hold_mods(Mods::SHIFT);
+    w.rt.click("chart-1-title");
+    assert!(w.rt.state.chart_data.is_none());
+    w.rt.update(|s, tx| s.apply_chart(tx));
+    let c = &w.rt.state.project().charts[1];
+    assert_eq!((c.table, c.range), (before.table, before.range));
+}
+
+#[test]
 fn chart_object_locks_keep_geometry_and_data_but_allow_undo_and_duplicate() {
     let mut w = Window::open();
     w.act("add-chart");

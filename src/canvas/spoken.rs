@@ -126,7 +126,7 @@ impl Canvas {
                 Some(format!(
                     "{}, {}",
                     p.tables[i].name,
-                    p.cell_name(i, at, &value)
+                    self.formula_label(i, at, &value)
                 ))
             }
             false => p.selection_name(),

@@ -2,6 +2,155 @@ use super::*;
 use crate::engine::Value;
 
 #[test]
+fn formula_view_review_find_announces_the_shown_source() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.select_cell("table-0-B2");
+    w.formula_view_key();
+    w.shortcut('f');
+    w.keys("Revenue::");
+    w.rt.take_announcements();
+    w.press(Key::Enter);
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(said, _)| said.contains(TOTAL))
+    );
+}
+
+impl Window {
+    fn formula_view_key(&mut self) {
+        let mut key = KeyEvent::from(Key::Text("`".into()));
+        key.mods.ctrl = true;
+        self.rt.key(key);
+        self.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn formula_view_draws_long_currency_formulas_as_text_and_restores_results() {
+    let mut w = Window::open();
+    w.select_cell("table-0-D2");
+    w.keys("=SUM(B2:B5)-SUM(C2:C5)\n");
+    w.select_cell("table-0-D2");
+    w.rt.frame(1.0);
+    let before =
+        w.rt.capture_subtree_pixels("table-0-D2")
+            .unwrap()
+            .rgba()
+            .to_vec();
+    w.formula_view_key();
+    w.rt.frame(1.0);
+    let shown =
+        w.rt.capture_subtree_pixels("table-0-D2")
+            .unwrap()
+            .rgba()
+            .to_vec();
+    assert!(shown != before, "The drawn cell should show formula text.");
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(3, 1)),
+        Value::Num(6800.0)
+    );
+    w.formula_view_key();
+    w.rt.frame(1.0);
+    assert!(w.rt.capture_subtree_pixels("table-0-D2").unwrap().rgba() == before);
+}
+
+#[test]
+fn formula_view_keyboard_and_voiceover_follow_selection_without_recalculation() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.select_cell("table-0-A5");
+    w.keys("=RAND()\n");
+    let random = w.rt.state.project().results.value(0, Pos::new(0, 4));
+    w.select_cell("table-1-B2");
+    w.formula_view_key();
+    assert_eq!(w.rt.state.checked("show-formulas"), Some(true));
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.label()
+            .is_some_and(|l| l.contains(&format!("showing {TOTAL}")))
+    }));
+    w.select_cell("table-0-A2");
+    assert!(w.rt.state.show_formulas);
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(0, 4)),
+        random
+    );
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("A2, Online"))
+    );
+}
+
+#[test]
+fn formula_view_shows_formula_controls_as_text_but_keeps_plain_controls() {
+    let mut w = Window::open();
+    w.go(0, 0, 1);
+    w.keys("=TRUE\n");
+    w.go(0, 0, 2);
+    w.keys("TRUE\n");
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.active = (0, Pos::new(0, 1));
+        p.far = Some(Pos::new(0, 2));
+        s.act("checkbox", tx);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-0-A2-control").is_some());
+    assert!(w.rt.find("table-0-A3-control").is_some());
+    w.formula_view_key();
+    assert!(w.rt.find("table-0-A2-control").is_none());
+    assert!(w.rt.find("table-0-A3-control").is_some());
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(0, 1)),
+        Value::Bool(true)
+    );
+    w.go(0, 3, 1);
+    w.rt.update(|s, tx| s.act("stepper", tx));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    assert!(w.rt.state.editing.is_some());
+    assert!(w.rt.state.number_open.is_none());
+    w.press(Key::Escape);
+}
+
+#[test]
+fn formula_view_preserves_drafts_and_is_not_an_undo_step_or_saved_setting() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.select_cell("table-1-B2");
+    w.keys("=1+");
+    w.formula_view_key();
+    assert!(!w.rt.state.show_formulas);
+    w.keys("2");
+    assert_eq!(w.rt.state.input.text, "=1+2");
+    w.press(Key::Escape);
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    w.rt.update(|s, tx| s.act("show-formulas", tx));
+    assert!(w.rt.state.renaming.is_some());
+    assert_eq!(w.rt.state.title.text, "Draft");
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| {
+        s.pressing = true;
+        s.act("show-formulas", tx);
+        s.pressing = false;
+        assert!(!s.show_formulas);
+    });
+    w.select_cell("table-0-B2");
+    w.keys("5000\n");
+    w.formula_view_key();
+    w.shortcut('z');
+    assert!(w.rt.state.show_formulas);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.rt.frame(1.0);
+    drop(w);
+    assert!(!file.open().rt.state.show_formulas);
+}
+
+#[test]
 fn references_review_consecutive_sorts_refresh_the_selected_formula() {
     let mut w = Window::open();
     w.select_cell("table-1-B3");

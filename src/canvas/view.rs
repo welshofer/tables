@@ -1223,24 +1223,28 @@ fn table(
                 let p = Pos::new(c, r);
                 let chosen = range.is_some() && p == project.active.1;
                 let mut style = table.sheet.style(p);
-                let value = project.results.value(i, p);
-                let linked = project.cell_link(i, p).is_some();
+                let calculated = project.results.value(i, p);
+                let formula = s.formula_text(i, p);
+                let linked = formula.is_none() && project.cell_link(i, p).is_some();
                 if let Some(highlight) = &highlight {
-                    highlight(p, &value, &project.results.display(i, p), &mut style);
+                    highlight(p, &calculated, &project.results.display(i, p), &mut style);
                 }
+                let value = formula.map_or_else(|| calculated.clone(), Value::text);
                 let typing = chosen && s.editing.is_some();
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
                 let (mut fits, mut whole) = (Fit::Whole, None);
                 let label = if chosen && s.editing == Some(Place::Cell) {
                     el()
-                } else if let Some(control) = control.filter(|_| !typing) {
+                } else if let Some(control) = control.filter(|_| !typing && formula.is_none()) {
                     control
                 } else {
                     let mut shown = match typing {
                         true => s.input.text.clone(),
                         // The first cell of a pivot table says why the others are missing.
                         false if table.failed && p != Pos::new(0, 0) => String::new(),
-                        false => project.results.display(i, p),
+                        false => {
+                            formula.map_or_else(|| project.results.display(i, p), str::to_owned)
+                        }
                     };
                     let wraps = style.wrap || table.sheet.input(p).contains('\n');
                     let cell = ((i, p), (&value, &*shown));
@@ -1299,7 +1303,7 @@ fn table(
                 let fill = paint(p, slot, &style);
                 let arrow = controls::arrow(i, p, style.format, [w - gap, h - gap], t)
                     .or_else(|| super::numbers::buttons(s, i, p, [w - gap, h - gap], t))
-                    .filter(|_| !typing);
+                    .filter(|_| !typing && formula.is_none());
                 let room = if arrow.is_some() { 26.0 } else { 9.0 };
                 let above = if h > CELL_H { 8.0 } else { 0.0 };
                 let label = match fits {
@@ -1327,7 +1331,7 @@ fn table(
                 let mut cell = el()
                     .key(format!("table-{i}-{p}"))
                     .role("gridcell")
-                    .label(project.cell_name(i, p, &value))
+                    .label(s.formula_label(i, p, &calculated))
                     .row_index(r as usize + 1)
                     .column_index(c as usize + 1)
                     .a11y_selected(range.is_some_and(|range| range.contains(p)))

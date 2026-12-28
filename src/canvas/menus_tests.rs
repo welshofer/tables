@@ -206,7 +206,7 @@ fn fc2_all_menu_commands_respect_the_active_text_field() {
         for item in flatten(&w.rt.state.menu_items()) {
             let id = item.item_id();
             let reading = match id {
-                "delete" | "undo" | "redo" | "open" => true,
+                "delete" | "undo" | "redo" | "open" | "settings" | "export-canvas" => true,
                 "sidebar" | "inspector" | "focus-inspector" | "fit" => true,
                 "gather" | "reset" | "help" | "shortcuts" | "quick" => true,
                 "find" | "find-replace" | "find-next" | "find-previous" => true,
@@ -384,6 +384,218 @@ fn fc2_abandoned_filter_values_do_not_block_grid_commands() {
         assert_eq!(w.rt.state.project().tables[0].name, "Orders");
         assert_eq!(w.rt.state.project().tables.len(), 3);
     }
+}
+
+#[test]
+fn fc3_quick_actions_cancel_back_to_the_same_cell_or_note_draft() {
+    let mut lost = Vec::new();
+    for note in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        if note {
+            w.choose("note");
+        }
+        w.keys("1234");
+        w.rt.update(|s, _| {
+            if note {
+                s.noting.as_mut().unwrap().text.set_caret(2);
+            } else {
+                s.input.set_caret(2);
+            }
+        });
+        let field = if note { "note" } else { "cell-input" };
+        w.shortcut('k');
+        assert!(w.rt.state.quick.is_some());
+        let draft = if note {
+            w.rt.state.noting.as_ref().map(|d| d.text.text.as_str())
+        } else {
+            w.rt.state.editing.map(|_| w.rt.state.input.text.as_str())
+        };
+        if draft != Some("1234") || w.rt.state.project().tables[0].sheet.input(B2) != "$4800" {
+            lost.push(note);
+            continue;
+        }
+        w.press(Key::Escape);
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(field)));
+        w.keys("X");
+        assert_eq!(fc2_value(&mut w, field).as_deref(), Some("12X34"));
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    }
+    assert!(lost.is_empty(), "Lost drafts (note): {lost:?}");
+}
+
+#[test]
+fn fc3_shortcuts_keep_an_unfinished_column_width_and_its_cursor() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("inspector");
+    w.reveal_control("column-width");
+    w.rt.click("column-width");
+    w.shortcut('a');
+    w.keys("14");
+    let caret = w.rt.state.size_inputs[0].range();
+    w.choose("shortcuts");
+    assert!(w.rt.state.sizing.is_some());
+    assert_eq!(w.rt.state.size_inputs[0].text, "14");
+    w.press(Key::Escape);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("column-width")));
+    assert_eq!(w.rt.state.size_inputs[0].range(), caret);
+    w.keys("0\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 140.0);
+}
+
+#[test]
+fn fc3_format_examples_keyboard_undo_returns_to_the_pattern_field() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    w.rt.click("table-0-B2");
+    w.choose("custom-format");
+    let original = w.rt.state.custom_format.as_ref().unwrap().text.text.clone();
+    w.keys("0.00");
+    w.press(Key::Tab);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("custom-format-examples")));
+    w.shortcut('z');
+    assert_eq!(fc2_value(&mut w, "custom-format-input"), Some(original));
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("custom-format-input")));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+}
+
+#[test]
+fn fc3_read_panels_keep_each_original_field_and_continue_at_its_cursor() {
+    for panel in ["quick", "shortcuts"] {
+        for what in [
+            "table-title",
+            "canvas-title",
+            "caption",
+            "words",
+            "column-width",
+            "number-field",
+            "custom-format",
+            "axis-title",
+            "axis-value",
+        ] {
+            let (mut w, field) = fc2_field(what);
+            w.press(Key::Left);
+            w.choose(panel);
+            w.press(Key::Escape);
+            w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(field.as_str()), "{what}"));
+            assert_eq!(
+                fc2_value(&mut w, &field).as_deref(),
+                Some("Draft"),
+                "{what}"
+            );
+            w.keys("X");
+            assert_eq!(
+                fc2_value(&mut w, &field).as_deref(),
+                Some("DrafXt"),
+                "{what}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fc3_a_chosen_quick_command_finishes_typing_as_a_separate_undo_step() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("42");
+    w.shortcut('k');
+    w.keys("row above");
+    w.rt.click("quick-row-above");
+    assert!(w.rt.state.quick.is_none());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 2)),
+        "42"
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn fc3_quick_help_and_settings_return_to_the_original_note() {
+    for command in ["shortcuts", "settings"] {
+        let (mut w, field) = fc2_field("note");
+        w.press(Key::Left);
+        w.shortcut('k');
+        w.keys(if command == "settings" {
+            "settings"
+        } else {
+            "keyboard shortcuts"
+        });
+        w.rt.click(&format!("quick-{command}"));
+        w.press(Key::Escape);
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(field.as_str())));
+        assert_eq!(fc2_value(&mut w, &field).as_deref(), Some("Draft"));
+        w.keys("X");
+        assert_eq!(fc2_value(&mut w, &field).as_deref(), Some("DrafXt"));
+    }
+}
+
+#[test]
+fn fc3_quick_looks_without_committing_a_cell_that_will_be_filtered_out() {
+    let mut w = filtered_draft();
+    w.shortcut('k');
+    assert!(w.rt.state.quick.is_some() && w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "123");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "");
+    w.press(Key::Escape);
+    w.keys("4\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "1234");
+}
+
+#[test]
+fn fc3_quick_zoom_keeps_backspace_in_the_original_field() {
+    for what in ["caption", "cell", "column-width", "words"] {
+        let (mut w, field) = fc2_field(what);
+        w.rt.set_full_keyboard_access(false);
+        let tables = w.rt.state.project().tables.len();
+        let zoom = w.rt.state.project().zoom;
+        w.shortcut('k');
+        w.keys("zoom in");
+        w.press(Key::Enter);
+        assert!(w.rt.state.quick.is_none() && w.rt.state.project().zoom > zoom);
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(field.as_str()), "{what}"));
+        w.press(Key::Backspace);
+        assert_eq!(w.rt.state.project().tables.len(), tables, "{what}");
+        assert_eq!(fc2_value(&mut w, &field).as_deref(), Some("Draf"), "{what}");
+    }
+}
+
+#[test]
+fn fc3_hiding_the_inspector_finishes_its_width_before_removing_the_field() {
+    let (mut w, _) = fc2_field("column-width");
+    w.shortcut('a');
+    w.keys("140");
+    w.shortcut('k');
+    w.keys("hide inspector");
+    w.rt.click("quick-inspector");
+    assert!(!w.rt.state.inspector && w.rt.state.sizing.is_none());
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 140.0);
+    w.rt.click("table-0-C3");
+    w.choose("bold");
+    assert!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(2, 2))
+            .bold
+    );
+}
+
+#[test]
+fn fc3_quick_actions_do_not_offer_cell_delete_from_a_filter_text_field() {
+    let (mut w, field) = fc2_field("filter-field");
+    let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+    w.shortcut('k');
+    w.keys("delete");
+    assert!(w.rt.find("quick-delete").is_none());
+    w.press(Key::Enter);
+    assert!(w.rt.state.quick.is_some());
+    w.press(Key::Escape);
+    assert_eq!(fc2_value(&mut w, &field).as_deref(), Some("Draft"));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
 }
 
 #[test]
@@ -2478,7 +2690,6 @@ fn fx4_menu_commands_do_not_follow_a_hidden_edited_row() {
         ("row-above", false),
         ("add-chart", false),
         ("add-chart", true),
-        ("quick", true),
     ] {
         let mut w = filtered_draft();
         let before = w.rt.state.project().tables[0].sheet.style(Pos::new(1, 0));

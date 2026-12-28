@@ -126,6 +126,14 @@ impl Canvas {
                 self.end_custom_format(true, tx);
             }
             Key::Escape => self.end_custom_format(false, tx),
+            Key::Command('z') => {
+                if let Some(draft) = &mut self.custom_format {
+                    draft.text.key(ev, None);
+                }
+                tx.focus("custom-format-input", false);
+                tx.instant();
+                return true;
+            }
             _ => return false,
         }
         tx.blur();
@@ -160,6 +168,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
         .on_input_key(Canvas::custom_format_key)
         .on_focus_change(move |s: &mut Canvas, on, tx| {
             if !on
+                && !s.reading_panel()
                 && !tx.focus_within("custom-format-group")
                 && s.custom_format.as_ref().is_some_and(|d| d.target == target)
             {
@@ -167,9 +176,12 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
             }
         });
     let presets = ui::button(t, "custom-format-examples", "Format Examples")
-        .on_key(|s: &mut Canvas, ev, tx| ev.key == Key::Escape && s.custom_format_key(ev, tx))
+        .on_key(|s: &mut Canvas, ev, tx| {
+            matches!(ev.key, Key::Escape | Key::Command('z')) && s.custom_format_key(ev, tx)
+        })
         .on_focus_change(move |s: &mut Canvas, on, tx| {
             if !on
+                && !s.reading_panel()
                 && !tx.focus_within("custom-format-group")
                 && s.custom_format.as_ref().is_some_and(|d| d.target == target)
             {

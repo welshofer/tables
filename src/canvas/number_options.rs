@@ -173,9 +173,9 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> Option<El> {
                 .color(t.text)
                 .on_edit(move |s: &mut Canvas| &mut s.number_inputs[field])
                 .on_focus_change(move |s: &mut Canvas, on, tx| {
-                    if on {
+                    if on && !s.number_draft.as_ref().is_some_and(|d| d.field == field) {
                         s.begin_number_field(field, tx)
-                    } else {
+                    } else if !on && !s.reading_panel() {
                         s.end_number_field(true, tx)
                     }
                 })

@@ -216,9 +216,9 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> Option<El> {
             .color(t.text)
             .align_y(Align::Center)
             .on_focus_change(move |s: &mut Canvas, on, tx| {
-                if on && s.sizing.is_none() {
+                if on && !s.sizing.as_ref().is_some_and(|d| d.cols == cols) {
                     s.begin_size(cols, tx)
-                } else if !on && s.settings.panel.is_none() {
+                } else if !on && !s.reading_panel() {
                     s.end_size(true, tx)
                 }
             })

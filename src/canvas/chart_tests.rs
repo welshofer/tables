@@ -215,6 +215,211 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
 }
 
 #[test]
+fn chart_series_colors_choose_each_kind_and_reset_automatic() {
+    for kind in ["column", "bar", "line", "area", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Orders", "Returns", ""],
+                ["1", "10", "2", ""],
+                ["2", "20", "4", ""],
+                ["3", "30", "6", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        let ticks = scatter_ticks(&w, "chart-0-tick-");
+        w.rt.click("chart-0-color-1");
+        w.pick("Green");
+        assert!(chart_says(&w, "Color for Orders") && chart_says(&w, ": Green"));
+        let chart = &w.rt.state.project().charts[0];
+        let p = w.rt.state.project();
+        for dark in [false, true] {
+            let theme = crate::theme::theme(dark, false);
+            assert_eq!(
+                chart.color(&theme, p, chart.table, chart.range, 1),
+                theme.ink(Tint::Green)
+            );
+            assert_eq!(
+                chart.color(&theme, p, chart.table, chart.range, 2),
+                theme.reference(2)
+            );
+        }
+        assert_eq!(scatter_ticks(&w, "chart-0-tick-"), ticks);
+        w.rt.click("chart-color-1");
+        w.pick("automatic");
+        assert!(w.rt.state.project().charts[0].colors.is_empty());
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().charts[0].colors.get(&1),
+            Some(&Tint::Green)
+        );
+    }
+}
+
+#[test]
+fn chart_series_colors_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.update(|_, tx| tx.focus("chart-color-1", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("Purple");
+    assert!(w.rt.accessibility_action("chart-color-2", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("Teal");
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&1),
+        Some(&Tint::Purple)
+    );
+    assert!(!w.rt.state.project().charts[0].colors.contains_key(&2));
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.colors.get(&1) == Some(&Tint::Purple))
+    );
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&1),
+        Some(&Tint::Purple)
+    );
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("colors");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(file.open().rt.state.project().charts[0].colors.is_empty());
+}
+
+#[test]
+fn chart_series_colors_follow_columns_and_select_another_chart() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-color-1");
+    w.pick("Pink");
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&1),
+        Some(&Tint::Pink)
+    );
+    w.rt.click("table-0-title");
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-col-1");
+    w.rt.frame(FRAME);
+    w.menu("table-0-col-1", "col-left");
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&2),
+        Some(&Tint::Pink)
+    );
+    w.rt.click("table-0-col-2");
+    w.rt.frame(FRAME);
+    w.rt.update(|s, tx| s.act("move-cols-right", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&3),
+        Some(&Tint::Pink)
+    );
+    w.shortcut('z');
+    w.rt.click("table-0-col-2");
+    w.rt.frame(FRAME);
+    w.menu("table-0-col-2", "delete-cols");
+    assert!(w.rt.state.project().charts[0].colors.is_empty());
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&2),
+        Some(&Tint::Pink)
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.update(|_, tx| tx.scroll_key_to("chart-0-color-2", 0.0));
+    w.rt.frame(FRAME);
+    w.rt.click("chart-0-color-2");
+    w.pick("Blue");
+    assert_eq!(w.rt.state.project().chart, Some(0));
+    assert_eq!(
+        w.rt.state.project().charts[0].colors.get(&2),
+        Some(&Tint::Blue)
+    );
+    assert!(w.rt.state.project().charts[1].colors.is_empty());
+}
+
+#[test]
+fn chart_series_colors_refuse_a_drag_and_a_replaced_chart() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("chart-color-1", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.resolve_popup(Some("Red")).is_err());
+    assert!(w.rt.state.project().charts[0].colors.is_empty());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("chart-color-1");
+    w.rt.update(|s, _| s.project_mut().charts[0].id = uuid::Uuid::new_v4());
+    w.pick("Red");
+    assert!(w.rt.state.project().charts[0].colors.is_empty());
+    assert!(w.rt.state.notice.unwrap().contains("series changed"));
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.tool("add-pivot");
+    let pivot = w.rt.state.project().active.0;
+    assert!(w.rt.state.project().tables[pivot].pivot.is_some());
+    w.rt.click(&format!("table-{pivot}-title"));
+    w.tool("add-chart");
+    assert!(w.rt.find("chart-color-1").is_none());
+    assert!(w.rt.find("chart-0-color-1").is_none());
+    assert!(
+        w.rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Series colors aren’t available for pivot charts."))
+    );
+}
+
+#[test]
+fn chart_series_colors_preview_another_table_without_old_colors() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-color-1");
+    w.pick("Green");
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+    let p = w.rt.state.project();
+    let (_, range) = w.rt.state.chart_data.unwrap();
+    assert_eq!(w.rt.state.chart_data.unwrap().0, 1);
+    let t = crate::theme::theme(false, false);
+    assert_eq!(p.charts[0].color(&t, p, 1, range, 1), t.reference(1));
+    assert_eq!(
+        charts::highlights(&w.rt.state, 1, &t)(B2),
+        Some(t.reference(1))
+    );
+    assert!(w.rt.find("chart-0-color-1").is_none());
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().charts[0].table, 1);
+    assert!(w.rt.state.project().charts[0].colors.is_empty());
+}
+
+#[test]
 fn chart_axis_titles_show_for_each_kind_and_fit_small_cards() {
     for kind in ["column", "bar", "line", "area", "scatter"] {
         let mut w = Window::open();
@@ -2154,6 +2359,7 @@ fn stacked_series_stand_on_each_other_and_hang_below_zero() {
     let [b, c, d] = bars(&w, 2);
     assert!(b.0 < c.0 && c.0 < d.0);
     w.rt.click("chart-stacked");
+    w.reveal_control("chart-values");
     w.rt.click("chart-values");
     w.rt.frame(FRAME);
     let [b, c, d] = bars(&w, 2);

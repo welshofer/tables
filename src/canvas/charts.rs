@@ -3,6 +3,7 @@
 
 pub(super) mod bounds;
 mod cartesian;
+mod colors;
 pub(super) mod curves;
 mod menu;
 mod picker;
@@ -17,10 +18,11 @@ pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At};
 use crate::engine::refs::{Axis, Corner, Reference};
-use crate::engine::{Format, Pos, Rect, Splice, Style, Value, col_name, value};
+use crate::engine::{Format, Pos, Rect, Splice, Style, Tint, Value, col_name, value};
 use crate::theme::{Theme, font};
 use rune::{Align, Color, Cursor, El, Key, KeyEvent, Live, Phase, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
 pub(super) const MIN_SIZE: [f32; 2] = [300.0, 210.0];
@@ -91,6 +93,7 @@ pub(super) struct Chart {
     pub(super) steps: Option<u8>,
     pub(super) bounds: [Option<f64>; 2],
     pub(super) axis_titles: [Option<String>; 2],
+    pub(super) colors: BTreeMap<u32, Tint>,
     /// Every mark has its value beside it.
     pub(super) values: bool,
     pub(super) plot: Option<curves::Curves>,
@@ -119,6 +122,7 @@ impl Chart {
             steps: None,
             bounds: [None; 2],
             axis_titles: [None, None],
+            colors: BTreeMap::new(),
             values: false,
             plot: None,
         }
@@ -130,6 +134,7 @@ impl Chart {
         self.unlinked = true;
         self.series = None;
         self.pivot_labels = None;
+        self.colors.clear();
         self.table = 0;
         self.range = Rect::cell(Pos::new(0, 0));
     }
@@ -157,6 +162,7 @@ impl Chart {
             steps,
             bounds,
             axis_titles,
+            colors,
             values,
             plot,
         } = self;
@@ -175,6 +181,7 @@ impl Chart {
             && *steps == other.steps
             && *bounds == other.bounds
             && *axis_titles == other.axis_titles
+            && *colors == other.colors
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -187,6 +194,8 @@ impl Chart {
             self.pivot_labels = None;
         }
         self.series = self.series_in(table, range);
+        self.colors
+            .retain(|col, _| self.table == table && (range.min.col..=range.max.col).contains(col));
         (self.table, self.range, self.whole, self.unlinked) = (table, range, whole, false);
     }
 
@@ -194,6 +203,20 @@ impl Chart {
         ((self.table, self.range) == (table, range))
             .then(|| self.pivot_labels.as_deref())
             .flatten()
+    }
+
+    pub(super) fn color(
+        &self,
+        t: &Theme,
+        p: &Project,
+        table: usize,
+        range: Rect,
+        column: u32,
+    ) -> Color {
+        self.colors
+            .get(&column)
+            .filter(|_| self.table == table && p.tables[table].pivot.is_none())
+            .map_or_else(|| color(t, range, column), |&tint| t.ink(tint))
     }
 }
 
@@ -205,6 +228,7 @@ impl Clone for Chart {
             axis_titles: self.axis_titles.clone(),
             plot: self.plot.clone(),
             pivot_labels: self.pivot_labels.clone(),
+            colors: self.colors.clone(),
             ..*self
         }
     }
@@ -267,6 +291,10 @@ impl Project {
                     if let Some(labels) = &mut chart.pivot_labels {
                         *labels = labels.iter().filter_map(|&c| edit.moved(c)).collect();
                     }
+                    chart.colors = std::mem::take(&mut chart.colors)
+                        .into_iter()
+                        .filter_map(|(col, tint)| edit.moved(col).map(|col| (col, tint)))
+                        .collect();
                 }
             } else {
                 chart.unlink();
@@ -529,7 +557,10 @@ pub(super) fn highlights<'a>(
             }
             return None;
         }
-        Some(color(t, range, at.col))
+        Some(p.chart.and_then(|i| p.charts.get(i)).map_or_else(
+            || color(t, range, at.col),
+            |chart| chart.color(t, p, i, range, at.col),
+        ))
     }
 }
 

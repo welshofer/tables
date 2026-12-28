@@ -48,7 +48,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 30 charts had no axis titles.
 // Before 32 there were no canvas shapes.
 // Before 33 there were no plots of math functions.
-pub(super) const VERSION: u32 = 34;
+// Before 35 chart series used only automatic colors.
+pub(super) const VERSION: u32 = 35;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -142,6 +143,8 @@ struct SavedChart {
     bounds: [Option<f64>; 2],
     #[serde(default)]
     axis_titles: [Option<String>; 2],
+    #[serde(default)]
+    colors: BTreeMap<u32, crate::engine::Tint>,
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -342,6 +345,7 @@ impl SavedProject {
                     steps: c.steps,
                     bounds: c.bounds,
                     axis_titles: c.axis_titles.clone(),
+                    colors: c.colors.clone(),
                     values: c.values,
                     whole: c.whole,
                     plot: c.plot.clone(),
@@ -519,6 +523,11 @@ impl SavedProject {
             chart.axis_titles = c
                 .axis_titles
                 .map(|name| name.filter(|name| !name.trim().is_empty()));
+            chart.colors = c
+                .colors
+                .into_iter()
+                .filter(|(col, _)| !c.unlinked && (range.min.col..=range.max.col).contains(col))
+                .collect();
             chart.whole = c.whole;
             chart.plot = c
                 .plot

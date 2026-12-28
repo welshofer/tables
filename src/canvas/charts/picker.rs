@@ -1,5 +1,5 @@
 //! Type and single-series choices in the chart inspector.
-use super::{Canvas, Chart, ChartKind, Plot, Rename, color, swatch};
+use super::{Canvas, Chart, ChartKind, Plot, Rename, swatch};
 use crate::engine::{Pos, Rect};
 use crate::theme::{Theme, font};
 use crate::ui;
@@ -222,10 +222,10 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
                     });
             }
         } else {
-            item = item.child(swatch(color(t, r, c)));
+            item = item.child(swatch(chart.color(t, plot.p, plot.table, r, c)));
         }
-        list = list.child(
-            item.child(
+        let item = item
+            .child(
                 text(name)
                     .font(font(13.0, 500.0))
                     .color(t.text)
@@ -237,8 +237,13 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
                 text(rect.to_string())
                     .font(font(12.0, 450.0))
                     .color(t.muted),
-            ),
-        );
+            );
+        let item = if !single && !preview {
+            super::colors::entry(item, plot, chart, c, format!("chart-color-{c}"))
+        } else {
+            item
+        };
+        list = list.child(item);
     }
     if plot.series.is_empty() {
         list = list.child(
@@ -249,6 +254,15 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
             })
             .font(font(12.0, 450.0))
             .color(t.muted),
+        );
+    }
+    if !single && plot.p.tables[plot.table].pivot.is_some() {
+        list = list.child(
+            text("Series colors aren’t available for pivot charts.")
+                .w_full()
+                .wrap()
+                .font(font(12.0, 450.0))
+                .color(t.muted),
         );
     }
     list

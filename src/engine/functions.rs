@@ -13,7 +13,7 @@ use super::parse::Expr;
 use super::pattern;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::statistics;
-use super::value::{ErrorKind, Value, round_half_up};
+use super::value::{ErrorKind, Format, Value, round_half_up};
 use super::words;
 
 pub struct Function {
@@ -556,6 +556,7 @@ impl Args<'_, '_> {
         for i in (from..self.len()).step_by(2) {
             pairs.push((self.range(i)?, Criterion::new(&self.val(i + 1)?)));
         }
+        self.env.control(|| Ok(()))?;
         let shape = pairs[0].0;
         if pairs
             .iter()
@@ -564,10 +565,16 @@ impl Args<'_, '_> {
             return Err(BAD);
         }
         let offset = |r: Rect, p: Pos| (p.col - r.min.col, p.row - r.min.row);
-        let at = |r: Rect, o: (u32, u32)| self.env.get(Pos::new(r.min.col + o.0, r.min.row + o.1));
+        let at = |r: Rect, o: (u32, u32)| Pos::new(r.min.col + o.0, r.min.row + o.1);
         // Start from a criterion only filled cells can meet when there is one.
         let lead = pairs.iter().position(|(_, c)| !c.matches(&Value::Empty));
         let hits: Vec<(u32, u32)> = match lead {
+            Some(i) if self.env.trace.is_some() => self
+                .env
+                .occupied(pairs[i].0)
+                .into_iter()
+                .map(|p| offset(pairs[i].0, p))
+                .collect(),
             Some(i) => {
                 let (r, c) = &pairs[i];
                 self.env
@@ -581,10 +588,44 @@ impl Args<'_, '_> {
                 .clip(shape)
                 .map_or_else(Vec::new, |r| r.iter().map(|p| offset(shape, p)).collect()),
         };
-        Ok(hits
-            .into_iter()
-            .filter(|o| pairs.iter().all(|(r, c)| c.matches(&at(*r, *o))))
-            .collect())
+        self.env.control(|| {
+            Ok(hits
+                .into_iter()
+                .filter(|o| {
+                    pairs
+                        .iter()
+                        .all(|(r, c)| self.env.meets(at(*r, *o), |v| c.matches(v)))
+                })
+                .collect())
+        })
+    }
+
+    /// Use contributing cells for both the result and its format.
+    fn conditional_result(&self, name: &str) -> Res<Computed> {
+        if !matches!(self.len(), 2 | 3) {
+            return Err(BAD);
+        }
+        let target = self.range(if self.len() == 3 { 2 } else { 0 })?;
+        let hits = self.first(2).matching(0)?;
+        let format = hits
+            .iter()
+            .filter_map(|&(col, row)| self.env.offset_pos(target, col, row))
+            .filter_map(|p| self.env.values.get(&p))
+            .filter(|c| matches!(c.value, Value::Num(_)))
+            .take(8)
+            .map(|c| c.format)
+            .find(|f| !matches!(f, Format::Auto | Format::Text))
+            .unwrap_or_default();
+        let ns = self.nums_at(target, hits)?;
+        let value = if name == "SUMIF" {
+            ns.iter().sum()
+        } else {
+            mean(&ns)?
+        };
+        Ok(Computed {
+            value: Value::num(value),
+            format,
+        })
     }
 
     /// The numbers in `target` at the offsets that match.
@@ -598,8 +639,15 @@ impl Args<'_, '_> {
 
     fn nums_at(&self, target: Rect, hits: Vec<(u32, u32)>) -> Res<Vec<f64>> {
         let mut out = Vec::new();
-        for (c, r) in hits {
-            match self.env.offset(target, c, r) {
+        let positions = hits
+            .iter()
+            .filter_map(|&(c, r)| self.env.offset_pos(target, c, r));
+        if self.env.trace.is_some() {
+            self.env
+                .read_all(&positions.clone().map(Rect::cell).collect::<Vec<_>>());
+        }
+        for at in positions {
+            match self.env.get(at) {
                 Value::Num(n) => out.push(n),
                 Value::Err(e) => return Err(e),
                 _ => {}
@@ -674,7 +722,7 @@ impl Args<'_, '_> {
             } else {
                 blanks.next()
             };
-            return found.map(index).ok_or(ErrorKind::NA);
+            return self.env.control(|| found.map(index).ok_or(ErrorKind::NA));
         }
         let kind = std::mem::discriminant(want);
         let pattern = Criterion::equals(want);
@@ -701,7 +749,8 @@ impl Args<'_, '_> {
                 best = Some((p, v));
             }
         }
-        best.map(|(p, _)| index(p)).ok_or(ErrorKind::NA)
+        self.env
+            .control(|| best.map(|(p, _)| index(p)).ok_or(ErrorKind::NA))
     }
 
     /// The index of a value along a one-dimensional range. `approx` finds the last value not
@@ -729,7 +778,8 @@ impl Args<'_, '_> {
             let c = Criterion::equals(want);
             cells.find(|(_, v)| c.matches(v))
         };
-        found.map(|(p, _)| index(p)).ok_or(ErrorKind::NA)
+        self.env
+            .control(|| found.map(|(p, _)| index(p)).ok_or(ErrorKind::NA))
     }
 }
 
@@ -1107,6 +1157,13 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
         used,
         ..env.clone()
     };
+    if env.trace.is_some() && matches!(name, "SUMIF" | "AVERAGEIF") {
+        return Args {
+            env: &env,
+            args: &cached,
+        }
+        .conditional_result(name);
+    }
     let value = call(&env, name, &cached)?;
     let format = env.format_of(&Expr::Call(name.into(), cached));
     Ok(Computed { value, format })
@@ -1221,6 +1278,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             {
                 return Err(BAD);
             }
+            env.read_all(&rects);
             for r in &rects {
                 if let Some(error) = env.filled(*r).find_map(|(_, value)| match value {
                     Value::Err(error) => Some(*error),
@@ -1249,6 +1307,9 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "COUNTIF" if a.len() == 2 => count(a.matching(0)?.len()),
         "COUNTIFS" => count(a.matching(0)?.len()),
         "SUMIF" | "AVERAGEIF" if matches!(a.len(), 2 | 3) => {
+            if env.trace.is_some() {
+                return a.conditional_result(name).map(|c| c.value);
+            }
             let target = a.range(if a.len() == 3 { 2 } else { 0 })?;
             let hits = Args {
                 env,
@@ -1337,7 +1398,11 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
 
         // Logic
         "IF" => {
-            let branch = if a.val(0)?.as_bool()? { 1 } else { 2 };
+            let branch = if env.control(|| a.val(0))?.as_bool()? {
+                1
+            } else {
+                2
+            };
             if branch == 2 && a.len() < 3 {
                 Ok(Value::Bool(false))
             } else {
@@ -1346,17 +1411,17 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
         "IFS" => {
             for i in (0..a.len()).step_by(2) {
-                if a.val(i)?.as_bool()? {
+                if env.control(|| a.val(i))?.as_bool()? {
                     return zero_if_empty(a.raw(i + 1)?);
                 }
             }
             Err(ErrorKind::NA)
         }
         "SWITCH" => {
-            let v = a.val(0)?;
+            let v = env.control(|| a.val(0))?;
             let mut i = 1;
             while i + 1 < a.len() {
-                if a.val(i)?.compare(&v).is_eq() {
+                if env.control(|| a.val(i))?.compare(&v).is_eq() {
                     return a.raw(i + 1);
                 }
                 i += 2;
@@ -1370,11 +1435,11 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "AND" => Ok(Value::Bool(a.bools()?.into_iter().all(|b| b))),
         "OR" => Ok(Value::Bool(a.bools()?.into_iter().any(|b| b))),
         "NOT" => Ok(Value::Bool(!a.val(0)?.as_bool()?)),
-        "IFERROR" => match a.raw(0)? {
+        "IFERROR" => match env.control(|| a.raw(0))? {
             Value::Err(_) => a.raw(1),
             v => zero_if_empty(v),
         },
-        "IFNA" => match a.raw(0)? {
+        "IFNA" => match env.control(|| a.raw(0))? {
             Value::Err(ErrorKind::NA) => a.raw(1),
             v => zero_if_empty(v),
         },
@@ -1432,6 +1497,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             } else {
                 (1, a.int(1)?)
             };
+            env.control(|| Ok(()))?;
             if row < 1 || col < 1 || row > i64::from(r.rows()) || col > i64::from(r.cols()) {
                 return Err(ErrorKind::Ref);
             }
@@ -1441,7 +1507,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             )))
         }
         "CHOOSE" => {
-            let i = a.int(0)?;
+            let i = env.control(|| a.int(0))?;
             if i < 1 || i as usize >= a.len() {
                 Err(BAD)
             } else {

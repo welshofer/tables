@@ -207,6 +207,7 @@ impl Results {
             values: self.calc.values(),
             sheet: &self.sheet,
             references: &self.calc.references,
+            trace: None,
             used: self.sheet.used(),
             at: self.address(owner, at),
             now,

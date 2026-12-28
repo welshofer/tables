@@ -13,6 +13,7 @@ use super::cells::Cells;
 use super::date;
 use super::eval::{Computed, Env, Values};
 use super::parse::{self, Expr};
+use super::reference_ranges::Trace;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Value};
@@ -926,7 +927,7 @@ pub struct Calc {
 
 struct Formula {
     expr: Expr,
-    reads: Vec<Rect>,
+    reads: Option<Vec<Rect>>,
     watches: Vec<Rect>,
     volatile: bool,
 }
@@ -962,8 +963,10 @@ impl Formula {
             })
             .collect();
         watches.extend(reads.iter().copied());
+        let dynamic = super::reference_ranges::dynamic(&expr);
+        let reads = (!dynamic).then_some(reads);
         // Conditional totals and LOOKUP can read past the written target or depend on used bounds.
-        let volatile = tokens.array_windows().any(|[a, b]| {
+        let volatile = dynamic || tokens.array_windows().any(|[a, b]| {
             matches!(&a.tok, parse::Tok::Name(n) if matches!(&**n, "RAND" | "RANDBETWEEN" | "NOW" | "TODAY"
                 | "SUMIF" | "SUMIFS" | "AVERAGEIF" | "AVERAGEIFS" | "MINIFS" | "MAXIFS"
                 | "LOOKUP" | "COUNTIF" | "COUNTIFS"))
@@ -1043,6 +1046,7 @@ impl Calc {
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         self.values.clear();
         self.links.clear();
+        self.references.reads.clear();
         self.last_summary.set(None);
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
@@ -1086,43 +1090,142 @@ impl Calc {
         {
             self.evaluated = 0;
         }
-        let used = sheet.used();
-        for (p, circular) in cycles::order(formulas, used) {
-            if circular {
-                self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
+        if formulas.values().all(|f| f.reads.is_some()) {
+            for (p, circular) in cycles::order(formulas, &self.references.reads, sheet.used()) {
+                if circular {
+                    self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
+                } else {
+                    let (computed, link) = self.compute(p, &formulas[&p], sheet, now, None);
+                    self.keep_result(p, computed, link, sheet);
+                }
+            }
+            return;
+        }
+        let mut waiting = self.round(sheet, now, formulas);
+        while !waiting.is_empty() {
+            waiting = self.round(sheet, now, &waiting);
+        }
+    }
+
+    fn reads<'a>(&'a self, p: Pos, formula: &'a Formula) -> &'a [Rect] {
+        formula
+            .reads
+            .as_deref()
+            .unwrap_or_else(|| self.references.reads.get(&p).map_or(&[], |r| &r[..]))
+    }
+
+    fn round(
+        &mut self,
+        sheet: &Sheet,
+        now: f64,
+        formulas: &BTreeMap<Pos, Rc<Formula>>,
+    ) -> BTreeMap<Pos, Rc<Formula>> {
+        let mut waiting = BTreeMap::new();
+        for (members, circular) in
+            cycles::components(formulas, &self.references.reads, sheet.used())
+        {
+            let blocked = !waiting.is_empty()
+                && members.iter().any(|p| {
+                    self.reads(*p, &formulas[p])
+                        .iter()
+                        .any(|r| reads_in(&waiting, *r, sheet.used()).next().is_some())
+                });
+            if blocked {
+                self.defer(&members, formulas, &mut waiting);
                 continue;
             }
-            let link = RefCell::new(None);
-            let env = Env {
-                values: &self.values,
-                sheet,
-                references: &self.references,
-                used,
-                at: p,
-                now,
-                seed: &self.seed,
-                names: None,
-                link: &link,
-            };
-            self.seed.set(scattered(self.began.0 ^ self.place(p)));
-            let expr = &formulas[&p].expr;
-            #[cfg(test)]
-            {
-                self.evaluated += 1;
+            if circular {
+                for &p in &members {
+                    self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
+                }
+                // Errors can expose further reads, so a circle is provisional until all are known.
+                let mut pending = false;
+                for &p in members.iter().filter(|p| formulas[*p].reads.is_none()) {
+                    let trace = Trace::new();
+                    self.compute(p, &formulas[&p], sheet, now, Some(&trace));
+                    pending |= trace.pending.get() > 0;
+                    self.references.reads.insert(p, trace.finish());
+                }
+                if pending {
+                    self.defer(&members, formulas, &mut waiting);
+                }
+                continue;
             }
-            let computed = env.computed(expr);
-            let value = match computed.value {
-                Value::Empty => Value::Num(0.0),
-                v => v,
-            };
-            if matches!(expr, Expr::Call(name, _) if name == "HYPERLINK")
-                && matches!(value, Value::Text(_))
-                && let Some(url) = link.into_inner()
-            {
-                self.links.insert(p, url);
+            let p = members[0];
+            let formula = &formulas[&p];
+            let trace = formula.reads.is_none().then(Trace::new);
+            let (computed, link) = self.compute(p, formula, sheet, now, trace.as_ref());
+            if let Some(trace) = trace {
+                let pending = trace.pending.get() > 0;
+                self.references.reads.insert(p, trace.finish());
+                if pending {
+                    self.defer(&members, formulas, &mut waiting);
+                    continue;
+                }
             }
-            self.finish(p, value, computed.format, sheet);
+            self.keep_result(p, computed, link, sheet);
         }
+        waiting
+    }
+
+    fn defer(
+        &mut self,
+        members: &[Pos],
+        formulas: &BTreeMap<Pos, Rc<Formula>>,
+        waiting: &mut BTreeMap<Pos, Rc<Formula>>,
+    ) {
+        for &p in members {
+            self.forget(p);
+            waiting.insert(p, formulas[&p].clone());
+        }
+    }
+
+    fn compute(
+        &mut self,
+        p: Pos,
+        formula: &Formula,
+        sheet: &Sheet,
+        now: f64,
+        trace: Option<&Trace>,
+    ) -> (Computed, Option<Rc<str>>) {
+        let link = RefCell::new(None);
+        let env = Env {
+            values: &self.values,
+            sheet,
+            references: &self.references,
+            trace,
+            used: sheet.used(),
+            at: p,
+            now,
+            seed: &self.seed,
+            names: None,
+            link: &link,
+        };
+        self.seed.set(scattered(self.began.0 ^ self.place(p)));
+        #[cfg(test)]
+        {
+            self.evaluated += 1;
+        }
+        let computed = env.computed(&formula.expr);
+        let link = if matches!(&formula.expr, Expr::Call(name, _) if name == "HYPERLINK")
+            && matches!(computed.value, Value::Text(_))
+        {
+            link.into_inner()
+        } else {
+            None
+        };
+        (computed, link)
+    }
+
+    fn keep_result(&mut self, p: Pos, computed: Computed, link: Option<Rc<str>>, sheet: &Sheet) {
+        let value = match computed.value {
+            Value::Empty => Value::Num(0.0),
+            value => value,
+        };
+        if let Some(url) = link {
+            self.links.insert(p, url);
+        }
+        self.finish(p, value, computed.format, sheet);
     }
 
     fn finish(&mut self, p: Pos, value: Value, inferred: Format, sheet: &Sheet) {

@@ -129,7 +129,11 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             let no = args.get(2).unwrap_or(&Expr::Bool(false));
             return Ok(zero(chosen(
                 env,
-                if a.val(0)?.as_bool()? { yes } else { no },
+                if env.control(|| a.val(0))?.as_bool()? {
+                    yes
+                } else {
+                    no
+                },
             )));
         }
         "IFERROR" | "IFNA" => {
@@ -138,13 +142,14 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             let error =
                 |v: &Value| matches!(v, Value::Err(e) if name == "IFERROR" || *e == ErrorKind::NA);
             if !matches!(arg, Arg::Grid(_)) && !several(&arg) {
-                return Ok(if error(&env.scalar(&arg)) {
+                return Ok(if error(&env.control(|| Ok(env.scalar(&arg)))?) {
                     chosen(env, args.get(1).ok_or(bad)?)
                 } else {
                     zero(chosen_arg(env, arg, e))
                 });
             }
             let g = env.grid(&arg)?;
+            env.control(|| Ok(()))?;
             if !g.cells.iter().any(|c| error(&c.value)) {
                 return Ok(arg);
             }
@@ -174,7 +179,7 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
                 return Err(bad);
             }
             for pair in args.chunks_exact(2) {
-                if env.eval(&pair[0]).as_bool()? {
+                if env.control(|| Ok(env.eval(&pair[0])))?.as_bool()? {
                     return Ok(zero(chosen(env, &pair[1])));
                 }
             }
@@ -182,16 +187,16 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
         }
         "SWITCH" | "CHOOSE" => {
             if name == "CHOOSE" {
-                let i = a.int(0)?;
+                let i = env.control(|| a.int(0))?;
                 if i < 1 || i as usize >= args.len() {
                     return Err(bad);
                 }
                 return Ok(chosen(env, &args[i as usize]));
             }
-            let want = a.val(0)?;
+            let want = env.control(|| a.val(0))?;
             let mut i = 1;
             while i + 1 < args.len() {
-                if a.val(i)?.compare(&want).is_eq() {
+                if env.control(|| a.val(i))?.compare(&want).is_eq() {
                     return Ok(chosen(env, &args[i + 1]));
                 }
                 i += 2;

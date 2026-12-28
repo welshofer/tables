@@ -79,7 +79,10 @@ impl Pattern {
 
     /// The same with this many decimals. A date has none.
     pub fn with_decimals(self, places: u8) -> Self {
-        if self.kind() == Format::Date || self.fraction() {
+        if self.kind() == Format::Date
+            || self.fraction()
+            || super::numeral::Numeral::parse(self.0).is_some()
+        {
             return self;
         }
         let zeros = "0".repeat(places.into());
@@ -247,6 +250,9 @@ fn shown(signs: &[Sign]) -> String {
 }
 
 pub fn text(n: f64, pat: &str) -> String {
+    if let Some(numeral) = super::numeral::Numeral::parse(pat) {
+        return numeral.show(n);
+    }
     let plain = |n| display(&Value::Num(n), Format::Auto, None);
     let all = sections(pat);
     let Some(i) = choose(n, &all) else {
@@ -490,6 +496,34 @@ mod tests {
     use super::{Pattern, text};
     use crate::engine::Format;
     use crate::engine::date::serial;
+
+    #[test]
+    fn numeral_system_formats_show_places_signs_and_complements() {
+        use crate::engine::numeral::Numeral;
+        for (n, base, places, complement, expected) in [
+            (5.0, 2, 0, false, "101"),
+            (83.0, 8, 0, false, "123"),
+            (10.0, 3, 0, false, "101"),
+            (255.0, 16, 4, false, "00FF"),
+            (35.0, 36, 0, false, "Z"),
+            (16.0, 17, 0, false, "G"),
+            (7.9, 2, 0, false, "1000"),
+            (-10.0, 16, 4, false, "-000A"),
+            (-1.0, 2, 8, true, "11111111"),
+            (-1.0, 8, 3, true, "777"),
+            (-2.0, 16, 4, true, "FFFE"),
+            (-129.0, 2, 8, true, "101111111"),
+            (-1.0, 8, 22, true, "7777777777777777777777"),
+            (-0.0, 16, 2, true, "00"),
+            (1e20, 16, 0, false, "###"),
+        ] {
+            let Format::Custom(pattern) = Numeral::new(base, places, complement).unwrap().format()
+            else {
+                unreachable!()
+            };
+            assert_eq!(text(n, pattern.text()), expected, "{n} in base {base}");
+        }
+    }
 
     #[test]
     fn fixed_fraction_styles_round_halves_and_keep_large_numerators() {

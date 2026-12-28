@@ -541,7 +541,7 @@ impl Canvas {
             let decimals = matches!(id, "more-decimals" | "fewer-decimals");
             self.restyle_with(
                 |style, format| {
-                    if decimals && formats::fractional(format) {
+                    if decimals && !formats::decimal(format) {
                         return;
                     }
                     if decimals && formats::scientific(format) && style.format == Format::Auto {

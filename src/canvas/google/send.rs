@@ -74,6 +74,9 @@ impl Change {
     // Google can't leave the number of decimals open, as this app does for 1E-8. An empty cell
     // shows no format, and past the last value Google wouldn't say it has one.
     fn format(&self) -> bool {
+        if crate::engine::numeral::Numeral::of(self.to.1.format).is_some() {
+            return false;
+        }
         let (format, places) = number(&self.to);
         let open = matches!(format, Format::Number | Format::Currency | Format::Percent);
         // Only its format says that something like 007 is text.

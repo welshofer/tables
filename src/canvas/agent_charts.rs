@@ -51,6 +51,8 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         "title": title, "summary": title.chars().take(80).collect::<String>()});
     if let Some(plot) = &c.plot {
         out["functions"] = json!(plot.functions.iter().map(|f| &f.text).collect::<Vec<_>>());
+        out["x_range"] = json!(plot.x);
+        out["y_range"] = json!(plot.y);
     } else if c.kind == ChartKind::Text {
         out["text"] = json!(c.title.as_deref().unwrap_or_default());
         out["size"] = json!(c.style.points());

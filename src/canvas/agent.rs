@@ -16,6 +16,8 @@ mod formatting;
 mod inspect;
 #[path = "agent_organize.rs"]
 mod organize;
+#[path = "agent_plots.rs"]
+mod plot_tools;
 #[path = "agent_structure.rs"]
 mod structural;
 #[path = "agent_table_format.rs"]
@@ -255,6 +257,7 @@ fn all_tools() -> Vec<Json> {
     tools.push(formatting::tool());
     tools.push(table_format::tool());
     tools.extend(chart_tools::tools());
+    tools.push(plot_tools::tool());
     tools.extend(text_tools::tools());
     tools.extend(structural::tools());
     tools.extend(organize::tools());
@@ -383,6 +386,7 @@ pub(super) fn call(
         "format_cells" => formatting::cells(s, from(args)?, &who, tx),
         "format_table" => table_format::apply(s, from(args)?, &who, tx),
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
+        "create_plot" => plot_tools::create(s, from(args)?, &who, tx),
         "create_text" | "change_text" => text_tools::call(s, tool, from(args)?, &who, tx),
         "edit_rows" | "edit_columns" => structural::call(s, tool, from(args)?, &who, tx),
         "sort_table" => organize::sort(s, from(args)?, &who, tx),

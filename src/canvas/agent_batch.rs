@@ -1,13 +1,14 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 
-const EDITS: [&str; 13] = [
+const EDITS: [&str; 14] = [
     "write_cells",
     "add_rows",
     "create_table",
     "format_cells",
     "format_table",
     "create_chart",
+    "create_plot",
     "change_chart",
     "create_text",
     "change_text",
@@ -117,6 +118,7 @@ pub(super) fn run(s: &mut Canvas, a: Batch, who: &str, tx: &mut Tx) -> Reply {
         }
         p.tables = next.tables;
         p.charts = next.charts;
+        p.stacking = next.stacking;
         p.results = next.results;
         p.order = next.order;
         p.moves.extend(next.moves);

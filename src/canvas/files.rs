@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The files that can become tables, by their extension.
 const CSV: [&str; 4] = ["csv", "tsv", "tab", "txt"];
-pub(super) const KINDS: [&str; 5] = ["csv", "tsv", "tab", "txt", "xlsx"];
+pub(super) const KINDS: [&str; 6] = ["csv", "tsv", "tab", "txt", "xlsx", "tablescanvas"];
 const LARGEST: u64 = 32 << 20;
 /// So many files can come in at once.
 const MOST: usize = 100;
@@ -55,6 +55,20 @@ fn read(path: &Path) -> Result<Table, &'static str> {
 }
 
 impl Canvas {
+    pub(super) fn open_documents(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        // Finder can open a file before the first frame establishes the undo baseline.
+        if self.viewport == [0.0, 0.0] {
+            self.viewport = super::view::viewport(self, self.window);
+        }
+        if self.initial_layout {
+            self.project().arrange(self.world_viewport());
+            self.initial_layout = false;
+        }
+        self.record();
+        self.receive_files(paths, None, tx);
+        self.record();
+    }
+
     pub(super) fn choose_open(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
             title: "Open".into(),
@@ -77,22 +91,48 @@ impl Canvas {
             !p.extension()
                 .is_some_and(|e| KINDS.iter().any(|k| e.eq_ignore_ascii_case(k)))
         }) {
-            return self.refuse("Open CSV, tab-separated, or Excel workbook files.", tx);
+            return self.refuse("Open CSV, tab-separated, Excel, or canvas files.", tx);
         }
         let (books, csv): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| {
-            p.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+            p.extension().is_some_and(|e| {
+                e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("tablescanvas")
+            })
         });
         if books.len() > 1 {
-            return self.refuse("Open one Excel workbook at a time.", tx);
+            let canvas = books.iter().any(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("tablescanvas"))
+            });
+            return self.refuse(
+                if canvas {
+                    "Open one canvas file at a time."
+                } else {
+                    "Open one Excel workbook at a time."
+                },
+                tx,
+            );
         }
         if !books.is_empty() && !csv.is_empty() {
-            return self.refuse("Open CSV files and Excel workbooks separately.", tx);
+            let canvas = books.iter().any(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("tablescanvas"))
+            });
+            return self.refuse(
+                if canvas {
+                    "Open CSV files and canvas files separately."
+                } else {
+                    "Open CSV files and Excel workbooks separately."
+                },
+                tx,
+            );
         }
         if !csv.is_empty() {
             self.import_files(&csv, at, tx);
         }
         for path in books {
+            let canvas = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("tablescanvas"));
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let base = if stem.trim().is_empty() {
                 "Workbook"
@@ -109,14 +149,24 @@ impl Canvas {
                 })
                 .find(|n| !self.projects.iter().any(|p| super::names::same(&p.name, n)))
                 .unwrap();
-            let decoded =
-                Self::workbook_bytes(&path).and_then(|b| super::xlsx_read::read(&b, &name));
+            let decoded = Self::workbook_bytes(&path, canvas).and_then(|b| {
+                if canvas {
+                    super::persistence::document::read(&b).map(|mut p| {
+                        p.name = name.clone();
+                        (p, 0)
+                    })
+                } else {
+                    super::xlsx_read::read(&b, &name)
+                }
+            });
             match decoded {
                 Ok((p, skipped)) => {
                     if !self.finish_command(tx) {
                         return;
                     }
-                    p.arrange(self.viewport);
+                    if !canvas {
+                        p.arrange(self.viewport);
+                    }
                     self.projects.push(p);
                     self.search.clear();
                     self.switch_project(self.projects.len() - 1, tx);
@@ -171,6 +221,48 @@ impl Canvas {
         self.observe_notice(tx);
     }
 
+    pub(super) fn export_canvas(&mut self, tx: &mut Tx) {
+        if self.chart_data.is_some()
+            || self.renaming.is_some()
+            || (self.is_typing() && self.editing.is_none())
+        {
+            return self.refuse("Finish editing before exporting the canvas.", tx);
+        }
+        let mut p = super::sidebar::duplicate(self.project());
+        p.name = self.project().name.clone();
+        if self.editing.is_some() && self.raw() != self.input.text {
+            let text = if self.project().style().format == crate::engine::Format::Text {
+                self.input.text.clone()
+            } else {
+                super::names::tidy(&self.input.text)
+            };
+            Self::write_in(&mut p, &text);
+        }
+        let bytes = match super::persistence::document::write(&p) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.refuse(e, tx),
+        };
+        let name = self.project().name.replace(['/', ':'], "-");
+        let options = FileDialogOptions {
+            title: "Export as Canvas".into(),
+            file_name: Some(format!("{name}.tablescanvas")),
+            filters: vec![("Tables Canvas".into(), vec!["tablescanvas".into()])],
+            ..Default::default()
+        };
+        tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
+            Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => s.say(
+                format!(
+                    "Exported {}.",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                tx,
+            ),
+            Ok(Some(_)) => s.refuse("Couldn’t save the file. Check the destination.", tx),
+            Ok(None) => {}
+            Err(_) => s.refuse("Couldn’t open the save dialog.", tx),
+        });
+    }
+
     pub(super) fn choose_files(&mut self, tx: &mut Tx) {
         let kinds = CSV.map(Into::into).to_vec();
         let options = FileDialogOptions {
@@ -185,16 +277,20 @@ impl Canvas {
         });
     }
 
-    fn workbook_bytes(path: &Path) -> Result<Vec<u8>, &'static str> {
+    fn workbook_bytes(path: &Path, canvas: bool) -> Result<Vec<u8>, &'static str> {
         const UNREADABLE: &str = "Check that it is still there and that you may open it.";
-        const LARGE: &str = "Excel workbooks must be smaller than 64 MB.";
+        let large = if canvas {
+            "Canvas files must be smaller than 64 MB."
+        } else {
+            "Excel workbooks must be smaller than 64 MB."
+        };
         const MAX: u64 = 64 << 20;
         let meta = std::fs::metadata(path).map_err(|_| UNREADABLE)?;
         if !meta.is_file() {
             return Err(UNREADABLE);
         }
         if meta.len() > MAX {
-            return Err(LARGE);
+            return Err(large);
         }
         let mut bytes = vec![];
         std::fs::File::open(path)
@@ -203,7 +299,7 @@ impl Canvas {
             .read_to_end(&mut bytes)
             .map_err(|_| UNREADABLE)?;
         if bytes.len() as u64 > MAX {
-            return Err(LARGE);
+            return Err(large);
         }
         Ok(bytes)
     }

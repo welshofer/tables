@@ -77,6 +77,12 @@ static ADD_ROW: Icon = Icon::svg(
     r#"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h8M4 10h8"/></svg>"#,
 );
 
+pub(super) fn viewport(s: &Canvas, (w, h): (f32, f32)) -> [f32; 2] {
+    let left = if s.sidebar { sidebar::WIDTH } else { 0.0 };
+    let right = if s.inspector { inspector::WIDTH } else { 0.0 };
+    [w - left - right, h - BAR - FORMULA - FOOT - 3.0]
+}
+
 pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     cx.keyboard_focus_only();
     let t = theme(
@@ -87,8 +93,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     let (w, h) = cx.window_size();
     let p = s.project();
     let left = if s.sidebar { sidebar::WIDTH } else { 0.0 };
-    let right = if s.inspector { inspector::WIDTH } else { 0.0 };
-    let viewport = p.logical([w - left - right, h - BAR - FORMULA - FOOT - 3.0]);
+    let viewport = p.logical(viewport(s, (w, h)));
     // Place the samples before Rune binds the live offsets on the first frame.
     if s.initial_layout {
         p.arrange(viewport);
@@ -198,7 +203,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             s.receive_files(paths, at, tx);
         })
         .on_drop_rejected(|s: &mut Canvas, _, tx| {
-            s.say("Drop CSV or tab-separated files to make tables, or an Excel workbook to open a new canvas.".into(), tx);
+            s.say("Drop CSV or tab-separated files to make tables, or an Excel workbook or canvas file to open a new canvas.".into(), tx);
         })
         .on_drop_hover(|s: &mut Canvas, over, _| s.dropping = over)
         .on_magnify(|s: &mut Canvas, ev, tx| {

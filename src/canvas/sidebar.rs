@@ -842,7 +842,7 @@ fn recently_deleted(s: &Canvas, t: &Theme) -> El {
         )
 }
 
-fn duplicate(source: &Project) -> Project {
+pub(super) fn duplicate(source: &Project) -> Project {
     let mut tables = source.tables.clone();
     let ids = tables.iter_mut().map(|t| {
         t.sheet_id = None;

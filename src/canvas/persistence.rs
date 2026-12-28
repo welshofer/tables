@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
+pub(super) mod document;
+
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
 pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Older builds would silently drop what they don't know: identities and the last sync baseline

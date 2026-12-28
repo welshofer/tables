@@ -87,6 +87,9 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             return given;
         }
         Expr::Call(name, args) => {
+            if matches!(&**name, "WRAPROWS" | "WRAPCOLS" | "EXPAND") {
+                return None;
+            }
             if crate::engine::lambda::known(name) {
                 return None;
             }
@@ -160,6 +163,29 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             }
             if name == "SPLIT" {
                 return Some(Gives::Array);
+            }
+            if name == "FREQUENCY" {
+                return Some(Gives::Array);
+            }
+            if name == "XMATCH"
+                && given.first().is_some_and(|g| {
+                    matches!(g, Gives::Array)
+                        || matches!(g,Gives::Cells(r) if !r.rect().is_single())
+                })
+            {
+                return None;
+            }
+            if name == "XLOOKUP" {
+                if let (Some(Gives::Cells(k)), Some(Gives::Cells(r))) = (given.get(1), given.get(2))
+                {
+                    if k.rect().cols() == 1 && r.rect().cols() > 1
+                        || k.rect().rows() == 1 && r.rect().rows() > 1
+                    {
+                        return Some(Gives::Array);
+                    }
+                } else {
+                    return None;
+                }
             }
             if matches!(name.as_str(), "HSTACK" | "VSTACK" | "TOCOL" | "TOROW") {
                 return Some(Gives::Array);

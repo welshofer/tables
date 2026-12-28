@@ -1,6 +1,6 @@
 //! Columns, horizontal bars, lines and areas share a signed value axis.
 
-use super::{Chart, ChartKind, Plot, SIZE, color, swatch};
+use super::{Chart, ChartKind, Plot, SIZE, swatch};
 use crate::engine::Pos;
 use crate::theme::{Theme, font};
 use rune::{Align, Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
@@ -69,6 +69,7 @@ impl Plot<'_> {
     // the space only on taller cards. Reserve room for the overflow count.
     pub(super) fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32) {
         let [w, h] = self.p.charts[i].size;
+        let chart = &self.p.charts[i];
         let gap = (w * 0.03).clamp(10.0, 18.0);
         let room = w - 32.0 + gap;
         let item = gap + 9.0 + 6.0;
@@ -85,24 +86,29 @@ impl Plot<'_> {
             let more = hidden > 0 && index + 1 == lines;
             let reserve = if more { 30.0 + gap } else { 0.0 };
             let label_width = (room - reserve) / cols.len() as f32 - item;
-            let mut line = row().h(line_height).items_center().gap(gap);
+            let mut line = row().h(line_height.max(24.0)).items_center().gap(gap);
             for &c in cols {
                 let name = self.name(c);
-                line = line.child(
-                    row()
-                        .items_center()
-                        .gap(6.0)
-                        .child(swatch(color(t, self.range, c)))
-                        .child(
-                            text(name.clone())
-                                .key(format!("chart-{i}-legend-{c}"))
-                                .help(name)
-                                .max_w(label_width)
-                                .truncate_fade()
-                                .font(font(font_size, 500.0))
-                                .color(t.text),
-                        ),
-                );
+                let item = row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(swatch(chart.color(t, self.p, self.table, self.range, c)))
+                    .child(
+                        text(name.clone())
+                            .key(format!("chart-{i}-legend-{c}"))
+                            .help(name)
+                            .max_w(label_width)
+                            .truncate_fade()
+                            .font(font(font_size, 500.0))
+                            .color(t.text),
+                    );
+                line = line.child(super::colors::entry(
+                    item,
+                    self,
+                    chart,
+                    c,
+                    format!("chart-{i}-color-{c}"),
+                ));
             }
             if more {
                 line = line.child(
@@ -356,7 +362,7 @@ impl Plot<'_> {
             }
         }
         for (j, &c) in self.series.iter().enumerate() {
-            let ink = color(t, self.range, c);
+            let ink = chart.color(t, self.p, self.table, self.range, c);
             let name = self.name(c);
             if area {
                 // Series that stand on each other don't overlap, so their colors can be solid.

@@ -1,5 +1,5 @@
 //! Paired numbers on two independently scaled axes.
-use super::{Chart, Plot, color};
+use super::{Chart, Plot};
 use crate::engine::{Format, Pos, value};
 use crate::theme::{Theme, font};
 use rune::{Align, El, el, text};
@@ -343,7 +343,7 @@ impl Plot<'_> {
                         .size(7.0, 7.0)
                         .radius(3.5)
                         .border(1.0, t.bg)
-                        .fill(color(t, self.range, c)),
+                        .fill(chart.color(t, self.p, self.table, self.range, c)),
                 );
             }
         }

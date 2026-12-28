@@ -334,6 +334,11 @@ impl Project {
                 if let Some(labels) = &mut chart.pivot_labels {
                     labels.iter_mut().for_each(|n| *n = order.axis(*n));
                 }
+                chart.colors = std::mem::take(&mut chart.colors)
+                    .into_iter()
+                    .map(|(col, tint)| (order.axis(col), tint))
+                    .filter(|(col, _)| (chart.range.min.col..=chart.range.max.col).contains(col))
+                    .collect();
             }
         }
         let r = order.rect(r);

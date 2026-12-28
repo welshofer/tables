@@ -352,6 +352,10 @@ Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly space
 
 Choose **X Axis Title** or **Y Axis Title** from **Axis** to name what each axis measures. Press Return to finish or Escape to cancel; an empty title removes it. Titles are copied, saved and undone with the chart.
 
+Click a series in a column, bar, line, area or scatter chart’s legend or **Data Series** list to choose its palette color, or **Automatic**. Tab and Return or VoiceOver reach the same menu; colors are copied, saved and undone, and follow their columns when columns are inserted, moved or deleted.
+
+Charts of pivot tables keep automatic series colors. Previewing data from another table uses that table’s automatic colors, just as it does after you click **Done**.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

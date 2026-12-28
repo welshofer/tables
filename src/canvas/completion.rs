@@ -1,6 +1,6 @@
 //! Text entered in a column can take the rest from a nearby text cell.
 
-use super::Canvas;
+use super::{Canvas, completion_match::Prefix};
 use crate::engine::{Format, Pos, Value, value};
 use rune::{Key, KeyEvent, LiveRegion, Tx};
 
@@ -43,8 +43,9 @@ impl Canvas {
         if total == Some(at.row) {
             return;
         }
-        let letters = prefix.chars().count();
-        let prefix = prefix.to_lowercase();
+        let Some(prefix) = Prefix::new(prefix) else {
+            return;
+        };
         let mut suffix = None;
         let mut above = t.visible_rows().filter(|&row| row < at.row).rev();
         let mut below = t.visible_rows().filter(|&row| row > at.row);
@@ -58,7 +59,10 @@ impl Canvas {
                 if !t.visible(pos) || (t.sheet.header && row == 0) || total == Some(row) {
                     continue;
                 }
-                if t.sheet.cell(pos).is_none_or(|cell| cell.is_formula()) {
+                if t.sheet
+                    .cell(pos)
+                    .is_none_or(|cell| cell.is_formula() || cell.input.starts_with('\''))
+                {
                     continue;
                 }
                 let Value::Text(text) = p.results.value(i, pos) else {
@@ -68,11 +72,8 @@ impl Canvas {
                 {
                     continue;
                 }
-                let Some((end, _)) = text.char_indices().nth(letters) else {
-                    continue;
-                };
-                if text[..end].to_lowercase() == prefix {
-                    suffix = Some(text[end..].to_string());
+                if let Some(ending) = prefix.suffix(&text) {
+                    suffix = Some(ending.to_string());
                     break;
                 }
             }

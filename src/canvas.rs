@@ -12,6 +12,7 @@ mod clipboard;
 mod columns;
 mod commands;
 mod completion;
+mod completion_match;
 mod continued;
 mod controls;
 mod custom_formats;

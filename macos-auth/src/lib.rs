@@ -2,6 +2,9 @@
 //! goes to the Desktop OAuth loopback listener, never through this bridge.
 //! It is also where the app looks at scroll events the way AppKit does.
 
+#[cfg(target_os = "macos")]
+pub mod completion;
+
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 

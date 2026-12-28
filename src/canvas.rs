@@ -137,6 +137,7 @@ struct Table {
     failed: bool,
     /// Where the groups are in its cells.
     grouped: Option<[[u32; 3]; 2]>,
+    basis: Option<pivot::drill::Basis>,
 }
 
 impl Table {
@@ -183,6 +184,7 @@ impl Table {
             pivot: None,
             failed: false,
             grouped: None,
+            basis: None,
         }
     }
 
@@ -231,6 +233,7 @@ impl Table {
             pivot,
             failed: _,
             grouped: _,
+            basis: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -286,6 +289,7 @@ impl Clone for Table {
             pivot: self.pivot.clone(),
             failed: self.failed,
             grouped: self.grouped,
+            basis: self.basis.clone(),
         }
     }
 }
@@ -593,6 +597,7 @@ struct Canvas {
     panning: bool,
     /// Whether the pointer is down on a cell or a heading.
     pressing: bool,
+    drilling: Option<pivot::drill::Target>,
     /// Where zooming began, for as long as nothing else happens.
     anchor: Option<layout::Anchor>,
     /// Where the canvas was when fingers began to scroll, whether zooming had taken it there, and
@@ -718,6 +723,7 @@ impl Canvas {
             drag_origins: vec![],
             panning: false,
             pressing: false,
+            drilling: None,
             anchor: None,
             touched: None,
             guides: vec![],
@@ -1167,6 +1173,7 @@ impl Canvas {
             || self.quick.is_some()
             || self.shortcuts.is_some()
             || !self.drag_origins.is_empty()
+            || self.drilling.is_some()
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

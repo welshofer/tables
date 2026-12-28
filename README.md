@@ -212,6 +212,8 @@ When a library opens without repairs, Tables keeps an independent last good copy
 
 Select a table, or any cell in it, and choose **Insert → Pivot Table**. A new table next to it groups the rows and sums up the numbers: a list of expenses becomes one line for each category with its total. It is always up to date, and formulas and charts can use its cells. Its own cells can’t be typed over, since they come from the source.
 
+Double-click a pivot value, or choose **Show Source Rows** in its menu, to add a table with the source records behind that group, including totals. The new table keeps their headings and formatting as values, follows the pivot’s filters and limits, and is one step to undo.
+
 Tables picks what is most likely wanted: rows for the first column that repeats itself, and sums for up to three columns of numbers. Change that in the inspector while the pivot table or one of its cells is selected:
 
 - **Add Field** beside **Rows** or **Columns** groups by another column of the source. Several of them group within each other.

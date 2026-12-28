@@ -1403,6 +1403,15 @@ fn mcp_f1_invalid_styles_no_ops_and_drafts_change_nothing() {
 }
 
 impl Window {
+    fn rename_script(&mut self) {
+        let (x, y) = self.at("script-title");
+        for _ in 0..2 {
+            self.rt.pointer_down(x, y);
+            self.rt.pointer_up(x, y);
+        }
+        self.rt.frame(FRAME);
+    }
+
     #[cfg(target_os = "macos")]
     fn finish_script(&mut self) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -2428,7 +2437,7 @@ fn script_editor_edits_finds_copies_undoes_and_reopens() {
         &e.source.text[e.source.range().0..e.source.range().1],
         "Tea"
     );
-    w.rt.click("script-name");
+    w.rename_script();
     w.shortcut('a');
     w.keys("Monthly Report");
     w.script_menu("script-copy");
@@ -2456,7 +2465,7 @@ fn script_editor_edits_finds_copies_undoes_and_reopens() {
         .iter()
         .filter_map(|(_, node)| node.label())
         .collect::<Vec<_>>();
-    assert!(labels.contains(&"JavaScript") && labels.contains(&"Copy Script"));
+    assert!(labels.contains(&"JavaScript") && labels.contains(&"Run") && labels.contains(&"Done"));
     w.press(Key::Escape);
     assert_eq!(
         w.cli(&["run", "--eval", "print('Tea');"], None).unwrap(),
@@ -2468,12 +2477,12 @@ fn script_editor_edits_finds_copies_undoes_and_reopens() {
 fn script_editor_keeps_valid_names_drafts_and_cell_selection() {
     let mut w = Window::open();
     w.script_menu("script-new");
-    w.rt.click("script-name");
+    w.rename_script();
     w.shortcut('a');
     w.keys("Report");
     w.script_menu("script-new");
     let previous_name = w.rt.state.scripts.saved[1].name.clone();
-    w.rt.click("script-name");
+    w.rename_script();
     w.shortcut('a');
     w.keys("report");
     assert!(
@@ -2740,6 +2749,144 @@ fn script_runner_agents_closing_keeps_current_partial_output_not_old_success() {
             .contains("stopped")
     );
     assert_eq!(output["running"], false);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_panel_runs_with_the_keyboard_and_shows_error_lines() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    assert!(w.rt.find("script-find").is_none());
+    w.shortcut('a');
+    w.keys("print(7);");
+    w.shortcut('r');
+    w.finish_script();
+    assert!(w.rt.state.scripts.editor.is_some());
+    assert!(
+        w.rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("7\nFinished.\n"))
+    );
+    w.shortcut('a');
+    w.keys("print('Before');\ncanvas.table('Missing');");
+    w.rt.click("script-run");
+    w.finish_script();
+    assert_eq!(
+        w.rt.state
+            .scripts
+            .editor
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .0,
+        2
+    );
+    assert!(
+        w.rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("script-output"))
+    );
+}
+
+#[test]
+fn script_panel_lists_rename_duplicate_delete_and_recover_documents() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.script_menu("script-new");
+    w.rename_script();
+    w.shortcut('a');
+    w.keys("Report\n");
+    let id = w.rt.state.scripts.saved[0].id;
+    w.menu(&format!("script-edit-{id}"), "duplicate");
+    let copy = w.rt.state.scripts.editor.as_ref().unwrap().id;
+    assert_eq!(w.rt.state.scripts.saved[1].name, "Report Copy");
+    w.menu(&format!("script-edit-{copy}"), "delete");
+    assert!(w.rt.state.scripts.saved[1].deleted);
+    w.shortcut('z');
+    assert!(!w.rt.state.scripts.saved[1].deleted);
+    w.menu(&format!("script-edit-{copy}"), "delete");
+    w.rt.click("script-done");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    w.script_menu("script-edit");
+    w.rt.click(&format!("script-recover-{copy}"));
+    assert!(!w.rt.state.scripts.saved[1].deleted);
+}
+
+#[test]
+fn script_panel_has_equal_margins_and_fills_the_available_height() {
+    for (width, height) in [(1330.0, 740.0), (740.0, 440.0)] {
+        let mut w = Window::open();
+        w.rt.set_viewport((width, height), 2.0);
+        w.rt.frame(FRAME);
+        w.script_menu("script-new");
+        let all = w.rt.elements();
+        let rect = |key| {
+            all.iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [x, y, pw, ph] = rect("script-panel");
+        assert!((x - y).abs() < 1.0 && (width - x - pw - x).abs() < 1.0);
+        assert!((height - y - ph - y).abs() < 1.0);
+        let code = rect("script-code");
+        let output = rect("script-output");
+        assert!(output[1] - (code[1] + code[3]) < 12.0);
+        assert!(output[1] + output[3] <= y + ph);
+    }
+}
+
+#[test]
+fn script_panel_delete_discards_an_empty_name_draft_and_keeps_saving() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.script_menu("script-new");
+    let id = w.rt.state.scripts.saved[0].id;
+    w.rename_script();
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    w.menu(&format!("script-edit-{id}"), "delete");
+    w.rt.click("script-done");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.state.scripts.saved[0].deleted);
+    assert_eq!(w.rt.state.scripts.saved[0].name, "Script 1");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_panel_escape_on_buttons_stops_and_output_accepts_keyboard_paging() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    w.shortcut('a');
+    w.keys("while (true) {}");
+    w.shortcut('r');
+    w.rt.update(|_, tx| tx.focus("script-stop", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.finish_script();
+    assert!(w.rt.state.scripts.editor.is_some());
+    w.rt.update(|s, tx| {
+        s.scripts.editor.as_mut().unwrap().source = TextEdit::new(format!(
+            "{}\nprint(Array.from({{length:60}}, (_,i)=>i).join('\\n'));",
+            "// Source\n".repeat(60)
+        ));
+        s.save_script(tx);
+        tx.focus_in("script-code", "input", false);
+    });
+    w.rt.frame(FRAME);
+    w.shortcut('r');
+    w.finish_script();
+    w.rt.update(|_, tx| tx.focus("script-output", true));
+    w.rt.frame(FRAME);
+    let before = w.rt.scroll_offset_f64("script-output").unwrap().1;
+    w.press(Key::PageUp);
+    assert!(before > 100.0 && w.rt.scroll_offset_f64("script-output").unwrap().1 < before);
 }
 
 #[test]

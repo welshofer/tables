@@ -31,7 +31,7 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
 // Before 17 values of pivot tables couldn't be shown as shares or comparisons.
 // Before 18 chart grid lines could not be hidden.
-pub(super) const VERSION: u32 = 18;
+pub(super) const VERSION: u32 = 19;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -479,9 +479,10 @@ impl Workspace {
             if script.id.is_nil()
                 || !ids.insert(script.id)
                 || script.name.trim().is_empty()
-                || self.scripts[..i]
-                    .iter()
-                    .any(|s| names::same(&s.name, &script.name))
+                || !script.deleted
+                    && self.scripts[..i]
+                        .iter()
+                        .any(|s| !s.deleted && names::same(&s.name, &script.name))
             {
                 return Err(invalid("Invalid or duplicate script name or ID."));
             }

@@ -54,12 +54,11 @@ pub(super) fn call(s: &mut Canvas, name: &str, args: Json, tx: &mut Tx) -> Reply
             .scripts
             .saved
             .iter()
-            .find(|script| script.id.to_string() == a.script)
+            .find(|script| !script.deleted && script.id.to_string() == a.script)
             .or_else(|| {
-                s.scripts
-                    .saved
-                    .iter()
-                    .find(|script| crate::canvas::names::same(&script.name, a.script.trim()))
+                s.scripts.saved.iter().find(|script| {
+                    !script.deleted && crate::canvas::names::same(&script.name, a.script.trim())
+                })
             })
             .ok_or(
                 "There is no saved script with that name or id. Use list_scripts to choose one.",
@@ -72,7 +71,11 @@ pub(super) fn call(s: &mut Canvas, name: &str, args: Json, tx: &mut Tx) -> Reply
     } else {
         from::<Nothing>(args)?;
         match name {
-            "list_scripts" => return Ok(json!({"scripts":s.scripts.saved})),
+            "list_scripts" => {
+                return Ok(
+                    json!({"scripts":s.scripts.saved.iter().filter(|s| !s.deleted).collect::<Vec<_>>()}),
+                );
+            }
             "stop_script" => s.stop_script(tx),
             "read_script_output" => {}
             _ => unreachable!(),

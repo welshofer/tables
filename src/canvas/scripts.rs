@@ -1,12 +1,13 @@
 //! Scripts are documents in the library, with their own text-editing undo.
 
 use super::{Canvas, names};
-use crate::theme::{Theme, font};
+use crate::theme::{Theme, font, icons};
 use crate::ui;
 use rune::{
-    El, Key, KeyEvent, ScrollSpec, TextEdit, TextHighlight, Tx, col, row, text, text_input,
+    Align, El, Key, KeyEvent, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit,
+    TextHighlight, Tx, col, icon, row, text, text_input,
 };
-use rune_kit::CodeEditor;
+use rune_kit::{CodeEditor, GutterMarker, MarkerTone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,6 +16,8 @@ pub(super) struct Script {
     pub id: Uuid,
     pub name: String,
     pub source: String,
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 pub(super) struct Editor {
@@ -23,6 +26,8 @@ pub(super) struct Editor {
     pub source: TextEdit,
     pub output: String,
     pub error: Option<(u32, String)>,
+    naming: bool,
+    finding: bool,
     query: TextEdit,
     pub(super) message: String,
 }
@@ -78,13 +83,14 @@ impl Canvas {
                     .scripts
                     .saved
                     .iter()
-                    .any(|s| names::same(&s.name, name))
+                    .any(|s| !s.deleted && names::same(&s.name, name))
             })
             .unwrap();
         let script = Script {
             id: Uuid::new_v4(),
             name,
             source: "print(canvas.name);\n".into(),
+            deleted: false,
         };
         let id = script.id;
         self.scripts.saved.push(script);
@@ -114,14 +120,19 @@ impl Canvas {
             source: TextEdit::new(&script.source),
             output: String::new(),
             error: None,
+            naming: false,
+            finding: false,
             query: TextEdit::new(""),
-            message: "Write a script, then use Copy Script to see its Terminal command.".into(),
+            message: String::new(),
         });
         tx.focus_in("script-code", "input", false);
         tx.instant();
     }
 
     pub(super) fn script_name_error(&self) -> Option<&'static str> {
+        if self.script_deleted() {
+            return None;
+        }
         let e = self.scripts.editor.as_ref()?;
         let name = e.name.text.trim();
         if name.is_empty() {
@@ -130,27 +141,41 @@ impl Canvas {
         self.scripts
             .saved
             .iter()
-            .any(|s| s.id != e.id && names::same(&s.name, name))
+            .any(|s| !s.deleted && s.id != e.id && names::same(&s.name, name))
             .then_some("That script name is already in use. Choose another name.")
     }
 
     pub(super) fn save_script(&mut self, _tx: &mut Tx) {
-        let Some(e) = &self.scripts.editor else {
+        let Some(e) = &mut self.scripts.editor else {
             return;
         };
         let Some(script) = self.scripts.saved.iter_mut().find(|s| s.id == e.id) else {
             return;
         };
+        if script.deleted {
+            return;
+        }
+        if script.source != e.source.text {
+            e.error = None;
+        }
         script.source.clone_from(&e.source.text);
         self.changed();
     }
 
     pub(super) fn commit_script_name(&mut self, tx: &mut Tx) {
-        if self.script_name_error().is_none()
+        let valid = self.script_name_error().is_none();
+        if valid
             && let Some(e) = &self.scripts.editor
-            && let Some(script) = self.scripts.saved.iter_mut().find(|s| s.id == e.id)
+            && let Some(script) = self
+                .scripts
+                .saved
+                .iter_mut()
+                .find(|s| s.id == e.id && !s.deleted)
         {
             script.name = e.name.text.trim().into();
+        }
+        if valid && let Some(e) = &mut self.scripts.editor {
+            e.naming = false;
         }
         self.save_script(tx);
     }
@@ -179,6 +204,10 @@ impl Canvas {
         tx.instant();
     }
 
+    fn dismiss_script(&mut self, tx: &mut Tx) {
+        self.script_key(&KeyEvent::from(Key::Escape), tx);
+    }
+
     pub(super) fn copy_script(&mut self, tx: &mut Tx) {
         self.commit_script_name(tx);
         if let Some(e) = &mut self.scripts.editor {
@@ -197,20 +226,163 @@ impl Canvas {
     }
 
     pub(super) fn script_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.scripts.editor.is_none() {
+        if self.scripts.editor.is_none() || self.menu.is_some() {
             return false;
         }
         match ev.key {
             #[cfg(target_os = "macos")]
-            Key::Escape if self.scripts.running() => self.stop_script(tx),
+            Key::Command('r') => self.run_script(tx),
             Key::Command('s') => self.commit_script_name(tx),
-            Key::Command('f') => tx.focus("script-find", true),
+            Key::Command('f') => {
+                self.scripts.editor.as_mut().unwrap().finding = true;
+                tx.focus("script-find", true);
+            }
+            Key::Command('z') if self.script_deleted() && tx.focused() != Some("script-find") => {
+                self.recover_script(tx)
+            }
+            Key::Enter if tx.focused() == Some("script-name") => {
+                self.commit_script_name(tx);
+                tx.focus_in("script-code", "input", false);
+            }
+            Key::Escape if self.scripts.editor.as_ref().unwrap().naming => {
+                let e = self.scripts.editor.as_mut().unwrap();
+                e.name = TextEdit::new(
+                    &self
+                        .scripts
+                        .saved
+                        .iter()
+                        .find(|s| s.id == e.id)
+                        .unwrap()
+                        .name,
+                );
+                e.naming = false;
+                tx.focus_in("script-code", "input", false);
+            }
             Key::Enter if tx.focused() == Some("script-find") => self.find_script(tx),
             Key::Command('g') => self.find_script(tx),
+            #[cfg(target_os = "macos")]
+            Key::Escape if self.scripts.running() => self.stop_script(tx),
+            Key::Escape if self.scripts.editor.as_ref().unwrap().finding => {
+                self.scripts.editor.as_mut().unwrap().finding = false;
+                tx.focus_in("script-code", "input", false);
+            }
             Key::Escape => self.close_script(tx),
             _ => return false,
         }
         true
+    }
+
+    pub(super) fn script_deleted(&self) -> bool {
+        self.scripts
+            .editor
+            .as_ref()
+            .is_some_and(|e| self.scripts.saved.iter().any(|s| s.id == e.id && s.deleted))
+    }
+
+    pub(super) fn recover_script(&mut self, tx: &mut Tx) {
+        if let Some(e) = &self.scripts.editor {
+            self.script_action(e.id, "recover", tx);
+        }
+    }
+
+    pub(super) fn script_action(&mut self, id: Uuid, action: &str, tx: &mut Tx) {
+        if self.scripts.running() {
+            return;
+        }
+        self.commit_script_name(tx);
+        let Some(i) = self.scripts.saved.iter().position(|s| s.id == id) else {
+            return;
+        };
+        if self.scripts.saved[i].deleted && action != "recover" {
+            return;
+        }
+        match action {
+            "rename" => {
+                self.edit_script(id, tx);
+                let e = self.scripts.editor.as_mut().unwrap();
+                e.naming = true;
+                e.name.set_selection(0, e.name.text.len());
+                tx.focus("script-name", false);
+            }
+            "duplicate" => {
+                let mut copy = self.scripts.saved[i].clone();
+                copy.id = Uuid::new_v4();
+                copy.deleted = false;
+                copy.name = self.copy_script_name(&copy.name);
+                let id = copy.id;
+                self.scripts.saved.push(copy);
+                self.edit_script(id, tx);
+            }
+            "delete" => {
+                self.scripts.saved[i].deleted = true;
+                self.scripts.editor.as_mut().unwrap().name =
+                    TextEdit::new(&self.scripts.saved[i].name);
+                self.scripts.editor.as_mut().unwrap().naming = false;
+                self.scripts.editor.as_mut().unwrap().message =
+                    "This script is in Recently Deleted.".into();
+            }
+            "recover" => {
+                if !self.scripts.saved[i].deleted {
+                    return;
+                }
+                if self
+                    .scripts
+                    .saved
+                    .iter()
+                    .any(|s| !s.deleted && names::same(&s.name, &self.scripts.saved[i].name))
+                {
+                    self.scripts.saved[i].name = self.copy_script_name(&self.scripts.saved[i].name);
+                }
+                self.scripts.saved[i].deleted = false;
+                if let Some(e) = self.scripts.editor.as_mut().filter(|e| e.id == id) {
+                    e.name = TextEdit::new(&self.scripts.saved[i].name);
+                    e.message.clear();
+                }
+                self.edit_script(id, tx);
+            }
+            _ => return,
+        }
+        self.changed();
+        tx.instant();
+    }
+
+    fn copy_script_name(&self, name: &str) -> String {
+        (1..)
+            .map(|n| {
+                if n == 1 {
+                    format!("{name} Copy")
+                } else {
+                    format!("{name} Copy {n}")
+                }
+            })
+            .find(|name| {
+                !self
+                    .scripts
+                    .saved
+                    .iter()
+                    .any(|s| !s.deleted && names::same(&s.name, name))
+            })
+            .unwrap()
+    }
+
+    fn script_options(&mut self, id: Uuid, tx: &mut Tx) {
+        if self.scripts.running() {
+            return;
+        }
+        self.edit_script(id, tx);
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("rename", "Rename…"))
+            .item(PopupItem::new("duplicate", "Duplicate"))
+            .item(PopupItem::new("delete", "Delete").destructive(true));
+        tx.popup_menu(
+            menu,
+            format!("script-edit-{id}"),
+            move |s: &mut Canvas, picked, tx| {
+                if let Some(picked) = picked {
+                    s.script_action(id, picked, tx);
+                }
+            },
+        );
     }
 
     fn find_script(&mut self, tx: &mut Tx) {
@@ -250,6 +422,8 @@ impl Canvas {
 
 pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     let e = s.scripts.editor.as_ref()?;
+    let id = e.id;
+    let deleted = s.script_deleted();
     let name = text_input(&e.name, font(14.0, 550.0))
         .key("script-name")
         .label("Script Name")
@@ -263,13 +437,44 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .on_input_change(Canvas::save_script)
         .on_focus_lost(Canvas::commit_script_name)
         .on_input_key(Canvas::script_key);
+    let name = if e.naming {
+        name
+    } else {
+        text(
+            s.scripts
+                .saved
+                .iter()
+                .find(|script| script.id == id)?
+                .name
+                .clone(),
+        )
+        .key("script-title")
+        .font(font(14.0, 600.0))
+        .color(t.text)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(30.0)
+        .align_y(Align::Center)
+        .truncate()
+        .on_double_press(move |s: &mut Canvas, tx: &mut Tx| s.script_action(id, "rename", tx))
+    };
     let query = text_input(&e.query, font(13.0, 400.0))
         .key("script-find")
         .label("Find in Script")
         .placeholder("Find in Script", t.muted)
         .single_line()
         .w_full()
-        .h(28.0)
+        .h(30.0)
+        .px(9.0)
+        .radius(7.0)
+        .fill(t.field)
+        .pl(30.0)
+        .child(
+            icon(&icons::SEARCH, 14.0)
+                .color(t.muted)
+                .absolute(8.0, 8.0)
+                .inert(),
+        )
         .color(t.text)
         .on_edit_opt(|s: &mut Canvas| s.scripts.editor.as_mut().map(|e| &mut e.query))
         .on_input_key(Canvas::script_key);
@@ -277,9 +482,32 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .key("script-code")
         .label("JavaScript")
         .language("javascript")
-        .height((h - 220.0).clamp(96.0, 390.0))
+        .height(
+            (h - 274.0
+                - if e.finding { 40.0 } else { 0.0 }
+                - if e.message.is_empty() { 0.0 } else { 21.0 })
+            .max(96.0),
+        )
         .indent_with_tab(false)
-        .read_only(s.scripts.running())
+        .read_only(s.scripts.running() || deleted)
+        .markers(
+            e.error
+                .as_ref()
+                .filter(|(line, _)| *line > 0)
+                .map(|(line, message)| {
+                    GutterMarker::new(
+                        "script-error",
+                        *line as usize - 1,
+                        &crate::theme::icons::CLOSE,
+                    )
+                    .tone(MarkerTone::Danger)
+                    .label(format!("Line {line}: {message}"))
+                }),
+        )
+        .text_highlights(e.error.as_ref().filter(|(line, _)| *line > 0).map(|_| {
+            let (a, b) = e.source.range();
+            TextHighlight::new(a..b, t.danger.alpha(0.2)).key("script-error-range")
+        }))
         .text_highlights({
             let (a, b) = e.source.range();
             (a != b && e.source.text.get(a..b) == Some(e.query.text.as_str()))
@@ -301,25 +529,119 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .gap(8.0)
         .items_center()
         .child(name)
-        .child(button("script-copy", "Copy Script", Canvas::copy_script))
+        .children(cfg!(target_os = "macos").then(|| {
+            let (id, title) = if s.scripts.running() {
+                ("script-stop", "Stop")
+            } else {
+                ("script-run", "Run")
+            };
+            ui::button(t, id, title)
+                .px(9.0)
+                .fill(t.accent)
+                .hover(t.accent)
+                .press(t.accent)
+                .help(if s.scripts.running() {
+                    "Stop Script"
+                } else {
+                    "Run Script (⌘R)"
+                })
+                .disabled(!s.available(id))
+                .child(text(title).font(font(12.0, 550.0)).color(t.on_accent))
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(id, tx))
+        }))
         .child(button("script-done", "Done", Canvas::close_script));
-    let mut list = col().w(140.0).min_h(0.0).scroll(ScrollSpec {
-        stick_bottom: false,
-    });
-    for script in &s.scripts.saved {
-        let id = script.id;
-        list = list.child(
-            ui::button(t, &format!("script-edit-{id}"), &script.name)
-                .disabled(s.scripts.running())
+    let mut list = col()
+        .w(150.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            row()
                 .w_full()
+                .h(28.0)
+                .items_center()
+                .child(
+                    text("Scripts")
+                        .font(font(12.0, 550.0))
+                        .color(t.muted)
+                        .grow(1.0),
+                )
+                .child(
+                    ui::button(t, "script-add", "New Script")
+                        .size(24.0, 24.0)
+                        .disabled(s.scripts.running())
+                        .child(text("+").font(font(18.0, 500.0)).color(t.text))
+                        .on_press(Canvas::new_script),
+                ),
+        );
+    for script in s.scripts.saved.iter().filter(|s| !s.deleted) {
+        let id = script.id;
+        let mut item = row()
+            .key(format!("script-edit-{id}"))
+            .role("button")
+            .label(&script.name)
+            .disabled(s.scripts.running())
+            .focusable(true)
+            .w_full()
+            .h(30.0)
+            .px(6.0)
+            .radius(6.0)
+            .items_center()
+            .hover(t.hover)
+            .press(t.press)
+            .child(
+                text(script.name.clone())
+                    .font(font(12.0, 500.0))
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.edit_script(id, tx))
+            .on_secondary_press(move |s: &mut Canvas, _: PointerPress, tx: &mut Tx| {
+                s.script_options(id, tx)
+            })
+            .child(
+                ui::icon_button(
+                    t,
+                    &format!("script-options-{id}"),
+                    "Script Options",
+                    &icons::MORE,
+                    false,
+                )
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.script_options(id, tx)),
+            );
+        if id == e.id {
+            item = item.fill(t.accent.alpha(0.15));
+        }
+        list = list.child(item);
+    }
+    if s.scripts.saved.iter().any(|s| s.deleted) {
+        list = list.child(
+            text("Recently Deleted")
+                .font(font(12.0, 500.0))
+                .color(t.muted)
+                .mt(12.0),
+        );
+        for script in s.scripts.saved.iter().filter(|s| s.deleted) {
+            let id = script.id;
+            list = list.child(
+                ui::button(
+                    t,
+                    &format!("script-recover-{id}"),
+                    &format!("Recover {}", script.name),
+                )
                 .child(
                     text(script.name.clone())
-                        .font(font(12.0, 500.0))
-                        .color(t.text)
+                        .font(font(12.0, 400.0))
+                        .color(t.muted)
+                        .w_full()
                         .truncate(),
                 )
-                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.edit_script(id, tx)),
-        );
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.script_action(id, "recover", tx)),
+            );
+        }
     }
     let body = row()
         .key("script-body")
@@ -333,25 +655,45 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(6.0)
-                .child(query)
+                .children(e.finding.then_some(query))
                 .child(code)
                 .child(
+                    col()
+                        .key("script-output")
+                        .role("region")
+                        .label("Script Output")
+                        .focusable(true)
+                        .w_full()
+                        .h(72.0)
+                        .scroll(ScrollSpec { stick_bottom: true })
+                        .child(
+                            text(if e.output.is_empty() {
+                                "Output appears here after you run the script."
+                            } else {
+                                &e.output
+                            })
+                            .font(font(12.0, 400.0).mono())
+                            .color(t.text)
+                            .wrap(),
+                        ),
+                )
+                .children((!e.message.is_empty()).then(|| {
                     text(&e.message)
                         .role("status")
                         .font(font(12.0, 400.0))
                         .color(t.muted)
-                        .wrap(),
-                ),
+                        .wrap()
+                })),
         );
-    let width = (w - 48.0).min(900.0);
+    let width = w - 128.0;
     Some(
         ui::panel(t)
             .key("script-panel")
             .role("dialog")
             .label("Scripts")
-            .absolute((w - width) / 2.0, 40.0)
-            .size(width, (h - 80.0).min(620.0))
-            .modal_tx(true, Canvas::close_script)
+            .absolute(64.0, 64.0)
+            .size(width, h - 128.0)
+            .modal_tx(true, Canvas::dismiss_script)
             .child(
                 col()
                     .w_full()

@@ -30,6 +30,8 @@ impl Job {
         let version = store.migrating_from;
         #[cfg(test)]
         let gate = store.gate.take();
+        #[cfg(test)]
+        let held = gate.is_some();
         let handle = thread::Builder::new()
             .name("canvas-save".into())
             .spawn(move || {
@@ -42,6 +44,11 @@ impl Job {
                 }
                 replace(&path, &workspace, version)
             })?;
+        // A test that doesn't hold the save back finds the file written, however busy the machine is.
+        #[cfg(test)]
+        while !held && !handle.is_finished() {
+            thread::yield_now();
+        }
         Ok(Self {
             revision: store.revision,
             pending,

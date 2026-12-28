@@ -702,6 +702,8 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "copy-link"
                             | "script-edit"
                             | "script-copy"
+                            | "script-run"
+                            | "script-stop"
                             | "paste-transposed"
                             | "paste-formats"
                     )
@@ -717,10 +719,22 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             } else {
                 &mut w
             };
-            if matches!(id.as_str(), "script-edit" | "script-copy") {
+            if matches!(
+                id.as_str(),
+                "script-edit" | "script-copy" | "script-run" | "script-stop"
+            ) {
                 w.choose("script-new");
                 if id == "script-edit" {
                     w.rt.click("script-done");
+                    w.rt.frame(FRAME);
+                }
+                #[cfg(target_os = "macos")]
+                if id == "script-stop" {
+                    w.rt.update(|s, tx| {
+                        s.scripts.editor.as_mut().unwrap().source =
+                            TextEdit::new("while (true) {}");
+                        s.run_script(tx);
+                    });
                     w.rt.frame(FRAME);
                 }
             }

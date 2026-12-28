@@ -265,6 +265,10 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Edit Script…", "script-edit", ""),
             Line,
             Do("Copy Script", "script-copy", ""),
+            #[cfg(target_os = "macos")]
+            Do("Run", "script-run", "cmd+r"),
+            #[cfg(target_os = "macos")]
+            Do("Stop", "script-stop", ""),
         ],
     ),
     ("Help", &[Do("Tables Canvas Help", "help", "")]),
@@ -771,9 +775,19 @@ impl Canvas {
             return false;
         }
         if self.scripts.editor.is_some() {
+            if self.menu.is_some() {
+                return false;
+            }
             return match id {
                 "script-new" | "script-edit" => !self.scripts.running(),
                 "script-copy" => true,
+                "script-run" => {
+                    cfg!(target_os = "macos")
+                        && !self.scripts.running()
+                        && !self.script_deleted()
+                        && self.script_name_error().is_none()
+                }
+                "script-stop" => self.scripts.running(),
                 _ => false,
             };
         }
@@ -800,7 +814,7 @@ impl Canvas {
         match id {
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
-            "script-copy" => false,
+            "script-copy" | "script-run" | "script-stop" => false,
             "paste-transposed" | "paste-formats" => {
                 cells
                     && !self.is_typing()
@@ -910,6 +924,10 @@ impl Canvas {
                 }
             }
             "script-copy" => self.copy_script(tx),
+            #[cfg(target_os = "macos")]
+            "script-run" => self.run_script(tx),
+            #[cfg(target_os = "macos")]
+            "script-stop" => self.stop_script(tx),
             "autocomplete" => self.toggle_completion(tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),

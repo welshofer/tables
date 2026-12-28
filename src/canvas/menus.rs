@@ -6,9 +6,21 @@ use super::charts::{ChartKind, words::styles};
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
-use crate::engine::{Format, HAlign, VAlign};
+use crate::engine::{Format, HAlign, Pos, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, LiveRegion, MenuItem, PopupItem, PopupMenu, Tx};
+use uuid::Uuid;
+
+#[derive(PartialEq)]
+struct CommandTarget {
+    canvas: Uuid,
+    table: Uuid,
+    at: Pos,
+    far: Option<Pos>,
+    selected: Vec<Uuid>,
+    chart: Option<Uuid>,
+    visible: bool,
+}
 
 pub(super) enum Row {
     /// Title, command and shortcut.
@@ -367,6 +379,45 @@ pub(super) fn initial() -> Vec<MenuItem<Canvas>> {
 }
 
 impl Canvas {
+    fn command_target(&self) -> CommandTarget {
+        let p = self.project();
+        CommandTarget {
+            canvas: p.id,
+            table: p.tables[p.active.0].id,
+            at: p.active.1,
+            far: p.far,
+            selected: p.selected.iter().map(|&i| p.tables[i].id).collect(),
+            chart: p.chart.map(|i| p.charts[i].id),
+            visible: p.active_visible(),
+        }
+    }
+
+    fn keep_command_target(&mut self, target: &CommandTarget, tx: &mut Tx) -> bool {
+        if *target == self.command_target() {
+            return true;
+        }
+        let message = "The selection changed. Choose the command again.";
+        self.notice = Some(message);
+        tx.announce(message, LiveRegion::Assertive);
+        false
+    }
+
+    /// Finishing an edit must not move a command onto a different selection.
+    pub(super) fn finish_command(&mut self, tx: &mut Tx) -> bool {
+        if self.pressing
+            || self.panning
+            || self.resizing.is_some()
+            || self.pull.is_some()
+            || !self.drag_origins.is_empty()
+        {
+            return false;
+        }
+        let target = self.command_target();
+        self.end_rename(true);
+        self.finish(true, tx);
+        self.keep_command_target(&target, tx)
+    }
+
     pub(super) fn toolbar_alignment(&self, width: f32) -> bool {
         let p = self.project();
         let left = if self.sidebar {
@@ -426,18 +477,7 @@ impl Canvas {
     }
 
     pub(super) fn toolbar_menu(&mut self, group: &str, tx: &mut Tx) {
-        let p = self.project();
-        let target = |p: &super::Project| {
-            (
-                p.id,
-                p.tables[p.active.0].id,
-                p.active.1,
-                p.far,
-                p.selected.clone(),
-                p.chart,
-            )
-        };
-        let captured = target(p);
+        let captured = self.command_target();
         let rows = BAR
             .iter()
             .find(|(title, _)| *title == group)
@@ -467,16 +507,8 @@ impl Canvas {
         };
         tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
             if let Some(id) = id {
-                for commit in [true, false] {
-                    if captured != target(s.project()) {
-                        let message = "The selection changed. Choose the command again.";
-                        s.notice = Some(message);
-                        tx.announce(message, LiveRegion::Assertive);
-                        return;
-                    }
-                    if commit && !matches!(id, "function" | "gather" | "reset") {
-                        s.finish(true, tx);
-                    }
+                if !s.keep_command_target(&captured, tx) {
+                    return;
                 }
                 s.act(id, tx);
                 s.go_on_typing(tx);
@@ -827,20 +859,26 @@ impl Canvas {
         }
     }
 
-    /// Runs one command, wherever it was chosen.
-    pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
+    fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
         if !self.available(id) {
             if pivot::changes_cells(id) && self.is_fixed(tx) {
-                return;
+                return false;
             }
             let reason = self.project().restructuring(id).err();
             let message =
                 reason.unwrap_or("This action isn’t available for the current selection.");
             self.notice = Some(message);
             tx.announce(message, LiveRegion::Assertive);
+            return false;
+        }
+        true
+    }
+
+    /// Runs one command, wherever it was chosen.
+    pub(super) fn act(&mut self, id: &str, tx: &mut Tx) {
+        if !self.can_act(id, tx) {
             return;
         }
-        self.notice = None;
         // Keep a cell or name being typed before anything moves, except to look around.
         let looking = matches!(
             id,
@@ -855,9 +893,11 @@ impl Canvas {
         ) || (self.wording.is_some() && styles(id))
             || (self.sizing.is_some() && matches!(id, "undo" | "redo"));
         if !looking && !id.starts_with("zoom-") {
-            self.end_rename(true);
-            self.finish(true, tx);
+            if !self.finish_command(tx) || !self.can_act(id, tx) {
+                return;
+            }
         }
+        self.notice = None;
         match id {
             "script-new" => self.new_script(tx),
             "script-edit" => {

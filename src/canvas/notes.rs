@@ -27,8 +27,9 @@ pub(super) struct Draft {
 
 impl Canvas {
     pub(super) fn begin_note(&mut self, tx: &mut Tx) {
-        self.end_rename(true);
-        self.finish(true, tx);
+        if !self.finish_command(tx) {
+            return;
+        }
         let p = self.project_mut();
         p.leave_overview();
         if !p.cells_selected() || !p.active_visible() || self.is_fixed(tx) {

@@ -478,6 +478,9 @@ impl Canvas {
         if pivot::changes_cells(id) && self.is_fixed(tx) {
             return;
         }
+        if !self.finish_command(tx) {
+            return;
+        }
         match id {
             "open-link" | "copy-link" => return self.link_action(id, tx),
             "sort-more" | "filter-more" | "header" | "header-col" | "footer" | "banded"
@@ -520,8 +523,8 @@ impl Canvas {
             "fraction" => "pattern:# ?/?",
             id => id,
         };
-        if self.wording.is_none() {
-            self.finish(true, tx);
+        if self.wording.is_none() && !self.finish_command(tx) {
+            return;
         }
         let p = self.project();
         let (i, mut pos) = p.active;
@@ -566,8 +569,8 @@ impl Canvas {
     }
 
     fn restyle_with(&mut self, change: impl Fn(&mut Style, Format), tx: &mut Tx) {
-        self.end_rename(true);
         if self.project().words().is_some() {
+            self.end_rename(true);
             return self.restyle_words(
                 |style| {
                     let format = style.format;
@@ -576,7 +579,9 @@ impl Canvas {
                 tx,
             );
         }
-        self.finish(true, tx);
+        if !self.finish_command(tx) {
+            return;
+        }
         if self.is_fixed(tx) {
             return;
         }

@@ -203,7 +203,9 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
             .child(title(label, t.text).truncate().grow(1.0))
             .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
-                s.finish(true, tx);
+                if !s.finish_command(tx) {
+                    return;
+                }
                 let p = s.project();
                 let target = (p.id, p.tables[p.active.0].id, p.range());
                 let menu = rows.iter().fold(PopupMenu::new(), |menu, row| match *row {

@@ -217,6 +217,9 @@ impl Canvas {
 
     /// Makes menus of the selected cells, with what they hold as the choices.
     pub(super) fn add_choices(&mut self, tx: &mut Tx) {
+        if !self.finish_command(tx) {
+            return;
+        }
         let p = self.project();
         let (i, _) = p.active;
         let table = &p.tables[i];
@@ -260,6 +263,9 @@ impl Canvas {
 
     /// Checkboxes in the selected cells, off where a cell is empty.
     pub(super) fn add_checkboxes(&mut self, tx: &mut Tx) {
+        if !self.finish_command(tx) {
+            return;
+        }
         let p = self.project_mut();
         let (range, table) = (p.range(), &mut p.tables[p.active.0]);
         for at in range.iter() {

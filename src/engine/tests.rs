@@ -304,6 +304,156 @@ fn fx20_known_generated_targets_are_scheduled_as_one_batch() {
 }
 
 #[test]
+fn dynamic_references_read_single_cells_and_validate_inputs() {
+    check(&[
+        ("=INDIRECT(\"B2\")", "3"),
+        ("=INDIRECT(\"R2C2\",FALSE)", "3"),
+        ("=INDIRECT(\"R[1]C[-24]\",FALSE)", "3"),
+        ("=SUM(INDIRECT(\"B2\"),INDIRECT(\"B3\"))", "13"),
+        ("=INDIRECT(\"not a cell\")", "#REF!"),
+        ("=INDIRECT(\"\")", "#REF!"),
+        ("=INDIRECT(1/0)", "#DIV/0!"),
+        ("=INDIRECT()", "#VALUE!"),
+        ("=INDIRECT(\"B2:B3\")", "#REF!"),
+        ("=INDIRECT(\"B2\",TRUE,1)", "#VALUE!"),
+        ("=INDIRECT(\"B2\",1/0)", "#DIV/0!"),
+    ]);
+}
+
+#[test]
+fn dynamic_references_wait_for_selectors_and_keep_inactive_branches_inactive() {
+    for formula in [
+        "=LAMBDA(price,price*1.2)(INDIRECT(A2))",
+        "=LAMBDA(address,INDIRECT(address)*1.2)(A2)",
+    ] {
+        let mut s = sheet(&[("A2", "B2"), ("B2", "10"), ("C2", formula)]);
+        let mut c = calc(&s);
+        assert_eq!(c.value(pos("C2")), Value::Num(12.0));
+        s.enter(pos("B2"), "20");
+        c.changed(&s, &[pos("B2")], c.moment());
+        assert_eq!(c.value(pos("C2")), Value::Num(24.0), "{formula}");
+    }
+    for (formula, expected) in [
+        ("=LET(target,INDIRECT(\"A2\"),target)", "7"),
+        ("=IFERROR(A2,INDIRECT(C1))", "7"),
+        ("=IFNA(A2,INDIRECT(C1))", "7"),
+        ("=CHOOSE(2,INDIRECT(C1),A2)", "7"),
+        ("=IFS(TRUE,A2,TRUE,INDIRECT(C1))", "7"),
+        ("=SWITCH(1,1,A2,2,INDIRECT(C1))", "7"),
+        ("=ROWS(INDIRECT(\"A1\"))", "1"),
+        ("=ROW(INDIRECT(\"A2\"))", "2"),
+        ("=INDIRECT(\"A1\")", "#CIRC!"),
+    ] {
+        let s = sheet(&[("A1", formula), ("A2", "7"), ("C1", "A1")]);
+        assert_eq!(shown(&s, "A1"), expected, "{formula}");
+    }
+    let s = sheet(&[
+        ("A1", "=INDIRECT(INDIRECT(INDIRECT(\"B1\")))"),
+        ("B1", "=\"B2\""),
+        ("B2", "=\"A2\""),
+        ("A2", "=7"),
+    ]);
+    assert_eq!(calc(&s).value(pos("A1")), Value::Num(7.0));
+}
+
+#[test]
+fn dynamic_references_joined_cycles_and_generated_ranges_are_stable() {
+    let mut s = sheet(&[
+        ("A1", "2"),
+        ("A2", "=INDIRECT(\"C1\")"),
+        ("B1", "=SUMIF(SEQUENCE(2),\">0\",A1)"),
+        ("C1", "=3"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.value(pos("B1")), Value::Num(5.0));
+    s.enter(pos("D1"), "unrelated");
+    c.changed(&s, &[pos("D1")], c.moment());
+    assert_eq!(c.values(), calc(&s).values());
+    for cells in [
+        vec![
+            ("A1", "=B1+C1"),
+            ("B1", "=IFERROR(INDIRECT(\"A1\"),7)"),
+            ("C1", "=IFERROR(INDIRECT(D1),8)"),
+            ("D1", "=\"A1\""),
+        ],
+        vec![
+            ("A1", "=INDIRECT(\"B1\")+INDIRECT(\"C1\")"),
+            ("B1", "=IFERROR(A1,7)"),
+            ("C1", "=IFERROR(A1,8)"),
+        ],
+    ] {
+        let mut s = sheet(&cells);
+        let mut c = calc(&s);
+        for at in ["A1", "B1", "C1"] {
+            assert_eq!(
+                c.value(pos(at)),
+                Value::Err(value::ErrorKind::Circular),
+                "{at}"
+            );
+        }
+        s.enter(pos("E1"), "1");
+        c.changed(&s, &[pos("E1")], c.moment());
+        assert_eq!(c.values(), calc(&s).values());
+    }
+}
+
+#[test]
+fn dynamic_references_keep_selected_price_and_discount_units() {
+    for formula in [
+        "=INDIRECT(\"B2\")",
+        "=CHOOSE(2,INDIRECT(\"B1\"),INDIRECT(\"B2\"))",
+        "=IF(FALSE,INDIRECT(\"B1\"))+INDIRECT(\"B2\")",
+    ] {
+        let s = sheet(&[("A1", formula), ("B1", "$10"), ("B2", "50%")]);
+        assert_eq!(shown(&s, "A1"), "50%", "{formula}");
+    }
+    let mut s = sheet(&[
+        ("A1", "=XLOOKUP(INDIRECT(\"D1\"),B1:B2,C1:C2)"),
+        ("B1", "Tax"),
+        ("B2", "Price"),
+        ("C1", "=5%"),
+        ("C2", "$5"),
+        ("D1", "Price"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.display(&s, pos("A1")), "$5.00");
+    s.enter(pos("D2"), "Note");
+    c.changed(&s, &[pos("D2")], c.moment());
+    assert_eq!(c.display(&s, pos("A1")), "$5.00");
+    let mut s = sheet(&[
+        ("A2", "Lee"),
+        ("B2", "Acme"),
+        ("C2", "$8"),
+        ("D2", "Flat"),
+        ("E2", "F2"),
+        ("F2", "$5"),
+        ("G2", "=XLOOKUP(A2,B2,C2,IF(D2=\"Rate\",5%,INDIRECT(E2)))"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.display(&s, pos("G2")), "$5.00");
+    s.enter(pos("D2"), "Rate");
+    c.changed(&s, &[pos("D2")], c.moment());
+    assert_eq!(c.display(&s, pos("G2")), "5%");
+    check(&[("=CHOOSE(2,INDIRECT(\"C2\"),INDIRECT(\"B2\"))", "3")]);
+}
+
+#[test]
+fn dynamic_references_batch_large_determined_ranges() {
+    let mut s = sheet(&[
+        ("A1", "=SUMPRODUCT(B2:K1001,L2:U1001)+INDIRECT(\"V1\")"),
+        ("V1", "0"),
+    ]);
+    for row in 1..=1000 {
+        for col in 1..=20 {
+            s.enter(Pos::new(col, row), "=1");
+        }
+    }
+    let c = calc(&s);
+    assert_eq!(c.value(pos("A1")), Value::Num(10_000.0));
+    assert!(c.evaluated <= 20_002, "{} evaluations", c.evaluated);
+}
+
+#[test]
 fn address_text_functions_cover_modes_limits_and_wrong_arguments() {
     check(&[
         ("=ADDRESS(2,3)", "$C$2"),

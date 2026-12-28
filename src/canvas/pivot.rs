@@ -693,11 +693,9 @@ impl Made {
             wrap: true,
             ..Style::default()
         };
-        let filled = t
-            .sheet
-            .cells()
-            .iter()
-            .filter(|(_, cell)| !cell.input.is_empty());
+        let filled = t.sheet.cells().iter().filter(|(at, cell)| {
+            at.col < t.cols.min(room) && at.row < t.rows && !cell.input.is_empty()
+        });
         let missing = |at| (at, written(&Value::Err(ErrorKind::NA), Style::default()));
         let mut cells: BTreeMap<_, _> = filled.map(|(at, _)| missing(*at)).collect();
         cells.insert(Pos::new(0, 0), written(&Value::text(text), style));
@@ -1525,9 +1523,16 @@ impl Project {
         let tables = 0..self.tables.len();
         let sources: Vec<_> = tables.clone().map(|i| self.pivot_source(i)).collect();
         let pivots: Vec<_> = tables.filter(|&i| sources[i].is_some()).collect();
-        let reads = |i: usize, input: &str| {
-            let refs = names::value_references(input).into_iter();
-            refs.filter_map(move |r| Some((r.source(&self.tables, i)?, r.reference.rect())))
+        let reads = |i: usize, at: Pos, input: &str| {
+            self.results
+                .dynamic_reads(i, at)
+                .unwrap_or_else(|| {
+                    names::value_references(input)
+                        .into_iter()
+                        .filter_map(|r| Some((r.source(&self.tables, i)?, r.reference.rect())))
+                        .collect()
+                })
+                .into_iter()
         };
         // What each formula reads counts as it stands there, inside of a table or not, since
         // pivot tables grow and shrink.
@@ -1539,8 +1544,9 @@ impl Project {
             }
         }
         // Without any that reads a pivot table, which is how it is most often, none leads back.
-        let mut others = formulas.iter().filter(|(_, input)| input.contains("::"));
-        if !others.any(|((i, _), input)| reads(*i, input).any(|(t, _)| sources[t].is_some())) {
+        let mut others = formulas.iter();
+        if !others.any(|((i, at), input)| reads(*i, *at, input).any(|(t, _)| sources[t].is_some()))
+        {
             formulas.clear();
         }
         // The columns that a pivot table reads, without a footer.
@@ -1575,7 +1581,7 @@ impl Project {
                     let rows = (i, Pos::new(col, r.min.row))..=(i, Pos::new(col, r.max.row));
                     let found: Vec<_> = left.range(rows).map(|(at, _)| *at).collect();
                     for at in found {
-                        todo.extend(left.remove(&at).into_iter().flat_map(|f| reads(i, f)));
+                        todo.extend(left.remove(&at).into_iter().flat_map(|f| reads(i, at.1, f)));
                     }
                 }
             }
@@ -1601,12 +1607,12 @@ impl Project {
                     .follow_headings(headings);
             }
         }
-        let circular = self.circular();
+        let mut circular = self.circular();
         let pivots = 0..self.tables.len();
         let pivots: Vec<_> = pivots.filter(|&i| self.tables[i].pivot.is_some()).collect();
         let before: Vec<_> = pivots.iter().map(|&i| self.tables[i].clone()).collect();
         // One round for each that reads another one, and one to see that all is done.
-        for _ in 0..=pivots.len() {
+        for _ in 0..=pivots.len() + 1 {
             let mut changed = false;
             for (&i, before) in pivots.iter().zip(&before) {
                 let Some(source) = self.pivot_source(i) else {
@@ -1626,7 +1632,17 @@ impl Project {
                     false => self.summary_of(source, i, room),
                 };
                 self.tables[i].failed = made.is_err();
-                let made = made.unwrap_or_else(|why| Made::message(&why, before, room));
+                let made = made.unwrap_or_else(|why| {
+                    let mut size = before.clone();
+                    if circular.contains(&i) {
+                        for (at, cell) in self.tables[i].sheet.cells() {
+                            size.sheet.put(*at, cell.clone());
+                        }
+                        size.cols = size.cols.max(self.tables[i].cols);
+                        size.rows = size.rows.max(self.tables[i].rows);
+                    }
+                    Made::message(&why, &size, room)
+                });
                 changed |= self.tables[i].refill(made);
                 // As the fields are now, which these cells come from.
                 let t = &mut self.tables[i];
@@ -1637,6 +1653,7 @@ impl Project {
                 break;
             }
             self.results.again(&self.tables);
+            circular = self.circular();
         }
         for (i, before) in pivots.into_iter().zip(before) {
             self.settle(i, before.groups());

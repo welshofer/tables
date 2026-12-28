@@ -128,6 +128,9 @@ fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
             let Some(f) = functions::find(n) else {
                 return false;
             };
+            if n == "INDIRECT" {
+                return false;
+            }
             let fields = f
                 .args
                 .split(',')

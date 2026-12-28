@@ -14,6 +14,7 @@ use super::{
 pub(crate) struct References {
     pub inputs: BTreeMap<Pos, Rc<str>>,
     pub bands: Vec<Rect>,
+    pub tables: Vec<(String, Rect)>,
     pub reads: BTreeMap<Pos, Vec<Rect>>,
 }
 

@@ -172,6 +172,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "IFNA" "value, fallback" "Replaces #N/A";
     "IFS" "condition, value, …" "The first value whose condition is true";
     "INDEX" "range, row, [column]" "The cell at a position, or a whole row or column with zero";
+    "INDIRECT" "address, [a1]" "Reads one cell by its address. INDIRECT(“Revenue::B2”) reads B2 in Revenue; text does not follow renames or inserted rows.";
     "INT" "number" "Rounds down to a whole number";
     "INTERCEPT" "y_range, x_range" "Where the closest straight line crosses zero";
     "IPMT" "rate, period, periods, present_value, [future_value], [at_start]" "Interest in one payment";
@@ -1233,6 +1234,12 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
             args: &cached,
         }
         .conditional_result(name);
+    }
+    if name == "XLOOKUP" {
+        return words::xlookup(&Args {
+            env: &env,
+            args: &cached,
+        });
     }
     let value = call(&env, name, &cached)?;
     let format = env.format_of(&Expr::Call(name.into(), cached));

@@ -1,9 +1,14 @@
 //! Keep the reads that are known before a formula needs an unfinished value.
 
-use super::{parse::Expr, refs::Rect};
+use super::{
+    eval::{Env, Res},
+    parse::Expr,
+    refs::Rect,
+    value::ErrorKind,
+};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
 };
 
 #[derive(Default)]
@@ -12,6 +17,7 @@ pub(crate) struct Trace {
     pub(super) pending: Cell<u64>,
     reads: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
     certain: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
+    ranges: RefCell<BTreeMap<usize, Res<Rect>>>,
 }
 
 impl Trace {
@@ -57,11 +63,29 @@ impl Trace {
             .map(|(min, max)| Rect::new(min, max))
             .collect()
     }
+
+    pub(super) fn resolve(&self, env: &Env<'_>, e: &Expr, args: &[Expr]) -> Res<Rect> {
+        let key = e as *const Expr as usize;
+        if !self.reading.get()
+            && let Some(r) = self.ranges.borrow().get(&key).copied()
+        {
+            return r;
+        }
+        let r = super::indirect::range(env, args);
+        if self.pending.get() > 0 {
+            return Err(ErrorKind::Value);
+        }
+        self.ranges.borrow_mut().insert(key, r);
+        r
+    }
 }
 
 pub(super) fn dynamic(e: &Expr) -> bool {
     match e {
         Expr::Call(name, args) => {
+            if name == "INDIRECT" {
+                return true;
+            }
             let shape = match name.as_str() {
                 "SUMIF" | "AVERAGEIF" => Some(0),
                 "LOOKUP" => Some(1),
@@ -72,6 +96,7 @@ pub(super) fn dynamic(e: &Expr) -> bool {
         }
         Expr::Neg(e) | Expr::Plus(e) | Expr::Percent(e) => dynamic(e),
         Expr::Binary(_, a, b) => dynamic(a) || dynamic(b),
+        Expr::Apply(callee, args) => dynamic(callee) || args.iter().any(dynamic),
         _ => false,
     }
 }

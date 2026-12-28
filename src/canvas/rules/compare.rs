@@ -7,6 +7,7 @@ pub(in crate::canvas) struct Comparison<'a> {
     test: Test,
     values: &'a [String],
     numbers: [Option<f64>; 2],
+    dates: Option<(f64, f64)>,
 }
 
 impl<'a> Comparison<'a> {
@@ -15,12 +16,21 @@ impl<'a> Comparison<'a> {
             test,
             values,
             numbers: [0, 1].map(|i| values.get(i).and_then(|s| number(s))),
+            dates: test
+                .relative()
+                .then(|| super::dates::bounds(test, values, super::dates::now()))
+                .flatten(),
         }
     }
 
     pub(in crate::canvas) fn needs_text(&self) -> bool {
         match self.test {
-            Test::More
+            Test::Today
+            | Test::ThisWeek
+            | Test::ThisMonth
+            | Test::ThisYear
+            | Test::LastDays
+            | Test::More
             | Test::AtLeast
             | Test::Less
             | Test::AtMost
@@ -32,6 +42,9 @@ impl<'a> Comparison<'a> {
     }
 
     pub(in crate::canvas) fn passes(&self, value: &Value, shown: &str) -> bool {
+        if self.test.relative() {
+            return matches!((value, self.dates), (Value::Num(n), Some((start, end))) if *n >= start && *n < end);
+        }
         let n = match value {
             Value::Num(n) => Some(*n),
             _ => None,

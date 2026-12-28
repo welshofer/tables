@@ -8,12 +8,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The rows a table shows: those that pass the test of every column that has one.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(from = "Saved")]
 pub(super) struct Filter {
     columns: Vec<(u32, Keep)>,
     #[serde(skip)]
     pub(super) hidden: Vec<bool>,
+}
+
+// Recomputed visibility is not a new user action.
+impl PartialEq for Filter {
+    fn eq(&self, other: &Self) -> bool {
+        self.columns == other.columns
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

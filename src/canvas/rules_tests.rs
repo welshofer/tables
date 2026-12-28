@@ -16,6 +16,204 @@ impl Window {
     }
 }
 
+fn relative_dates(s: &mut Canvas) {
+    let p = s.project_mut();
+    let t = &mut p.tables[0];
+    t.sheet.clear(Rect::new(Pos::new(0, 0), Pos::new(3, 5)));
+    t.footer = true;
+    for (row, input) in [
+        "Due",
+        "2024-02-29",
+        "2024-02-28",
+        "2024-03-01",
+        "2024-02-29 23:59:59",
+        "Total",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t.sheet.enter(Pos::new(0, row as u32), input);
+    }
+    p.recalculate();
+}
+
+#[test]
+fn tb6a_today_filters_and_highlights_save_undo_and_roll_over_at_midnight() {
+    let _clock = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| relative_dates(s));
+    w.rt.click("table-0-A2");
+    w.rt.update(|s, tx| s.act("filter-more", tx));
+    w.rt.click("filter-test");
+    w.pick("Today");
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("filter-add")));
+    w.press(Key::Enter);
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(t.visible_rows().collect::<Vec<_>>(), vec![0, 1, 4, 5]);
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.active = (0, Pos::new(0, 1));
+        p.far = Some(Pos::new(0, 4));
+        s.act("highlight", tx);
+    });
+    w.rt.click("rule-test");
+    w.pick("Today");
+    w.press(Key::Enter);
+    assert_eq!(w.fill(Pos::new(0, 1)), Some(Tint::Red));
+    assert_eq!(w.fill(Pos::new(0, 4)), Some(Tint::Red));
+    assert_eq!(w.fill(Pos::new(0, 2)), None);
+    w.shortcut('z');
+    assert!(w.rules().is_empty());
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.update(|s, tx| {
+        tx.blur();
+        s.act("highlight", tx);
+    });
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("rule-add")));
+    w.press(Key::Enter);
+    assert_eq!(w.rules().len(), 2);
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.act("filter-more", tx));
+    w.rt.frame(FRAME);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("filter-add")));
+    w.press(Key::Escape);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.rules()[0].test, Test::Today);
+    let _next = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+    w.rt.frame(65.0);
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(t.visible_rows().collect::<Vec<_>>(), vec![0, 3, 5]);
+    assert_eq!(w.fill(Pos::new(0, 3)), Some(Tint::Red));
+    assert_eq!(w.fill(Pos::new(0, 1)), None);
+}
+
+#[test]
+fn tb6a_last_days_validates_whole_days_and_includes_the_entire_last_day() {
+    let _clock = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+    let mut w = Window::open();
+    w.rt.update(|s, _| relative_dates(s));
+    w.rt.click("table-0-A2");
+    w.rt.update(|s, tx| s.act("filter-more", tx));
+    w.rt.click("filter-test");
+    w.pick("In the Last Days");
+    w.keys("0\n");
+    assert!(w.rt.state.notice.is_some());
+    assert!(w.rt.state.project().tables[0].filter.is_none());
+    w.shortcut('a');
+    w.keys("2\n");
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2, 4, 5]
+    );
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Days"))
+    );
+    w.rt.update(|s, tx| s.act("filter-more", tx));
+    w.rt.click("filter-value-0");
+    w.shortcut('a');
+    w.keys("1\n");
+    let _next = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+    w.rt.frame(65.0);
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>(),
+        vec![0, 3, 5]
+    );
+}
+
+#[test]
+fn tb6a_exact_text_matches_leading_zeroes_in_filters_and_highlights() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.footer = true;
+        for (row, value) in ["Code", "'005", "5", "'00", "50", "Total"]
+            .into_iter()
+            .enumerate()
+        {
+            t.sheet.enter(Pos::new(0, row as u32), value);
+        }
+        p.recalculate();
+    });
+    w.rt.click("table-0-A2");
+    w.rt.update(|s, tx| s.act("filter-more", tx));
+    w.rt.click("filter-test");
+    w.pick("Matches Exactly");
+    w.keys("005\n");
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>(),
+        vec![0, 1, 5]
+    );
+    w.rt.update(|s, tx| s.act("highlight", tx));
+    w.rt.click("rule-test");
+    w.pick("Matches Exactly");
+    w.keys("005\n");
+    assert_eq!(w.fill(Pos::new(0, 1)), Some(Tint::Red));
+    assert_eq!(w.fill(Pos::new(0, 2)), None);
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        for (row, value) in [(1, "'Ab005"), (2, "'AB005"), (3, "'Ab005 ")] {
+            p.tables[0].sheet.enter(Pos::new(0, row), value);
+        }
+        p.clear_filter(0);
+        p.recalculate();
+        p.active = (0, Pos::new(0, 1));
+        s.act("filter-more", tx);
+    });
+    w.rt.click("filter-test");
+    w.pick("Matches Exactly");
+    for (typed, row) in [("Ab005", 1), ("Ab005 ", 3)] {
+        w.rt.click("filter-value-0");
+        w.shortcut('a');
+        w.keys(&format!("{typed}\n"));
+        assert_eq!(
+            w.rt.state.project().tables[0]
+                .visible_rows()
+                .collect::<Vec<_>>(),
+            vec![0, row, 5]
+        );
+    }
+}
+
+#[test]
+fn tb6a_midnight_waits_for_an_order_edit_to_finish_or_cancel() {
+    for commit in [true, false] {
+        let _clock = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+        let mut w = Window::open();
+        w.rt.update(|s, _| relative_dates(s));
+        w.rt.click("table-0-A2");
+        w.rt.update(|s, tx| s.act("filter-more", tx));
+        w.rt.click("filter-test");
+        w.pick("Today");
+        w.rt.click("filter-add");
+        w.rt.update(|s, tx| {
+            s.project_mut().active = (0, B2);
+            s.begin(Place::Cell, None, tx);
+        });
+        w.keys("Updated Order");
+        let _next = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+        w.rt.frame(65.0);
+        w.press(if commit { Key::Enter } else { Key::Escape });
+        w.rt.frame(1.1);
+        let t = &w.rt.state.project().tables[0];
+        assert_eq!(t.sheet.input(B2), if commit { "Updated Order" } else { "" });
+        assert_eq!(t.sheet.input(Pos::new(1, 0)), "");
+        assert_eq!(t.visible_rows().collect::<Vec<_>>(), vec![0, 3, 5]);
+    }
+}
+
 #[test]
 fn a_rule_made_in_the_inspector_colors_cells_and_follows_its_rows() {
     let file = persistence_tests::Workspace::new();

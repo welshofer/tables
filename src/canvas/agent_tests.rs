@@ -562,6 +562,60 @@ fn mcp_mc7_bad_audit_files_are_kept_and_data_changes_still_succeed() {
 }
 
 #[test]
+fn tb6a_agents_use_calendar_week_month_year_and_last_days() {
+    let _clock = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+    let mut w = Window::open();
+    let rows = json!([
+        ["Due"],
+        ["2024-02-01"],
+        ["2024-02-29 23:59:59"],
+        ["2024-03-01"],
+        ["2024-02-25"],
+        ["2024-02-24"],
+        ["2024-01-01"],
+        ["2023-12-31"]
+    ]);
+    w.agent("create_table", json!({"name": "Dates", "rows": rows}))
+        .unwrap();
+    for (test, values, seen) in [
+        (rules::Test::Today, vec![], vec![0, 2]),
+        (rules::Test::ThisWeek, vec![], vec![0, 2, 3, 4]),
+        (rules::Test::ThisMonth, vec![], vec![0, 1, 2, 4, 5]),
+        (rules::Test::ThisYear, vec![], vec![0, 1, 2, 3, 4, 5, 6]),
+        (rules::Test::LastDays, vec!["5"], vec![0, 2, 4]),
+    ] {
+        let args =
+            json!({"table": "Dates", "filters": [{"column": "A", "test": test, "values": values}]});
+        w.agent("filter_table", args).unwrap();
+        assert_eq!(
+            w.rt.state.project().tables[2]
+                .visible_rows()
+                .collect::<Vec<_>>(),
+            seen
+        );
+    }
+    let before = w.rt.state.project().tables[2].clone();
+    for value in ["0", "-1", "1.5", "$5", "36501"] {
+        let args = json!({"table": "Dates", "filters": [{"column": "A", "test": "LastDays", "values": [value]}]});
+        assert!(w.agent("filter_table", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+    }
+    let _next = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+    w.rt.frame(65.0);
+    w.shortcut('z');
+    let keep = &w.rt.state.project().tables[2]
+        .filter
+        .as_ref()
+        .unwrap()
+        .columns()[0]
+        .1;
+    assert!(matches!(
+        keep,
+        filters::Keep::Rule(rules::Test::ThisYear, _)
+    ));
+}
+
+#[test]
 fn mcp_mc6_permissions_filter_tools_and_gate_the_real_call_path() {
     let file = super::persistence_tests::Workspace::new();
     let mut w = file.open();

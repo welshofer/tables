@@ -28,7 +28,7 @@ pub(super) fn tools() -> Vec<Json> {
                 "table": {"type": "string"},
                 "filters": {"type": "array", "items": {"type": "object", "properties": {
                     "column": {"type": "string", "description": "Column heading or letter. Use column:B if a heading conflicts with a letter."},
-                    "test": {"enum": Test::ALL.map(|(test, _)| test), "description": "Omit for an exact list of displayed values. Between and Outside need two values; Empty and Filled none; other tests one."},
+                    "test": {"enum": Test::ALL.map(|(test, _)| test), "description": "Omit for an exact list of displayed values. Between and Outside need two values; Empty, Filled, Today, ThisWeek, ThisMonth and ThisYear need none; LastDays needs a whole number of days; other tests one."},
                     "values": {"type": "array", "items": {"type": "string"}, "maxItems": 100, "description": "Displayed choices, or comparison inputs such as 100, $5 or 2026-03-01."}
                 }, "required": ["column", "values"], "additionalProperties": false}}
             }),

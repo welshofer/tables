@@ -1,6 +1,7 @@
 //! Cells that stand out by themselves: rules that color cells whose value passes a test.
 
 mod compare;
+pub(super) mod dates;
 pub(super) use compare::Comparison;
 
 use super::{Canvas, Table, charts};
@@ -35,13 +36,19 @@ pub(super) enum Test {
     Lacks,
     Starts,
     Ends,
+    Exact,
     Empty,
     Filled,
+    Today,
+    ThisWeek,
+    ThisMonth,
+    ThisYear,
+    LastDays,
 }
 
 impl Test {
     /// With the words the inspector uses, in its order. A line goes before the text tests.
-    pub(super) const ALL: [(Self, &'static str); 14] = [
+    pub(super) const ALL: [(Self, &'static str); 20] = [
         (Self::More, "Greater than"),
         (Self::AtLeast, "At least"),
         (Self::Less, "Less than"),
@@ -50,12 +57,18 @@ impl Test {
         (Self::Outside, "Not between"),
         (Self::Is, "Equal to"),
         (Self::IsNot, "Not equal to"),
+        (Self::Exact, "Matches Exactly"),
         (Self::Contains, "Contains"),
         (Self::Lacks, "Doesn’t contain"),
         (Self::Starts, "Starts with"),
         (Self::Ends, "Ends with"),
         (Self::Empty, "Is empty"),
         (Self::Filled, "Isn’t empty"),
+        (Self::Today, "Today"),
+        (Self::ThisWeek, "This Week"),
+        (Self::ThisMonth, "This Month"),
+        (Self::ThisYear, "This Year"),
+        (Self::LastDays, "In the Last Days"),
     ];
 
     fn title(self) -> &'static str {
@@ -66,7 +79,12 @@ impl Test {
     /// How many values it compares with.
     pub(super) fn values(self) -> usize {
         match self {
-            Self::Empty | Self::Filled => 0,
+            Self::Empty
+            | Self::Filled
+            | Self::Today
+            | Self::ThisWeek
+            | Self::ThisMonth
+            | Self::ThisYear => 0,
             Self::Between | Self::Outside => 2,
             _ => 1,
         }
@@ -75,6 +93,13 @@ impl Test {
     fn numeric(self) -> bool {
         use Test::{AtLeast, AtMost, Between, Less, More, Outside};
         matches!(self, More | AtLeast | Less | AtMost | Between | Outside)
+    }
+
+    pub(super) fn relative(self) -> bool {
+        matches!(
+            self,
+            Self::Today | Self::ThisWeek | Self::ThisMonth | Self::ThisYear | Self::LastDays
+        )
     }
 }
 
@@ -105,6 +130,12 @@ fn number(typed: &str) -> Option<f64> {
 
 /// Whether a cell passes a test against these values, given as someone typed them.
 pub(super) fn passes(test: Test, values: &[String], value: &Value, shown: &str) -> bool {
+    if test == Test::Exact {
+        return values.first().is_some_and(|text| text == shown);
+    }
+    if test.relative() {
+        return Comparison::new(test, values).passes(value, shown);
+    }
     let n = match value {
         Value::Num(n) => Some(*n),
         _ => None,
@@ -138,12 +169,28 @@ pub(super) fn passes(test: Test, values: &[String], value: &Value, shown: &str) 
         Test::Lacks => !part.is_empty() && !contains(&text, &part),
         Test::Starts => !part.is_empty() && text.starts_with(&part),
         Test::Ends => !part.is_empty() && text.ends_with(&part),
+        Test::Exact => unreachable!(),
         Test::Empty => text.is_empty(),
         Test::Filled => !text.is_empty(),
+        Test::Today | Test::ThisWeek | Test::ThisMonth | Test::ThisYear | Test::LastDays => {
+            unreachable!()
+        }
     }
 }
 
 pub(super) fn describe(test: Test, values: &[String]) -> String {
+    if test == Test::Exact {
+        return format!(
+            "Matches Exactly “{}”",
+            values.first().map_or("", String::as_str)
+        );
+    }
+    if test == Test::LastDays {
+        return format!(
+            "In the Last {} Days",
+            values.first().map_or("", String::as_str)
+        );
+    }
     format!("{} {}", test.title(), values.join(" and "))
         .trim()
         .into()
@@ -240,9 +287,20 @@ impl Draft {
     /// The test and its values, or what is missing.
     pub(super) fn read(&self) -> Result<(Test, Vec<String>), &'static str> {
         let values = self.values.iter().take(self.test.values());
-        let values: Vec<_> = values.map(|v| v.text.trim().to_owned()).collect();
+        let values: Vec<_> = values
+            .map(|v| {
+                if self.test == Test::Exact {
+                    v.text.to_string()
+                } else {
+                    v.text.trim().to_owned()
+                }
+            })
+            .collect();
         if values.iter().any(String::is_empty) {
             return Err("Type what to compare the cells with.");
+        }
+        if self.test == Test::LastDays && dates::days(&values).is_none() {
+            return Err("Enter a whole number of days from 1 to 36,500.");
         }
         if self.test.numeric() && values.iter().any(|v| number(v).is_none()) {
             return Err("Type a number, an amount or a date.");
@@ -279,7 +337,7 @@ impl Draft {
                 let menu = Test::ALL.iter().enumerate();
                 let menu = menu.fold(PopupMenu::new(), |menu, (n, &(kind, title))| {
                     let menu = match n {
-                        8 | 12 => menu.separator(),
+                        8 | 13 | 15 => menu.separator(),
                         _ => menu,
                     };
                     menu.item(PopupItem::new(title, title).checked(kind == test))
@@ -294,14 +352,20 @@ impl Draft {
                             let draft = of(s);
                             draft.origin = Some(canvas);
                             draft.test = *test;
-                            tx.focus(format!("{name}-value-0"), false);
+                            draft.focus(name, tx);
                             tx.instant();
                         }
                     },
                 );
             });
         let fields = (0..test.values()).map(|n| {
-            let label = if n == 0 { "Value" } else { "And" };
+            let label = if test == Test::LastDays {
+                "Days"
+            } else if n == 0 {
+                "Value"
+            } else {
+                "And"
+            };
             text_input(&self.values[n], font(12.0, 400.0))
                 .key(format!("{name}-value-{n}"))
                 .label(label)
@@ -328,6 +392,13 @@ impl Draft {
                 })
         });
         [choose, row().w_full().gap(6.0).children(fields)]
+    }
+
+    pub(super) fn focus(&self, name: &str, tx: &mut Tx) {
+        let empty = self.test.values() == 0;
+        let field = if empty { "add" } else { "value-0" };
+        tx.scroll_into_view(format!("{name}-{field}"));
+        tx.focus(format!("{name}-{field}"), empty);
     }
 }
 
@@ -370,7 +441,7 @@ impl Canvas {
     pub(super) fn show_rules(&mut self, tx: &mut Tx) {
         (self.inspector, self.organizing) = (true, true);
         tx.scroll_into_view("rule-add");
-        tx.focus("rule-value-0", false);
+        self.draft.focus("rule", tx);
         tx.instant();
     }
 
@@ -395,6 +466,8 @@ impl Canvas {
         });
         self.draft = Draft::of(test, &[]);
         self.notice = None;
+        tx.scroll_into_view("rule-add");
+        tx.focus("rule-add", true);
         self.changed();
         tx.instant();
     }
@@ -458,7 +531,17 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
                 tx.instant();
             })
     });
-    let add = finish(t, "rule-add", "Add Rule").on_press(Canvas::add_rule);
+    let add = finish(t, "rule-add", "Add Rule")
+        .on_press(Canvas::add_rule)
+        .on_key(|s: &mut Canvas, ev, tx| {
+            if ev.mods == rune::Mods::default()
+                && (ev.key == Key::Enter || matches!(&ev.key, Key::Text(t) if t == " "))
+            {
+                s.add_rule(tx);
+                return true;
+            }
+            false
+        });
     col()
         .w_full()
         .gap(6.0)

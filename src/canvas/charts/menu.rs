@@ -16,7 +16,9 @@ impl Canvas {
         if p != self.current {
             self.switch_project(p, tx);
         }
-        self.select_chart(i, tx);
+        if self.project().chart != Some(i) {
+            self.select_chart(i, tx);
+        }
         let words = self.project().charts[i].kind == ChartKind::Text;
         let edit = if words { "Edit Text" } else { "Edit Data" };
         let menu = PopupMenu::new().item(PopupItem::new("edit-object", edit));
@@ -29,6 +31,7 @@ impl Canvas {
             .separator()
             .item(PopupItem::new("duplicate", "Duplicate"))
             .item(PopupItem::new("delete", "Delete").destructive(true));
+        let menu = super::super::layers::menu(self, menu);
         tx.popup_menu(menu, at, move |s: &mut Canvas, picked, tx| {
             let Some(picked) = picked else { return };
             let Some((p, i)) = s.object_at(project, chart, true, tx) else {
@@ -45,7 +48,7 @@ impl Canvas {
             }
             if picked == "delete" {
                 s.select_chart(i, tx);
-            } else {
+            } else if !super::super::layers::named(picked) || s.project().chart != Some(i) {
                 s.open_object(project, chart, true, tx);
             }
             match picked {
@@ -54,8 +57,10 @@ impl Canvas {
                 "rename-chart" => s.rename(Rename::Chart(i), tx),
                 "duplicate" => s.duplicate_objects(tx),
                 "delete" => s.remove_chart(tx),
+                id if super::super::layers::named(id) => s.act(id, tx),
                 _ => {}
             }
+            s.go_on_typing(tx);
         });
     }
 
@@ -73,7 +78,9 @@ impl Canvas {
             self.switch_project(p, tx);
         }
         if chart {
-            self.open_object(project, id, true, tx);
+            if self.project().chart != Some(i) || self.wording.is_none() {
+                self.open_object(project, id, true, tx);
+            }
             self.chart_menu(project, id, format!("chart-{i}"), tx);
         } else {
             let selected = self.project().selected.clone();

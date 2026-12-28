@@ -191,7 +191,7 @@ impl Project {
         }
         c.position.set(self.place_object(room, viewport));
         let i = self.charts.len();
-        self.charts.push(c);
+        self.push_chart(c);
         i
     }
 
@@ -692,14 +692,12 @@ fn message(card: El, t: &Theme, [w, h]: [f32; 2], label: &str) -> El {
     )
 }
 
-pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
+pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
     let p = s.project();
     (0..p.charts.len())
-        .filter(|&i| p.chart != Some(i))
-        .chain(p.chart)
         .map(|i| {
             if p.charts[i].kind == ChartKind::Text {
-                return words::view(s, t, i);
+                return (p.charts[i].id, words::view(s, t, i));
             }
             let source = source(s, i);
             let chart = &p.charts[i];
@@ -751,7 +749,10 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<El> {
                     "Source deleted. Choose a new data range.",
                 ),
             };
-            resize::handles(card, t, i, chart.size, selected, false)
+            (
+                chart.id,
+                resize::handles(card, t, i, chart.size, selected, false),
+            )
         })
         .collect()
 }

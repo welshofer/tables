@@ -451,3 +451,142 @@ fn duplicate_and_arrow_keys_work_on_whole_tables_and_charts() {
         charts::ChartKind::Scatter
     );
 }
+
+impl Window {
+    fn layered() -> Self {
+        let mut w = Self::open();
+        w.act("add-chart");
+        w.act("add-text");
+        w.keys("Note\x1b");
+        let p = w.rt.state.project();
+        for table in &p.tables {
+            table.position.set([100.0, 100.0]);
+        }
+        for chart in &p.charts {
+            chart.position.set([100.0, 100.0]);
+        }
+        p.pan_to([layout::EDGE; 2]);
+        w.rt.frame(FRAME);
+        w
+    }
+}
+
+#[test]
+fn object_layers_front_back_change_hit_targets_and_undo() {
+    let mut w = Window::layered();
+    let point = w.at("chart-1");
+    w.act("send-back");
+    w.rt.pointer_down(point.0, point.1);
+    w.rt.pointer_up(point.0, point.1);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().chart, Some(0));
+    w.rt.click("jump-table-0");
+    w.act("bring-front");
+    let point = w.at("table-0-title");
+    w.rt.pointer_down(point.0, point.1);
+    w.rt.pointer_up(point.0, point.1);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().selected, [0]);
+    w.shortcut('z');
+    w.rt.pointer_down(point.0, point.1);
+    w.rt.pointer_up(point.0, point.1);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().chart, Some(0));
+}
+
+#[test]
+fn object_layers_one_step_shortcut_and_table_group_menu_preserve_order() {
+    use layers::Layer;
+    let mut w = Window::layered();
+    let p = w.rt.state.project();
+    let (a, b, text) = (
+        Layer::Table(p.tables[0].id),
+        Layer::Table(p.tables[1].id),
+        Layer::Chart(p.charts[1].id),
+    );
+    w.act("send-back");
+    let mut key: rune::KeyEvent = Key::Command('f').into();
+    key.mods.shift = true;
+    key.mods.alt = true;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().layer_order()[..2], [a, text]);
+    w.act("send-backward");
+    w.rt.click("jump-table-0");
+    w.shortcut('a');
+    w.shortcut('a');
+    w.menu("jump-table-0", "bring-front");
+    let order = w.rt.state.project().layer_order();
+    assert_eq!(order[order.len() - 2..], [a, b]);
+    assert!(!w.rt.state.available("bring-front"));
+    assert!(
+        w.rt.state
+            .project()
+            .tables
+            .iter()
+            .all(|t| t.position.get() == [100.0, 100.0])
+    );
+    w.rt.click("jump-table-0");
+    w.act("bring-front");
+    w.shortcut('a');
+    w.shortcut('a');
+    w.shortcut('d');
+    assert_eq!(w.rt.state.project().tables[2].name, "Summary copy");
+    assert_eq!(w.rt.state.project().tables[3].name, "Revenue copy");
+}
+
+#[test]
+fn object_layers_do_not_finish_typing_or_change_during_a_press() {
+    let mut w = Window::layered();
+    w.press(Key::Enter);
+    w.keys("Draft");
+    w.rt.click("arrange");
+    w.pick("send-back");
+    let text = layers::Layer::Chart(w.rt.state.project().charts[1].id);
+    assert_eq!(w.rt.state.project().layer_order().first(), Some(&text));
+    assert!(w.rt.state.wording.is_some());
+    assert_eq!(
+        w.rt.state.project().charts[1].title.as_deref(),
+        Some("Note")
+    );
+    let mut key: rune::KeyEvent = Key::Command('f').into();
+    key.mods.shift = true;
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().layer_order().last(), Some(&text));
+    assert!(w.rt.state.wording.is_some() && !w.rt.state.find.visible);
+    let sidebar = format!("jump-chart-{}", w.rt.state.project().charts[1].id);
+    w.menu(&sidebar, "send-back");
+    assert!(w.rt.state.wording.is_some());
+    w.keys(" more\x1b");
+    assert_eq!(
+        w.rt.state.project().charts[1].title.as_deref(),
+        Some("Draft more")
+    );
+    let before = w.rt.state.project().layer_order();
+    w.rt.update(|s, tx| {
+        s.pressing = true;
+        s.act("bring-front", tx);
+        s.pressing = false;
+    });
+    assert_eq!(w.rt.state.project().layer_order(), before);
+}
+
+#[test]
+fn object_layers_new_objects_stay_in_insertion_order() {
+    use layers::Layer;
+    let mut w = Window::open();
+    w.act("add-chart");
+    let chart = Layer::Chart(w.rt.state.project().charts[0].id);
+    w.menu("jump-table-0", "duplicate");
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order()[2..], [chart, Layer::Table(p.tables[2].id)]);
+    w.shortcut('c');
+    w.shortcut('v');
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order().last(), Some(&Layer::Table(p.tables[3].id)));
+    w.act("add-text");
+    w.keys("New\x1b");
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order().last(), Some(&Layer::Chart(p.charts[1].id)));
+}

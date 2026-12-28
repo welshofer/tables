@@ -28,6 +28,7 @@ mod hidden;
 mod history;
 mod inspector;
 mod keys;
+mod layers;
 mod layout;
 mod links;
 mod menus;
@@ -369,6 +370,7 @@ struct Project {
     tables: Vec<Table>,
     tables_expanded: bool,
     order: Vec<usize>,
+    stacking: Vec<layers::Layer>,
     results: calc::Results,
     decimal_cache: Cell<Option<formats::DecimalCache>>,
     /// Rows and columns that were added or deleted lately, for cells that someone has cut.
@@ -406,6 +408,7 @@ impl Project {
             google: None,
             name,
             order: (0..tables.len()).collect(),
+            stacking: tables.iter().map(|t| layers::Layer::Table(t.id)).collect(),
             tables,
             tables_expanded: true,
             results: calc::Results::default(),
@@ -825,7 +828,7 @@ impl Canvas {
                 .place_object(table.size(), self.world_viewport()),
         );
         let p = self.project_mut();
-        p.tables.push(table);
+        p.push_table(table);
         p.order.push(i);
         p.selected.clear();
         p.far = None;
@@ -1070,6 +1073,19 @@ impl Canvas {
         }
         if self.command_blocked() {
             return false;
+        }
+        if ev.mods.shift
+            && let Key::Command(c @ ('f' | 'b')) = ev.key
+        {
+            let id = match (c, ev.mods.alt) {
+                ('f', false) => "bring-front",
+                ('f', true) => "bring-forward",
+                ('b', false) => "send-back",
+                _ => "send-backward",
+            };
+            self.act(id, tx);
+            self.go_on_typing(tx);
+            return true;
         }
         if ev.key == Key::Escape
             && tx.focus_within("inspector-content")

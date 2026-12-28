@@ -18,6 +18,7 @@ struct Content {
     name: String,
     tables: Vec<Table>,
     charts: Vec<Chart>,
+    stacking: Vec<super::layers::Layer>,
 }
 
 /// Where someone was working. Kept current so undo returns there, but never a step itself.
@@ -111,11 +112,13 @@ impl Content {
             name: p.name.clone(),
             tables: p.tables.clone(),
             charts: p.charts.clone(),
+            stacking: p.layer_order(),
         }
     }
 
     fn matches(&self, p: &Project) -> bool {
         self.name == p.name
+            && self.stacking == p.layer_order()
             && self.tables.len() == p.tables.len()
             && self.charts.len() == p.charts.len()
             && self.tables.iter().zip(&p.tables).all(|(a, b)| a.same(b))
@@ -150,6 +153,7 @@ impl Page {
         p.name.clone_from(&self.content.name);
         p.tables.clone_from(&self.content.tables);
         p.charts.clone_from(&self.content.charts);
+        p.stacking.clone_from(&self.content.stacking);
         for t in &mut p.tables {
             match tabs.iter().find(|(id, _)| *id == t.id) {
                 Some((_, tab)) => t.sheet_id = *tab,

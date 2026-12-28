@@ -38,6 +38,7 @@ mod google;
 mod guides;
 mod hidden;
 mod history;
+mod html_copy;
 mod inspector;
 mod join;
 mod keys;

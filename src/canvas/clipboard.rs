@@ -531,7 +531,7 @@ impl Canvas {
             return;
         }
         if system {
-            tx.copy(text.clone());
+            tx.copy_text_or_html(text.clone(), project.table_html(table, &cols, &rows));
         }
         self.clip = Some(Clipboard {
             text,

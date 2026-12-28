@@ -1,4 +1,135 @@
 use super::*;
+use crate::engine::Value;
+use std::{cell::RefCell, rc::Rc};
+
+fn html_clipboard(w: &mut Window) -> rune::clipboard::ClipboardContent {
+    let result = Rc::new(RefCell::new(None));
+    let read = result.clone();
+    w.rt.update(|_, tx| {
+        tx.read_clipboard(move |_: &mut Canvas, content, _| {
+            *read.borrow_mut() = Some(content.clone())
+        });
+    });
+    w.rt.frame(FRAME);
+    w.rt.frame(FRAME);
+    result.borrow_mut().take().unwrap()
+}
+
+#[test]
+fn html_copy_cells_keep_plain_text_display_formats_and_escaped_text() {
+    let mut w = Window::open();
+    let a2 = Pos::new(0, 1);
+    let value = "<b>& \"é\"\nLine";
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(a2, value);
+        p.tables[0].sheet.set_note(a2, Some("Private note."));
+        p.tables[0].sheet.restyle(Rect::cell(a2), |style| {
+            style.bold = true;
+            style.italic = true;
+            style.underline = true;
+            style.fill = Some(Tint::Black);
+            style.color = Some(Tint::White);
+            style.align = Some(crate::engine::sheet::HAlign::Center);
+            style.size = Some(16);
+        });
+        p.tables[0].sheet.enter(B2, "1234.5");
+        p.tables[0].sheet.restyle(Rect::cell(B2), |style| {
+            style.format = Format::Currency;
+            style.decimals = Some(2);
+        });
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-A2"), w.at("table-0-B2"));
+    w.shortcut('c');
+    let content = html_clipboard(&mut w);
+    assert!(content.text().contains("<b>&") && content.text().contains("$1,234.50"));
+    let html = content.html().unwrap();
+    assert!(html.contains("&lt;b&gt;&amp; &quot;é&quot;<br>Line"));
+    assert!(html.contains("font-weight:700") && html.contains("font-style:italic"));
+    assert!(html.contains("background-color:#000000") && html.contains("color:#ffffff"));
+    assert!(html.contains("text-align:center") && html.contains("font-size:16pt"));
+    assert!(html.contains("$1,234.50") && !html.contains("Private note."));
+    w.rt.click("table-0-A4");
+    w.shortcut('v');
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, Pos::new(0, 3)), Value::text(value));
+    assert_eq!(
+        p.tables[0].sheet.note(Pos::new(0, 3)),
+        Some("Private note.")
+    );
+    assert!(p.tables[0].sheet.style(Pos::new(0, 3)).bold);
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 3)),
+        "Wholesale"
+    );
+}
+
+#[test]
+fn html_copy_whole_tables_excludes_hidden_data_and_preserves_cut_tables() {
+    let mut w = Window::open();
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables[0].hidden_rows.insert(2);
+        p.tables[0].hidden_cols.insert(2);
+        p.selected = vec![0];
+        p.recalculate();
+        tx.blur();
+    });
+    w.shortcut('c');
+    let content = html_clipboard(&mut w);
+    let html = content.html().unwrap();
+    assert_eq!(html.matches("<tr>").count(), 5);
+    assert!(html.contains("<th") && html.contains("Channel") && html.contains("Total"));
+    assert!(!html.contains("Retail") && !html.contains(">Costs<"));
+    assert!(!html.contains("=SUM") && !content.text().contains("Retail"));
+    w.rt.update(|s, tx| {
+        s.project_mut().selected = vec![1];
+        tx.blur();
+    });
+    w.shortcut('x');
+    assert_eq!(w.rt.state.project().tables.len(), 1);
+    assert!(html_clipboard(&mut w).html().is_some());
+    w.shortcut('v');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert!(
+        w.rt.state.project().tables[1]
+            .sheet
+            .input(B2)
+            .contains("SUM")
+    );
+}
+
+#[test]
+fn html_copy_blank_cells_and_multiple_tables_keep_their_structure() {
+    let mut w = Window::open();
+    let a2 = Pos::new(0, 1);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].sheet.enter(a2, "");
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::cell(a2), |style| style.bold = true);
+        s.project_mut().recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A2");
+    w.shortcut('c');
+    let content = html_clipboard(&mut w);
+    assert!(content.text().is_empty());
+    let html = content.html().unwrap();
+    assert_eq!(html.matches("<td").count(), 1);
+    assert!(html.contains("</td>") && html.contains("font-weight:700"));
+    w.rt.update(|s, tx| {
+        s.project_mut().selected = vec![0, 1];
+        tx.blur();
+    });
+    w.shortcut('c');
+    let content = html_clipboard(&mut w);
+    assert_eq!(content.html().unwrap().matches("<table").count(), 2);
+    assert!(content.text().contains("\n\n") && w.rt.state.table_clip.is_some());
+}
 use crate::engine::HAlign;
 
 const D2: Pos = Pos::new(3, 1);

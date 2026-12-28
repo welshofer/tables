@@ -962,6 +962,64 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
     col()
         .key(format!("pivot-fields-{}", p.tables[i].id))
         .w_full()
+        .child(ideas(s, i, t))
         .children(parts)
         .child(layout(s, i, t))
+}
+
+fn ideas(s: &Canvas, i: usize, t: &Theme) -> El {
+    let p = s.project();
+    if p.tables[i].ideas.is_empty() {
+        return col();
+    }
+    let Some(was) = s.opened(i) else {
+        return col();
+    };
+    let was = Rc::new(was);
+    col()
+        .w_full()
+        .mb(10.0)
+        .gap(4.0)
+        .role("group")
+        .label("Suggestions")
+        .child(small("Suggestions".into(), t.muted))
+        .children(p.tables[i].ideas.iter().enumerate().map(|(n, idea)| {
+            let idea = idea.clone();
+            let was = was.clone();
+            el().key(format!("pivot-idea-{n}"))
+                .role("button")
+                .label(idea.title.clone())
+                .help(idea.title.clone())
+                .focusable(true)
+                .w_full()
+                .h(28.0)
+                .cursor(Cursor::Pointer)
+                .hover(t.hover)
+                .press(t.press)
+                .child(small(idea.title, t.accent).truncate_fade())
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                    if s.busy() || s.pressing {
+                        return;
+                    }
+                    let Some(i) = s.still(&was, tx) else {
+                        return;
+                    };
+                    if !s.project().tables[i]
+                        .ideas
+                        .iter()
+                        .any(|now| now.pivot.same_definition(&idea.pivot))
+                    {
+                        s.refuse(STALE, tx);
+                        return;
+                    }
+                    if s.project().tables[i]
+                        .pivot
+                        .as_ref()
+                        .is_some_and(|p| p.same_definition(&idea.pivot))
+                    {
+                        return;
+                    }
+                    s.change_pivot(i, |pivot| *pivot = idea.pivot.clone(), tx);
+                })
+        }))
 }

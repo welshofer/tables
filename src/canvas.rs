@@ -163,6 +163,7 @@ struct Table {
     grouped: Option<[[u32; 3]; 2]>,
     basis: Option<pivot::drill::Basis>,
     data: Option<std::rc::Rc<pivot::data::Data>>,
+    ideas: Vec<pivot::ideas::Idea>,
 }
 
 impl Table {
@@ -211,6 +212,7 @@ impl Table {
             grouped: None,
             basis: None,
             data: None,
+            ideas: vec![],
         }
     }
 
@@ -261,6 +263,7 @@ impl Table {
             grouped: _,
             basis: _,
             data: _,
+            ideas: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -318,6 +321,7 @@ impl Clone for Table {
             grouped: self.grouped,
             basis: self.basis.clone(),
             data: self.data.clone(),
+            ideas: self.ideas.clone(),
         }
     }
 }

@@ -1,6 +1,65 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
+static atomic_bool tables_interrupted = false;
+static void tables_interrupt(int number) {
+    (void)number;
+    atomic_store_explicit(&tables_interrupted, true, memory_order_relaxed);
+}
+
+void *tables_script_interrupt_begin(void) {
+    atomic_store_explicit(&tables_interrupted, false, memory_order_relaxed);
+    struct sigaction *previous = malloc(sizeof(*previous));
+    struct sigaction action = {0};
+    action.sa_handler = tables_interrupt;
+    sigemptyset(&action.sa_mask);
+    if (!previous || sigaction(SIGINT, &action, previous) != 0) {
+        free(previous);
+        return NULL;
+    }
+    return previous;
+}
+
+bool tables_script_interrupted(void) {
+    return atomic_load_explicit(&tables_interrupted, memory_order_relaxed);
+}
+
+void tables_script_interrupt_end(void *previous) {
+    if (previous) {
+        sigaction(SIGINT, previous, NULL);
+        free(previous);
+    }
+}
+
+int tables_script_stdout_write(const char *bytes, size_t length) {
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    if (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) return -1;
+    int result = 0;
+    while (length) {
+        if (tables_script_interrupted()) { result = -2; break; }
+        ssize_t sent = write(STDOUT_FILENO, bytes, length);
+        if (sent > 0) { bytes += sent; length -= sent; continue; }
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd output = {STDOUT_FILENO, POLLOUT, 0};
+            if (poll(&output, 1, 100) < 0 && errno != EINTR) { result = -1; break; }
+            continue;
+        }
+        result = -1;
+        break;
+    }
+    int error = errno;
+    if (fcntl(STDOUT_FILENO, F_SETFL, flags) < 0 && result == 0) return -1;
+    errno = error;
+    return result;
+}
 
 typedef const char *(*TablesCall)(void *, const char *, const char *, bool *);
 typedef bool (*TablesStop)(void *);

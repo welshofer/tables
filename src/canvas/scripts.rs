@@ -32,6 +32,22 @@ pub(super) struct Editor {
     pub(super) message: String,
 }
 
+impl Editor {
+    pub(super) fn new(id: Uuid, name: &str, source: &str) -> Self {
+        Self {
+            id,
+            name: TextEdit::new(name),
+            source: TextEdit::new(source),
+            output: String::new(),
+            error: None,
+            naming: false,
+            finding: false,
+            query: TextEdit::new(""),
+            message: String::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub saved: Vec<Script>,
@@ -119,17 +135,7 @@ impl Canvas {
         let Some(script) = self.scripts.saved.iter().find(|s| s.id == id) else {
             return;
         };
-        self.scripts.editor = Some(Editor {
-            id,
-            name: TextEdit::new(&script.name),
-            source: TextEdit::new(&script.source),
-            output: String::new(),
-            error: None,
-            naming: false,
-            finding: false,
-            query: TextEdit::new(""),
-            message: String::new(),
-        });
+        self.scripts.editor = Some(Editor::new(id, &script.name, &script.source));
         tx.focus_in("script-code", "input", false);
         tx.instant();
     }
@@ -166,6 +172,9 @@ impl Canvas {
             return None;
         }
         let e = self.scripts.editor.as_ref()?;
+        if !self.scripts.saved.iter().any(|s| s.id == e.id) {
+            return None;
+        }
         let name = e.name.text.trim();
         if name.is_empty() {
             return Some("Enter a name for the script.");
@@ -494,9 +503,9 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             s.scripts
                 .saved
                 .iter()
-                .find(|script| script.id == id)?
-                .name
-                .clone(),
+                .find(|script| script.id == id)
+                .map(|script| script.name.clone())
+                .unwrap_or_else(|| e.name.text.clone()),
         )
         .key("script-title")
         .font(font(14.0, 600.0))

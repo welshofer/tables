@@ -1233,7 +1233,7 @@ impl Canvas {
                 p.chart.is_none() && tables.len() == 1 && p.tables[tables[0]].show_caption
             }
             "plain-table" => p.chosen_pivot().is_some() && !self.is_typing(),
-            "delete" => cells || !p.cells_selected(),
+            "delete" => cells && p.zoom >= super::layout::GRID_ZOOM || !p.cells_selected(),
             "copy" | "cut" | "paste" if !p.mixed.is_empty() => !self.is_typing(),
             "delete-tables" => !p.selected.is_empty() || !p.mixed.is_empty(),
             "duplicate" => !p.cells_selected(),

@@ -74,6 +74,37 @@ impl Canvas {
     }
 
     pub(super) fn note_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.noting.is_none() {
+            return false;
+        }
+        if !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt)
+            && (ev.key == Key::Enter || matches!(&ev.key, Key::Text(text) if text == " "))
+        {
+            match tx.focused() {
+                Some("note-delete") => {
+                    self.delete_notes(tx);
+                    tx.blur();
+                    tx.instant();
+                    return true;
+                }
+                Some("note-done") => {
+                    self.close_note(tx);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if ev.key == Key::Tab && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.alt) {
+            let next = match (tx.focused(), ev.mods.shift) {
+                (Some("note"), false) | (Some("note-done"), true) => "note-delete",
+                (Some("note-delete"), false) | (Some("note"), true) => "note-done",
+                (Some("note-done"), false) | (Some("note-delete"), true) => "note",
+                _ => return false,
+            };
+            tx.focus(next, true);
+            tx.instant();
+            return true;
+        }
         if ev.key == Key::Escape {
             self.noting = None;
             tx.blur();
@@ -116,18 +147,28 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
     let [dx, dy] = table.pinned(pan);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
     let y = table.title_height() + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
-    let [width, height] = s.world_viewport();
-    // Beside the cell, on the side that has room, and never past the left edge of the window.
-    let beside = x + table.sheet.width(at.col) + 6.0;
-    let x = match pan[0] + left + beside + WIDTH + 8.0 <= width {
+    let room = s.world_viewport();
+    let width = WIDTH.min((s.viewport[0] - 16.0).max(1.0));
+    let height = HEIGHT.min((s.viewport[1] - 16.0).max(1.0));
+    let size = [width, height].map(|v| v / p.zoom);
+    let gap = 6.0 / p.zoom;
+    let beside = x + table.sheet.width(at.col) + gap;
+    let x = match pan[0] + left + beside + size[0] + 8.0 / p.zoom <= room[0] {
         true => beside,
-        false => (x - WIDTH - 6.0).max(8.0 - pan[0] - left),
+        false => x - size[0] - gap,
     };
-    let lowest = height - pan[1] - top - HEIGHT - 8.0;
+    let within = |at: f32, axis: usize| {
+        let first = 8.0 / p.zoom - pan[axis] - [left, top][axis];
+        at.clamp(
+            first,
+            first + (room[axis] - size[axis] - 16.0 / p.zoom).max(0.0),
+        )
+    };
     let button = |key: &'static str, label: &'static str, ink| {
         el().key(key)
             .role("button")
             .label(label)
+            .focusable(true)
             .h(24.0)
             .px(8.0)
             .center()
@@ -154,8 +195,11 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
     let field = s.spelling_field(field, draft, "note");
     let card = col()
         .key("note-card")
-        .absolute(x, y.min(lowest))
-        .size(WIDTH, HEIGHT)
+        .absolute(within(x, 0), within(y, 1))
+        .size(width, height)
+        .origin(0.0, 0.0)
+        .scale(1.0 / p.zoom)
+        .on_key(Canvas::note_key)
         .radius(9.0)
         .fill(t.bg.mix(t.fill(Tint::Yellow), 0.55))
         .border(1.0, t.edge)

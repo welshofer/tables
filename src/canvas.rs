@@ -1139,6 +1139,10 @@ impl Canvas {
         } else {
             place
         };
+        if place == Place::Cell {
+            let (i, at) = self.project().active;
+            self.reveal_cell(i, at);
+        }
         self.end_rename(true);
         let starting = self.editing.is_none();
         if starting {
@@ -1443,6 +1447,9 @@ impl Canvas {
         }
         if self.editing.is_some() || tx.text_focused() {
             return false;
+        }
+        if self.overview_key(ev, tx) {
+            return true;
         }
         if tx
             .focused()

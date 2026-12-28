@@ -593,7 +593,7 @@ fn command_arrows_jump_over_data_and_gaps_and_command_a_widens() {
     assert_eq!(w.rt.state.project().selected, [0]);
 }
 
-fn focused(w: &Window) -> Option<String> {
+pub(super) fn focused(w: &Window) -> Option<String> {
     w.rt.elements()
         .into_iter()
         .find(|e| e.focused)

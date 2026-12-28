@@ -13,8 +13,8 @@ use crate::engine::{HAlign, Pos, Rect, Style, TEXT_SIZE, Tint, VAlign, Value, co
 use crate::theme::{Theme, font, icons, styled_font, styled_width, theme};
 use crate::ui;
 use rune::{
-    Align, Cursor, Cx, DecorationLine, El, Icon, Spring, TextDecoration, Tx, col, el, icon, row,
-    text, text_input,
+    Align, Cursor, Cx, DecorationLine, El, Icon, Key, Spring, TextDecoration, Tx, col, el, icon,
+    row, text, text_input,
 };
 use rune_kit::Menu;
 
@@ -978,6 +978,7 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
         .key(format!("table-{i}"))
         .role("button")
         .label(format!("Open {}", table.name))
+        .focusable(true)
         .help(&table.name)
         .size(w, h)
         .origin(0.0, 0.0)
@@ -987,6 +988,17 @@ fn overview_table(s: &Canvas, i: usize, t: &Theme, all: &[guides::Area], end: f3
         .border(1.0, ink.alpha(if active { 1.0 } else { 0.45 }))
         .hover(t.bg.mix(ink, 0.25))
         .cursor(Cursor::ZoomIn)
+        .on_key(move |s: &mut Canvas, ev, tx| {
+            if matches!(ev.key, Key::Tab | Key::Escape) {
+                return s.overview_key(ev, tx) || s.object_key(ev, tx);
+            }
+            if ev.key == Key::Enter || matches!(&ev.key, Key::Text(text) if text == " ") {
+                s.jump_table(i, tx);
+                true
+            } else {
+                false
+            }
+        })
         .on_drag(move |s: &mut Canvas, d, tx: &mut Tx| {
             if !s.mixed_drag(
                 Some(super::layers::Layer::Table(s.project().tables[i].id)),

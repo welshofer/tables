@@ -2,6 +2,7 @@
 //! other, so a rename and the formulas that follow it must land together.
 
 mod atomic;
+pub(super) mod copies;
 mod recovery;
 mod save;
 
@@ -22,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
@@ -858,6 +859,17 @@ pub(super) fn socket() -> Option<PathBuf> {
     Some(rune::dirs::AppDirs::new(CANVAS_ID)?.data().join("mcp"))
 }
 
+fn decode(bytes: &[u8]) -> io::Result<(Canvas, Option<u32>, bool, String)> {
+    let mut repairs = Repairs::default();
+    let mut workspace = Workspace::read(bytes, &mut repairs)?;
+    let (from, repaired) = workspace.migrate()?;
+    if repaired {
+        repairs.changed.insert("chart identities");
+    }
+    workspace.repair(&mut repairs);
+    Ok((workspace.restore()?, from, repaired, repairs.message()))
+}
+
 impl Canvas {
     pub(super) fn agent_preview(&self) -> io::Result<Self> {
         let mut s = Workspace::capture(self).restore()?;
@@ -885,11 +897,35 @@ impl Canvas {
         let dirs = rune::dirs::AppDirs::new(CANVAS_ID)
             .ok_or_else(|| Error::other("Couldn’t locate your application data directory."))?;
         let path = dirs.data().join("canvases.json");
-        Self::open(path.clone())
+        Self::open_for_launch(path.clone(), SystemTime::now(), super::behind(), |copy, when| {
+            MessageDialog::new("Your library couldn’t be read.")
+                .detail(format!("You can open the last good copy from {when}. The damaged file will be kept beside your library.\n{}", copy.path.display()))
+                .button(MessageButton::cancel("Cancel"))
+                .button(MessageButton::new("Open Last Good Copy"))
+                .try_show().clicked() == Some(1)
+        })
             .map_err(|e| Error::new(e.kind(), format!("{}\n{}", path.display(), e)))
     }
 
+    #[cfg(test)]
     pub(super) fn open(path: PathBuf) -> io::Result<Self> {
+        Self::open_with_copy(path, SystemTime::now(), |_, _| false)
+    }
+
+    pub(super) fn open_for_launch(
+        path: PathBuf,
+        now: SystemTime,
+        background: bool,
+        choose: impl FnOnce(&copies::Copy, &str) -> bool,
+    ) -> io::Result<Self> {
+        Self::open_with_copy(path, now, |copy, when| !background && choose(copy, when))
+    }
+
+    pub(super) fn open_with_copy(
+        path: PathBuf,
+        now: SystemTime,
+        choose: impl FnOnce(&copies::Copy, &str) -> bool,
+    ) -> io::Result<Self> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -901,23 +937,31 @@ impl Canvas {
         acquire(&lock)?;
         // Only a missing workspace starts the sample. Never replace unreadable user data.
         let mut notice = None;
+        let mut force = false;
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {
-                let mut repairs = Repairs::default();
-                let mut workspace = Workspace::read(&bytes, &mut repairs)?;
-                let (from, repaired) = workspace.migrate()?;
-                if repaired {
-                    repairs.changed.insert("chart identities");
-                }
-                workspace.repair(&mut repairs);
-                let s = workspace.restore()?;
-                let message = repairs.message();
+                let decoded = decode(&bytes);
+                let (s, from, repaired, message) = match decoded {
+                    Ok(decoded) => decoded,
+                    Err(error) if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() => {
+                        let (state, message) = copies::recover(&path, &bytes, error, choose)?;
+                        notice = Some(message);
+                        force = true;
+                        (state, None, false, String::new())
+                    }
+                    Err(error) => return Err(error),
+                };
                 if !message.is_empty() {
                     let backup = path.with_extension(format!("recovered-{}.json", Uuid::new_v4()));
                     fs::hard_link(&path, &backup)?;
                     notice = Some(format!(
                         "{message} A copy of your library as it was is in {}.",
                         backup.display()
+                    ));
+                    force = true;
+                } else if !force && let Err(error) = copies::remember(&path, &bytes, now) {
+                    notice = Some(format!(
+                        "Your library opened, but its last good copy couldn’t be kept: {error}."
                     ));
                 }
                 if repaired {
@@ -931,7 +975,7 @@ impl Canvas {
         s.storage = Some(Autosave {
             path,
             _lock: lock,
-            dirty: s.initial_layout || migrating_from.is_some() || notice.is_some(),
+            dirty: s.initial_layout || migrating_from.is_some() || force,
             migrating_from,
             pending: s.pending_projects(),
             deadline: None,
@@ -942,7 +986,7 @@ impl Canvas {
             job: None,
             #[cfg(test)]
             gate: None,
-            force: notice.is_some(),
+            force,
             notice,
         });
         Ok(s)

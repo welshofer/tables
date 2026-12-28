@@ -145,6 +145,14 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Columns", "delete-cols", ""),
             Do("Delete Duplicate Rows…", "delete-duplicates", ""),
             Do("Split Column…", "split-column", ""),
+            More(
+                "Join Columns",
+                &[
+                    Do("With Space", "join-space", ""),
+                    Do("With Comma", "join-comma", ""),
+                    Do("Without Separator", "join-none", ""),
+                ],
+            ),
             Do("Fit Selected Columns", "fit-columns", ""),
             Do("Fit Selected Rows", "fit-rows", ""),
             Do("Distribute Columns Evenly", "even-cols", ""),
@@ -945,6 +953,17 @@ impl Canvas {
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" | "script-run" | "script-stop" => false,
+            "join-space" | "join-comma" | "join-none" => {
+                cells
+                    && !self.is_typing()
+                    && self.renaming.is_none()
+                    && p.tables[p.active.0]
+                        .visible_cols()
+                        .filter(|&c| !(p.tables[p.active.0].header_col && c == 0))
+                        .filter(|c| (p.range().min.col..=p.range().max.col).contains(c))
+                        .nth(1)
+                        .is_some()
+            }
             "split-column" => {
                 cells
                     && p.range().cols() == 1
@@ -1094,6 +1113,7 @@ impl Canvas {
             "autocomplete" => self.toggle_completion(tx),
             "delete-duplicates" => self.show_duplicates(tx),
             "split-column" => self.show_split(tx),
+            "join-space" | "join-comma" | "join-none" => self.join_columns(id, tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),
             "paste-formats" => self.paste_special(super::clipboard::Paste::Formats, tx),

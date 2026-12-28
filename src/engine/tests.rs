@@ -1599,6 +1599,58 @@ fn reference_totals_exclude_filtered_hidden_and_nested_cells_in_partial_calculat
 }
 
 #[test]
+fn durations_international_workdays_use_weekend_codes_masks_and_holidays() {
+    check(&[
+        ("=NETWORKDAYS.INTL(46027,46031)", "5"),
+        ("=NETWORKDAYS.INTL(46031,46027)", "-5"),
+        ("=NETWORKDAYS.INTL(46027,46031,7)", "4"),
+        ("=NETWORKDAYS.INTL(46027,46033,\"0000000\")", "7"),
+        ("=NETWORKDAYS.INTL(46027,46033,\"1111111\")", "0"),
+        ("=NETWORKDAYS.INTL(46027,46031,1,46027)", "4"),
+        ("=N(WORKDAY.INTL(46027,5))", "46034"),
+        ("=N(WORKDAY.INTL(46027,4,7))", "46033"),
+        ("=N(WORKDAY.INTL(46031,1,11))", "46032"),
+        ("=N(WORKDAY.INTL(46027,-1))", "46024"),
+        ("=N(WORKDAY.INTL(46027.9,1.9))", "46028"),
+        ("=N(WORKDAY.INTL(46027,1,1,46028))", "46029"),
+        ("=N(WORKDAY.INTL(46027,0))", "46027"),
+        ("=NETWORKDAYS.INTL(46027,46031,\"111\")", "#VALUE!"),
+        ("=WORKDAY.INTL(46027,1,\"1111111\")", "#VALUE!"),
+        ("=NETWORKDAYS.INTL(46027,46031,8)", "#NUM!"),
+        ("=WORKDAY.INTL(46027,1,1,1/0)", "#DIV/0!"),
+    ]);
+}
+
+#[test]
+fn durations_build_convert_and_preserve_long_signed_subsecond_spans() {
+    check(&[
+        ("=DURATION()", "0:00:00.000"),
+        ("=DURATION(0,1,2,3,4,5)", "26:03:04.005"),
+        ("=DURATION(0,0,0,90)", "1:30:00.000"),
+        ("=DURATION(0,0,-2)", "-2:00:00.000"),
+        ("=DUR2DAYS(DURATION(1,2))", "9"),
+        ("=DUR2HOURS(DURATION(0,1,2))", "26"),
+        ("=DUR2MINUTES(DURATION(0,0,1,0.5))", "60.5"),
+        ("=DUR2SECONDS(DURATION(0,0,0,0,1,500))", "1.5"),
+        ("=DUR2MILLISECONDS(DURATION(0,0,0,0,1,500))", "1500"),
+        ("=DUR2WEEKS(DURATION(2))", "2"),
+        ("=STRIPDURATION(DURATION(0,1))", "1"),
+        ("=DURATION(0,0,1/0)", "#DIV/0!"),
+        ("=DURATION(\"soon\")", "#VALUE!"),
+        ("=DURATION(1,2,3,4,5,6,7)", "#VALUE!"),
+        ("=DUR2DAYS()", "#VALUE!"),
+        ("=DUR2HOURS(1,2)", "#VALUE!"),
+    ]);
+    for seconds in [0.001, 1.001, -0.001, 90061.125] {
+        let s = sheet(&[("A1", &format!("=DUR2SECONDS(DURATION(0,0,0,0,{seconds}))"))]);
+        let Value::Num(n) = calc(&s).value(pos("A1")) else {
+            panic!("not a duration");
+        };
+        assert!((n - seconds).abs() < seconds.abs() * 1e-12);
+    }
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

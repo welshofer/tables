@@ -1025,6 +1025,39 @@ impl Calc {
         self.again(sheet, (self.seed.get(), now));
     }
 
+    /// Classic may contain financial DURATION formulas from old imports.
+    pub(crate) fn run_classic(&mut self, sheet: &Sheet, now: f64) {
+        self.references.inputs.clear();
+        let mut changes = Vec::new();
+        for (at, cell) in sheet.cells().iter().filter(|(_, c)| c.is_formula()) {
+            if !super::functions::local_duration(&cell.input) {
+                continue;
+            }
+            let mut input = cell.input.to_string();
+            let (tokens, _) = parse::tokenize(&input);
+            for (i, token) in tokens.iter().enumerate().rev() {
+                if matches!(&token.tok, parse::Tok::Name(n) if super::functions::duration_name(n))
+                    && tokens.get(i + 1).is_some_and(|t| t.tok == parse::Tok::Open)
+                {
+                    input.replace_range(token.span.clone(), "_UNSUPPORTED_DURATION");
+                }
+            }
+            if input != cell.input.as_ref() {
+                self.references.inputs.insert(*at, cell.input.clone());
+                changes.push((*at, input));
+            }
+        }
+        if changes.is_empty() {
+            self.run(sheet, now);
+        } else {
+            let mut copy = sheet.clone();
+            for (at, input) in changes {
+                copy.enter(at, &input);
+            }
+            self.run(&copy, now);
+        }
+    }
+
     /// The seed and the moment of the last run.
     pub fn moment(&self) -> (u64, f64) {
         self.began

@@ -113,6 +113,10 @@ impl Tab {
                 let Some(input) = cell.user_entered_value else {
                     continue;
                 };
+                if matches!(&input, Input::Formula(f) if crate::engine::functions::local_duration(f))
+                {
+                    return Err("This tab has incompatible duration formulas. Open it in Google Sheets instead.".into());
+                }
                 let col = grid.start_column + c;
                 let row = grid.start_row + r;
                 if col >= MAX_COLS as usize || row >= MAX_ROWS as usize || cells.len() >= 50_000 {
@@ -858,6 +862,50 @@ pub fn bar(app: &App, t: &Theme) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn durations_classic_import_refuses_google_financial_formulas() {
+        let tab = Tab::parse("https://docs.google.com/spreadsheets/d/book_1/edit#gid=42").unwrap();
+        for (formula, financial) in [
+            ("=DURATION(A2,B2,5%,5%,1)", true),
+            ("=IF(A2=\"\",0,DURATION(A2,B2,5%,5%,1))", true),
+            ("=IF(TRUE,\"DURATION(0,1)\",0)", false),
+        ] {
+            let reply = json!({"spreadsheetId":"book_1","sheets":[{
+                "properties":{"sheetId":42,"title":"Bonds"},
+                "data":[{"startRow":1,"rowData":[{"values":[
+                    {"userEnteredValue":{"numberValue":46027}},
+                    {"userEnteredValue":{"numberValue":46392}},
+                    {"userEnteredValue":{"formulaValue":formula}}
+                ]}]}]
+            }]});
+            let result = tab.decode(reply);
+            if financial {
+                assert!(result.err().is_some_and(|s| s.contains("duration")));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn durations_classic_reopens_legacy_bond_formulas_without_reinterpreting_them() {
+        let at = Pos::new(2, 1);
+        let formula = "=DURATION(A2,B2,5%,5%,1)";
+        let mut sheet = Sheet::default();
+        sheet.enter(Pos::new(0, 1), "1/5/2026");
+        sheet.enter(Pos::new(1, 1), "1/5/2027");
+        sheet.enter(at, formula);
+        sheet.enter(Pos::new(3, 1), "=FORMULATEXT(C2)");
+        let doc = crate::store::Doc::new("bonds".into(), "Bonds".into(), 1, sheet);
+        let mut prefs = rune::prefs::Prefs::memory();
+        assert!(crate::store::save(&mut prefs, &doc));
+        assert!(crate::store::save_ids(&mut prefs, &[doc]));
+        let app = App::with(prefs);
+        assert_eq!(app.sheet().input(at), formula);
+        assert_eq!(app.calc.value(at), Value::Err(value::ErrorKind::Name));
+        assert_eq!(app.calc.value(Pos::new(3, 1)), Value::text(formula));
+    }
 
     #[test]
     fn google_source_actions_use_the_validated_tab_only() {

@@ -575,11 +575,11 @@ impl Env<'_> {
                         }
                         _ => Auto,
                     },
-                    "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY" => {
-                        Date
-                    }
+                    "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY"
+                    | "WORKDAY.INTL" => Date,
 
                     "TIME" | "TIMEVALUE" => Format::Custom(Pattern::new("h:mm am/pm")),
+                    "DURATION" => Format::Custom(Pattern::new("[h]:mm:ss.000")),
                     "PMT" | "FV" | "PV" | "NPV" | "IPMT" | "PPMT" | "CUMIPMT" | "CUMPRINC"
                     | "XNPV" | "SLN" | "SYD" | "DB" | "DDB" => Currency,
                     "RATE" | "IRR" | "XIRR" | "EFFECT" | "NOMINAL" => Percent,

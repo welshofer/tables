@@ -834,7 +834,7 @@ fn grid_words(app: &App, d: &Doc, open: bool) -> Vec<String> {
     {
         own = {
             let mut c = Calc::default();
-            c.run(sheet, now_serial());
+            c.run_classic(sheet, now_serial());
             c
         };
         Some(&own)

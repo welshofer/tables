@@ -1268,6 +1268,25 @@ fn everyday_math_exports_compatible_functions_and_caches_unsupported_inverses() 
 }
 
 #[test]
+fn durations_export_as_values_without_financial_duration_formulas() {
+    let mut t = Table::new("Times", Sheet::default());
+    t.sheet.enter(B2, "=DURATION(0,1,2)");
+    let p = Project::new("Times".into(), vec![t]);
+    let sheets = xlsx::sheet_names(&p.tables);
+    for formula in ["=DURATION(0,1,2)", "=DUR2HOURS(B2)", "=STRIPDURATION(B2)"] {
+        assert_eq!(xlsx::formula(formula, &p, 0, &sheets), None);
+    }
+    assert_eq!(
+        xlsx::formula("=WORKDAY.INTL(46027,1,1,B2:B3)", &p, 0, &sheets).as_deref(),
+        Some("_xlfn.WORKDAY.INTL(46027,1,1,B2:B3)")
+    );
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    let parts = excel_parts(&bytes);
+    assert!(!excel_cell(&parts["xl/worksheets/sheet1.xml"], 'B', 2).contains("<f>"));
+    assert!(notice.contains("Some formulas were exported as values"));
+}
+
+#[test]
 fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
     let titles = "Revenue|Q1 / Sales|revenue|'[ ]:*?/\\'||A very long sheet name that must be shortened|A VERY LONG SHEET NAME THAT MUST BE SHORTENED|Bob's Q1|😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
     let new = |n| Table::new(n, Sheet::default());

@@ -1678,6 +1678,33 @@ mod agent {
     use super::*;
 
     #[test]
+    fn durations_classic_agent_reads_background_bonds_as_unsupported() {
+        let mut w = Window::blank();
+        let active = w.rt.state.doc().id.clone();
+        let made = w
+            .agent(
+                "create_table",
+                json!({
+                    "title": "Bonds", "header": false, "rows": [
+                        ["=DURATION(B2,C2,5%,5%,1)"],
+                        [null, "1/5/2026", "1/5/2027"],
+                        ["=IFERROR(DURATION(B2,C2,5%,5%,1),0)"]
+                    ]
+                }),
+            )
+            .unwrap();
+        let id = made["id"].clone();
+        assert_eq!(w.rt.state.doc().id, active);
+        let read = w
+            .agent("read_table", json!({"table": id, "range": "A1:A3"}))
+            .unwrap();
+        assert_eq!(read["rows"][0][0], "#NAME?");
+        assert_eq!(read["rows"][2][0], "0");
+        assert_eq!(read["inputs"]["A1"], "=DURATION(B2,C2,5%,5%,1)");
+        assert_eq!(w.rt.state.doc().id, active);
+    }
+
+    #[test]
     fn a_table_it_makes_waits_in_the_list_until_opened() {
         let mut w = Window::blank();
         w.keys("mine");

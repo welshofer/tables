@@ -8,6 +8,7 @@ pub mod curve;
 pub mod date;
 pub mod delimited;
 mod distributions;
+mod durations;
 mod engineering;
 pub mod eval;
 pub(crate) mod everyday;
@@ -36,6 +37,7 @@ pub mod trace;
 mod units;
 pub mod value;
 mod words;
+mod workdays;
 
 #[cfg(test)]
 mod tests;

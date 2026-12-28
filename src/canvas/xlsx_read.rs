@@ -94,12 +94,12 @@ fn supported(e: &Expr, known: &[String]) -> bool {
                 .count();
             a.len() <= 255
                 && (f.args.contains('…') || a.len() <= most)
-                && !matches!(f.name, "COLUMN" | "FORMULATEXT" | "SPARK")
+                && !matches!(f.name, "COLUMN" | "DURATION" | "FORMULATEXT" | "SPARK")
                 && a.iter().all(|e| supported(e, known))
         }),
         Expr::Binary(_, a, b) => supported(a, known) && supported(b, known),
         Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => supported(a, known),
-        Expr::Cached(..) => false,
+        Expr::Apply(..) | Expr::Cached(..) => false,
         _ => true,
     }
 }
@@ -458,6 +458,21 @@ mod tests {
                 .collect(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn durations_import_financial_excel_formulas_as_cached_values() {
+        let bytes = changed("xl/worksheets/data.xml", |_| {
+            r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Settlement</t></is></c><c r="B1" t="inlineStr"><is><t>Maturity</t></is></c><c r="C1" t="inlineStr"><is><t>Duration</t></is></c></row><row r="2"><c r="C2"><f>IF(A2="",0,DURATION(A2,B2,5%,5%,1))</f><v>0</v></c></row></sheetData></worksheet>"#.into()
+        });
+        let (mut p, skipped) = read(&bytes, "Bonds").unwrap();
+        assert!(skipped > 0);
+        let at = Pos::new(2, 1);
+        assert_eq!(p.tables[0].sheet.input(at), "0");
+        p.tables[0].sheet.enter(Pos::new(0, 1), "1/5/2026");
+        p.tables[0].sheet.enter(Pos::new(1, 1), "1/5/2027");
+        p.recalculate();
+        assert_eq!(p.results.value(0, at), Value::Num(0.0));
     }
 
     #[test]

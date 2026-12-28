@@ -22,6 +22,46 @@ pub struct Function {
     pub help: &'static str,
 }
 
+pub(crate) fn duration_name(name: &str) -> bool {
+    matches!(
+        name.trim_start_matches("_XLFN."),
+        "DURATION"
+            | "DUR2DAYS"
+            | "DUR2HOURS"
+            | "DUR2MILLISECONDS"
+            | "DUR2MINUTES"
+            | "DUR2SECONDS"
+            | "DUR2WEEKS"
+            | "STRIPDURATION"
+    )
+}
+
+/// Check calls even when a foreign sheet reference is not engine syntax.
+pub(crate) fn local_duration(input: &str) -> bool {
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '"' | '\'') {
+            for end in chars.by_ref() {
+                if end == c {
+                    break;
+                }
+            }
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let mut name = c.to_ascii_uppercase().to_string();
+            while let Some(c) =
+                chars.next_if(|c| c.is_ascii_alphanumeric() || matches!(*c, '_' | '.'))
+            {
+                name.push(c.to_ascii_uppercase());
+            }
+            while chars.next_if(|c| c.is_whitespace()).is_some() {}
+            if chars.peek() == Some(&'(') && duration_name(&name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 macro_rules! functions {
     ($($name:literal $args:literal $help:literal;)*) => {
         &[$(Function { name: $name, args: $args, help: $help }),*]
@@ -134,6 +174,13 @@ pub const FUNCTIONS: &[Function] = functions! {
     "DEVSQ" "range, …" "Adds the squared distances from the mean";
     "DOLLAR" "number, [places]" "Writes a number as dollars";
     "DROP" "range, rows, [columns]" "Leaves out rows or columns from either end";
+    "DUR2DAYS" "duration" "In Tables Canvas, duration as a number of days. For example, convert a time span for a calculation.";
+    "DUR2HOURS" "duration" "In Tables Canvas, duration as a number of hours. For example, total hours on a timesheet.";
+    "DUR2MILLISECONDS" "duration" "In Tables Canvas, duration as a number of milliseconds. For example, compare brief response times.";
+    "DUR2MINUTES" "duration" "In Tables Canvas, duration as a number of minutes. For example, compare meeting lengths.";
+    "DUR2SECONDS" "duration" "In Tables Canvas, duration as a number of seconds. For example, compare lap times.";
+    "DUR2WEEKS" "duration" "In Tables Canvas, duration as a number of weeks. For example, compare project lengths.";
+    "DURATION" "[weeks], [days], [hours], [minutes], [seconds], [milliseconds]" "In Tables Canvas, builds a time span without wrapping at midnight. For example, DURATION(0,1,2) is 26 hours. Not available in Classic.";
     "EDATE" "date, months" "The same day some months away";
     "EFFECT" "rate, periods_per_year" "Yearly rate with compound interest";
     "EOMONTH" "date, months" "Last day of a month";
@@ -239,6 +286,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "NEGBINOM.DIST" "failures, successes, probability, cumulative" "Negative binomial probability. For example, count misses before three successes.";
     "NEGBINOMDIST" "failures, successes, probability" "Negative binomial probability. For example, count misses before three successes.";
     "NETWORKDAYS" "start, end, [holidays]" "Working days between two dates";
+    "NETWORKDAYS.INTL" "start, end, [weekend], [holidays]" "Working days with a custom workweek. For example, count days when Friday and Saturday are off.";
     "NOMINAL" "effective_rate, periods_per_year" "Yearly rate without compound interest";
     "NORM.DIST" "number, mean, standard_deviation, cumulative" "Probability in a normal distribution";
     "NORM.INV" "probability, mean, standard_deviation" "Normal value at a probability";
@@ -318,6 +366,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "STDEV" "range, …" "Standard deviation of a sample";
     "STDEVP" "range, …" "Standard deviation of everything there is";
     "STEYX" "y_range, x_range" "Typical distance from the closest straight line";
+    "STRIPDURATION" "duration" "In Tables Canvas, removes duration formatting and returns days. For example, use a time span as a plain number.";
     "SUBSTITUTE" "text, search, replacement, [occurrence]" "Replaces text";
     "SUBTOTAL" "function, range, …" "A total that leaves out filtered rows and other totals. Add 100 to the function number to skip hidden rows. For example, use SUBTOTAL(109,B2:B50) for visible sales.";
     "SUM" "range, …" "Adds the numbers";
@@ -365,6 +414,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "WEIBULL" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
     "WEIBULL.DIST" "number, alpha, scale, cumulative" "Weibull probability or density. For example, model how long equipment lasts.";
     "WORKDAY" "start, days, [holidays]" "The working day some working days away";
+    "WORKDAY.INTL" "start, days, [weekend], [holidays]" "A date a number of working days away with a custom workweek. For example, plan around Friday and Saturday.";
     "WRAPCOLS" "vector, count, [pad]" "Wraps values down columns";
     "WRAPROWS" "vector, count, [pad]" "Wraps values across rows";
     "XIRR" "range, dates, [guess]" "Rate of return of dated cash flows";
@@ -1781,6 +1831,8 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             .or_else(|| super::distributions::call(&a, name))
             .or_else(|| super::probability::call(&a, name))
             .or_else(|| calendar::call(&a, name))
+            .or_else(|| super::durations::call(&a, name))
+            .or_else(|| super::workdays::call(&a, name))
             .or_else(|| words::call(&a, name))
             .or_else(|| money::call(&a, name))
             .unwrap_or(Err(ErrorKind::Name)),

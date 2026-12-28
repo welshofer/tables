@@ -366,6 +366,10 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 ### Linked formulas
 
+In Tables Canvas, **DURATION** combines optional weeks, days, hours, minutes, seconds and milliseconds, without wrapping after 24 hours. **DUR2DAYS**, **DUR2HOURS**, **DUR2MINUTES**, **DUR2SECONDS**, **DUR2MILLISECONDS** and **DUR2WEEKS** return plain numbers; **STRIPDURATION** returns days without duration formatting. Durations use days for arithmetic and export to Excel as calculated values, not financial DURATION formulas; imported financial durations keep their saved values. Classic leaves duration functions unsupported, preserving previously imported formula text instead of interpreting financial durations as elapsed time. They stay local for Google; Classic refuses incompatible financial-duration imports or sends without changing Google’s cells.
+
+**WORKDAY.INTL** and **NETWORKDAYS.INTL** accept weekend codes or a seven-character Monday-first workweek, where 1 means off and 0 means working, plus an optional holiday range. For example, weekend code 7 makes Friday and Saturday days off.
+
 Use `WRAPROWS` or `WRAPCOLS` to arrange a list and `EXPAND` to pad a result to a larger rectangle. `FREQUENCY` counts numbers by bin limits; `XLOOKUP` can return a whole matching row or column, and `XMATCH` can return positions for a row or column of lookup values inside another formula.
 
 **View → Show Formulas** (Control-`) shows the written formula in each cell instead of its result, shortened like text when it is long. Turn it off to see results again. This view choice lasts for the app session; it isn’t saved, copied or exported, and VoiceOver reads the formula as well as its result.

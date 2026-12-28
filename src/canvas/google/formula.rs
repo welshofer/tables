@@ -110,6 +110,11 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("SPARK", _) => return None,
                 // Sheets takes no cumulative argument for NORM.S.DIST.
                 ("NORM.S.DIST", _) => return None,
+                (
+                    "DURATION" | "DUR2DAYS" | "DUR2HOURS" | "DUR2MILLISECONDS" | "DUR2MINUTES"
+                    | "DUR2SECONDS" | "DUR2WEEKS" | "STRIPDURATION",
+                    _,
+                ) => return None,
                 ("ASEC" | "ASECH" | "ACSC" | "ACSCH" | "SEC" | "CSC" | "COT", _) => return None,
                 ("SUBTOTAL" | "AGGREGATE", _) => return None,
                 // Address and formula text use canvas table names, not tab names.

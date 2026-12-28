@@ -22,6 +22,9 @@ pub(super) type Content = (String, Style);
 type Cells = BTreeMap<(u32, u32), Content>;
 pub(super) type Renames = Vec<(String, String)>;
 
+#[path = "merge_columns.rs"]
+mod columns;
+
 const CHANGED: &str = "This canvas is no longer linked to that spreadsheet.";
 /// Starts the name of a table Google doesn't have. No tab can be called this.
 pub(super) const ONLY_HERE: char = '\u{1}';
@@ -537,6 +540,14 @@ impl Project {
     }
 
     fn google_update(&mut self, import: &Import) -> Result<Outcome> {
+        let insertions = columns::insertions(self, import);
+        if !insertions.is_empty() {
+            return columns::update(self, import, &insertions);
+        }
+        self.google_update_plain(import)
+    }
+
+    fn google_update_plain(&mut self, import: &Import) -> Result<Outcome> {
         let joined = self.google_adopt(import);
         let link = self.google.as_ref().ok_or(CHANGED)?;
         let base = link.baseline.as_ref().ok_or(CHANGED)?;

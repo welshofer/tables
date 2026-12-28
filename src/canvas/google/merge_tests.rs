@@ -546,6 +546,249 @@ fn what_is_hidden_in_google_is_hidden_here_until_someone_shows_it() {
 }
 
 #[test]
+fn polish_google_columns_keep_edits_notes_and_dependent_fields_with_their_headings() {
+    struct Saved(std::path::PathBuf);
+    impl Drop for Saved {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+    use crate::canvas::{
+        filters::Keep,
+        pivot::{Every, Group, How, Measure, ShowAs},
+        rules::{Rule, Test},
+    };
+    let c2 = Pos::new(2, 1);
+    let d2 = Pos::new(3, 1);
+    let old = tab(
+        0,
+        "Sales",
+        &[
+            &["Item", "Month", "Amount"],
+            &["Pens", "Jan", "10"],
+            &["Paper", "Feb", "20"],
+            &["Total", "", "=SUM(C2:C3)"],
+        ],
+    );
+    let new = tab(
+        0,
+        "Sales",
+        &[
+            &["Item", "Tax", "Month", "Amount"],
+            &["Pens", "0", "Jan", "10"],
+            &["Paper", "0", "Feb", "20"],
+            &["Total", "", "", "=SUM(D2:D3)"],
+        ],
+    );
+    let saved = Saved(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let path = saved.0.join("canvases.json");
+    let mut s = Canvas::open(path.clone()).unwrap();
+    s.initial_layout = false;
+    let mut tx = Tx::default();
+    s.google_import(book(1, &[old, summary("=SUM(Sales!C2:C3)")]), &mut tx)
+        .unwrap();
+    s.project_mut().far = Some(Pos::new(2, 3));
+    s.add_chart_of(crate::canvas::charts::ChartKind::Pie, &mut tx);
+    s.project_mut().chart = None;
+    s.project_mut().selected = vec![0];
+    s.add_pivot(&mut tx);
+    let p = s.project_mut();
+    let pivot = p.tables[2].pivot.as_mut().unwrap();
+    pivot.rows = vec![Group {
+        col: 1,
+        every: Every::Unique,
+        sort: Default::default(),
+        top: None,
+    }];
+    pivot.values = vec![Measure {
+        col: 2,
+        how: How::Sum,
+        show_as: ShowAs::default(),
+    }];
+    p.active = (0, c2);
+    p.selected.clear();
+    p.far = None;
+    p.tables[0].sheet.enter(c2, "15");
+    p.tables[0].sheet.set_note(c2, Some("Reviewed."));
+    p.tables[0].sheet.set_width(2, 208.0);
+    p.tables[0].hidden_cols.insert(1);
+    p.tables[0].rules.push(Rule {
+        area: [2, 2, 1, 2],
+        test: Test::More,
+        values: vec!["0".into()],
+        fill: None,
+        color: None,
+        bold: true,
+    });
+    p.tables[0].sort = vec![(2, false)];
+    p.keep_rows(0, 2, Some(Keep::Rule(Test::More, vec!["0".into()])));
+    p.recalculate();
+    s.record();
+    s.arrives(2, &[new, summary("=SUM(Sales!D2:D3)")]).unwrap();
+    let p = s.project();
+    let source = &p.tables[0];
+    assert_eq!(
+        (source.sheet.input(c2), source.sheet.input(d2)),
+        ("Jan", "15")
+    );
+    assert_eq!(source.sheet.note(d2), Some("Reviewed."));
+    assert_eq!(source.sheet.width(3), 208.0);
+    assert_eq!(source.hidden_cols, [2].into());
+    assert_eq!(source.rules[0].area, [3, 3, 1, 2]);
+    assert_eq!(source.sort, [(3, false)]);
+    assert!(source.row_visible(1) && source.row_visible(2));
+    let pivot = p.tables[2].pivot.as_ref().unwrap();
+    assert_eq!((pivot.rows[0].col, pivot.values[0].col), (2, 3));
+    assert_eq!(p.charts[0].range.max.col, 3);
+    assert_eq!(p.charts[0].series, Some(3));
+    assert_eq!(p.active, (0, d2));
+    assert_eq!(p.results.display(1, A1), "35");
+    s.undo(false, &mut tx);
+    assert_eq!(s.cell(0, c2), "15");
+    assert_eq!(s.project().tables[0].rules[0].area, [2, 2, 1, 2]);
+    assert_eq!(
+        s.project().tables[2].pivot.as_ref().unwrap().values[0].col,
+        2
+    );
+    s.undo(true, &mut tx);
+    s.leave(&mut tx);
+    drop(s);
+    let s = Canvas::open(path).unwrap();
+    assert_eq!(s.cell(0, d2), "15");
+    assert_eq!(s.project().tables[0].sheet.note(d2), Some("Reviewed."));
+    assert_eq!(
+        s.project().tables[2].pivot.as_ref().unwrap().values[0].col,
+        3
+    );
+    assert_eq!(s.agreed().0, 2);
+}
+
+#[test]
+fn polish_google_columns_leading_and_multiple_insertions_keep_formula_sources() {
+    let mut s = Canvas::imports(&[sales("10", "20"), summary("=SUM(Sales!B2:B3)")]);
+    let mut tx = Tx::default();
+    s.project_mut().far = Some(Pos::new(1, 3));
+    s.add_chart_of(crate::canvas::charts::ChartKind::Donut, &mut tx);
+    s.project_mut().chart = None;
+    s.project_mut().active = (0, B2);
+    s.project_mut().far = None;
+    s.types(0, B2, "15");
+    let new = tab(
+        0,
+        "Sales",
+        &[
+            &["Code", "Item", "Tax", "Amount"],
+            &["P1", "Pens", "0", "10"],
+            &["P2", "Paper", "0", "20"],
+            &["", "Total", "", "=SUM(D2:D3)"],
+        ],
+    );
+    s.arrives(2, &[new, summary("=SUM(Sales!D2:D3)")]).unwrap();
+    let p = s.project();
+    assert_eq!(
+        (s.cell(0, A2), s.cell(0, B2), s.cell(0, Pos::new(3, 1))),
+        ("P1", "Pens", "15")
+    );
+    assert_eq!(p.charts[0].range.min.col, 1);
+    assert_eq!(p.charts[0].range.max.col, 3);
+    assert_eq!(p.charts[0].series, Some(3));
+    assert_eq!(p.results.display(1, A1), "35");
+    assert!(s.google.review.is_none());
+}
+
+#[test]
+fn polish_google_columns_refuse_an_oversized_remap_without_changing_the_canvas() {
+    let mut s = Canvas::imports(&[sales("10", "20")]);
+    let mut tx = Tx::default();
+    s.project_mut().far = Some(Pos::new(1, 3));
+    s.add_chart(&mut tx);
+    s.project_mut().tables[0].cols = 99;
+    let before = Snapshot::capture(s.project());
+    let range = s.project().charts[0].range;
+    let active = s.project().active;
+    let new = tab(
+        0,
+        "Sales",
+        &[
+            &["Code", "Item", "Tax", "Amount"],
+            &["P1", "Pens", "0", "10"],
+            &["P2", "Paper", "0", "20"],
+            &["", "Total", "", "=SUM(D2:D3)"],
+        ],
+    );
+    assert!(s.arrives(2, &[new]).unwrap_err().contains("column limit"));
+    assert_eq!(Snapshot::capture(s.project()), before);
+    assert_eq!(s.project().charts[0].range, range);
+    assert_eq!(s.project().active, active);
+    assert_eq!(s.agreed().0, 1);
+}
+
+#[test]
+fn polish_google_columns_confirmed_local_growth_uses_the_ordinary_sync_path() {
+    use crate::canvas::google::send::{Change, Sent};
+    let mut s = Canvas::imports(&[sales("10", "20")]);
+    let mut tx = Tx::default();
+    s.project_mut().active = (0, B2);
+    s.project_mut().change_structure("col-right").unwrap();
+    s.types(0, Pos::new(2, 0), "Tax");
+    let new = tab(
+        0,
+        "Sales",
+        &[
+            &["Item", "Amount", "Tax"],
+            &["Pens", "10", "1"],
+            &["Paper", "20", "2"],
+            &["Total", "=SUM(B2:B3)", ""],
+        ],
+    );
+    let confirmed = Change {
+        tab: 0,
+        at: (2, 0),
+        from: (String::new(), Style::default()),
+        to: ("Tax".into(), Style::default()),
+        note: None,
+    };
+    let sent = Sent::Done {
+        sent: 1,
+        calculated: 0,
+        differ: 0,
+    };
+    s.google_merge_quietly(&book(2, &[new]), Some((sent, vec![confirmed])), &mut tx)
+        .unwrap();
+    assert_eq!(s.cell(0, Pos::new(2, 1)), "1");
+    assert_eq!(s.agreed().0, 2);
+    assert_eq!(s.project().tables[0].cols, 3);
+}
+
+#[test]
+fn polish_google_columns_incoming_numbers_do_not_inherit_synthetic_text_blanks() {
+    let old = tab(0, "Stock", &[&["SKU", "Bin"], &["A1", "B1"], &["A2", "B2"]]);
+    let mut s = Canvas::imports(&[old]);
+    s.project_mut().active = (0, A1);
+    s.project_mut().far = Some(B3);
+    s.format("text", &mut Tx::default());
+    let new = tab(
+        0,
+        "Stock",
+        &[
+            &["SKU", "Quantity", "Bin"],
+            &["A1", "3", "B1"],
+            &["A2", "5", "B2"],
+        ],
+    );
+    s.arrives(2, &[new]).unwrap();
+    assert_eq!(s.cell(0, B2), "3");
+    assert_eq!(s.project().results.display(0, B3), "5");
+    assert_eq!(s.project().tables[0].sheet.style(A2).format, Format::Text);
+    assert_eq!(
+        s.project().tables[0].sheet.style(Pos::new(2, 1)).format,
+        Format::Text
+    );
+    assert_ne!(s.project().tables[0].sheet.style(B2).format, Format::Text);
+    assert!(s.google.review.is_none());
+}
+
+#[test]
 fn formatting_widths_and_freezes_merge_one_by_one() {
     let tab = |width: f32, format: Value, b1: Value, frozen: u32| {
         let number = json!({"numberValue": 4800});

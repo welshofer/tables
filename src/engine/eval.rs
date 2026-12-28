@@ -277,7 +277,7 @@ impl Env<'_> {
 
     /// What `LET` makes of its arguments: names in pairs with what they stand for, each of which
     /// can use those before it, and last the expression that uses them all.
-    fn naming<'e>(
+    pub(crate) fn naming<'e>(
         &self,
         args: &'e [Expr],
         means: impl Fn(&Self, &Expr) -> (Arg, Format),

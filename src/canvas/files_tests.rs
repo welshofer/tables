@@ -182,3 +182,194 @@ fn a_table_is_exported_as_it_is_shown() {
         Value::num(3200.0)
     );
 }
+
+fn excel_parts(bytes: &[u8]) -> BTreeMap<String, String> {
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let small = |at: usize| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+    let end = bytes.len() - 22;
+    let mut at = word(end + 16) as usize;
+    let mut parts = BTreeMap::new();
+    for _ in 0..small(end + 10) {
+        let local = word(at + 42) as usize;
+        let len = small(at + 28);
+        let name = &bytes[at + 46..at + 46 + len];
+        let start = local + 30 + len + small(local + 28);
+        let data = &bytes[start..start + word(at + 24) as usize];
+        let mut crc = !0u32;
+        for b in data {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ ((crc & 1).wrapping_neg() & 0xedb88320);
+            }
+        }
+        assert_eq!(!crc, word(at + 16));
+        let name = String::from_utf8(name.to_vec()).unwrap();
+        let data = String::from_utf8(data.to_vec()).unwrap();
+        assert!(parts.insert(name, data).is_none());
+        at += 46 + len + small(at + 30) + small(at + 32);
+    }
+    assert_eq!(at, end);
+    parts
+}
+
+fn excel_cell(sheet: &str, col: char, row: usize) -> &str {
+    let (_, cell) = sheet.split_once(&format!("<c r=\"{col}{row}\"")).unwrap();
+    cell.split_once("</c>").unwrap().0
+}
+
+#[test]
+fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let path = folder.file("Budget.xlsx", "Keep this");
+    w.run("export-excel");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Keep this");
+    w.run("export-excel");
+    w.rt.resolve_file_dialog(Some(folder.0.join("missing/Budget.xlsx")))
+        .unwrap();
+    w.rt.frame(FRAME);
+    let failure = Some("Couldn’t save the file. Check the destination.");
+    assert_eq!(w.rt.state.notice, failure);
+    w.rt.update(|s, _| {
+        let mut t = Table::new("Q1 / Sales", Sheet::default());
+        (t.cols, t.rows) = (2, 10);
+        let inputs = "TRUE|FALSE|1/5/2026|9:30 AM|  =x &<\"'\n\r\t\u{1}_x0001_\u{fffe}|'=literal|''quote|=1/0|=\"=cached\"";
+        for (r, input) in inputs.split('|').enumerate() {
+            t.sheet.enter(Pos::new(0, r as u32 + 1), input);
+        }
+        let inputs = "12.5%|=COUNTUNIQUE(A2:A3)|=Missing::A1|=LET(rate,2,rate)+rate|€5|007";
+        for (r, input) in inputs.split('|').enumerate() {
+            t.sheet.enter(Pos::new(1, r as u32 + 1), input);
+        }
+        t.sheet.restyle(Rect::cell(B2), |s| {
+            s.format = Format::Menu(crate::engine::pattern::Pattern::new("12.5%\n25%"));
+            s.decimals = Some(2);
+        });
+        let date = Rect::cell(Pos::new(0, 3));
+        t.sheet.restyle(date, |s| s.format = Format::Menu(crate::engine::pattern::Pattern::new("1/5/2026")));
+        let rule = r#"{"area":[1,1,1,1],"test":"More","values":["0"],"fill":"Black"}"#;
+        t.rules.push(serde_json::from_str(rule).unwrap());
+        let plain = Rect::cell(Pos::new(1, 6));
+        t.sheet.restyle(plain, |s| s.format = Format::Text);
+        t.sheet.set_note(B2, Some("Ask Anna"));
+        let p = s.project_mut();
+        p.tables.push(t);
+        p.recalculate();
+    });
+    w.run("add-pivot");
+    w.run("add-chart");
+    w.rt.set_system_screen_reader(true);
+    w.shortcut('k');
+    w.keys("export to excel\n");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let message = "Exported 4 tables to Budget.xlsx. Charts and text boxes aren’t included. Notes aren’t included. Highlighting isn’t included. Some formulas were exported as values. Table formatting, sizes, and hidden rows and columns aren’t included.";
+    assert_eq!(said(&w), message);
+    assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+    let parts = excel_parts(&std::fs::read(&path).unwrap());
+    let summary = &parts["xl/worksheets/sheet2.xml"];
+    assert!(summary.contains("<f>SUM(&apos;Revenue&apos;!B2:B5)</f><v>12000</v>"));
+    assert!(!parts["xl/worksheets/sheet4.xml"].contains("<f>"));
+    assert!(parts["xl/workbook.xml"].contains("name=\"Q1 - Sales\" sheetId=\"3\" r:id=\"rId3\""));
+    let sheet = &parts["xl/worksheets/sheet3.xml"];
+    let expected = r##"t="b"><v>1|t="b"><v>0|<c r="A4" s="1"|<c r="B2" s="4"|<v>46027</v>|_x005F_x0001_|_x0001_|_xFFFE_|&#10;&#13;&#9;|t="inlineStr"><is><t xml:space="preserve">=literal|&apos;quote|t="e"><f>1/0</f><v>#DIV/0!|t="str"><f>&quot;=cached&quot;</f><v>=cached|t="n"><v>2</v>|t="e"><v>#REF!|xml:space="preserve">  =x &amp;&lt;&quot;&apos;"##;
+    for fragment in expected.split('|') {
+        assert!(sheet.contains(fragment), "{fragment}");
+    }
+    assert!(sheet.contains("t=\"e\"><v>#NAME?"));
+}
+
+#[test]
+fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
+    let titles = "Revenue|Q1 / Sales|revenue|'[ ]:*?/\\'||A very long sheet name that must be shortened|A VERY LONG SHEET NAME THAT MUST BE SHORTENED|Bob's Q1|😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
+    let new = |n| Table::new(n, Sheet::default());
+    let p = Project::new("Test".into(), titles.split('|').map(new).collect());
+    let sheets = xlsx::sheet_names(&p.tables);
+    let expected = "Revenue|Q1 - Sales|revenue 2|- ------|Table|A very long sheet name that mus|A VERY LONG SHEET NAME THAT M 2|Bob's Q1|😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
+    assert_eq!(sheets.join("|"), expected);
+    let cases = "=sum(Revenue::$B$2:B5;B2)\tSUM('Revenue'!$B$2:B5,B2)\n\
+        =\"Revenue::B2\"&'Q1 / Sales'::B2\t\"Revenue::B2\"&'Q1 - Sales'!B2\n\
+        =pow(B2;2)×3\tPOWER(B2,2)*3\n\
+        =LET(rate;2;LET(rate;rate+1;rate*B2))\t_xlfn.LET(_xlpm.RATE,2,_xlfn.LET(_xlpm.RATE,_xlpm.RATE+1,_xlpm.RATE*B2))\n\
+        =SUM(Revenue::B:B)\tSUM('Revenue'!B1:B6)\n\
+        =SUM('Bob''s Q1'::B2)\tSUM('Bob''s Q1'!B2)\n\
+        =IFS(TRUE,1)+SWITCH(1,1,2)+XLOOKUP(A1,A2:A3,B2:B3)+LEN(TEXTJOIN(\"-\",TRUE,CONCAT(A1,B1)))\t_xlfn.IFS(TRUE,1)+_xlfn.SWITCH(1,1,2)+_xlfn.XLOOKUP(A1,A2:A3,B2:B3)+LEN(_xlfn.TEXTJOIN(\"-\",TRUE,_xlfn.CONCAT(A1,B1)))\n        =ROUND(2.6)\tROUND(2.6,0)\n=ROUNDUP(2.6)\tROUNDUP(2.6,0)\n=ROUNDDOWN(2.6)\tROUNDDOWN(2.6,0)\n=CEILING(2.6)\tCEILING(2.6,1)\n=FLOOR(2.6)\tFLOOR(2.6,1)\n=CONCATENATE(A2:A3)\t_xlfn.CONCAT(A2:A3)\n=SUM($B:$B)\tSUM($B$1:$B$6)";
+    for line in cases.lines() {
+        let (input, expected) = line.trim_start().split_once('\t').unwrap();
+        let result = xlsx::formula(input, &p, 1, &sheets);
+        assert_eq!(result.as_deref(), Some(expected), "{input}");
+    }
+    for input in r#"=Unknown(A1)|=Missing::A1|=COUNTUNIQUE(A1:A3)|=SUM(A1,tax)|=A1+|=SEARCH("?",A2)|=COUNT(TRUE,"1")|=A2:A3+1|=SQRT(A2:A3)|=ROUND()|=ROUND(1,2,3)|=IFS(TRUE,1,FALSE)|=INDEX(A1:B3,0,1)|=XMATCH(1,A1:A3,0,2)"#.split('|') {
+        assert_eq!(xlsx::formula(input, &p, 1, &sheets), None, "{input}");
+    }
+    let formula = |input: &str| xlsx::formula(input, &p, 1, &sheets);
+    let sum = |n| format!("=SUM({})", vec!["1"; n].join(","));
+    assert!(formula(&sum(255)).is_some() && formula(&sum(256)).is_none());
+    let long = format!(
+        "=CONCAT(\"{}\",{})",
+        "x".repeat(5200),
+        vec!["IFS(TRUE,1)"; 200].join(",")
+    );
+    assert!(long.len() < 8192 && formula(&long).is_none());
+}
+
+#[test]
+fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
+    let formulas = r#"=COUNTIF(A1:A4,2)|=SUMIF(A1:A4,2,B1:B4)|=SUMIFS(B1:B4,A1:A4,2)|=AVERAGEIF(A1:A4,2,B1:B4)|=AVERAGEIFS(B1:B4,A1:A4,2)|=VLOOKUP(2,A1:B4,2,FALSE)|=HLOOKUP(10,A1:C2,2,FALSE)|=LOOKUP(2,A1:A4,B1:B4)|=MATCH(2,A1:A4,0)|=MEDIAN(A1:A4)|=MODE(A1:A4)|=INT(2.6)|=TRIM(" a  b ")|=VALUE("2")|=TEXT(1.25,"0.00")|=MROUND(7,2)|=DATEVALUE("2026-01-05")|=DATEDIF(46027,46057,"D")|=YEARFRAC(46027,46392,3)|=IRR(C1:C4)|=RATE(12,-100,1000)|=CONVERT(1,"m","ft")|=MAXIFS(B1:B4,A1:A4,2)|=MINIFS(B1:B4,A1:A4,2)|=SEARCH("a","cat")|=COUNT(1+1)|=INDEX(A1:A4,2)"#;
+    let mut t = Table::new("Ordinary", Sheet::default());
+    (t.cols, t.rows) = (6, 200);
+    let data = "1|10|-100\n2|20|50\n2|30|60\n4|40|10\n?|cat|0\n||\n1/5/2026||\n6:00 PM||\n0||\n=SUM(A1:A4)||\n=COUNTUNIQUE(C1:C4)||\n=sum(A1:A4)||\n=A13||\n=\"\"|10|\nPaid|20|\n450|10|\n'0450|20|\nPaid|10|\n|20|";
+    for (r, row) in data.lines().enumerate() {
+        for (c, input) in row.split('|').enumerate() {
+            t.sheet.enter(Pos::new(c as u32, r as u32), input);
+        }
+    }
+    let live = r#"=SUMIFS(B1:B4,A1:A4,2,C1:C4,50)|=COUNTIFS(A1:A4,2,C1:C4,50)|=AVERAGEIFS(B1:B4,A1:A4,2,C1:C4,50)|=MAXIFS(B1:B4,A1:A4,2,C1:C4,50)|=MINIFS(B1:B4,A1:A4,2,C1:C4,50)|=LET(items,B1:B4,SUM(items))|=NETWORKDAYS(46027,46057,B1:B4)|=SUM(LET(items,B1:B4,items))|=XLOOKUP(2,A1:A4,B1:B4,"",0,-1)|=XMATCH(2,A1:A4,0,-1)|=TIMEVALUE("6:00 PM")|=FORMULATEXT(A10)|=COUNTIFS(A1:A4,"",C1:C4,60)|=IFERROR(INDEX(B1:B4,MATCH(99,A1:A4,0)),0)|=FORMULATEXT(A10:A11)|=COUNTIF(A14:A15,"*")|=COUNTIF(A14:A15,"")|=COUNTIFS(A14:A15,"")|=SUMIF(A14:A15,"",B14:B15)|=SUMIFS(B14:B15,A14:A15,"")|=COUNTIF(A16:A17,">100")|=SUMIF(A18:A200,"",B18:B200)|=MONTH(A7)|=IF(ISBLANK(A6),"",MONTH(A6))|=IF(ISBLANK(A6),"",TEXT(A6,"mmmm"))|=TEXT(A6,"0.00")|=TEXT(A6,"h:mm")|=TEXT(A7,"mmmm")|=TEXT(A6,"dddd")|=TEXT(A6,"mmm d;;")|=TEXT(A6,"ddd h:mm")|=TEXT(A6,"""Day:"" dddd")"#;
+    let values = r#"=SEARCH(A5,B5)|=DATEVALUE(A7)|=COUNTIFS(A1:A4,A6)|=INDEX(A1:B4,A9,1)|=XLOOKUP(2,A1:A4,B1:C4)|=CEILING(2.6,-2)|=FLOOR(-2.6,-2)|=LET(needle,A5,SEARCH(needle,B5))|=LET(items,B1:B4,items)+1|=hIsToRy::B2|=IFERROR(hIsToRy::B2,42)|=A13|=COUNTIF(A1:A200,"")|=COUNTIFS(A1:A200,"")|=TIMEVALUE(A8)|=IFERROR(SUMIFS(B1:B5,A1:A4,2),0)|=IFERROR(INDEX(A1:B1,,2),0)|=FORMULATEXT(A11)|=FORMULATEXT(A12)|=COUNTIF(A1:A200,"=")|=COUNTIF(A14:A15,"<>")|=COUNTIF(A14:A15,"=")|=FORMULATEXT(A13)|=SUMIF(A16:A17,450,B16:B17)|=COUNTIF(A16:A17,450)|=MONTH(A6)|=YEAR(A9)|=DAY(A6)|=TEXT(A6,"mmmm")|=IF(TRUE,"",MONTH(A6,A9))|=IF(TRUE,"",MONTH(A1:A4))"#;
+    let cases: Vec<_> = formulas
+        .split('|')
+        .chain(live.split('|'))
+        .map(|s| (s, !s.starts_with("=FORMULATEXT(")))
+        .chain(values.split('|').map(|s| (s, false)))
+        .collect();
+    for (r, (input, _)) in cases.iter().enumerate() {
+        t.sheet.enter(Pos::new(3, r as u32), input);
+    }
+    let mut broken = Table::new("hIsToRy", Sheet::default());
+    broken.failed = true;
+    broken.sheet.enter(Pos::new(0, 0), "Pivot unavailable");
+    broken.sheet.enter(B2, "=NA()");
+    let mut p = Project::new("Test".into(), vec![t, broken]);
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    let parts = excel_parts(&bytes);
+    assert!(parts["xl/workbook.xml"].contains("name=\"hIsToRy 2\""));
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(notice.contains("Some formulas were exported as values"));
+    let mut missed = vec![];
+    for (r, (input, live)) in cases.iter().enumerate() {
+        let cell = excel_cell(sheet, 'D', r + 1);
+        if cell.contains("<f>") != *live {
+            missed.push(*input);
+        }
+    }
+    for case in "=DATEVALUE(A7)\t46027|=IFERROR(hIsToRy::B2,42)\t42|=TEXT(A6,\"mmmm\")\tDecember|=A13\t#VALUE!".split('|') {
+        let (input, value) = case.split_once('\t').unwrap();
+        let r = cases.iter().position(|(f, _)| *f == input).unwrap();
+        assert!(excel_cell(sheet, 'D', r + 1).contains(value), "{input}");
+    }
+    assert!(!parts["xl/worksheets/sheet2.xml"].contains("#N/A"));
+    p.tables.pop();
+    p.tables[0]
+        .sheet
+        .enter(Pos::new(0, 199), r#"=SUMIF(E1:E4,"",B1:B4)"#);
+    p.recalculate();
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    let cell = excel_cell(&parts["xl/worksheets/sheet1.xml"], 'A', 200);
+    let clipped_total = cell.contains("<f>") || !cell.contains("0</v>");
+    assert!(
+        missed.is_empty() && !clipped_total,
+        "{missed:?}; clipped total: {clipped_total}"
+    );
+}

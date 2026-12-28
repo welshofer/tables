@@ -232,6 +232,11 @@ fn choose(n: f64, all: &[&str]) -> Option<usize> {
     })
 }
 
+pub(crate) fn zero_section(pat: &str) -> &str {
+    let all = sections(pat);
+    choose(0.0, &all).map_or("", |i| all[i])
+}
+
 fn place(&(c, itself): &Sign) -> bool {
     !itself && matches!(c, '0' | '#' | '?')
 }

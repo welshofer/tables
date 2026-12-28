@@ -191,6 +191,32 @@ impl Results {
         self.calc.link(self.address(i, p))
     }
 
+    pub(super) fn inspect(
+        &self,
+        tables: &[Table],
+        owner: usize,
+        at: Pos,
+        input: &str,
+        check: impl FnOnce(&parse::Expr, &crate::engine::eval::Env<'_>) -> bool,
+    ) -> bool {
+        let input = self.formula(tables, owner, input);
+        let (seed, now) = self.calc.moment();
+        let seed = std::cell::Cell::new(seed);
+        let link = RefCell::new(None);
+        let env = crate::engine::eval::Env {
+            values: self.calc.values(),
+            sheet: &self.sheet,
+            references: &self.calc.references,
+            used: self.sheet.used(),
+            at: self.address(owner, at),
+            now,
+            seed: &seed,
+            names: None,
+            link: &link,
+        };
+        parse::parse(&input[1..]).is_ok_and(|expr| check(&expr, &env))
+    }
+
     fn formula(&self, tables: &[Table], owner: usize, input: &str) -> String {
         let mut out = String::new();
         let mut last = 0;

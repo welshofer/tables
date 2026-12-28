@@ -29,6 +29,7 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             Do("Import CSV…", "import", "cmd+o"),
             Do("Export Table as CSV…", "export", ""),
+            Do("Export to Excel…", "export-excel", ""),
             #[cfg(target_os = "macos")]
             Line,
             #[cfg(target_os = "macos")]
@@ -796,6 +797,7 @@ impl Canvas {
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
+            "export-excel" => !p.tables.is_empty(),
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
@@ -939,6 +941,7 @@ impl Canvas {
             "quick" => self.show_quick(tx),
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),
+            "export-excel" => self.export_excel(tx),
             "zoom-in" => self.zoom(Zoom::In, tx),
             "zoom-out" => self.zoom(Zoom::Out, tx),
             "zoom-reset" => self.zoom(Zoom::Actual, tx),

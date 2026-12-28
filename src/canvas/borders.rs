@@ -59,6 +59,8 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let label = format!("Borders: {:?}, {}", s.border.line, s.border.color.name());
     ui::button(t, "cell-borders", &format!("Cell {label}"))
         .w_full()
+        .px(10.0)
+        .fill(t.field)
         .tab_always(true)
         .press_on_return()
         .child(text(label).font(font(12.0, 500.0)).color(t.text).grow(1.0))

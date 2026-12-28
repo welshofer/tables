@@ -429,11 +429,11 @@ pub(super) struct Bar {
 
 pub(super) fn while_typing(id: &str) -> bool {
     match id {
-        "open" | "settings" | "export-canvas" | "sidebar" | "inspector" | "focus-inspector" => true,
+        "open" | "settings" | "sidebar" | "inspector" | "focus-inspector" => true,
         "fit" | "gather" | "reset" | "zoom-in" | "zoom-out" | "zoom-reset" => true,
         "help" | "shortcuts" | "quick" | "find" | "find-replace" => true,
         "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
-        "notices" | "show-references" | "show-formulas" | "settings" => true,
+        "notices" | "show-references" | "show-formulas" => true,
         // Says itself what has to be finished first.
         "export-canvas" => true,
         _ => false,

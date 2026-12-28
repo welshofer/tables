@@ -1,7 +1,8 @@
 //! The inspector of a pivot table: which columns of its source become its rows and its columns, and
 //! which ones are summed up.
 
-use super::{Every, Group, How, Measure, Pivot, ShowAs, Source, changes_cells};
+use super::{Every, Group, How, Measure, Order, Pivot, ShowAs, Source, Top, changes_cells};
+use crate::canvas::filters::Keep;
 use crate::canvas::rules::{remove, small};
 use crate::canvas::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Value, col_name};
@@ -19,16 +20,18 @@ enum Part {
     Rows,
     Cols,
     Values,
+    Filter,
 }
 
 impl Part {
-    const ALL: [Self; 3] = [Self::Rows, Self::Cols, Self::Values];
+    const ALL: [Self; 4] = [Self::Rows, Self::Cols, Self::Values, Self::Filter];
 
     fn key(self) -> &'static str {
         match self {
             Self::Rows => "rows",
             Self::Cols => "cols",
             Self::Values => "values",
+            Self::Filter => "filter",
         }
     }
 
@@ -37,8 +40,19 @@ impl Part {
             Self::Rows => "Rows",
             Self::Cols => "Columns",
             Self::Values => "Values",
+            Self::Filter => "Filter",
         }
     }
+}
+
+fn top_choice(id: &str) -> Option<Top> {
+    let mut parts = id.strip_prefix("top:")?.split(':');
+    Some(Top {
+        value: parts.next()?.parse().ok()?,
+        bottom: parts.next()?.parse().ok()?,
+        count: parts.next()?.parse().ok()?,
+        other: true,
+    })
 }
 
 /// Changes a place in a list: `up`, `down` or `remove`.
@@ -51,6 +65,10 @@ fn shift<T>(list: &mut Vec<T>, n: usize, id: &str) {
     }
 }
 
+fn checked(menu: PopupMenu, id: String, title: String, on: bool) -> PopupMenu {
+    menu.item(PopupItem::new(id, title).checked(on))
+}
+
 impl Pivot {
     fn groups(&mut self, part: Part) -> [&mut Vec<Group>; 2] {
         match part {
@@ -61,6 +79,10 @@ impl Pivot {
 
     /// What someone chose for the `n`th field of a part.
     fn change(&mut self, part: Part, n: usize, id: &str) {
+        if part == Part::Filter {
+            shift(&mut self.filter, n, id);
+            return;
+        }
         let how = How::ALL.into_iter().find(|how| how.name() == id);
         let show = ShowAs::ALL.into_iter().find(|show| show.name() == id);
         if let (Some(show), Some(value)) = (
@@ -73,16 +95,37 @@ impl Pivot {
         {
             value.how = how;
         } else if part == Part::Values {
+            let mut order: Vec<_> = (0..self.values.len()).collect();
+            shift(&mut order, n, id);
             shift(&mut self.values, n, id);
+            self.remap_values(|n| order.iter().position(|old| *old == n));
         } else {
             let [own, other] = self.groups(part);
             let every = Every::DATES.into_iter().find(|e| e.name() == id);
             if let (Some(every), Some(g)) = (every, own.get_mut(n)) {
                 g.every = every;
-            } else {
-                match id {
-                    "across" if n < own.len() => other.push(own.remove(n)),
-                    _ => shift(own, n, id),
+            } else if let Some(g) = own.get_mut(n) {
+                if let Some(id) = id.strip_prefix("sort:").and_then(|s| s.split_once(':')) {
+                    g.sort = Order {
+                        value: id.0.parse().ok(),
+                        descending: id.1 == "true",
+                    };
+                } else if let Some(top) = top_choice(id) {
+                    g.top = Some(Top {
+                        other: g.top.is_some_and(|t| t.other),
+                        ..top
+                    });
+                } else if id == "all" {
+                    g.top = None;
+                } else if id == "other" {
+                    if let Some(top) = &mut g.top {
+                        top.other = !top.other;
+                    }
+                } else {
+                    match id {
+                        "across" => other.push(own.remove(n)),
+                        _ => shift(own, n, id),
+                    }
                 }
             }
         }
@@ -119,6 +162,9 @@ impl Project {
             return vec![];
         };
         let used = |col: u32| {
+            if part == Part::Filter {
+                return pivot.filter.iter().any(|(c, _)| *c == col);
+            }
             let mut groups = pivot.rows.iter().chain(&pivot.cols);
             part != Part::Values
                 && groups.any(|g| g.col == col)
@@ -244,7 +290,13 @@ impl Canvas {
                     how,
                     show_as: ShowAs::Values,
                 }),
-                _ => pivot.groups(part)[0].push(Group { col, every }),
+                Part::Filter => pivot.filter.push((col, Keep::Without(Default::default()))),
+                _ => pivot.groups(part)[0].push(Group {
+                    col,
+                    every,
+                    sort: Order::default(),
+                    top: None,
+                }),
             };
             s.change_pivot(i, add, tx);
         });
@@ -252,6 +304,10 @@ impl Canvas {
 
     /// The menu of one field.
     fn choose_field(&mut self, i: usize, part: Part, n: usize, tx: &mut Tx) {
+        if part == Part::Filter {
+            self.choose_pivot_filter(i, n, tx);
+            return;
+        }
         let Some(was) = self.opened(i) else { return };
         let pivot = &was.pivot;
         let cols = self.project().group_source(i).map_or(0, |s| s.t.cols);
@@ -259,6 +315,7 @@ impl Canvas {
             Part::Rows => pivot.rows.len(),
             Part::Cols => pivot.cols.len(),
             Part::Values => pivot.values.len(),
+            Part::Filter => pivot.filter.len(),
         };
         let mut menu = PopupMenu::new();
         if let Some(now) = pivot.values.get(n).filter(|_| part == Part::Values) {
@@ -283,6 +340,7 @@ impl Canvas {
         };
         if let Some(g) = groups.get(n).filter(|_| part != Part::Values)
             && let Some(source) = self.project().group_source(i)
+            && g.col < source.t.cols
         {
             let choices = source.choices(g.col);
             for &every in &choices {
@@ -295,6 +353,48 @@ impl Canvas {
                     || matches!((every, g.every), (Every::Range(_), Every::Range(_)));
                 menu = menu.item(PopupItem::new(id, name).checked(checked));
             }
+            let now = (g.sort.value, g.sort.descending);
+            let mut sort = PopupMenu::new();
+            for (name, way) in [("Ascending", false), ("Descending", true)] {
+                let id = format!("sort:name:{way}");
+                let label = format!("By Name — {name}");
+                sort = checked(sort, id, label, now == (None, way));
+            }
+            let mut show =
+                PopupMenu::new().item(PopupItem::new("all", "All").checked(g.top.is_none()));
+            for (m, value) in pivot
+                .values
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| v.col < source.t.cols)
+            {
+                let name = self.project().field_name(source.i, value.col);
+                let title = format!("By “{} of {name}”", value.how.name());
+                for (name, way) in [("Largest First", true), ("Smallest First", false)] {
+                    let id = format!("sort:{m}:{way}");
+                    let label = format!("{title} — {name}");
+                    sort = checked(sort, id, label, now == (Some(m), way));
+                }
+                for (name, bottom, count) in [
+                    ("Top 5", false, 5),
+                    ("Top 10", false, 10),
+                    ("Bottom 5", true, 5),
+                    ("Bottom 10", true, 10),
+                ] {
+                    let id = format!("top:{m}:{bottom}:{count}");
+                    let label = format!("{title} — {name}");
+                    let on = g
+                        .top
+                        .is_some_and(|t| (t.value, t.bottom, t.count) == (m, bottom, count));
+                    show = checked(show, id, label, on);
+                }
+            }
+            show = show.separator().item(
+                PopupItem::new("other", "Include Other")
+                    .checked(g.top.is_some_and(|t| t.other))
+                    .enabled(g.top.is_some_and(|t| t.other)),
+            );
+            menu = menu.submenu("Sort", sort).submenu("Show", show);
             menu = menu.separator();
         }
         menu = menu
@@ -304,6 +404,7 @@ impl Canvas {
             Part::Rows => menu.item(PopupItem::new("across", "Move to Columns")),
             Part::Cols => menu.item(PopupItem::new("across", "Move to Rows")),
             Part::Values => menu,
+            Part::Filter => menu,
         };
         menu = menu.separator().item(PopupItem::new("remove", "Remove"));
         let key = format!("pivot-{}-{n}", part.key());
@@ -357,6 +458,67 @@ impl Canvas {
         }
         self.ranging = None;
     }
+
+    fn choose_pivot_filter(&mut self, i: usize, n: usize, tx: &mut Tx) {
+        let Some(was) = self.opened(i) else { return };
+        let Some(source) = self.project().pivot_source(i) else {
+            return;
+        };
+        let (col, keep) = &was.pivot.filter[n];
+        if *col >= self.project().tables[source].cols {
+            return;
+        }
+        let mut data = self.project().group_source(i).unwrap();
+        let fields = was.pivot.data_fields();
+        data.cols = fields.filter(|c| *c < data.t.cols).collect();
+        let shown = |r| data.results.display(source, Pos::new(*col, r));
+        let cells = data.rows().map(|r| (shown(r), data.value(*col, r)));
+        let values: std::collections::BTreeMap<_, _> = cells.collect();
+        let values: Vec<_> = values.into_iter().collect();
+        let mut menu = PopupMenu::new()
+            .item(PopupItem::new("all", "Select All"))
+            .item(PopupItem::new("none", "Deselect All"))
+            .separator();
+        for (n, (shown, value)) in values.iter().enumerate() {
+            let label = if shown.is_empty() { "(Blank)" } else { shown };
+            menu = menu
+                .item(PopupItem::new(format!("is:{n}"), label).checked(keep.passes(value, shown)));
+        }
+        menu = menu.separator().item(PopupItem::new("remove", "Remove"));
+        tx.popup_menu(
+            menu,
+            format!("pivot-filter-{n}"),
+            move |s: &mut Canvas, id, tx| {
+                let Some(id) = id else { return };
+                let Some(i) = s.still(&was, tx) else { return };
+                if id == "remove" {
+                    s.change_pivot(i, |p| p.change(Part::Filter, n, id), tx);
+                    return;
+                }
+                let keep = match id {
+                    "none" => Keep::Values(Default::default()),
+                    "all" => Keep::Without(Default::default()),
+                    _ => {
+                        let Some(at) = id.strip_prefix("is:").and_then(|s| s.parse::<usize>().ok())
+                        else {
+                            return;
+                        };
+                        Keep::toggled(Some(&was.pivot.filter[n].1), values[at].0.clone(), &values)
+                            .unwrap_or_else(|| match &was.pivot.filter[n].1 {
+                                Keep::Values(old) => Keep::Values(
+                                    old.iter()
+                                        .cloned()
+                                        .chain(values.iter().map(|v| v.0.clone()))
+                                        .collect(),
+                                ),
+                                _ => Keep::Without(Default::default()),
+                            })
+                    }
+                };
+                s.change_pivot(i, |p| p.filter[n].1 = keep, tx);
+            },
+        );
+    }
 }
 
 /// What is left of a menu for cells that can't be changed.
@@ -393,7 +555,16 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
     let (Some(pivot), Some(source)) = (&p.tables[i].pivot, p.pivot_source(i)) else {
         return col();
     };
-    let name = |col| p.field_name(source, col);
+    let name = |col| match col < p.tables[source].cols {
+        true => p.field_name(source, col),
+        false => pivot
+            .heads
+            .get(&col)
+            .map(|s| s.split('\0').next().unwrap().to_owned())
+            .unwrap_or_else(|| "Unavailable Field".into()),
+    };
+    let valid = |n: &usize| pivot.filter[*n].0 < p.tables[source].cols;
+    let filters: Vec<_> = (0..pivot.filter.len()).filter(valid).collect();
     let group = |g: &Group| {
         let name = name(g.col);
         let name = match g.every {
@@ -419,9 +590,14 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                     })
                     .collect()
             }
+            Part::Filter => filters
+                .iter()
+                .map(|n| (name(pivot.filter[*n].0), None))
+                .collect(),
         };
         let empty = fields.is_empty();
         let fields = fields.into_iter().enumerate().map(|(n, (name, how))| {
+            let n = if part == Part::Filter { filters[n] } else { n };
             let what = how.map_or_else(|| name.clone(), |how| format!("{name}, {}", how.name()));
             let choose = row()
                 .key(format!("pivot-{}-{n}", part.key()))
@@ -505,14 +681,13 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             Part::Rows => "One row for each different value",
             Part::Cols => "One column for each different value",
             Part::Values => "What to work out for each group",
+            Part::Filter => "Only rows with the checked values count",
         };
         let hint = empty.then(|| {
             let hint = text(hint).font(font(11.5, 400.0)).color(t.muted);
             hint.w_full().wrap()
         });
-        let grouped = pivot.rows.len() + pivot.cols.len();
-        let full = grouped >= p.tables[source].cols as usize;
-        let none = part != Part::Values && full && p.free_fields(i, part).is_empty();
+        let none = part != Part::Values && p.free_fields(i, part).is_empty();
         let add = el()
             .key(format!("pivot-add-{}", part.key()))
             .role("button")

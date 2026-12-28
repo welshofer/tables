@@ -17,8 +17,9 @@ mod table_format;
 #[path = "agent_text.rs"]
 mod text_tools;
 
+use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::pivot::{Every, Group, How, Measure, Pivot, ShowAs, Source};
+use super::pivot::{Every, Group, How, Measure, Order, Pivot, ShowAs, Source, Top};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -32,6 +33,7 @@ use std::borrow::Cow;
 #[cfg(target_os = "macos")]
 #[path = "agent_scripts.rs"]
 mod script_tools;
+use std::collections::BTreeMap;
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -85,8 +87,13 @@ fn tools() -> Vec<Json> {
                 "every": {"oneOf": [
                     {"enum": ["unique", "day", "week", "month", "quarter", "year", "weekday", "hour"]},
                     {"type": "number", "exclusiveMinimum": 0}
-                ]}
-            }, "required": ["column", "every"], "additionalProperties": false}
+                ]},
+                "sort": {"type":"object","properties":{"value":{"type":"integer","minimum":0},"descending":{"type":"boolean"}},
+                    "description":"By name unless value is a zero-based position in values. Default: ascending."},
+                "top": {"type":"object","properties":{"value":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":1},
+                    "bottom":{"type":"boolean"},"other":{"type":"boolean"}},
+                    "required":["count"],"description":"Keep count groups by a zero-based position in values (default 0). Default: top, without the rest. other:true gives a clear refusal; combining Other is not available yet."}
+            }, "required": ["column"], "additionalProperties": false}
         ]}
     });
     let rows = json!({
@@ -140,6 +147,7 @@ fn tools() -> Vec<Json> {
                 "rows": groups,
                 "by": groups,
                 "columns": groups,
+                "filter": {"type":"object","description":"Map column names to {\"Without\":[\"name\"]} to exclude values (new values count), {\"Values\":[\"name\"]} to include only these, or {\"Rule\":[\"More\",[\"10\"]]} for a numeric rule; Less also accepts dates."},
                 "values": {
                     "type": "array",
                     "description": "What to work out for each group.",
@@ -686,6 +694,8 @@ struct Summarize {
     #[serde(default)]
     values: Vec<Wanted>,
     #[serde(default)]
+    filter: BTreeMap<String, Keep>,
+    #[serde(default)]
     plain: bool,
 }
 
@@ -693,7 +703,15 @@ struct Summarize {
 #[serde(untagged, deny_unknown_fields)]
 enum By {
     Name(String),
-    Group { column: String, every: Every },
+    Group {
+        column: String,
+        #[serde(default)]
+        every: Every,
+        #[serde(default)]
+        sort: Order,
+        #[serde(default)]
+        top: Option<Top>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -727,6 +745,13 @@ fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
 }
 
 fn summarize(s: &Canvas, a: Summarize) -> Reply {
+    for (name, keep) in &a.filter {
+        if let Keep::Rule(test, with) = keep
+            && let Err(why) = super::rules::Draft::of(*test, with).read()
+        {
+            return Err(format!("“{name}”: {why}"));
+        }
+    }
     let (p, i) = find(s, &a.table)?;
     let project = &s.projects[p];
     let (t, results) = (&project.tables[i], &project.results);
@@ -737,13 +762,20 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         names
             .iter()
             .map(|by| {
-                let (name, every) = match by {
-                    By::Name(name) => (name, Every::Unique),
-                    By::Group { column, every } => (column, *every),
+                let (name, every, sort, top) = match by {
+                    By::Name(name) => (name, Every::Unique, Order::default(), None),
+                    By::Group {
+                        column,
+                        every,
+                        sort,
+                        top,
+                    } => (column, *every, *sort, *top),
                 };
                 Ok(Group {
                     col: column(project, i, name)?,
                     every,
+                    sort,
+                    top,
                 })
             })
             .collect()
@@ -761,8 +793,14 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         rows: groups(&a.rows)?,
         cols: groups(&a.columns)?,
         values: values.collect::<Result<_, _>>()?,
+        heads: BTreeMap::new(),
+        filter: a
+            .filter
+            .iter()
+            .map(|(name, keep)| Ok((column(project, i, name)?, keep.clone())))
+            .collect::<Result<_, String>>()?,
     };
-    let cols = pivot.fields().collect();
+    let cols = pivot.data_fields().collect();
     let source = Source {
         t,
         i,

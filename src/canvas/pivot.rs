@@ -4,6 +4,7 @@
 pub(super) mod options;
 
 use super::calc::Results;
+use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
 use crate::engine::functions::{digits, median, variance};
@@ -34,6 +35,10 @@ pub(super) struct Pivot {
     pub(super) rows: Vec<Group>,
     pub(super) cols: Vec<Group>,
     pub(super) values: Vec<Measure>,
+    #[serde(default)]
+    pub(super) filter: Vec<(u32, Keep)>,
+    #[serde(default)]
+    pub(super) heads: BTreeMap<u32, String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,6 +46,28 @@ pub(super) struct Group {
     pub(super) col: u32,
     #[serde(default)]
     pub(super) every: Every,
+    #[serde(default)]
+    pub(super) sort: Order,
+    #[serde(default)]
+    pub(super) top: Option<Top>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Order {
+    pub(super) value: Option<usize>,
+    pub(super) descending: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Top {
+    #[serde(default)]
+    pub(super) value: usize,
+    pub(super) count: usize,
+    #[serde(default)]
+    pub(super) bottom: bool,
+    #[serde(default)]
+    pub(super) other: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -428,6 +455,75 @@ type Tallies = BTreeMap<[Option<Vec<Key>>; 2], Vec<Tally>>;
 thread_local! { pub(super) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 thread_local! { pub(super) static CALCULATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+fn compare(
+    a: &[Key],
+    b: &[Key],
+    order: Order,
+    values: &[&Measure],
+    tallies: &Tallies,
+    axis: usize,
+) -> Ordering {
+    let name = a.last().unwrap().cmp(b.last().unwrap());
+    let Some(m) = order.value.filter(|m| *m < values.len()) else {
+        return if order.descending {
+            name.reverse()
+        } else {
+            name
+        };
+    };
+    let score = |key: &[Key]| {
+        let place = [0, 1].map(|n| (n == axis).then(|| key.to_vec()));
+        tallies
+            .get(&place)
+            .and_then(|all| match all[m].result(values[m].how) {
+                Value::Num(n) => Some(Key::new(Value::Num(n))),
+                _ => None,
+            })
+    };
+    let way = match (score(a), score(b)) {
+        (Some(a), Some(b)) if order.descending => b.cmp(&a),
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        _ => Ordering::Equal,
+    };
+    way.then(name)
+}
+
+fn limited(
+    keys: &BTreeSet<Vec<Key>>,
+    fields: &[Group],
+    values: &[&Measure],
+    tallies: &Tallies,
+    axis: usize,
+) -> BTreeMap<Vec<Key>, Option<Vec<Key>>> {
+    let mut kept = BTreeMap::new();
+    for (n, g) in fields.iter().enumerate() {
+        let Some(top) = g.top else { continue };
+        let children: BTreeSet<_> = keys.iter().map(|key| key[..=n].to_vec()).collect();
+        let mut parents: BTreeMap<Vec<Key>, Vec<Vec<Key>>> = BTreeMap::new();
+        for key in children {
+            parents.entry(key[..n].to_vec()).or_default().push(key);
+        }
+        let mut keep = BTreeSet::new();
+        for children in parents.values_mut() {
+            let order = Order {
+                value: Some(top.value),
+                descending: !top.bottom,
+            };
+            children.sort_by(|a, b| compare(a, b, order, values, tallies, axis));
+            keep.extend(children.iter().take(top.count).cloned());
+        }
+        kept.insert(n, keep);
+    }
+    keys.iter()
+        .map(|key| {
+            let include = kept.iter().all(|(&n, keep)| keep.contains(&key[..=n]));
+            (key.clone(), include.then(|| key.clone()))
+        })
+        .collect()
+}
 
 fn ratio(value: Value, base: Value) -> Value {
     match (value, base) {
@@ -839,6 +935,8 @@ impl Pivot {
         let group = Group {
             col,
             every: source.usual(col),
+            sort: Order::default(),
+            top: None,
         };
         values.retain(|m| m.col != group.col);
         values.truncate(3);
@@ -854,7 +952,57 @@ impl Pivot {
             rows: vec![group],
             cols: vec![],
             values,
+            filter: vec![],
+            heads: BTreeMap::new(),
         }
+    }
+
+    fn remap_values(&mut self, to: impl Fn(usize) -> Option<usize>) {
+        for g in self.rows.iter_mut().chain(&mut self.cols) {
+            g.sort.value = g.sort.value.and_then(&to);
+            g.top = g
+                .top
+                .and_then(|top| to(top.value).map(|value| Top { value, ..top }));
+        }
+    }
+
+    fn follow_headings(&mut self, headings: Vec<String>) {
+        let mut old = std::mem::take(&mut self.heads);
+        let used: HashSet<_> = self.fields().collect();
+        old.retain(|col, _| *col < MAX_TABLE_COLS || used.contains(col));
+        let real = headings.len() as u32;
+        let mut next: BTreeMap<u32, String> = (0..).zip(headings).collect();
+        let last = old.keys().copied().max().unwrap_or(0);
+        let mut missing = last.max(MAX_TABLE_COLS);
+        let mut moved = BTreeMap::new();
+        self.follow(|col| {
+            if let Some(to) = moved.get(&col) {
+                return Some(*to);
+            }
+            let Some(name) = old.get(&col) else {
+                return Some(col);
+            };
+            let same = |other: &String| names::same(name, other);
+            let found: Vec<_> = next
+                .iter()
+                .filter(|(c, other)| **c < real && !name.is_empty() && same(other))
+                .map(|(c, _)| *c)
+                .collect();
+            let count = old.values().filter(|other| same(other)).count();
+            let at = old.range(..col).filter(|(_, other)| same(other)).count();
+            let to = found.get(at).filter(|_| found.len() == count).copied();
+            let to = to.unwrap_or_else(|| {
+                if col < MAX_TABLE_COLS {
+                    missing += 1;
+                }
+                let at = if col >= MAX_TABLE_COLS { col } else { missing };
+                next.insert(at, name.clone());
+                at
+            });
+            moved.insert(col, to);
+            Some(to)
+        });
+        self.heads = next;
     }
 
     fn showing(&self, mode: ShowAs, cols: u32) -> ShowAs {
@@ -867,16 +1015,31 @@ impl Pivot {
     }
 
     /// Follows its columns when they move. Without a place for one it goes without.
-    pub(super) fn follow(&mut self, to: impl Fn(u32) -> Option<u32>) {
-        let follow = |col: &mut u32| to(*col).map(|at| *col = at).is_some();
+    pub(super) fn follow(&mut self, mut to: impl FnMut(u32) -> Option<u32>) {
+        let mut follow = |col: &mut u32| to(*col).map(|at| *col = at).is_some();
         self.rows.retain_mut(|g| follow(&mut g.col));
         self.cols.retain_mut(|g| follow(&mut g.col));
-        self.values.retain_mut(|m| follow(&mut m.col));
+        self.filter.retain_mut(|(col, _)| follow(col));
+        let mut kept = vec![];
+        self.values.retain_mut(|m| {
+            kept.push(follow(&mut m.col));
+            *kept.last().unwrap()
+        });
+        self.remap_values(|n| {
+            kept.get(n)
+                .copied()
+                .filter(|keep| *keep)
+                .map(|_| kept[..n].iter().filter(|keep| **keep).count())
+        });
     }
 
     /// Finds its columns by their headings, after some may have been added to the source or
     /// deleted there while this was on the clipboard. Says whether all are there.
     pub(super) fn find_again(&mut self, old: &[String], new: &[String]) -> bool {
+        if !self.heads.is_empty() {
+            self.follow_headings(new.to_vec());
+            return true;
+        }
         let place = |col: u32| {
             let name = old.get(col as usize).filter(|name| !name.is_empty())?;
             let mut named = (0..).zip(new).filter(|(_, other)| *other == name);
@@ -893,12 +1056,85 @@ impl Pivot {
     /// The columns it reads.
     pub(super) fn fields(&self) -> impl Iterator<Item = u32> {
         let groups = self.rows.iter().chain(&self.cols).map(|g| g.col);
-        groups.chain(self.values.iter().map(|m| m.col))
+        groups
+            .chain(self.values.iter().map(|m| m.col))
+            .chain(self.filter.iter().map(|(col, _)| *col))
+    }
+
+    pub(super) fn data_fields(&self) -> impl Iterator<Item = u32> {
+        self.fields()
+            .take(self.rows.len() + self.cols.len() + self.values.len())
+    }
+
+    fn selected(
+        &self,
+        source: &Source,
+        fields: [&[Group]; 2],
+        values: &[&Measure],
+    ) -> Vec<(u32, [Vec<Key>; 2])> {
+        let keep = |row: &u32| {
+            self.filter.iter().all(|(col, keep)| {
+                if *col >= source.t.cols {
+                    return true;
+                }
+                keep.passes(
+                    &source.value(*col, *row),
+                    &source.results.display(source.i, Pos::new(*col, *row)),
+                )
+            })
+        };
+        let key = |fields: &[Group], row| fields.iter().map(|&g| source.key(g, row)).collect();
+        let rows: Vec<_> = source
+            .rows()
+            .filter(keep)
+            .map(|row| (row, [key(fields[0], row), key(fields[1], row)]))
+            .collect();
+        if !fields.into_iter().flatten().any(|g| g.top.is_some()) {
+            return rows;
+        }
+        let mut groups: [BTreeSet<Vec<Key>>; 2] = Default::default();
+        let mut tallies = Tallies::new();
+        for (row, own) in &rows {
+            for axis in 0..2 {
+                groups[axis].insert(own[axis].clone());
+                for n in 1..=own[axis].len() {
+                    let mut place = [None, None];
+                    place[axis] = Some(own[axis][..n].to_vec());
+                    let all = tallies
+                        .entry(place)
+                        .or_insert_with(|| vec![Tally::default(); values.len()]);
+                    for (tally, m) in all.iter_mut().zip(values) {
+                        tally.add(&source.value(m.col, *row), m.how);
+                    }
+                }
+            }
+        }
+        let maps: [_; 2] = std::array::from_fn(|axis| {
+            limited(&groups[axis], fields[axis], values, &tallies, axis)
+        });
+        rows.into_iter()
+            .filter_map(|(row, own)| {
+                Some((row, [maps[0][&own[0]].clone()?, maps[1][&own[1]].clone()?]))
+            })
+            .collect()
     }
 
     /// Works out all cells, or says why there can't be any. `room` is how many columns there are for
     /// them.
     pub(super) fn make(&self, source: &Source, room: u32) -> Result<Made, String> {
+        if self
+            .fields()
+            .filter(|col| *col >= MAX_TABLE_COLS)
+            .any(|col| {
+                self.heads.get(&col).is_some_and(|name| {
+                    self.heads
+                        .range(..MAX_TABLE_COLS)
+                        .any(|(_, other)| names::same(name, other))
+                })
+            })
+        {
+            return Err("Use unique source headings before changing the pivot layout.".into());
+        }
         let has = |col: &u32| *col < source.t.cols;
         let columns = |groups: &[Group]| -> Vec<Group> {
             groups.iter().copied().filter(|g| has(&g.col)).collect()
@@ -907,24 +1143,46 @@ impl Pivot {
         if down
             .iter()
             .chain(&across)
+            .any(|g| g.top.is_some_and(|t| t.other))
+        {
+            return Err("Turn off Include Other or choose All. Combining the rest into Other isn’t available yet.".into());
+        }
+        if down
+            .iter()
+            .chain(&across)
             .any(|g| matches!(g.every, Every::Range(size) if !size.is_finite() || size <= 0.0))
         {
             return Err("Type a range size greater than zero, such as 10 or 0.5.".into());
         }
         let values: Vec<_> = self.values.iter().filter(|m| has(&m.col)).collect();
+        if down.iter().chain(&across).any(|g| {
+            g.sort.value.is_some_and(|m| m >= self.values.len())
+                || g.top
+                    .is_some_and(|t| t.count == 0 || t.value >= self.values.len())
+        }) {
+            return Err("Choose an existing value and at least one group to show.".into());
+        }
         if down.is_empty() && across.is_empty() && values.is_empty() {
             return Err("Choose what this pivot table shows.".into());
         }
+        let slots: Vec<_> = self
+            .values
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| has(&m.col))
+            .map(|(n, _)| n)
+            .collect();
+        let mut config = self.clone();
+        config.remap_values(|n| slots.iter().position(|old| *old == n));
+        let (down, across) = (columns(&config.rows), columns(&config.cols));
 
         // Every group with the first of its rows, the first row with each value, which says how it
         // is written, and what is in each cell. None stands for all groups.
         let mut groups: [BTreeSet<Vec<Key>>; 2] = Default::default();
         let mut firsts: BTreeMap<(usize, Key), u32> = BTreeMap::new();
         let mut tallies = Tallies::new();
-        for row in source.rows() {
-            let key =
-                |cols: &[Group]| -> Vec<Key> { cols.iter().map(|&g| source.key(g, row)).collect() };
-            let own = [key(&down), key(&across)];
+        let fields = [&down[..], &across[..]];
+        for (row, own) in config.selected(source, fields, &values) {
             for (group, own) in groups.iter_mut().zip(&own) {
                 group.insert(own.clone());
             }
@@ -944,14 +1202,22 @@ impl Pivot {
                 }
             }
         }
+        let groups: [Vec<_>; 2] = std::array::from_fn(|axis| {
+            let mut keys: Vec<_> = groups[axis].iter().cloned().collect();
+            keys.sort_by(|a, b| {
+                for (n, g) in fields[axis].iter().enumerate() {
+                    if a[n] != b[n] {
+                        return compare(&a[..=n], &b[..=n], g.sort, &values, &tallies, axis);
+                    }
+                }
+                Ordering::Equal
+            });
+            keys
+        });
         let axis = usize::from(down.is_empty());
         let siblings: Vec<_> = groups[axis].iter().cloned().collect();
         let [lines, stacks] = groups;
-        let lines = if down.is_empty() {
-            BTreeSet::new()
-        } else {
-            lines
-        };
+        let lines = if down.is_empty() { vec![] } else { lines };
         let first = |n: usize, key: &Key| firsts[&(n, key.clone())];
         // One stack of values for each group across, and one for all of them.
         let stacks: Vec<_> = match across.is_empty() {
@@ -1005,7 +1271,10 @@ impl Pivot {
                         .label(key)
                         .unwrap_or_else(|| source.text(g.col, first(down.len() + n, key)))
                 });
-                texts.collect::<Vec<_>>().join(" · ")
+                texts
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
             });
             let group = group.or_else(|| (!across.is_empty()).then(|| TOTAL.into()));
             for m in 0..each {
@@ -1136,7 +1405,8 @@ impl Table {
             return groups;
         }
         let pivot = self.pivot.as_ref();
-        let left = pivot.map_or(1, |p| p.rows.len().max(1) as u32);
+        let count = |p: &Pivot| p.rows.iter().filter(|g| g.col < MAX_TABLE_COLS).count();
+        let left = pivot.map_or(1, count).max(1) as u32;
         let across = pivot.filter(|p| !p.cols.is_empty());
         let totals = across.map_or(0, |p| p.values.len().max(1) as u32);
         let end = self.cols.saturating_sub(totals).max(1);
@@ -1211,13 +1481,29 @@ impl Project {
     pub(super) fn headings(&self, i: usize) -> Vec<String> {
         let t = &self.tables[i];
         let heading = |col| match t.sheet.header {
+            // Pivot headings are written before results are recalculated.
+            true if t.pivot.is_some() => t
+                .sheet
+                .cell(Pos::new(col, 0))
+                .map(|c| c.input.strip_prefix('\'').unwrap_or(&c.input).to_owned())
+                .unwrap_or_default(),
             true => self.results.display(i, Pos::new(col, 0)),
             false => String::new(),
         };
         let mut headings: Vec<_> = (0..t.cols).map(heading).collect();
         if let Some(pivot) = &t.pivot {
-            for (g, name) in pivot.rows.iter().zip(&mut headings) {
+            let cols = self
+                .pivot_source(i)
+                .map_or(0, |source| self.tables[source].cols);
+            let fields = pivot.rows.iter().filter(|g| g.col < cols);
+            for (g, name) in fields.zip(&mut headings) {
                 *name = format!("{name} [{:?}]", g.every);
+            }
+            if pivot.cols.iter().any(|g| g.col < cols) {
+                let each = pivot.values.iter().filter(|m| m.col < cols).count().max(1);
+                for name in headings.iter_mut().rev().take(each) {
+                    name.push_str("\0Grand Total");
+                }
             }
         }
         headings
@@ -1263,10 +1549,13 @@ impl Project {
             let t = &self.tables[from];
             let last = t.rows - 1 - u32::from(t.is_footer(t.rows - 1));
             let pivot = self.tables[i].pivot.iter();
-            pivot.flat_map(Pivot::fields).map(move |col| {
-                let column = Rect::new(Pos::new(col, 0), Pos::new(col, last));
-                (from, column)
-            })
+            pivot
+                .flat_map(Pivot::fields)
+                .filter(move |col| *col < t.cols)
+                .map(move |col| {
+                    let column = Rect::new(Pos::new(col, 0), Pos::new(col, last));
+                    (from, column)
+                })
         };
         let leads_back = |&pivot: &usize| {
             // Each formula is only looked at the first time something reads it.
@@ -1298,6 +1587,20 @@ impl Project {
     /// Brings all pivot tables up to date after everything was calculated. They can read each
     /// other, and formulas read them, so it goes on until nothing changes any more.
     pub(super) fn refresh_pivots(&mut self) {
+        for i in 0..self.tables.len() {
+            if let Some(source) = self.pivot_source(i)
+                && self.tables[source].pivot.is_some()
+                && !self.tables[source].failed
+                && self.tables[i].pivot.as_ref().unwrap().heads.is_empty()
+            {
+                let headings = self.headings(source);
+                self.tables[i]
+                    .pivot
+                    .as_mut()
+                    .unwrap()
+                    .follow_headings(headings);
+            }
+        }
         let circular = self.circular();
         let pivots = 0..self.tables.len();
         let pivots: Vec<_> = pivots.filter(|&i| self.tables[i].pivot.is_some()).collect();
@@ -1309,6 +1612,14 @@ impl Project {
                 let Some(source) = self.pivot_source(i) else {
                     continue;
                 };
+                if self.tables[source].pivot.is_some() && !self.tables[source].failed {
+                    let headings = self.headings(source);
+                    self.tables[i]
+                        .pivot
+                        .as_mut()
+                        .unwrap()
+                        .follow_headings(headings);
+                }
                 let room = self.free_columns() + self.tables[i].cols;
                 let made = match circular.contains(&i) {
                     true => Err("This can’t be worked out, since its source reads it.".into()),
@@ -1339,7 +1650,7 @@ impl Project {
         if t.failed {
             return Err(format!("“{}” can’t be shown right now.", t.name));
         }
-        let cols = pivot.fields().filter(|col| *col < t.cols).collect();
+        let cols = pivot.data_fields().filter(|col| *col < t.cols).collect();
         let source = Source {
             t,
             i: source,

@@ -165,7 +165,7 @@ impl Canvas {
             return match (words, title) {
                 (true, _) => self.edit_text(tx),
                 (_, true) => self.rename(Rename::Chart(i), tx),
-                _ => self.edit_function(0, tx),
+                _ => self.edit_plot(tx),
             };
         }
         let chart = &mut self.projects[self.current].charts[i];

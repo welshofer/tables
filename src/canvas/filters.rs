@@ -50,6 +50,18 @@ impl From<Saved> for Filter {
 }
 
 impl Keep {
+    fn prepared(&self) -> (bool, impl Fn(&Value, &str) -> bool + '_) {
+        let compare = match self {
+            Self::Rule(test, values) => Some(super::rules::Comparison::new(*test, values)),
+            _ => None,
+        };
+        let text = compare.as_ref().is_none_or(|c| c.needs_text());
+        (text, move |value, shown| match &compare {
+            Some(compare) => compare.passes(value, shown),
+            None => self.passes(value, shown),
+        })
+    }
+
     pub(super) fn only(value: String) -> Self {
         Self::Values(BTreeSet::from([value]))
     }
@@ -274,15 +286,26 @@ impl Project {
                 continue;
             };
             filter.hidden.clear();
+            let criteria: Vec<_> = filter
+                .columns
+                .iter()
+                .map(|(col, keep)| (*col, keep.prepared()))
+                .collect();
             for r in 0..t.rows {
                 let header = r == 0 && (t.sheet.header || t.freeze_row);
                 let kept = header || (t.footer && r > 0 && r + 1 == t.rows);
-                let keep = filter.columns.iter().all(|(col, keep)| {
+                let keep = criteria.iter().all(|(col, (text, matches))| {
                     let at = Pos::new(*col, r);
-                    keep.passes(&self.results.value(i, at), &self.results.display(i, at))
+                    let shown = if *text {
+                        self.results.display(i, at)
+                    } else {
+                        String::new()
+                    };
+                    matches(&self.results.value(i, at), &shown)
                 });
                 filter.hidden.push(!kept && !keep);
             }
+            drop(criteria);
             if t.visible_rows().next().is_none() {
                 // The header is always there, unless it was all that someone hid.
                 t.hidden_rows.clear();

@@ -470,6 +470,232 @@ fn duplicate_rows_all_columns_include_hidden_data_and_pivots_are_read_only() {
     assert!(w.rt.state.notice.is_some() && w.rt.state.duplicates.is_none());
 }
 #[test]
+fn sp7_numeric_filters_prepare_once_and_do_not_format_every_cell() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet = Sheet::default();
+        t.sheet.header = true;
+        (t.cols, t.rows) = (50, 1_001);
+        for col in 0..50 {
+            for row in 1..=1_000 {
+                t.sheet.enter(Pos::new(col, row), "1");
+            }
+        }
+        p.recalculate();
+        let columns: Vec<_> = (0..50)
+            .map(|col| {
+                serde_json::json!([
+                    col,
+                    filters::Keep::Rule(rules::Test::More, vec!["0".into()])
+                ])
+            })
+            .collect();
+        p.tables[0].filter =
+            Some(serde_json::from_value(serde_json::json!({"columns":columns})).unwrap());
+        rules::NUMBER_READS.with(|count| count.set(0));
+        p.results.displays.set(0);
+        p.refresh_filters();
+        assert_eq!(rules::NUMBER_READS.with(|count| count.get()), 50);
+        assert_eq!(p.results.displays.get(), 0);
+        assert_eq!(p.tables[0].visible_rows().count(), 1_001);
+    });
+}
+
+#[test]
+fn sp7_prepared_filters_match_numbers_text_dates_and_errors() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet = Sheet::default();
+        t.sheet.header = true;
+        (t.cols, t.rows, t.footer) = (2, 11, true);
+        for (row, input) in [
+            "Value",
+            "0.1",
+            "5",
+            "$7",
+            "Rent",
+            "'5",
+            "Jan 5, 2026",
+            "TRUE",
+            "=1/0",
+            "",
+            "Footer",
+        ]
+        .iter()
+        .enumerate()
+        {
+            t.sheet.enter(Pos::new(0, row as u32), input);
+        }
+        t.hidden_rows.insert(3);
+        p.recalculate();
+        for test in [
+            rules::Test::More,
+            rules::Test::AtLeast,
+            rules::Test::Less,
+            rules::Test::AtMost,
+            rules::Test::Between,
+            rules::Test::Outside,
+            rules::Test::Is,
+            rules::Test::IsNot,
+            rules::Test::Contains,
+            rules::Test::Lacks,
+            rules::Test::Starts,
+            rules::Test::Ends,
+            rules::Test::Empty,
+            rules::Test::Filled,
+        ] {
+            for values in [["$2", "9"], ["Jan 1, 2026", "Jan 6, 2026"], ["'5", "rent"]] {
+                let keep = filters::Keep::Rule(test, values.map(String::from).to_vec());
+                p.keep_rows(0, 0, Some(keep.clone()));
+                for row in 1..10 {
+                    let at = Pos::new(0, row);
+                    let expected = keep.passes(&p.results.value(0, at), &p.results.display(0, at));
+                    assert_eq!(
+                        p.tables[0].row_visible(row),
+                        expected && row != 3,
+                        "{test:?}, {row}"
+                    );
+                }
+                assert!(p.tables[0].row_visible(0) && p.tables[0].row_visible(10));
+            }
+        }
+    });
+}
+
+#[test]
+fn sp7_numeric_filters_refresh_through_edit_undo_and_reopening() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        s.project_mut().keep_rows(
+            0,
+            1,
+            Some(filters::Keep::Rule(
+                rules::Test::AtLeast,
+                vec!["$4,000".into()],
+            )),
+        )
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[0].row_visible(1));
+    w.rt.click("table-0-B2");
+    w.keys("3500\n");
+    assert!(!w.rt.state.project().tables[0].row_visible(1));
+    w.shortcut('z');
+    assert!(w.rt.state.project().tables[0].row_visible(1));
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.state.project().tables[0].row_visible(1));
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12,000.00");
+}
+
+#[test]
+#[ignore]
+fn sp7_timing_fifty_thousand_cell_operations() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet = Sheet::default();
+        t.sheet.header = true;
+        (t.cols, t.rows) = (50, 1_001);
+        for col in 0..50 {
+            for row in 1..=1_000 {
+                t.sheet
+                    .enter(Pos::new(col, row), &(1_001 - row).to_string());
+            }
+        }
+        p.selected.clear();
+        p.chart = None;
+        p.active = (0, Pos::new(0, 1));
+        p.far = Some(Pos::new(49, 1_000));
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let start = std::time::Instant::now();
+    w.rt.update(|s, tx| s.command("sort-up", tx));
+    w.rt.frame(FRAME);
+    eprintln!(
+        "SP-7 sort 50,000 cells: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    let columns: Vec<_> = (0..50)
+        .map(|col| {
+            serde_json::json!([
+                col,
+                filters::Keep::Rule(rules::Test::More, vec!["0".into()])
+            ])
+        })
+        .collect();
+    let filter = serde_json::from_value(serde_json::json!({"columns":columns})).unwrap();
+    let start = std::time::Instant::now();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].filter = Some(filter);
+        p.refresh_filters();
+    });
+    w.rt.frame(FRAME);
+    eprintln!(
+        "SP-7 filter 50,000 cells: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].filter = None;
+        for col in 0..50 {
+            for row in 1..=1_000 {
+                p.tables[0].sheet.enter(Pos::new(col, row), "1");
+            }
+        }
+        p.recalculate();
+    });
+    w.rt.update(|s, tx| s.show_find(true, tx));
+    w.rt.frame(FRAME);
+    let start = std::time::Instant::now();
+    w.keys("1");
+    eprintln!(
+        "SP-7 find 50,000 cells: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    w.rt.click("find-replacement");
+    w.keys("2");
+    let start = std::time::Instant::now();
+    w.rt.click("replace-all");
+    w.rt.frame(FRAME);
+    eprintln!(
+        "SP-7 replace 50,000 cells: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    w.press(Key::Escape);
+    let text = vec![vec!["3"; 50].join("\t"); 1_000].join("\n");
+    let start = std::time::Instant::now();
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.active = (0, Pos::new(0, 1));
+        p.far = None;
+        p.selected.clear();
+        p.chart = None;
+        s.paste(&text, tx);
+    });
+    w.rt.frame(FRAME);
+    eprintln!(
+        "SP-7 paste 50,000 cells: {:.2} ms",
+        start.elapsed().as_secs_f64() * 1_000.0
+    );
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .input(Pos::new(49, 1_000)),
+        "3"
+    );
+}
+
+#[test]
 fn copied_totals_and_csv_ignore_hidden_rows_without_poisoning_the_range_cache() {
     let mut w = Window::open();
     let clipboard = rune::clipboard::memory();

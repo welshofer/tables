@@ -142,6 +142,24 @@ impl Env<'_> {
             .iter()
             .map(|r| trace.read(*r))
             .fold(false, |a, b| a | b);
+        if reading {
+            for r in ranges {
+                for col in r.min.col..=r.max.col.min(self.used.0.max(1) - 1) {
+                    for (_, owner) in self
+                        .references
+                        .owners
+                        .range(Pos::new(col, r.min.row)..=Pos::new(col, r.max.row))
+                    {
+                        if *owner != self.at {
+                            trace.read(Rect::cell(*owner));
+                            if !self.values.contains_key(owner) {
+                                trace.wait();
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if reading
             && ranges.iter().any(|r| {
                 let last = r.max.col.min(self.used.0.max(1) - 1);

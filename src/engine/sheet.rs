@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cells::Cells;
 use super::date;
-use super::eval::{Computed, Env, Values};
+use super::eval::{Arg, Computed, Env, Grid, Values};
 use super::parse::{self, Expr};
 use super::reference_ranges::Trace;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
@@ -23,6 +23,8 @@ mod cycles;
 #[path = "incremental.rs"]
 mod incremental;
 pub(crate) use incremental::targets as implicit_targets;
+#[path = "spill.rs"]
+mod spill;
 
 /// A cell's colour, saved by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -923,10 +925,13 @@ pub struct Calc {
     pub(crate) references: super::indirection::References,
     formulas: BTreeMap<Pos, Rc<Formula>>,
     dependencies: incremental::Dependencies,
+    fills: spill::Fills,
+    spilling: bool,
     #[cfg(test)]
     pub(crate) evaluated: usize,
 }
 
+#[derive(Clone)]
 struct Formula {
     expr: Expr,
     reads: Option<Vec<Rect>>,
@@ -1084,6 +1089,8 @@ impl Calc {
         self.links.clear();
         self.references.reads.clear();
         self.references.addresses.clear();
+        self.references.owners.clear();
+        self.fills = spill::Fills::default();
         self.last_summary.set(None);
         for (p, cell) in sheet.cells() {
             if cell.is_formula() {
@@ -1098,6 +1105,12 @@ impl Calc {
             }
         }
         self.parsed = parsed;
+        self.spilling = formulas.values().any(|f| spill::possible(&f.expr));
+        if self.spilling {
+            for f in formulas.values_mut() {
+                Rc::make_mut(f).reads = None;
+            }
+        }
         self.dependencies = incremental::Dependencies::default();
         for (&at, formula) in &formulas {
             self.dependencies.edit(at, formula, true);
@@ -1125,21 +1138,22 @@ impl Calc {
         {
             self.evaluated = 0;
         }
+        if self.spilling {
+            self.fill_all(sheet, now, formulas);
+            return;
+        }
         if formulas.values().all(|f| f.reads.is_some()) {
             for (p, circular) in cycles::order(formulas, &self.references.reads, sheet.used()) {
                 if circular {
                     self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
                 } else {
-                    let (computed, link) = self.compute(p, &formulas[&p], sheet, now, None);
-                    self.keep_result(p, computed, link, sheet);
+                    let (computed, link, grid) = self.compute(p, &formulas[&p], sheet, now, None);
+                    self.keep_result(p, computed, link, grid, sheet);
                 }
             }
             return;
         }
-        let mut waiting = self.round(sheet, now, formulas);
-        while !waiting.is_empty() {
-            waiting = self.round(sheet, now, &waiting);
-        }
+        self.settle(sheet, now, formulas);
     }
 
     fn reads<'a>(&'a self, p: Pos, formula: &'a Formula) -> &'a [Rect] {
@@ -1170,6 +1184,7 @@ impl Calc {
                 continue;
             }
             if circular {
+                self.fills.circles.extend(&members);
                 for &p in &members {
                     self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
                 }
@@ -1190,7 +1205,7 @@ impl Calc {
             let p = members[0];
             let formula = &formulas[&p];
             let trace = formula.reads.is_none().then(Trace::new);
-            let (computed, link) = self.compute(p, formula, sheet, now, trace.as_ref());
+            let (computed, link, grid) = self.compute(p, formula, sheet, now, trace.as_ref());
             if let Some(trace) = trace {
                 let pending = trace.pending.get() > 0;
                 self.references.addresses.insert(p, trace.addresses());
@@ -1200,7 +1215,7 @@ impl Calc {
                     continue;
                 }
             }
-            self.keep_result(p, computed, link, sheet);
+            self.keep_result(p, computed, link, grid, sheet);
         }
         waiting
     }
@@ -1224,14 +1239,14 @@ impl Calc {
         sheet: &Sheet,
         now: f64,
         trace: Option<&Trace>,
-    ) -> (Computed, Option<Rc<str>>) {
+    ) -> (Computed, Option<Rc<str>>, Option<Grid>) {
         let link = RefCell::new(None);
         let env = Env {
             values: &self.values,
             sheet,
             references: &self.references,
             trace,
-            used: sheet.used(),
+            used: self.used(sheet),
             at: p,
             now,
             seed: &self.seed,
@@ -1244,7 +1259,24 @@ impl Calc {
         {
             self.evaluated += 1;
         }
-        let computed = env.computed(&formula.expr);
+        let arg = env.arg(&formula.expr);
+        let arg = if matches!(&arg,Arg::Range(r) if !r.is_single()) {
+            env.grid(&arg)
+                .map(Arg::Grid)
+                .unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+        } else {
+            arg
+        };
+        let grid = match &arg {
+            Arg::Grid(g) if g.cells.len() > 1 => Some(g.clone()),
+            _ => None,
+        };
+        let computed = Computed {
+            value: grid
+                .as_ref()
+                .map_or_else(|| env.scalar(&arg), |g| g.cells[0].value.clone()),
+            format: env.arg_format(&arg, &formula.expr),
+        };
         let link = if matches!(&formula.expr, Expr::Call(name, _) if name == "HYPERLINK")
             && matches!(computed.value, Value::Text(_))
         {
@@ -1252,10 +1284,25 @@ impl Calc {
         } else {
             None
         };
-        (computed, link)
+        (computed, link, grid)
     }
 
-    fn keep_result(&mut self, p: Pos, computed: Computed, link: Option<Rc<str>>, sheet: &Sheet) {
+    fn keep_result(
+        &mut self,
+        p: Pos,
+        mut computed: Computed,
+        link: Option<Rc<str>>,
+        grid: Option<Grid>,
+        sheet: &Sheet,
+    ) {
+        self.fills.circles.remove(&p);
+        if let Some(grid) = grid {
+            if !self.put_fill(p, grid, sheet) {
+                computed.value = Value::Err(ErrorKind::Spill);
+            }
+        } else {
+            self.clear_fill(p);
+        }
         let value = match computed.value {
             Value::Empty => Value::Num(0.0),
             value => value,
@@ -1267,6 +1314,9 @@ impl Calc {
     }
 
     fn finish(&mut self, p: Pos, value: Value, inferred: Format, sheet: &Sheet) {
+        if matches!(value, Value::Err(ErrorKind::Circular)) && self.fills.circles.contains(&p) {
+            self.clear_fill(p);
+        }
         let chosen = sheet.style(p).format;
         let format = if matches!(chosen, Format::Auto | Format::Menu(_)) {
             inferred

@@ -1114,3 +1114,57 @@ fn selecting_a_range_or_text_cell_hides_source_highlights() {
             .is_empty()
     );
 }
+
+#[test]
+fn spill_engine_results_stay_safe_while_typing_undoing_copying_and_reopening() {
+    let cell = |at: &str| {
+        let row = at[1..].parse::<u32>().unwrap() - 1;
+        Pos::new(u32::from(at.as_bytes()[0] - b'A'), row)
+    };
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.choose("add-table");
+    w.rt.frame(FRAME);
+    let i = w.rt.state.project().tables.len() - 1;
+    let go = |w: &mut Window, at: &str| {
+        let at = cell(at);
+        w.rt.update(|s, tx| {
+            let p = s.project_mut();
+            p.selected.clear();
+            (p.active, p.far) = ((i, at), None);
+            tx.instant();
+        });
+        w.rt.frame(FRAME);
+    };
+    let shown = |w: &Window, cells: [&str; 3]| {
+        cells.map(|at| w.rt.state.project().results.display(i, cell(at)))
+    };
+    const LIST: [&str; 3] = ["A2", "A3", "A4"];
+    go(&mut w, "A2");
+    w.keys("=SEQUENCE(3)\n");
+    assert_eq!(shown(&w, LIST), ["1", "2", "3"]);
+    // Typing in the way is kept, says so, and one Undo brings the list back.
+    w.keys("77\n");
+    assert_eq!(shown(&w, LIST), ["#SPILL!", "77", ""]);
+    w.shortcut('z');
+    assert_eq!(shown(&w, LIST), ["1", "2", "3"]);
+    go(&mut w, "A3");
+    w.press(Key::Backspace);
+    assert_eq!(shown(&w, LIST), ["1", "2", "3"]);
+    go(&mut w, "A2");
+    w.rt.update(|s, tx| {
+        s.project_mut().far = Some(cell("A4"));
+        tx.instant();
+    });
+    w.rt.frame(FRAME);
+    w.shortcut('c');
+    go(&mut w, "C2");
+    w.run("paste-values");
+    w.rt.frame(FRAME);
+    assert_eq!(shown(&w, ["C2", "C3", "C4"]), ["1", "2", "3"]);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(shown(&w, LIST), ["1", "2", "3"]);
+}

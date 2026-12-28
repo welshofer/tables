@@ -94,6 +94,63 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn spill_engine_follows_values_shrinks_and_refuses_invalid_claims() {
+    for (cells, want) in [
+        (
+            vec![
+                ("A1", "=B2"),
+                ("A2", "=SEQUENCE(1,2+D2)"),
+                ("B1", "=SEQUENCE(2)"),
+                ("D1", "=SEQUENCE(2)"),
+            ],
+            "2",
+        ),
+        (
+            vec![
+                ("A1", "=SEQUENCE(4-C2,1,B2+1)"),
+                ("B1", "=SORT(VSTACK(A4,99,100))"),
+                ("C1", "=SEQUENCE(2)"),
+            ],
+            "101",
+        ),
+        (
+            vec![("A1", "=SEQUENCE(B2)"), ("B1", "=SEQUENCE(2)+A2")],
+            "#CIRC!",
+        ),
+        (
+            vec![("A1", "=SEQUENCE(1+B2)"), ("B1", "=SEQUENCE(3-A2)")],
+            "#CIRC!",
+        ),
+    ] {
+        assert_eq!(shown(&sheet(&cells), "A1"), want, "{cells:?}");
+    }
+    let mut s = sheet(&[
+        ("A1", "=UNIQUE(A2:A3)"),
+        ("A3", "Pear"),
+        ("B1", "=A1:A3"),
+        ("C1", "=COUNTA(B2:B3)"),
+        ("D1", "=COUNTA(A2:A3)"),
+    ]);
+    assert_eq!(shown(&s, "B3"), "Pear");
+    assert_eq!(shown(&s, "A1"), "#CIRC!");
+    assert_eq!(shown(&s, "C1"), "1");
+    assert_eq!(shown(&s, "D1"), "1");
+    s.enter(pos("C1"), "");
+    assert_eq!(shown(&s, "A1"), "#CIRC!");
+    let mut s = sheet(&[("A17", "=SEQUENCE(1,7)"), ("H1", "=1+1")]);
+    s.enter(pos("A1"), "=IF(G2=\"\",\"\",SEQUENCE(1,7,G2+1))");
+    s.fill(rect("A1"), rect("A2:A16"));
+    let c = calc(&s);
+    assert_eq!(c.value(pos("A1")), Value::Num(113.0));
+    assert_eq!(c.value(pos("H1")), Value::Num(2.0));
+    let mut c = Calc::default();
+    c.tables(&[rect("A1:C3")]);
+    c.run(&sheet(&[("B2", "=SEQUENCE(3)")]), now());
+    let message = "This result needs 4 rows in this table.";
+    assert_eq!(c.issue(pos("B2")), Some(message));
+}
+
+#[test]
 fn fx2_conditional_totals_reject_mismatched_targets() {
     for name in ["SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS"] {
         for (target, criteria, condition) in [
@@ -962,7 +1019,7 @@ fn array_ranges_select_stack_sort_and_return_index_rows() {
 }
 
 #[test]
-fn single_array_results_keep_their_format_and_several_cells_explain_why() {
+fn single_array_results_keep_their_format_and_fill_empty_cells() {
     let s = sheet(&[
         ("A1", "$3"),
         ("A2", "$3"),
@@ -988,10 +1045,8 @@ fn single_array_results_keep_their_format_and_several_cells_explain_why() {
     });
     assert_eq!(calc(&mixed).display(&mixed, pos("I1")), "50%");
     assert_eq!(calc(&mixed).display(&mixed, pos("I2")), "50%");
-    let Value::Err(e) = c.value(pos("H1")) else {
-        panic!("No error.");
-    };
-    assert_eq!(e.explain(), "This result needs several cells.");
+    assert_eq!(c.value(pos("H1")), Value::Num(1.0));
+    assert_eq!(c.value(pos("H2")), Value::Num(2.0));
 }
 
 #[test]

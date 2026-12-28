@@ -22,6 +22,7 @@ pub(crate) struct References {
     pub rows: Vec<(Rect, BTreeSet<u32>, Vec<bool>)>,
     /// Address-only reads do not participate in calculation order.
     pub addresses: BTreeMap<Pos, Vec<Rect>>,
+    pub owners: BTreeMap<Pos, Pos>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {

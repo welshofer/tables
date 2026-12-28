@@ -90,6 +90,9 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             if crate::engine::lambda::known(name) {
                 return None;
             }
+            if matches!(&**name, "TEXTSPLIT" | "TEXTBEFORE" | "TEXTAFTER") {
+                return None;
+            }
             let f = FUNCTIONS.iter().find(|f| f.name == name)?;
             // The local engine would silently ignore an argument that only Sheets takes.
             let most = f.args.split_terminator(',').count();
@@ -154,6 +157,9 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 let single = matches!(args.first(), Some(Expr::Num(1.0)))
                     && matches!(args.get(1), None | Some(Expr::Num(1.0) | Expr::Missing));
                 return Some(if single { Gives::One } else { Gives::Array });
+            }
+            if name == "SPLIT" {
+                return Some(Gives::Array);
             }
             if matches!(name.as_str(), "HSTACK" | "VSTACK" | "TOCOL" | "TOROW") {
                 return Some(Gives::Array);

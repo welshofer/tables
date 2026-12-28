@@ -25,6 +25,7 @@ pub mod refs;
 pub mod sheet;
 mod statistics;
 pub mod tailwind;
+pub(crate) mod text_arrays;
 mod units;
 pub mod value;
 mod words;

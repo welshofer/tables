@@ -111,6 +111,7 @@ fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
     match e {
         Expr::Apply(_, _) => false,
         Expr::Call(n, _) if crate::engine::lambda::known(n) => false,
+        Expr::Call(n, _) if crate::engine::text_arrays::known(n) => false,
         Expr::Ref(r) => range || r.rect().is_single(),
         Expr::Name(_) => !matches!(env.arg(e), Arg::Range(r) if !range && !r.is_single()),
         Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => exact(a, false, env, dates),

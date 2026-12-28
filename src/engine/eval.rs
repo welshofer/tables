@@ -254,6 +254,10 @@ impl Env<'_> {
                 super::lambda::apply(self, self.named(name).unwrap().arg.clone(), args)
                     .unwrap_or_else(|e| Arg::Val(Value::Err(e)))
             }
+            Expr::Call(name, args) if super::text_arrays::known(name) => {
+                super::text_arrays::call(self, name, args)
+                    .unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+            }
             Expr::Cached(a, _) => a.clone(),
             Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Err(_) | Expr::Missing => {
                 Arg::Val(self.try_eval(e).unwrap_or_else(Value::Err))

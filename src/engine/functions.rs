@@ -267,6 +267,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SORT" "range, [column], [ascending], [by_column_or_column], …" "Sorts by one or more columns; four arguments can sort columns";
     "SORTBY" "range, by_range, [order], …" "Sorts rows by column ranges; 1 ascends and −1 descends";
     "SPARK" "range, …" "Draws the numbers as a small line";
+    "SPLIT" "text, delimiter, [each_character], [remove_empty]" "Splits text into columns";
     "SQRT" "number" "Square root";
     "SQRTPI" "number" "Square root of a number times pi";
     "STANDARDIZE" "number, mean, standard_deviation" "Distance from the mean in standard deviations";
@@ -291,7 +292,10 @@ pub const FUNCTIONS: &[Function] = functions! {
     "TAN" "angle" "Tangent of an angle in radians";
     "TANH" "number" "Hyperbolic tangent";
     "TEXT" "number, format" "Formats a number as text";
+    "TEXTAFTER" "text, delimiter, [instance], [match], [match_end], [if_not_found]" "Text after a delimiter";
+    "TEXTBEFORE" "text, delimiter, [instance], [match], [match_end], [if_not_found]" "Text before a delimiter";
     "TEXTJOIN" "separator, skip_empty, text, …" "Joins text with a separator";
+    "TEXTSPLIT" "text, column_delimiter, [row_delimiter], [ignore_empty], [match], [pad]" "Splits text into rows and columns";
     "TIME" "hour, minute, second" "Makes a time of day";
     "TIMEVALUE" "text" "Turns text into a time of day";
     "TOCOL" "range, [ignore], [by_column]" "Reads into one column; ignore 1 for blanks, 2 for errors, 3 for both";

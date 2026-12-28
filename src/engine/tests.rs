@@ -537,6 +537,62 @@ fn lambda_callbacks_name_values_preserve_grids_and_stop_bad_calls() {
 }
 
 #[test]
+fn text_arrays_split_select_unicode_and_keep_missing_fields() {
+    check(&[
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"a--b--c\",\"--\"))",
+            "a|b|c",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,IFNA(TEXTSPLIT(\"a,b;c\",\",\",\";\"),\"\"))",
+            "a|b|c|",
+        ),
+        ("=ROWS(TEXTSPLIT(\"a;b\",,\";\"))", "2"),
+        (
+            "=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"aÉbéc\",\"é\",,,1))",
+            "a|b|c",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,SPLIT(\"a--b\",\"-\",TRUE,FALSE))",
+            "a||b",
+        ),
+        (
+            "=TEXTJOIN(\"|\",FALSE,SPLIT(\"a--b\",\"--\",FALSE,FALSE))",
+            "a|b",
+        ),
+        ("=SUM(SPLIT(\"1,2\",\",\"))", "3"),
+        ("=SUM(TEXTSPLIT(\"1,2\",\",\"))", "0"),
+        ("=TEXTBEFORE(\"a/b/c\",\"/\",-1)", "a/b"),
+        ("=TEXTAFTER(\"a/b/c\",\"/\",-1)", "c"),
+        ("=TEXTBEFORE(\"a/b/c\",\"/\",2)", "a/b"),
+        ("=TEXTAFTER(\"a/b\",\"/\",2,,TRUE)", ""),
+        ("=TEXTBEFORE(\"a/b\",\"/\",2,,TRUE)", "a/b"),
+        ("=TEXTAFTER(\"a/b\",\"/\",-2,,TRUE)", "a/b"),
+        ("=TEXTBEFORE(\"aÉb\",\"é\",1,1)", "a"),
+        ("=TEXTAFTER(\"abc\",\"\",1)", "abc"),
+        ("=TEXTBEFORE(\"abc\",\"\",-1)", "abc"),
+        ("=TEXTAFTER(\"abc\",\"/\",1,0,FALSE,\"none\")", "none"),
+        ("=SUM(TEXTAFTER(\"abc\",\"/\",1,0,FALSE,SEQUENCE(2)))", "3"),
+        ("=TEXTAFTER(\"abc\",\"/\",0)", "#VALUE!"),
+        ("=TEXTBEFORE(\"abc\",\"/\")", "#N/A"),
+        ("=TEXTSPLIT(\"a\",\"\")", "#VALUE!"),
+        ("=SPLIT(\"\",\",\")", "#VALUE!"),
+        ("=INDEX(SPLIT(\"Ana,,Li\",\",\",FALSE,FALSE),1,2)", ""),
+        (
+            "=INDEX(SPLIT(\"NL,'s-Hertogenbosch\",\",\"),1,2)",
+            "'s-Hertogenbosch",
+        ),
+        ("=TEXTAFTER(\"ΚΩΔΙΚΟΣ 123\",\"ΚΩΔΙΚΟΣ \",1,1)", "123"),
+        ("=TEXTAFTER(\"Κωδικός 123\",\"ΚΩΔΙΚΌΣ \",1,1)", "123"),
+        ("=TEXTBEFORE(\"\",\"@\")", ""),
+        ("=TEXTAFTER(\"AB\",\"-\",3,0,FALSE,\"missing\")", "#VALUE!"),
+        ("=TEXTAFTER(\"INV---104\",\"--\",-1)", "104"),
+        ("=TEXTAFTER(\"GRÖẞE: XL\",\"Größe: \",1,1,0,\"\")", "XL"),
+        ("=TEXTAFTER(\"Maßstab\",\"ß\",-1,1)", "stab"),
+    ]);
+}
+
+#[test]
 fn array_ranges_select_stack_sort_and_return_index_rows() {
     check(&[
         ("=SUM(TAKE(SEQUENCE(3,4),-2,-1))", "20"),

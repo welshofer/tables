@@ -249,6 +249,23 @@ fn cell_links_keyboard_menu_works_in_a_single_column_table() {
     assert_eq!(clipboard.text().unwrap().as_str(), "mailto:a@example.com");
 }
 use crate::theme::theme;
+
+#[test]
+fn text_arrays_calculate_edit_and_reopen_in_a_real_window() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-1-B2");
+    w.keys("=TEXTJOIN(\"|\",FALSE,TEXTSPLIT(\"a,b\",\",\"))\n");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "a|b");
+    w.rt.click("table-1-B2");
+    w.keys("=TEXTAFTER(\"a/b\",\"/\")\n");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "b");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(1, B2), "a|b");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().results.display(1, B2), "a|b");
+}
 use serde_json::json;
 
 #[test]

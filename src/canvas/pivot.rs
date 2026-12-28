@@ -1841,6 +1841,9 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     date text checkbox rating choices fraction numerals custom-format more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
+    if matches!(id, "trim-text" | "upper-text" | "lower-text" | "title-text") {
+        return true;
+    }
     if matches!(id, "join-space" | "join-comma" | "join-none") {
         return true;
     }

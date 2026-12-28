@@ -6,6 +6,7 @@ mod agent;
 mod calc;
 mod captions;
 mod charts;
+mod clean;
 #[cfg(unix)]
 pub(super) mod cli;
 mod clipboard;

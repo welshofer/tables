@@ -107,7 +107,7 @@ fn nonzero(x: f64) -> f64 {
 }
 
 // Modified Lentz continued fraction, evaluated from the nearer end.
-fn beta(a: f64, b: f64, x: f64) -> f64 {
+pub(super) fn beta(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 {
         return 0.0;
     }

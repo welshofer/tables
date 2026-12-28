@@ -717,6 +717,73 @@ fn names_that_let_gives_are_found_while_typing() {
 }
 
 #[test]
+fn distributions_chi_f_match_probabilities_densities_and_inverses() {
+    for (formula, expected) in [
+        ("=CHISQ.DIST(2,2,TRUE)", 0.6321205588285577),
+        ("=CHISQ.DIST(2,2,FALSE)", 0.18393972058572117),
+        ("=CHISQ.DIST.RT(2,2)", 0.36787944117144233),
+        ("=CHISQ.INV(0.5,2)", 1.3862943611198906),
+        ("=CHISQ.INV.RT(0.5,2)", 1.3862943611198906),
+        ("=F.DIST(1,1,1,TRUE)", 0.5),
+        ("=F.DIST(1,1,1,FALSE)", 0.15915494309189535),
+        ("=F.DIST.RT(1,1,1)", 0.5),
+        ("=F.DIST.RT(50,2,200)", (2.0_f64 / 3.0).powi(100)),
+        ("=F.INV.RT(F.DIST.RT(50,2,200),2,200)", 50.0),
+        ("=F.INV(0.75,1,1)", 5.82842712474619),
+        ("=F.INV.RT(0.25,1,1)", 5.82842712474619),
+        (
+            "=F.INV.RT(0.99999999,1,10)",
+            10.0 * ((1.0 - 0.99999999_f64) * 128.0 / 315.0).powi(2),
+        ),
+        ("=F.DIST.RT(F.INV.RT(0.99999999,1,10),1,10)", 0.99999999),
+        ("=CHISQ.DIST(2e-200,2,TRUE)", 1e-200),
+        ("=CHISQ.INV(1e-200,2)", 2e-200),
+        ("=CHIDIST(2,2)", 0.36787944117144233),
+        ("=CHIINV(0.5,2)", 1.3862943611198906),
+        ("=FDIST(1,1,1)", 0.5),
+        ("=FINV(0.25,1,1)", 5.82842712474619),
+    ] {
+        let s = sheet(&[("A1", formula)]);
+        let Value::Num(actual) = calc(&s).value(pos("A1")) else {
+            panic!("{formula}");
+        };
+        assert!(
+            (actual - expected).abs() <= expected.abs().max(1e-300) * 2e-11,
+            "{formula}: {actual}"
+        );
+    }
+}
+
+#[test]
+fn distributions_chi_f_tests_use_arrays_and_reject_bad_inputs() {
+    check(&[
+        ("=F.TEST(SEQUENCE(3),SEQUENCE(3,1,2,2))", "0.4"),
+        ("=FTEST(SEQUENCE(3),SEQUENCE(3,1,2,2))", "0.4"),
+        (
+            "=CHISQ.TEST(SEQUENCE(3,1,10,10),SEQUENCE(3,1,20,0))",
+            "0.006737946999",
+        ),
+        (
+            "=CHITEST(SEQUENCE(3,1,10,10),SEQUENCE(3,1,20,0))",
+            "0.006737946999",
+        ),
+        ("=CHISQ.DIST(-1,2,TRUE)", "#NUM!"),
+        ("=CHISQ.DIST(1,0,TRUE)", "#NUM!"),
+        ("=CHISQ.DIST(\"no\",2,TRUE)", "#VALUE!"),
+        ("=F.DIST(1,1,1)", "#VALUE!"),
+        ("=F.DIST(1,1,0,TRUE)", "#NUM!"),
+        ("=CHISQ.INV(1,2)", "#NUM!"),
+        ("=CHISQ.INV(0,2)", "0"),
+        ("=F.INV.RT(1,1,1)", "0"),
+        ("=F.TEST(1,2)", "#DIV/0!"),
+        ("=F.TEST(SEQUENCE(3,1,1,0),SEQUENCE(3))", "#DIV/0!"),
+        ("=CHISQ.TEST(SEQUENCE(2),SEQUENCE(3))", "#N/A"),
+        ("=CHISQ.TEST(SEQUENCE(2),SEQUENCE(2,1,0,0))", "#DIV/0!"),
+        ("=F.DIST(1/0,1,1,TRUE)", "#DIV/0!"),
+    ]);
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

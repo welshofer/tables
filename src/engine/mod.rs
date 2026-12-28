@@ -6,6 +6,7 @@ mod closing;
 pub mod curve;
 pub mod date;
 pub mod delimited;
+mod distributions;
 mod engineering;
 pub mod eval;
 pub mod functions;

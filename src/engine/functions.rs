@@ -63,6 +63,14 @@ pub const FUNCTIONS: &[Function] = functions! {
     "CEILING" "number, [multiple]" "Rounds up to a multiple";
     "CEILING.MATH" "number, [multiple], [mode]" "Rounds up to a multiple, or negative numbers away from zero";
     "CHAR" "code" "The character with a number";
+    "CHIDIST" "number, degrees" "Chance above a chi-square value. For example, compare an observed score with its expected spread.";
+    "CHIINV" "probability, degrees" "Chi-square value for a right-tail chance. For example, find a cutoff for a test.";
+    "CHISQ.DIST" "number, degrees, cumulative" "Chi-square probability or density. For example, measure the chance of a test score.";
+    "CHISQ.DIST.RT" "number, degrees" "Chance above a chi-square value. For example, find a test’s right-tail probability.";
+    "CHISQ.INV" "probability, degrees" "Chi-square value at a probability. For example, find a lower-tail cutoff.";
+    "CHISQ.INV.RT" "probability, degrees" "Chi-square value for a right-tail chance. For example, find a test cutoff.";
+    "CHISQ.TEST" "actual, expected" "Compares observed and expected counts. For example, test whether sales follow an expected mix.";
+    "CHITEST" "actual, expected" "Compares observed and expected counts. For example, test whether counts follow an expected mix.";
     "CHOOSE" "index, value1, …" "Picks a value by position";
     "CHOOSECOLS" "range, column, …" "Picks columns by number, counting from either end";
     "CHOOSEROWS" "range, row, …" "Picks rows by number, counting from either end";
@@ -112,14 +120,22 @@ pub const FUNCTIONS: &[Function] = functions! {
     "EVEN" "number" "Rounds away from zero to an even number";
     "EXACT" "text1, text2" "True when texts match exactly";
     "EXP" "power" "e raised to a power";
+    "F.DIST" "number, degrees1, degrees2, cumulative" "F probability or density. For example, compare variation in two samples.";
+    "F.DIST.RT" "number, degrees1, degrees2" "Chance above an F value. For example, find a variance test’s right-tail probability.";
+    "F.INV" "probability, degrees1, degrees2" "F value at a probability. For example, find a lower-tail cutoff.";
+    "F.INV.RT" "probability, degrees1, degrees2" "F value for a right-tail chance. For example, find a variance test cutoff.";
+    "F.TEST" "sample1, sample2" "Compares two samples’ variation. For example, compare delivery times from two suppliers.";
     "FACT" "number" "Factorial of a number";
+    "FDIST" "number, degrees1, degrees2" "Chance above an F value. For example, find a variance test’s right-tail probability.";
     "FILTER" "range, include, [if_empty]" "Keeps rows or columns that meet a condition";
     "FIND" "search, text, [start]" "Position of text, matching case";
+    "FINV" "probability, degrees1, degrees2" "F value for a right-tail chance. For example, find a variance test cutoff.";
     "FIXED" "number, [places], [no_commas]" "Writes a number with this many decimals";
     "FLOOR" "number, [multiple]" "Rounds down to a multiple";
     "FLOOR.MATH" "number, [multiple], [mode]" "Rounds down to a multiple, or negative numbers toward zero";
     "FORECAST" "x, y_range, x_range" "Predicts a value along a straight line";
     "FORMULATEXT" "cell" "Shows the formula in a cell. FORMULATEXT(B2) shows what was typed in B2.";
+    "FTEST" "sample1, sample2" "Compares two samples’ variation. For example, compare two suppliers’ delivery times.";
     "FV" "rate, periods, payment, [present_value], [at_start]" "Future value of an investment";
     "GAMMA" "number" "Gamma function of a number";
     "GAMMALN" "number" "Natural logarithm of the gamma function";
@@ -1575,6 +1591,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         _ => maths::call(&a, name)
             .or_else(|| engineering::call(&a, name))
             .or_else(|| statistics::call(&a, name))
+            .or_else(|| super::distributions::call(&a, name))
             .or_else(|| calendar::call(&a, name))
             .or_else(|| words::call(&a, name))
             .or_else(|| money::call(&a, name))

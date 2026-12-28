@@ -38,7 +38,7 @@ impl Canvas {
         }
         let (head, tail) = edit.text.split_at(a);
         let word = head
-            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .rsplit(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
             .next()?;
         let before = head[..head.len() - word.len()].trim_end();
         let fits = word.starts_with(char::is_alphabetic)

@@ -1350,6 +1350,105 @@ fn distributions_chi_f_tests_use_arrays_and_reject_bad_inputs() {
 }
 
 #[test]
+fn everyday_math_pairs_series_and_repeated_choices_follow_real_arguments() {
+    check(&[
+        ("=SUMX2MY2(SEQUENCE(3),SEQUENCE(3,1,2))", "-15"),
+        ("=SUMX2PY2(SEQUENCE(3),SEQUENCE(3,1,2))", "43"),
+        ("=SUMXMY2(SEQUENCE(3),SEQUENCE(3,1,2))", "3"),
+        ("=SERIESSUM(2,0,1,SEQUENCE(3))", "17"),
+        ("=MULTINOMIAL(SEQUENCE(3))", "60"),
+        ("=COMBINA(5,3)", "35"),
+        ("=COMBINA(0,0)", "1"),
+        ("=PERMUTATIONA(3,2)", "9"),
+        ("=FACTDOUBLE(5)", "15"),
+        ("=FACTDOUBLE(0)", "1"),
+        ("=FACTDOUBLE(1000000)", "#NUM!"),
+        ("=FACTDOUBLE(-0.1)", "#NUM!"),
+        ("=COMBINA(-1,2)", "#NUM!"),
+        ("=SUMXMY2(SEQUENCE(2),SEQUENCE(3))", "#N/A"),
+        ("=SUMXMY2(1,NA())", "#N/A"),
+        ("=SERIESSUM(2,0,1,1/0)", "#DIV/0!"),
+        ("=PERMUTATIONA(2,1,3)", "#VALUE!"),
+        ("=MULTINOMIAL(1,-1)", "#NUM!"),
+        ("=MULTINOMIAL(1,1E20)", "#NUM!"),
+        ("=SUMX2MY2(100000001,100000000)", "200000001"),
+    ]);
+    let mut s = sheet(&[
+        ("A1", "1"),
+        ("A3", "no"),
+        ("B1", "2"),
+        ("B2", "2"),
+        ("B3", "3"),
+        ("C1", "=SUMXMY2(A1:A3,B1:B3)"),
+    ]);
+    assert_eq!(calc(&s).value(pos("C1")), Value::Num(1.0));
+    s.enter(pos("A2"), "=NA()");
+    assert_eq!(
+        calc(&s).value(pos("C1")),
+        Value::Err(super::value::ErrorKind::NA)
+    );
+    let s = sheet(&[
+        ("A1", "1"),
+        ("A2", "2"),
+        ("A3", "3"),
+        ("B365", "0"),
+        ("C1", "=SERIESSUM(10,0,1,A:A)"),
+    ]);
+    assert_eq!(calc(&s).value(pos("C1")), Value::Num(321.0));
+}
+
+#[test]
+fn everyday_math_reciprocal_angles_have_values_and_domain_errors() {
+    let mut filled = sheet(&[
+        ("A1", "0"),
+        ("A2", "=A1+RADIANS(0.5)"),
+        ("B1", "=SEC(A181)"),
+    ]);
+    filled.fill(rect("A2"), rect("A3:A181"));
+    assert_eq!(
+        calc(&filled).value(pos("B1")),
+        Value::Err(super::value::ErrorKind::Div0)
+    );
+    for (formula, expected) in [
+        ("=SEC(0)", 1.0),
+        ("=SECH(0)", 1.0),
+        ("=CSC(PI()/2)", 1.0),
+        ("=COT(PI()/4)", 1.0),
+        ("=CSCH(1)", 1.0 / 1.0_f64.sinh()),
+        ("=COTH(1)", 1.0 / 1.0_f64.tanh()),
+        ("=ASEC(1)", 0.0),
+        ("=ACSC(1)", std::f64::consts::FRAC_PI_2),
+        ("=ACOT(-1)", 3.0 * std::f64::consts::FRAC_PI_4),
+        ("=ACOTH(2)", 3.0_f64.ln() / 2.0),
+        ("=ASECH(1)", 0.0),
+        ("=ACSCH(1)", 1.0_f64.asinh()),
+        ("=CSC(1e-20)", 1e20),
+    ] {
+        let s = sheet(&[("A1", formula)]);
+        let Value::Num(n) = calc(&s).value(pos("A1")) else {
+            panic!("{formula}");
+        };
+        assert!((n - expected).abs() < 1e-12, "{formula}: {n}");
+    }
+    check(&[
+        ("=CSC(0)", "#DIV/0!"),
+        ("=COT(0)", "#DIV/0!"),
+        ("=ACOTH(1)", "#NUM!"),
+        ("=ASECH(0)", "#NUM!"),
+        ("=ACSC(0.5)", "#NUM!"),
+        ("=SEC(1/0)", "#DIV/0!"),
+        ("=SEC(RADIANS(90))", "#DIV/0!"),
+        ("=SEC(RADIANS(150)-RADIANS(60))", "#DIV/0!"),
+        ("=SEC(RADIANS(990))", "#DIV/0!"),
+        ("=SEC(RADIANS(2070)-RADIANS(1980))", "#DIV/0!"),
+        ("=ISERROR(SEC(1E15))", "FALSE"),
+        ("=COMBINA(2,1E20)", "#NUM!"),
+        ("=CSC(PI())", "#DIV/0!"),
+        ("=COT(PI())", "#DIV/0!"),
+    ]);
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

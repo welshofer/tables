@@ -10,6 +10,7 @@ pub mod delimited;
 mod distributions;
 mod engineering;
 pub mod eval;
+pub(crate) mod everyday;
 pub mod functions;
 mod indirect;
 mod indirection;

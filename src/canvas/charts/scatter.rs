@@ -152,7 +152,17 @@ impl Plot<'_> {
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
         let yaxis = Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps));
         let xticks: Vec<_> = xaxis.ticks().collect();
-        let yticks: Vec<_> = yaxis.ticks().collect();
+        let yticks: Vec<_> = chart.steps.map_or_else(
+            || yaxis.ticks().collect(),
+            |steps| {
+                (0..=steps)
+                    .map(|i| {
+                        let fraction = f64::from(i) / f64::from(steps);
+                        (yaxis.low * (1.0 - fraction) + yaxis.high * fraction) * yaxis.unit
+                    })
+                    .collect()
+            },
+        );
         let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
         let ymoney = super::ticks::currency(&yticks, self.unit, left - 12.0, 11.0);
         let label = |name: String| {
@@ -188,6 +198,15 @@ impl Plot<'_> {
                 .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
                 .size(70.0, 18.0)
                 .align(Align::Center),
+            );
+        }
+        if chart.steps.is_some() && yaxis.low <= 0.0 && yaxis.high >= 0.0 && !yticks.contains(&0.0)
+        {
+            card = card.child(
+                el().key(format!("chart-{i}-baseline"))
+                    .absolute(left, bottom - yaxis.fraction(0.0) * height)
+                    .size(width, 1.0)
+                    .fill(t.faint),
             );
         }
         for (k, n) in yticks.into_iter().enumerate() {

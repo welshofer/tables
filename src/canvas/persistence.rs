@@ -35,7 +35,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 18 chart grid lines could not be hidden.
 // Before 21 tables, charts and text boxes had no shared drawing order.
 // Before 22 their groups couldn't be sorted, limited or filtered.
-pub(super) const VERSION: u32 = 22;
+// Before 23 chart value-axis steps were always automatic.
+pub(super) const VERSION: u32 = 23;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -115,6 +116,8 @@ struct SavedChart {
     legend: bool,
     #[serde(default = "shown")]
     grid_lines: bool,
+    #[serde(default)]
+    steps: Option<u8>,
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -300,6 +303,7 @@ impl SavedProject {
                     stacked: c.stacked,
                     legend: c.legend,
                     grid_lines: c.grid_lines,
+                    steps: c.steps,
                     values: c.values,
                     whole: c.whole,
                 })
@@ -433,6 +437,9 @@ impl SavedProject {
             {
                 return Err(invalid("Invalid chart series column."));
             }
+            if c.steps.is_some_and(|steps| !(2..=16).contains(&steps)) {
+                return Err(invalid("Invalid chart value-axis steps."));
+            }
             let mut chart = Chart::new(table, range, c.position.map(|v| v.max(0.0)));
             chart.id = c.id;
             chart.size = c.size;
@@ -443,6 +450,7 @@ impl SavedProject {
             chart.style = c.style;
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
             chart.grid_lines = c.grid_lines;
+            chart.steps = c.steps;
             chart.whole = c.whole;
             chart.fit();
             p.charts.push(chart);

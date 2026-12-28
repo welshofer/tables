@@ -1137,6 +1137,15 @@ impl Canvas {
     }
 
     fn can_leave(&mut self, tx: &mut Tx, discard: &str) -> bool {
+        if self.scripts.choice || self.scripts.running() && self.script_changed() {
+            #[cfg(target_os = "macos")]
+            self.stop_script(tx);
+            tx.announce(
+                "Choose Keep Changes or Undo Changes before closing.",
+                rune::LiveRegion::Polite,
+            );
+            return false;
+        }
         self.leave(tx);
         if let Some(err) = self.storage.as_ref().and_then(|s| s.error.as_deref()) {
             let answer = MessageDialog::new("Your latest canvas changes couldn’t be saved.")

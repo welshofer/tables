@@ -36,6 +36,7 @@ pub(super) struct Editor {
 pub(super) struct State {
     pub saved: Vec<Script>,
     pub editor: Option<Editor>,
+    pub choice: bool,
     #[cfg(target_os = "macos")]
     pub run: Option<super::script_run::Run>,
     #[cfg(target_os = "macos")]
@@ -61,6 +62,7 @@ impl State {
         };
         serde_json::json!({
             "running":self.running(),"script":e.id,"name":e.name.text,"output":e.output,
+            "needs_choice":self.choice,
             "error":e.error.as_ref().map(|(line,message)| serde_json::json!({"line":line,"message":message})),
         })
     }
@@ -75,6 +77,9 @@ impl State {
 
 impl Canvas {
     pub(super) fn new_script(&mut self, tx: &mut Tx) {
+        if self.scripts.running() || self.scripts.choice {
+            return;
+        }
         self.commit_script_name(tx);
         let name = (1..)
             .map(|n| format!("Script {n}"))
@@ -99,7 +104,7 @@ impl Canvas {
     }
 
     pub(super) fn edit_script(&mut self, id: Uuid, tx: &mut Tx) {
-        if self.scripts.running() {
+        if self.scripts.running() || self.scripts.choice {
             return;
         }
         if self.scripts.editor.as_ref().is_some_and(|e| e.id == id) {
@@ -126,6 +131,33 @@ impl Canvas {
             message: String::new(),
         });
         tx.focus_in("script-code", "input", false);
+        tx.instant();
+    }
+
+    pub(super) fn resolve_script(&mut self, keep: bool, tx: &mut Tx) {
+        if !self.scripts.choice {
+            return;
+        }
+        self.end_script_step(keep, tx);
+        self.scripts.choice = false;
+        if let Some(e) = &mut self.scripts.editor {
+            e.message = if keep {
+                "Kept the script’s changes."
+            } else {
+                "Undid the script’s changes."
+            }
+            .into();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.scripts.last = None;
+            self.scripts.last = Some(self.scripts.output());
+            if self.scripts.agent_run {
+                self.scripts.agent_run = false;
+                self.scripts.editor = None;
+                tx.blur();
+            }
+        }
         tx.instant();
     }
 
@@ -181,6 +213,18 @@ impl Canvas {
     }
 
     pub(super) fn close_script(&mut self, tx: &mut Tx) {
+        if self.scripts.choice || self.scripts.running() && self.script_changed() {
+            #[cfg(target_os = "macos")]
+            self.stop_script(tx);
+            tx.announce(
+                "Choose Keep Changes or Undo Changes before closing the script.",
+                rune::LiveRegion::Polite,
+            );
+            return;
+        }
+        if self.history.grouped() {
+            self.end_script_step(true, tx);
+        }
         #[cfg(target_os = "macos")]
         {
             let running = self.scripts.running();
@@ -230,6 +274,12 @@ impl Canvas {
             return false;
         }
         match ev.key {
+            Key::Escape if self.scripts.choice => {
+                tx.announce(
+                    "Choose Keep Changes or Undo Changes.",
+                    rune::LiveRegion::Polite,
+                );
+            }
             #[cfg(target_os = "macos")]
             Key::Command('r') => self.run_script(tx),
             Key::Command('s') => self.commit_script_name(tx),
@@ -286,7 +336,7 @@ impl Canvas {
     }
 
     pub(super) fn script_action(&mut self, id: Uuid, action: &str, tx: &mut Tx) {
-        if self.scripts.running() {
+        if self.scripts.running() || self.scripts.choice {
             return;
         }
         self.commit_script_name(tx);
@@ -428,7 +478,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .key("script-name")
         .label("Script Name")
         .single_line()
-        .read_only(s.scripts.running())
+        .read_only(s.scripts.running() || s.scripts.choice)
         .grow(1.0)
         .min_w(0.0)
         .h(30.0)
@@ -486,10 +536,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             (h - 274.0
                 - if e.finding { 40.0 } else { 0.0 }
                 - if e.message.is_empty() { 0.0 } else { 21.0 })
-            .max(96.0),
+            .max(96.0)
+                - if s.scripts.choice { 32.0 } else { 0.0 },
         )
         .indent_with_tab(false)
-        .read_only(s.scripts.running() || deleted)
+        .read_only(s.scripts.running() || s.scripts.choice || deleted)
         .markers(
             e.error
                 .as_ref()
@@ -570,7 +621,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                 .child(
                     ui::button(t, "script-add", "New Script")
                         .size(24.0, 24.0)
-                        .disabled(s.scripts.running())
+                        .disabled(s.scripts.running() || s.scripts.choice)
                         .child(text("+").font(font(18.0, 500.0)).color(t.text))
                         .on_press(Canvas::new_script),
                 ),
@@ -657,6 +708,17 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                 .gap(6.0)
                 .children(e.finding.then_some(query))
                 .child(code)
+                .children(s.scripts.choice.then(|| {
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .child(button("script-keep", "Keep Changes", |s, tx| {
+                            s.resolve_script(true, tx)
+                        }))
+                        .child(button("script-revert", "Undo Changes", |s, tx| {
+                            s.resolve_script(false, tx)
+                        }))
+                }))
                 .child(
                     col()
                         .key("script-output")

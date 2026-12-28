@@ -399,6 +399,27 @@ fn items(looks: Vec<Look>) -> Vec<MenuItem<Canvas>> {
             });
         }
     }
+    for (redo, look) in [false, true].into_iter().zip(looks) {
+        if let Some(title) = look.title {
+            let expected = title.clone();
+            out.push(
+                MenuItem::with_action(title, move |s: &mut Canvas, tx| {
+                    if s.script_undo_available(redo)
+                        && !tx.text_focused()
+                        && s.script_undo_title(redo).as_deref() == Some(expected.as_str())
+                    {
+                        s.undo(redo, tx);
+                    }
+                })
+                .id(if redo { "script-redo" } else { "script-undo" })
+                .menu("Edit")
+                .after("redo:")
+                .enabled(look.enabled)
+                .key_equivalent(if redo { "cmd+shift+z" } else { "cmd+z" }.parse().unwrap())
+                .keys_first(),
+            );
+        }
+    }
     out
 }
 
@@ -587,7 +608,26 @@ impl Canvas {
                 });
             });
         }
+        for redo in [false, true] {
+            looks.push(Look {
+                title: self.script_undo_title(redo),
+                enabled: self.script_undo_available(redo),
+                checked: None,
+            });
+        }
         looks
+    }
+
+    fn script_undo_title(&self, redo: bool) -> Option<String> {
+        self.history
+            .script_name(redo)
+            .map(|name| format!("{} Script “{name}”", if redo { "Redo" } else { "Undo" }))
+    }
+
+    fn script_undo_available(&self, redo: bool) -> bool {
+        self.available(if redo { "redo" } else { "undo" })
+            && !self.is_typing()
+            && self.renaming.is_none()
     }
 
     #[cfg(test)]
@@ -817,11 +857,12 @@ impl Canvas {
                 return false;
             }
             return match id {
-                "script-new" | "script-edit" => !self.scripts.running(),
+                "script-new" | "script-edit" => !self.scripts.running() && !self.scripts.choice,
                 "script-copy" => true,
                 "script-run" => {
                     cfg!(target_os = "macos")
                         && !self.scripts.running()
+                        && !self.scripts.choice
                         && !self.script_deleted()
                         && self.script_name_error().is_none()
                 }

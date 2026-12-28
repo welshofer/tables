@@ -295,7 +295,7 @@ pub(super) fn call(
     let who = spoken(client);
     match tool {
         #[cfg(target_os = "macos")]
-        "list_scripts" | "run_script" | "read_script_output" | "stop_script" => {
+        "list_scripts" | "run_script" | "read_script_output" | "stop_script" | "resolve_script" => {
             script_tools::call(s, tool, args, tx)
         }
         "list_canvases" => {
@@ -356,6 +356,13 @@ pub(super) fn spoken(client: Option<&str>) -> String {
 /// Whether an agent may change a canvas now. It waits while someone is in the middle of something
 /// there, so that what they type, drag or compare stays what they see.
 fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if s.history.grouped() && !s.scripts.calling {
+        return Err(
+            "A script’s changes are still being made or reviewed. Try again when it is finished."
+                .into(),
+        );
+    }
     #[cfg(target_os = "macos")]
     if s.projects[p].google.is_some() && s.google_in_use() {
         return Err("Google Sheets is open or being updated there. Try again in a moment.".into());
@@ -1064,6 +1071,30 @@ fn put(
     tx: &mut Tx,
 ) -> Json {
     let formulas = enter_block(&mut s.projects[p], i, wrote, rows, exact);
+    let original = s.history.script_table(s.projects[p].tables[i].id);
+    let t = &mut s.projects[p].tables[i];
+    if let Some(original) = original {
+        for (row, values) in rows.iter().enumerate() {
+            for (col, value) in values.iter().enumerate() {
+                let at = Pos::new(wrote.min.col + col as u32, wrote.min.row + row as u32);
+                let Some(source) = original.sheet.cell(at) else {
+                    continue;
+                };
+                let Some(cell) = t.sheet.cell(at) else {
+                    continue;
+                };
+                if !value.is_null()
+                    && exactly(t, at) == exactly(original, at)
+                    && cell.style == source.style
+                    && cell.note == source.note
+                {
+                    let mut cell = cell.clone();
+                    cell.input = source.input.clone();
+                    t.sheet.put(at, cell);
+                }
+            }
+        }
+    }
     let said = said(&s.projects[p].tables[i].name);
     s.projects[p].recalculate();
     done(s, said, before, tx);

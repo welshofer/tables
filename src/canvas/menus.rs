@@ -477,9 +477,20 @@ fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<Me
             Do(title, id, keys) => {
                 let look = looks.next().expect("one look for each command");
                 let title = look.title.unwrap_or_else(|| title.into());
-                let mut item = MenuItem::with_action(title, |s: &mut Canvas, tx| s.act(id, tx))
-                    .id(id)
-                    .enabled(look.enabled);
+                let guarded =
+                    title.starts_with("Undo Changes by ") || title.starts_with("Redo Changes by ");
+                let expected = title.clone();
+                let mut item = MenuItem::with_action(title, move |s: &mut Canvas, tx| {
+                    if guarded
+                        && s.history.agent_title(id == "redo").as_deref() != Some(expected.as_str())
+                    {
+                        s.refuse("The undo history changed. Choose the command again.", tx);
+                        return;
+                    }
+                    s.act(id, tx);
+                })
+                .id(id)
+                .enabled(look.enabled);
                 if let Some(on) = look.checked {
                     item = item.checked(on);
                 }
@@ -964,6 +975,12 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if matches!(id, "undo" | "redo")
+            && self.history.agent_title(id == "redo").is_some()
+            && (self.is_typing() || self.command_blocked() || self.link_draft || !self.settled())
+        {
+            return false;
+        }
         if self.agents.visible {
             return false;
         }
@@ -975,7 +992,8 @@ impl Canvas {
             return self.settled()
                 && !self.command_blocked()
                 && !self.is_typing()
-                && self.duplicates.is_none();
+                && self.duplicates.is_none()
+                && self.shortcuts.is_none();
         }
         if id.starts_with("shape-") {
             return !self.command_blocked();

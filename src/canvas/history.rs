@@ -63,11 +63,13 @@ struct Step {
     script: Option<String>,
     name: Option<String>,
     moves: Moves,
+    agent: Option<String>,
 }
 
 #[derive(Default)]
 pub(super) struct History {
     pub(super) name: Option<String>,
+    pub(super) serial: u64,
     now: Option<State>,
     undo: VecDeque<Step>,
     redo: Vec<Step>,
@@ -78,6 +80,62 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn name_agent(&mut self, who: &str) -> Option<Uuid> {
+        if let Some(step) = self.undo.back_mut() {
+            if step.agent.is_some() {
+                return None;
+            }
+            step.agent = Some(who.into());
+            if step.script.is_none() {
+                step.name = Some(format!("Changes by {who}"));
+            }
+            return Some(step.at);
+        }
+        None
+    }
+
+    pub(super) fn agent_title(&self, redo: bool) -> Option<String> {
+        let step = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        if step.script.is_some() {
+            return None;
+        }
+        Some(format!(
+            "{} Changes by {}",
+            if redo { "Redo" } else { "Undo" },
+            step.agent.as_ref()?
+        ))
+    }
+
+    pub(super) fn agent_table(&self, pivots: &[Uuid]) -> Option<(Uuid, Uuid)> {
+        let step = self.undo.back()?;
+        let mut changed = None;
+        for page in &step.after.pages {
+            for table in page
+                .content
+                .tables
+                .iter()
+                .filter(|t| t.pivot.is_none() || pivots.contains(&t.id))
+            {
+                let before = step
+                    .before
+                    .page(page.id)
+                    .and_then(|p| p.content.tables.iter().find(|t| t.id == table.id));
+                if before.is_some_and(|t| t.alike(table)) {
+                    continue;
+                }
+                if changed.is_some() {
+                    return None;
+                }
+                changed = Some((page.id, table.id));
+            }
+        }
+        changed
+    }
+
     pub(super) fn committed(&self, id: Uuid) -> Option<(&str, &[Table], &[Chart])> {
         let content = &self.now.as_ref()?.page(id)?.content;
         Some((&content.name, &content.tables, &content.charts))
@@ -302,6 +360,9 @@ impl Step {
         if let Some(name) = &self.script {
             return format!("{} Script “{name}”.", if redo { "Redid" } else { "Undid" });
         }
+        if let Some(who) = &self.agent {
+            return format!("{} changes by {who}.", if redo { "Redid" } else { "Undid" });
+        }
         let (from, to) = match redo {
             true => (&self.before, &self.after),
             false => (&self.after, &self.before),
@@ -459,6 +520,7 @@ impl Canvas {
             name.or_else(|| after.action_name(&before, at))
         };
         let h = &mut self.history;
+        h.serial = h.serial.saturating_add(1);
         h.undo.push_back(Step {
             before,
             after,
@@ -468,6 +530,7 @@ impl Canvas {
             script: None,
             name,
             moves,
+            agent: None,
         });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
@@ -494,6 +557,8 @@ impl Canvas {
         let Some((before, name, moves)) = self.history.group.take() else {
             return;
         };
+        #[cfg(target_os = "macos")]
+        let client = self.scripts.agent_client.take();
         let after = self.state();
         if after.same_values(&before) {
             return;
@@ -503,6 +568,7 @@ impl Canvas {
             self.go_to(&before, at, false, tx);
             tx.announce(format!("Undid Script “{name}”."), LiveRegion::Polite);
         } else {
+            self.history.serial = self.history.serial.saturating_add(1);
             self.history.undo.push_back(Step {
                 before,
                 after,
@@ -512,12 +578,25 @@ impl Canvas {
                 name: Some(format!("Script “{name}”")),
                 script: Some(name),
                 moves,
+                agent: None,
             });
             if self.history.undo.len() > LIMIT {
                 self.history.undo.pop_front();
             }
             self.history.redo.clear();
             self.history.parked.clear();
+            #[cfg(target_os = "macos")]
+            if let Some(who) = client {
+                super::agent_changes::changed(
+                    self,
+                    "run_script",
+                    &who,
+                    (at, None),
+                    &serde_json::Value::Null,
+                    &[],
+                    tx,
+                );
+            }
         }
         self.changed();
     }

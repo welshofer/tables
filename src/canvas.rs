@@ -3,6 +3,7 @@
 
 #[cfg(unix)]
 mod agent;
+mod agent_changes;
 mod agent_settings;
 mod calc;
 mod canvas_order;

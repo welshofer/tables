@@ -35,16 +35,39 @@ impl Access {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Settings {
     pub(super) visible: bool,
     pub(super) path: Option<PathBuf>,
     access: Access,
     error: Option<String>,
+    pub(super) changes: Vec<super::agent_changes::Change>,
+    pub(super) audit_error: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::for_runtime(cfg!(test) || rune::is_headless())
+    }
 }
 
 impl Settings {
-    fn path(&self) -> Result<PathBuf, String> {
+    pub(super) fn for_runtime(headless: bool) -> Self {
+        Self {
+            visible: false,
+            path: headless.then(|| {
+                std::env::temp_dir().join(format!("tables-agents-{}.json", uuid::Uuid::new_v4()))
+            }),
+            access: Access::default(),
+            error: None,
+            changes: vec![],
+            audit_error: None,
+        }
+    }
+}
+
+impl Settings {
+    pub(super) fn path(&self) -> Result<PathBuf, String> {
         self.path
             .clone()
             .or_else(|| {
@@ -122,6 +145,13 @@ impl Canvas {
         let access = self.agents.access();
         self.agents.access = access.as_ref().copied().unwrap_or(Access::Off);
         self.agents.error = access.err();
+        match self.agents.read_changes() {
+            Ok(changes) => {
+                self.agents.changes = changes;
+                self.agents.audit_error = None;
+            }
+            Err(error) => self.agents.audit_error = Some(error),
+        }
         self.agents.visible = true;
         tx.focus("agents-off", true);
         tx.instant();
@@ -164,9 +194,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             .child(text(label.to_owned()).font(font(12.0, 550.0)).color(t.text))
     };
     let width = 460.0_f32.min(w - 32.0);
+    let height = 440.0_f32.min(h - 32.0);
     Some(col().key("agents-dialog").role("dialog").label("Agents")
         .modal_tx(true, Canvas::close_agents)
-        .absolute((w - width) / 2.0, (h - 220.0) / 2.0).w(width)
+        .absolute((w - width) / 2.0, (h - height) / 2.0).size(width, height)
         .padding(16.0).gap(12.0).radius(12.0).fill(t.panel).border(1.0, t.edge)
         .child(text("Agents").font(font(16.0, 650.0)).color(t.text))
         .child(text("Choose what local agents may do on this Mac. Changes take effect on their next call and do not change your canvases.")
@@ -175,6 +206,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             let label = if s.agents.access == access { format!("{} (Selected)", access.title()) } else { access.title().into() };
             button(key, &label).disabled(s.agents.error.is_some()).on_press(move |s: &mut Canvas, tx: &mut Tx| s.agent_access(access, tx))
         })))
-        .children(s.agents.error.as_ref().map(|error| text(error.clone()).role("alert").color(t.danger).font(font(12.0, 400.0)).max_lines(3)))
+        .children(s.agents.error.as_ref().or(s.agents.audit_error.as_ref()).map(|error| text(error.clone()).role("alert").color(t.danger).font(font(12.0, 400.0)).max_lines(3)))
+        .child(super::agent_changes::list(s, t))
         .child(button("agents-done", "Done").on_press(Canvas::close_agents)))
 }

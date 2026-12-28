@@ -4,6 +4,377 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc7_agent_run_scripts_record_once_on_completion_with_the_initiating_client() {
+    let mut w = Window::open();
+    let id = w.saved_script("tool('write_cells', {table:'Revenue', start:'B2', rows:[[7]]});");
+    w.caller("run_script", json!({"script":id}), "Claude Code")
+        .unwrap();
+    w.finish_script();
+    assert_eq!(w.rt.state.agents.changes.len(), 1);
+    assert_eq!(w.rt.state.agents.changes[0].client, "Claude Code");
+    assert_eq!(
+        w.rt.state.agents.changes[0].table,
+        Some(w.rt.state.project().tables[0].id)
+    );
+    assert!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .any(|m| m.item_id() == "undo" && m.title().starts_with("Undo Script"))
+    );
+    assert!(
+        !w.rt
+            .state
+            .menu_items()
+            .iter()
+            .any(|m| m.title().starts_with("Undo Changes by"))
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn mcp_mc7_pivot_formatting_batches_keep_their_table_without_incidental_pivots() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let pivot = w.rt.state.project().tables.last().unwrap().id;
+    w.rt.click("table-1-A2");
+    w.agent(
+        "edit",
+        json!({"calls":[
+            {"tool":"format_table","arguments":{"table":pivot,"color":"Teal"}},
+            {"tool":"format_table","arguments":{"table":pivot,"widths":{"A":180}}}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.agents.changes[0].table, Some(pivot));
+    w.script_menu("agents");
+    w.rt.click("agents-change-0");
+    assert_eq!(
+        w.rt.state.project().tables[w.rt.state.project().active.0].id,
+        pivot
+    );
+    w.agent("edit", json!({"calls":[{"tool":"write_cells","arguments":{"table":"Revenue","start":"B2","rows":[[7]]}}]})).unwrap();
+    assert_eq!(
+        w.rt.state.agents.changes[0].table,
+        Some(w.rt.state.project().tables[0].id)
+    );
+}
+
+#[test]
+fn mcp_mc7_runtime_headless_sessions_do_not_share_access_or_audit_files() {
+    let mut first = Window::open();
+    let mut second = Window::open();
+    first.rt.state.agents = super::agent_settings::Settings::for_runtime(true);
+    second.rt.state.agents = super::agent_settings::Settings::for_runtime(true);
+    let one = first
+        .rt
+        .state
+        .agents
+        .path
+        .clone()
+        .expect("Headless settings must be isolated.");
+    let two = second
+        .rt
+        .state
+        .agents
+        .path
+        .clone()
+        .expect("Headless settings must be isolated.");
+    assert_ne!(one, two);
+    first.rt.frame(FRAME);
+    first.script_menu("agents");
+    first.rt.click("agents-off");
+    first.press(Key::Escape);
+    assert_eq!(
+        first.rt.state.agents.access().unwrap(),
+        super::agent_settings::Access::Off
+    );
+    assert_eq!(
+        second.rt.state.agents.access().unwrap(),
+        super::agent_settings::Access::Change
+    );
+    second
+        .agent(
+            "write_cells",
+            json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+        )
+        .unwrap();
+    assert!(two.with_extension("changes.json").exists());
+    assert!(!one.with_extension("changes.json").exists());
+}
+
+#[test]
+fn mcp_mc7_named_history_commands_never_commit_or_discard_a_draft() {
+    let mut w = Window::open();
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    for id in ["undo", "redo"] {
+        if id == "redo" {
+            w.shortcut('z');
+        }
+        let item =
+            w.rt.state
+                .menu_items()
+                .into_iter()
+                .find(|m| m.item_id() == id)
+                .unwrap();
+        w.rt.click("table-0-B2");
+        w.keys("Tentative");
+        let draft = w.rt.state.input.text.clone();
+        assert!(
+            !w.rt
+                .state
+                .menu_items()
+                .iter()
+                .find(|m| m.item_id() == id)
+                .unwrap()
+                .is_enabled()
+        );
+        w.rt.update(|s, tx| {
+            assert!(item.invoke(s, tx));
+        });
+        assert!(w.rt.state.editing.is_some());
+        assert_eq!(w.rt.state.input.text, draft);
+        if id == "redo" {
+            assert!(w.rt.state.history.can_redo());
+        }
+        w.press(Key::Escape);
+    }
+    w.script_menu("redo");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+}
+
+#[test]
+fn mcp_mc7_chart_and_text_records_follow_their_owning_canvas() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.state.agents.path = Some(file.path().with_file_name("agents.json"));
+    let original = w.rt.state.project().id;
+    let other = w
+        .agent("create_canvas", json!({"name":"Forecast"}))
+        .unwrap();
+    let source = w.rt.state.project().tables[0].id;
+    let chart = w
+        .agent("create_chart", json!({"table":source,"title":"Old"}))
+        .unwrap();
+    let text = w.agent("create_text", json!({"text":"Old words"})).unwrap();
+    w.agent("open_canvas", json!({"canvas":original})).unwrap();
+    w.agent("change_chart", json!({"chart":chart["id"],"title":"New"}))
+        .unwrap();
+    assert_eq!(json!(w.rt.state.agents.changes[0].canvas), other["id"]);
+    w.agent(
+        "change_text",
+        json!({"text_box":text["id"],"text":"New words"}),
+    )
+    .unwrap();
+    assert_eq!(json!(w.rt.state.agents.changes[0].canvas), other["id"]);
+    w.script_menu("agents");
+    w.rt.click("agents-change-0");
+    assert_eq!(json!(w.rt.state.project().id), other["id"]);
+}
+
+#[test]
+fn mcp_mc7_recent_changes_keep_newest_records_and_drop_the_oldest() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let path = file
+        .path()
+        .with_file_name("agents.json")
+        .with_extension("changes.json");
+    w.rt.state.agents.path = Some(file.path().with_file_name("agents.json"));
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let previous: Vec<_> = (0..50)
+        .map(|i| {
+            let mut change = saved[0].clone();
+            change["client"] = json!(format!("Old {i}"));
+            change
+        })
+        .collect();
+    std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[9]]}),
+    )
+    .unwrap();
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.as_array().unwrap().len(), 50);
+    assert_eq!(saved[0]["client"], "Claude");
+    assert_eq!(saved[49]["client"], "Old 48");
+}
+
+#[test]
+fn mcp_mc7_changes_persist_without_values_and_name_undo_and_redo() {
+    let file = super::persistence_tests::Workspace::new();
+    let path = file.path().with_file_name("agents.json");
+    let mut w = file.open();
+    w.rt.state.agents.path = Some(path.clone());
+    let table = w.rt.state.project().tables[0].id;
+    let secret = "Private amount, never in the audit";
+    w.agent(
+        "write_cells",
+        json!({"table":table,"start":"B2","rows":[[secret]]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.agents.changes[0].client, "Claude");
+    assert_eq!(w.rt.state.agents.changes[0].table, Some(table));
+    assert!(w.rt.state.agents.changes[0].time > 0);
+    assert_eq!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|m| m.item_id() == "undo")
+            .unwrap()
+            .title(),
+        "Undo Changes by Claude"
+    );
+    w.script_menu("undo");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    assert_eq!(
+        w.rt.state
+            .menu_items()
+            .iter()
+            .find(|m| m.item_id() == "redo")
+            .unwrap()
+            .title(),
+        "Redo Changes by Claude"
+    );
+    w.script_menu("redo");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), secret);
+    w.agent(
+        "write_cells",
+        json!({"table":table,"start":"B2","rows":[[secret]]}),
+    )
+    .unwrap();
+    w.agent("read_table", json!({"table":table})).unwrap();
+    assert_eq!(w.rt.state.agents.changes.len(), 1);
+    let raw = std::fs::read_to_string(path.with_extension("changes.json")).unwrap();
+    assert!(!raw.contains(secret) && !raw.contains("rows") && !raw.contains("arguments"));
+    drop(w);
+    let mut reopened = file.open();
+    reopened.rt.state.agents.path = Some(path);
+    reopened.rt.frame(FRAME);
+    reopened.script_menu("agents");
+    assert_eq!(reopened.rt.state.agents.changes.len(), 1);
+    assert!(reopened.rt.find("agents-change-0").is_some());
+}
+
+#[test]
+fn mcp_mc7_batches_record_once_and_failures_never_record() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.state.agents.path = Some(file.path().with_file_name("agents.json"));
+    let revenue = w.rt.state.project().tables[0].id;
+    w.rt.click("table-1-A2");
+    let first =
+        json!({"tool":"write_cells","arguments":{"table":"Revenue","start":"B2","rows":[[7]]}});
+    assert!(w.agent("edit", json!({"calls":[first, {"tool":"write_cells","arguments":{"table":"missing","start":"B2","rows":[[9]]}}]})).is_err());
+    assert!(w.rt.state.agents.changes.is_empty());
+    w.agent("edit", json!({"calls":[first, {"tool":"write_cells","arguments":{"table":"Revenue","start":"B3","rows":[[9]]}}]})).unwrap();
+    assert_eq!(w.rt.state.agents.changes.len(), 1);
+    assert_eq!(w.rt.state.agents.changes[0].table, Some(revenue));
+    w.script_menu("agents");
+    w.rt.click("agents-change-0");
+    assert_eq!(
+        w.rt.state.project().tables[w.rt.state.project().active.0].id,
+        revenue
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 2)),
+        "$3200"
+    );
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(w.rt.state.agents.changes.len(), 1);
+}
+
+#[test]
+fn mcp_mc7_audit_navigation_keeps_ids_after_table_removal_and_canvas_deletion() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.state.agents.path = Some(file.path().with_file_name("agents.json"));
+    let original = w.rt.state.project().id;
+    let other = w
+        .agent("create_canvas", json!({"name":"Forecast"}))
+        .unwrap();
+    let table = w
+        .agent("create_table", json!({"name":"Plan","rows":[[1]]}))
+        .unwrap();
+    w.agent(
+        "write_cells",
+        json!({"table":table["id"],"start":"A1","rows":[[7]]}),
+    )
+    .unwrap();
+    w.rt.update(|s, tx| {
+        s.project_mut().selected = vec![0];
+        s.act("delete", tx);
+    });
+    assert_eq!(
+        w.rt.state.project().tables[0].id.to_string(),
+        table["id"].as_str().unwrap()
+    );
+    w.agent("open_canvas", json!({"canvas":original})).unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-change-0");
+    assert!(!w.rt.state.agents.visible);
+    assert_eq!(json!(w.rt.state.project().id), other["id"]);
+    assert_eq!(
+        w.rt.state.project().tables[w.rt.state.project().active.0]
+            .id
+            .to_string(),
+        table["id"].as_str().unwrap()
+    );
+    w.agent("open_canvas", json!({"canvas":original})).unwrap();
+    w.agent("delete_canvas", json!({"id":other["id"],"name":"Forecast"}))
+        .unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-change-0");
+    assert!(w.rt.state.agents.visible);
+    assert_eq!(w.rt.state.project().id, original);
+    assert!(
+        w.rt.state
+            .agents
+            .audit_error
+            .as_ref()
+            .unwrap()
+            .contains("Recently Deleted")
+    );
+}
+
+#[test]
+fn mcp_mc7_bad_audit_files_are_kept_and_data_changes_still_succeed() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let path = file.path().with_file_name("agents.json");
+    w.rt.state.agents.path = Some(path.clone());
+    std::fs::write(path.with_extension("changes.json"), "Unreadable audit").unwrap();
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("changes.json")).unwrap(),
+        "Unreadable audit"
+    );
+    assert!(w.rt.state.agents.audit_error.is_some());
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
 fn mcp_mc6_permissions_filter_tools_and_gate_the_real_call_path() {
     let file = super::persistence_tests::Workspace::new();
     let mut w = file.open();

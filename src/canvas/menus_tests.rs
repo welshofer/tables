@@ -999,7 +999,11 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             if w.enabled(&id) && !["help", "google"].contains(&id.as_str()) {
                 // An unknown command panics in a debug build.
                 w.choose(&id);
-                let notice = w.rt.state.notice.filter(|_| !id.starts_with("total-"));
+                let notice =
+                    w.rt.state
+                        .notice
+                        .filter(|_| !id.starts_with("total-"))
+                        .filter(|_| id != "print");
                 assert!(notice.is_none() || id == "paste-values", "{id}: {notice:?}");
                 missed.remove(&id);
             }

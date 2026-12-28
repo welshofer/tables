@@ -52,6 +52,8 @@ mod overflow;
 mod painter;
 mod persistence;
 mod pivot;
+#[cfg(target_os = "macos")]
+mod printing;
 mod references;
 mod rows;
 mod rules;
@@ -1267,6 +1269,11 @@ impl Canvas {
                 _ => "quick",
             };
             self.act(id, tx);
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if ev.key == Key::Command('p') && !(ev.mods.shift || ev.mods.ctrl || ev.mods.alt) {
+            self.act("print", tx);
             return true;
         }
         if self.editing.is_some() || tx.text_focused() {

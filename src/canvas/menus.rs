@@ -44,6 +44,10 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Export Table as CSV…", "export", ""),
             Do("Export to Excel…", "export-excel", ""),
             #[cfg(target_os = "macos")]
+            Do("Export as PDF…", "export-pdf", ""),
+            #[cfg(target_os = "macos")]
+            Do("Print…", "print", "cmd+p"),
+            #[cfg(target_os = "macos")]
             Line,
             #[cfg(target_os = "macos")]
             Do("Google Sheets…", "google", ""),
@@ -1024,6 +1028,8 @@ impl Canvas {
             "export" => p.chart.is_none() && p.selected.len() < 2,
             "export-excel" => !p.tables.is_empty(),
             #[cfg(target_os = "macos")]
+            "print" | "export-pdf" => true,
+            #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
             "undo" => self.field_draft() || self.history.can_undo(),
@@ -1222,6 +1228,8 @@ impl Canvas {
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),
             "export-excel" => self.export_excel(tx),
+            #[cfg(target_os = "macos")]
+            "print" | "export-pdf" => self.show_print(id == "print", tx),
             "zoom-in" => self.zoom(Zoom::In, tx),
             "zoom-out" => self.zoom(Zoom::Out, tx),
             "zoom-reset" => self.zoom(Zoom::Actual, tx),

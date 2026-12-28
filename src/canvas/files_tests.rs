@@ -36,6 +36,265 @@ fn said(w: &Window) -> &str {
     w.rt.state.said.as_ref().map_or("", |said| &said.message)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_exports_an_openable_light_pdf_and_cancel_preserves_the_canvas() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.choose("export-pdf");
+    let path = folder.0.join("Sales.pdf");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let bytes = std::fs::read(path).unwrap();
+    let pdf = rune::PdfPreview::open(bytes.into()).unwrap();
+    assert_eq!(pdf.page_count(), 1);
+    let image = pdf.rasterize(0, 792).unwrap();
+    assert!(image.rgba.chunks_exact(4).any(|p| p[..3] != [255; 3]));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
+    w.choose("export-pdf");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_pages_keep_rows_whole_repeat_headings_and_leave_hidden_cells_out() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.rows = 90;
+        for row in 0..90 {
+            t.sheet.enter(Pos::new(0, row), &format!("Row {row}"));
+        }
+        t.sheet.enter(Pos::new(1, 1), "Never Print This");
+        t.hidden_rows.insert(3);
+        t.hidden_cols.insert(1);
+        let t = &mut p.tables[1];
+        t.rows = 60;
+        t.heights.extend((0..60).map(|row| (row, 51.0)));
+        for row in 0..60 {
+            t.sheet.enter(Pos::new(0, row), &format!("Other {row}"));
+        }
+        p.recalculate();
+    });
+    let options = rune::PrintOptions::new();
+    let plan = printing::pages(w.rt.state.project(), &options, true).unwrap();
+    let pages = plan["pages"].as_array().unwrap();
+    assert!(pages.len() > 1);
+    let words = |part: &str| {
+        pages
+            .iter()
+            .flat_map(move |p| p[part].as_array().unwrap())
+            .map(|op| op["text"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert!(!words("body").contains(&"Row 3"));
+    assert!(!words("body").contains(&"Never Print This"));
+    assert_eq!(
+        words("body")
+            .iter()
+            .filter(|&&word| word == "Row 89")
+            .count(),
+        1
+    );
+    assert_eq!(
+        words("header")
+            .iter()
+            .filter(|&&word| word == "Row 0")
+            .count(),
+        pages.len() - 1
+    );
+    for page in pages {
+        let clip = page["clip"].as_array().unwrap();
+        let (top, bottom) = (
+            clip[1].as_f64().unwrap(),
+            clip[1].as_f64().unwrap() + clip[3].as_f64().unwrap(),
+        );
+        for op in page["body"].as_array().unwrap() {
+            let r = op["r"].as_array().unwrap();
+            assert!(r[1].as_f64().unwrap() >= top - 0.01);
+            assert!(r[1].as_f64().unwrap() + r[3].as_f64().unwrap() <= bottom + 0.01);
+        }
+    }
+    let p = w.rt.state.project_mut();
+    p.tables[0].cols = 100;
+    p.tables[0].rows = 2000;
+    assert!(
+        printing::pages(p, &options, false)
+            .unwrap_err()
+            .contains("too many pages")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_never_opens_a_native_dialog_offscreen_or_silently_omits_charts() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.shortcut('p');
+    assert!(w.rt.state.notice.unwrap().contains("Export"));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
+    w.rt.click("table-0-B2");
+    w.tool("add-chart");
+    w.choose("export-pdf");
+    assert!(w.rt.state.notice.unwrap().contains("charts"));
+    assert_eq!(w.rt.state.project().charts.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_keeps_moved_lists_the_same_size_and_does_not_add_empty_pages() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables.truncate(1);
+        p.order = vec![0];
+        p.active = (0, Pos::new(0, 0));
+        p.selected.clear();
+        p.tables[0].rows = 18;
+        p.tables[0].position.set([0.0, 0.0]);
+        p.recalculate();
+    });
+    let options = rune::PrintOptions::new();
+    let before = printing::pages(w.rt.state.project(), &options, true).unwrap();
+    w.rt.update(|s, _| _ = s.project().tables[0].position.set([100.0, 100.0]));
+    let after = printing::pages(w.rt.state.project(), &options, true).unwrap();
+    assert_eq!(before["pages"].as_array().unwrap().len(), 1);
+    assert!(after == before, "Moving the list changed its print layout");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_evenly_distributed_rows_remain_on_the_first_page() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0].heights.insert(1, 38.0);
+    });
+    w.drag(w.at("table-0-row-0"), w.at("table-0-row-5"));
+    w.choose("even-rows");
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    let pages = plan["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert!(
+        pages[0]["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["text"] == "Online")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_monthly_reports_do_not_start_with_a_title_only_page() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        for t in &mut p.tables {
+            t.rows = 33;
+            for row in 6..33 {
+                t.sheet.enter(Pos::new(0, row), &format!("Month {row}"));
+            }
+        }
+        p.tables[0].heights.insert(32, 51.0);
+        p.active = (0, Pos::new(0, 0));
+        p.selected.clear();
+        p.recalculate();
+    });
+    w.shortcut('a');
+    w.choose("even-rows");
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    let pages = plan["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert!(
+        pages[0]["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["text"] == "Online")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_fits_numeric_pop_up_choices_like_other_amounts() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A2");
+    w.keys("$125000\n");
+    w.rt.click("table-0-A2");
+    w.choose("choices");
+    w.rt.update(|s, _| s.project_mut().tables[0].sheet.set_width(0, 64.0));
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    assert!(
+        plan["pages"][0]["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["text"] == "###")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_preserves_overflowing_delivery_words_and_never_loses_numeric_digits() {
+    let mut w = Window::open();
+    let delivery = "Deliver to the loading dock, not the front office";
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables.truncate(1);
+        p.order = vec![0];
+        p.active = (0, Pos::new(0, 0));
+        p.selected.clear();
+        let mut sheet = Sheet::default();
+        sheet.header = true;
+        sheet.enter(Pos::new(0, 0), "Delivery");
+        sheet.enter(Pos::new(0, 1), delivery);
+        p.tables[0].sheet = sheet;
+        p.tables[0].rows = 2;
+        p.recalculate();
+    });
+    let options = rune::PrintOptions::new();
+    let plan = printing::pages(w.rt.state.project(), &options, true).unwrap();
+    let op = plan["pages"][0]["body"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["text"] == delivery)
+        .unwrap();
+    let r = op["r"].as_array().unwrap();
+    let area = op["text_r"].as_array().unwrap_or(r);
+    assert!(area[2].as_f64().unwrap() > 200.0);
+    let bytes = tables_macos_auth::pdf::render(&plan.to_string()).unwrap();
+    let pdf = rune::PdfPreview::open(bytes.into()).unwrap();
+    let image = pdf.rasterize(0, 792).unwrap();
+    let (x, y) = (
+        r[0].as_f64().unwrap() as usize + 108,
+        r[1].as_f64().unwrap() as usize + 5,
+    );
+    assert!((y..y + 20).any(|y| (x..x + 80).any(|x| {
+        let at = (y * image.width as usize + x) * 4;
+        image.rgba[at..at + 3].iter().all(|c| *c < 100)
+    })));
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 1), "$123456789.50");
+        p.recalculate();
+    });
+    let plan = printing::pages(w.rt.state.project(), &options, true).unwrap();
+    assert!(
+        plan["pages"][0]["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["text"] == "###")
+    );
+}
+
 #[test]
 fn excel_looks_open_text_styles_theme_indexed_colors_and_alignment() {
     let (mut w, folder) = (Window::open(), Folder::new());

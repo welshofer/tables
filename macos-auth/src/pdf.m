@@ -1,0 +1,124 @@
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static BOOL rect(id value, CGRect *out) {
+    if (![value isKindOfClass:NSArray.class] || [value count] != 4) return NO;
+    for (id n in value) {
+        if (![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue])) return NO;
+    }
+    *out = CGRectMake([value[0] doubleValue], [value[1] doubleValue],
+                      [value[2] doubleValue], [value[3] doubleValue]);
+    return out->size.width >= 0 && out->size.height >= 0;
+}
+
+static BOOL valid_ops(id ops) {
+    if (![ops isKindOfClass:NSArray.class]) return NO;
+    for (id op in ops) {
+        CGRect r;
+        if (![op isKindOfClass:NSDictionary.class] || !rect(op[@"r"], &r) ||
+            ![op[@"text"] isKindOfClass:NSString.class] ||
+            ![op[@"size"] isKindOfClass:NSNumber.class] ||
+            !isfinite([op[@"size"] doubleValue]) || [op[@"size"] doubleValue] <= 0 ||
+            ![op[@"pad"] isKindOfClass:NSNumber.class] ||
+            ![op[@"bold"] isKindOfClass:NSNumber.class] ||
+            ![op[@"right"] isKindOfClass:NSNumber.class]) return NO;
+        id shade = op[@"shade"];
+        if (shade != NSNull.null && ![shade isKindOfClass:NSNumber.class]) return NO;
+        if (op[@"text_r"] && !rect(op[@"text_r"], &r)) return NO;
+        if (op[@"table"] && ![op[@"table"] isKindOfClass:NSNumber.class]) return NO;
+    }
+    return YES;
+}
+
+static void draw_table(CGContextRef context, NSArray *ops) {
+    for (NSDictionary *op in ops) {
+        CGRect r;
+        rect(op[@"r"], &r);
+        if (op[@"shade"] != NSNull.null) {
+            CGFloat shade = [op[@"shade"] doubleValue];
+            CGContextSetRGBFillColor(context, shade, shade, shade, 1);
+            CGContextFillRect(context, r);
+            CGContextSetRGBStrokeColor(context, .75, .75, .75, 1);
+            CGContextSetLineWidth(context, .4);
+            CGContextStrokeRect(context, r);
+        }
+    }
+    for (NSDictionary *op in ops) {
+        CGRect r;
+        rect(op[@"text_r"] ?: op[@"r"], &r);
+        CGFloat pad = [op[@"pad"] doubleValue];
+        NSRect text = NSMakeRect(r.origin.x + pad, r.origin.y + pad,
+            MAX(0, r.size.width - pad * 2), MAX(0, r.size.height - pad * 2));
+        NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+        paragraph.alignment = [op[@"right"] boolValue] ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        NSDictionary *attributes = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:[op[@"size"] doubleValue]
+                weight:[op[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightRegular],
+            NSForegroundColorAttributeName: NSColor.blackColor,
+            NSParagraphStyleAttributeName: paragraph,
+        };
+        [op[@"text"] drawInRect:text withAttributes:attributes];
+    }
+}
+
+static void draw(CGContextRef context, NSArray *ops) {
+    NSUInteger start = 0;
+    while (start < ops.count) {
+        NSUInteger end = start + 1;
+        id table = ops[start][@"table"];
+        while (table && end < ops.count && [table isEqual:ops[end][@"table"]]) end++;
+        draw_table(context, [ops subarrayWithRange:NSMakeRange(start, end-start)]);
+        start = end;
+    }
+}
+
+unsigned char *tables_pdf_make(const char *json, size_t *length) {
+    @autoreleasepool {
+        *length = 0;
+        NSData *input = [[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding];
+        id spec = [NSJSONSerialization JSONObjectWithData:input options:0 error:nil];
+        if (![spec isKindOfClass:NSDictionary.class]) return NULL;
+        CGRect media;
+        if (!rect(spec[@"media"], &media) || media.size.width < 72 || media.size.height < 72) return NULL;
+        id pages = spec[@"pages"];
+        if (![pages isKindOfClass:NSArray.class] || [pages count] == 0 || [pages count] > 500) return NULL;
+        for (id page in pages) {
+            CGRect clip;
+            if (![page isKindOfClass:NSDictionary.class] || !rect(page[@"clip"], &clip) ||
+                !valid_ops(page[@"header"]) || !valid_ops(page[@"body"])) return NULL;
+        }
+        NSMutableData *data = [NSMutableData data];
+        CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)data);
+        CGContextRef context = CGPDFContextCreate(consumer, &media, NULL);
+        CGDataConsumerRelease(consumer);
+        if (!context) return NULL;
+        NSGraphicsContext *previous = NSGraphicsContext.currentContext;
+        for (NSDictionary *page in pages) {
+            CGPDFContextBeginPage(context, NULL);
+            CGContextSaveGState(context);
+            CGContextTranslateCTM(context, 0, media.size.height);
+            CGContextScaleCTM(context, 1, -1);
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:YES];
+            draw(context, page[@"header"]);
+            CGContextSaveGState(context);
+            CGRect clip;
+            rect(page[@"clip"], &clip);
+            CGContextClipToRect(context, clip);
+            draw(context, page[@"body"]);
+            CGContextRestoreGState(context);
+            CGContextRestoreGState(context);
+            CGPDFContextEndPage(context);
+        }
+        NSGraphicsContext.currentContext = previous;
+        CGPDFContextClose(context);
+        CGContextRelease(context);
+        unsigned char *copy = malloc(data.length);
+        if (!copy) return NULL;
+        memcpy(copy, data.bytes, data.length);
+        *length = data.length;
+        return copy;
+    }
+}

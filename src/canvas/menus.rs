@@ -130,6 +130,7 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             Do("Delete Rows", "delete-rows", ""),
             Do("Delete Columns", "delete-cols", ""),
+            Do("Delete Duplicate Rows…", "delete-duplicates", ""),
             Do("Fit Selected Columns", "fit-columns", ""),
             Do("Fit Selected Rows", "fit-rows", ""),
             Do("Distribute Columns Evenly", "even-cols", ""),
@@ -842,6 +843,14 @@ impl Canvas {
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
             | "import" | "add-text" => true,
             "autocomplete" => true,
+            "delete-duplicates" => {
+                self.transpose_choice().is_some()
+                    && !self.is_typing()
+                    && !self.link_draft
+                    && self.renaming.is_none()
+                    && !self.pressing
+                    && !self.panning
+            }
             "transpose-table" => {
                 self.transpose_choice().is_some()
                     && !self.is_typing()
@@ -944,6 +953,7 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "script-stop" => self.stop_script(tx),
             "autocomplete" => self.toggle_completion(tx),
+            "delete-duplicates" => self.show_duplicates(tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),
             "paste-formats" => self.paste_special(super::clipboard::Paste::Formats, tx),

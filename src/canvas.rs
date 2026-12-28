@@ -15,6 +15,7 @@ mod completion;
 mod continued;
 mod controls;
 mod dimensions;
+mod duplicates;
 mod files;
 mod fill;
 mod filters;
@@ -524,6 +525,7 @@ struct Canvas {
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     noting: Option<notes::Draft>,
+    duplicates: Option<duplicates::Draft>,
     captioning: Option<captions::Draft>,
     sizing: Option<dimensions::Draft>,
     size_inputs: [TextEdit; 2],
@@ -645,6 +647,7 @@ impl Canvas {
             quick: None,
             choice: TextEdit::new(""),
             noting: None,
+            duplicates: None,
             captioning: None,
             sizing: None,
             size_inputs: [0, 1].map(|_| TextEdit::new("")),
@@ -713,6 +716,7 @@ impl Canvas {
     fn footer_taken(&self) -> bool {
         self.name_error().is_some()
             || self.notice.is_some()
+            || self.duplicates.is_some()
             || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()

@@ -40,6 +40,192 @@ fn sp4_large_table_edits_undo_redo_and_reopen_with_notes() {
         Some("Unchanged note")
     );
 }
+
+#[test]
+fn polish_notices_long_messages_can_be_read_in_full_and_reopened() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.menu("table-0-title", "rename-table");
+    let name = "Monthly household budget with every recurring bill, planned expense and shared cost for the whole coming year";
+    w.keys(&format!("{name}\n"));
+    w.rt.click("table-0-title");
+    w.press(Key::Delete);
+    let message = w.rt.state.said.as_ref().unwrap().message.clone();
+    assert!(message.contains(name));
+    w.rt.set_viewport((740.0, 440.0), 2.0);
+    w.rt.frame(9.0);
+    assert_eq!(
+        w.rt.state.said.as_ref().map(|said| &said.message),
+        Some(&message)
+    );
+    w.rt.click("notice-details");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("notices-panel").is_some());
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some(message.as_str()))
+    );
+    w.press(Key::Escape);
+    assert!(w.rt.find("notices-panel").is_none());
+    w.press(Key::Escape);
+    assert!(w.rt.state.said.is_none());
+    w.run("notices");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some(message.as_str()))
+    );
+}
+
+#[test]
+fn polish_notices_keep_the_last_ten_actions_without_speaking_again() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    let mut messages = Vec::new();
+    for n in 0..13 {
+        w.agent(
+            "create_table",
+            serde_json::json!({
+                "name": format!("Archive {n}"), "rows": [["Item"], ["1"]]
+            }),
+        )
+        .unwrap();
+        let message = w.rt.state.said.as_ref().unwrap().message.clone();
+        assert_eq!(
+            w.rt.take_announcements()
+                .iter()
+                .filter(|(text, _)| text == &message)
+                .count(),
+            1
+        );
+        messages.push(message);
+    }
+    w.shortcut('k');
+    w.keys("Recent Notices\n");
+    assert!(w.rt.find("notices-panel").is_some());
+    let tree = w.rt.accessibility_tree();
+    let kept: Vec<_> = (0..13)
+        .filter_map(|i| {
+            let key = format!("notice-{i}");
+            tree.nodes
+                .iter()
+                .find(|(_, node)| node.author_id() == Some(key.as_str()))
+                .and_then(|(_, node)| node.label())
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        messages[3..].iter().rev().cloned().collect::<Vec<_>>()
+    );
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .all(|(text, _)| !messages.contains(text))
+    );
+    let active = w.rt.state.project().active;
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().active, active);
+}
+
+#[test]
+fn polish_notices_errors_are_spoken_once_and_edits_are_kept_before_reading() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.run("align-left");
+    let message = w.rt.state.notice.unwrap().to_owned();
+    w.run("align-left");
+    w.rt.frame(1.0);
+    assert_eq!(
+        w.rt.take_announcements()
+            .iter()
+            .filter(|(text, _)| text == &message)
+            .count(),
+        1
+    );
+    w.press(Key::Escape);
+    let active = w.rt.state.project().active;
+    w.keys("42");
+    w.run("notices");
+    assert!(w.rt.find("notices-panel").is_some());
+    assert_eq!(w.rt.state.project().active, active);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+    w.press(Key::Escape);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn polish_notices_panel_shortcuts_do_not_edit_or_copy_the_canvas() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    w.rt.click("table-0-B2");
+    w.run("copy-style");
+    let range = w.rt.state.project().range();
+    w.run("notices");
+    for key in ['a', 'c', 'x', 'z', 'v'] {
+        w.shortcut(key);
+    }
+    w.keys("7");
+    assert!(w.rt.find("notices-panel").is_some());
+    assert_eq!(w.rt.state.project().range(), range);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+    assert!(w.rt.state.clip.is_none());
+    w.press(Key::Escape);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn polish_notices_unbroken_names_wrap_in_the_rendered_panel() {
+    let mut w = Window::open();
+    w.menu("table-0-title", "rename-table");
+    let name = "X".repeat(250);
+    w.keys(&format!("{name}\n"));
+    w.rt.click("table-0-title");
+    w.press(Key::Delete);
+    w.rt.set_viewport((740.0, 440.0), 2.0);
+    w.rt.frame(FRAME);
+    w.rt.click("notice-details");
+    w.rt.frame(FRAME);
+    let rect = w.rt.presented("notice-0").unwrap().0;
+    assert!(
+        rect[3] > 60.0,
+        "The unbroken name needs several lines: {rect:?}"
+    );
+}
+
+#[test]
+fn polish_notices_rename_errors_are_announced_and_kept_in_history() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.menu("table-0-title", "rename-table");
+    w.keys("Summary");
+    let message = w.rt.state.name_error().unwrap().to_owned();
+    w.press(Key::Enter);
+    assert_eq!(
+        w.rt.take_announcements()
+            .iter()
+            .filter(|(text, _)| text == &message)
+            .count(),
+        1
+    );
+    w.rt.click("notice-details");
+    w.press(Key::Escape);
+    w.run("notices");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some(message.as_str()))
+    );
+    assert_eq!(w.rt.state.project().tables[0].name, "Revenue");
+}
 use std::collections::BTreeMap;
 
 impl Window {

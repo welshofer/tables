@@ -36,6 +36,7 @@ mod menus;
 mod moving;
 mod names;
 mod notes;
+mod notices;
 mod numbers;
 mod numerals;
 mod object_keys;
@@ -514,6 +515,7 @@ struct Canvas {
     table_clip: Option<objects::Tables>,
     notice: Option<&'static str>,
     said: Option<Said>,
+    notices: notices::Notices,
     /// Whether files that can become tables are held over the canvas.
     dropping: bool,
     sidebar: bool,
@@ -638,6 +640,7 @@ impl Canvas {
             table_clip: None,
             notice: None,
             said: None,
+            notices: Default::default(),
             dropping: false,
             sidebar: true,
             search: TextEdit::new(""),
@@ -703,10 +706,12 @@ impl Canvas {
 
     /// Says what a command did, in the footer and aloud to a screen reader.
     fn say(&mut self, message: String, tx: &mut Tx) {
+        self.notices.remember(message.clone());
         tx.announce(message.clone(), rune::LiveRegion::Polite);
+        let duration = notices::duration(&message);
         self.said = Some(Said {
             message,
-            until: tx.clock() + 8.0,
+            until: tx.clock() + duration,
             place: history::Place::of(self.project()),
             waits: self.footer_taken(),
         });
@@ -733,9 +738,14 @@ impl Canvas {
         let Some(said) = &mut self.said else {
             return false;
         };
+        if self.notices.panel.is_some() {
+            said.waits = true;
+            return false;
+        }
         if said.waits {
             if !taken {
-                (said.waits, said.until, said.place) = (false, clock + 8.0, place);
+                (said.waits, said.until, said.place) =
+                    (false, clock + notices::duration(&said.message), place);
             }
             return !taken;
         }
@@ -1042,7 +1052,11 @@ impl Canvas {
     }
 
     fn command_blocked(&self) -> bool {
-        self.busy() || self.pressing || self.panning || self.find.visible
+        self.notices.panel.is_some()
+            || self.busy()
+            || self.pressing
+            || self.panning
+            || self.find.visible
     }
 
     /// Whether someone is naming, dragging or choosing something.

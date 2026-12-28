@@ -3,7 +3,7 @@ use super::{
     commands::{Press, Target},
 };
 use crate::engine::{Pos, Value};
-use rune::{LiveRegion, Phase, Tx};
+use rune::{Phase, Tx};
 use uuid::Uuid;
 
 pub(super) struct Link {
@@ -180,8 +180,7 @@ impl Canvas {
         });
         let Some(url) = current else {
             let message = "This link is no longer available. Select the cell again.";
-            self.notice = Some(message);
-            tx.announce(message, LiveRegion::Assertive);
+            self.refuse(message, tx);
             return;
         };
         if self.busy()
@@ -200,8 +199,7 @@ impl Canvas {
             self.say("Link copied.".into(), tx);
         } else if tx.open_url(&url).is_err() {
             let message = "Couldn’t open this link.";
-            self.notice = Some(message);
-            tx.announce(message, LiveRegion::Assertive);
+            self.refuse(message, tx);
         }
     }
 

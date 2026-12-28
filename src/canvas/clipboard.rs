@@ -301,8 +301,7 @@ impl Canvas {
             } else {
                 return s.paste_block(content.text(), kind, tx);
             };
-            s.notice = Some(message);
-            tx.announce(message, rune::LiveRegion::Assertive);
+            s.refuse(message, tx);
         });
     }
 

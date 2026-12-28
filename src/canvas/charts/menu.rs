@@ -39,8 +39,7 @@ impl Canvas {
             };
             let current_words = s.projects[p].charts[i].kind == ChartKind::Text;
             if matches!(picked, "edit-object" | "rename-chart") && words != current_words {
-                s.notice = Some("This object has changed. Open its menu again.");
-                tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                s.refuse("This object has changed. Open its menu again.", tx);
                 return;
             }
             if p != s.current {

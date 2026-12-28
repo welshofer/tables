@@ -449,6 +449,225 @@ fn fb3_matching_subtotals_below_data_do_not_block_adjacent_totals() {
     assert_eq!(p.results.value(i, Pos::new(2, 4)), Value::Num(7.0));
 }
 
+#[test]
+fn fb3b_repeating_from_the_result_or_next_blank_preserves_the_source() {
+    for row in [4, 5] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Orders",
+            &[
+                ["Item", "Amount"],
+                ["First", "10"],
+                ["Second", ""],
+                ["Third", "20"],
+                ["", ""],
+                ["", ""],
+            ],
+        );
+        w.go(i, 1, 1);
+        w.rt.update(|s, tx| s.command("filter:1:filled", tx));
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+        w.choose("total-sum");
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[i]
+                .sheet
+                .restyle(Rect::cell(Pos::new(1, 4)), |style| {
+                    style.format = Format::Number;
+                    style.decimals = Some(3);
+                });
+            p.recalculate();
+        });
+        w.act("filter-clear");
+        w.go(i, 1, row);
+        w.choose("total-average");
+        assert_eq!(fb3_input(&w, i), "=SUBTOTAL(101,B2:B4)");
+        assert_eq!(fb3_value(&w, i), Value::Num(15.0));
+        assert_eq!(
+            w.rt.state.project().results.display(i, Pos::new(1, 4)),
+            "15.000"
+        );
+        assert_eq!(w.table(i).rows, 6);
+    }
+}
+
+#[test]
+fn fb3b_ineligible_prior_sources_are_skipped_without_widening() {
+    for whole in [false, true] {
+        let mut w = Window::open();
+        let i = fb3_footer(
+            &mut w,
+            &[
+                ["Region", "Fees", "Sales"],
+                ["East", "10", "1"],
+                ["East", "20", "2"],
+                ["West", "40", "4"],
+                ["", "", ""],
+            ],
+        );
+        w.rt.update(|s, tx| s.command("filter:0:filled", tx));
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 2)));
+        w.choose("total-sum");
+        fb3_keep(&mut w, i, 0, &["West"]);
+        if whole {
+            w.go(i, 0, 0);
+            w.shortcut('a');
+        } else {
+            w.go(i, 1, 4);
+            w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 4)));
+        }
+        w.choose("total-sum");
+        assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B3)");
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(i, Pos::new(2, 4)), Value::Num(4.0));
+        w.act("filter-clear");
+        assert_eq!(fb3_value(&w, i), Value::Num(30.0));
+    }
+}
+
+#[test]
+fn fb3b_legacy_split_totals_keep_the_span_notes_undo_and_reopening() {
+    for (middle, expected) in [("40", 70.0), ("", 30.0)] {
+        let file = persistence_tests::Workspace::new();
+        let mut w = file.open();
+        let mut data = FB3_ORDERS;
+        data[2][1] = middle;
+        let i = fb3_footer(&mut w, &data);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[i].sheet.enter(Pos::new(1, 4), "=SUM(B2:B2,B4:B4)");
+            p.tables[i]
+                .sheet
+                .set_note(Pos::new(1, 4), Some("Keep this note"));
+            p.recalculate();
+        });
+        w.go(i, 1, 4);
+        w.command('t', true);
+        assert_eq!(fb3_input(&w, i), "=SUM(B2:B4)");
+        assert_eq!(fb3_value(&w, i), Value::Num(expected));
+        w.shortcut('z');
+        assert_eq!(fb3_input(&w, i), "=SUM(B2:B2,B4:B4)");
+        w.act("redo");
+        w.rt.update(|s, tx| s.leave(tx));
+        drop(w);
+        let w = file.open();
+        assert_eq!(fb3_input(&w, i), "=SUM(B2:B4)");
+        assert_eq!(fb3_value(&w, i), Value::Num(expected));
+        assert_eq!(
+            w.table(i).sheet.note(Pos::new(1, 4)),
+            Some("Keep this note")
+        );
+    }
+}
+
+#[test]
+fn fb3b_single_cell_spelling_and_handwritten_multi_subtotals_stay_safe() {
+    for row in [1, 2] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Orders",
+            &[["Item", "Sales", "Costs"], ["x", "10", "5"], ["", "", ""]],
+        );
+        w.go(i, 1, 2);
+        w.choose("total-sum");
+        assert_eq!(w.table(i).sheet.input(Pos::new(1, 2)), "=SUM(B2)");
+        w.rt.update(|s, tx| s.command("filter:1:filled", tx));
+        w.go(i, 1, row);
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 2)));
+        w.choose("total-sum");
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[i].sheet.input(Pos::new(1, 2)), "=SUM(B2)");
+        assert_eq!(p.results.value(i, Pos::new(2, 2)), Value::Num(5.0));
+    }
+    for input in [
+        "=B2*2",
+        "=SUM(B2:B3)",
+        "=SUBTOTAL(109,B2:B2,B4:B4)",
+        "=SUM(B2:B3,B3:B4)",
+    ] {
+        let mut w = Window::open();
+        let i = fb3_footer(&mut w, &FB3_ORDERS);
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[i].sheet.enter(Pos::new(1, 4), input);
+            p.recalculate();
+        });
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+        w.choose("total-sum");
+        assert_eq!(fb3_input(&w, i), input);
+        assert!(w.rt.state.notice.unwrap().contains("cell already"));
+    }
+}
+
+#[test]
+fn fb3b_provisional_positions_do_not_take_an_intermediate_subtotals_source() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[
+            ["Item", "Amount"],
+            ["First", "10"],
+            ["Second", "20"],
+            ["Third", "40"],
+            ["Group", "=SUBTOTAL(109,B2:B4)"],
+            ["Last", "50"],
+        ],
+    );
+    w.go(i, 1, 2);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+    w.choose("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 6)), "=SUM(B3:B4)");
+    assert_eq!(p.results.value(i, Pos::new(1, 6)), Value::Num(60.0));
+    assert_eq!(
+        p.tables[i].sheet.input(Pos::new(1, 4)),
+        "=SUBTOTAL(109,B2:B4)"
+    );
+}
+
+#[test]
+fn fb3b_unfiltered_hidden_rows_do_not_make_adjacent_totals_inconsistent() {
+    let mut w = Window::open();
+    w.go(0, 1, 1);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(2, 5), "");
+        p.tables[0].hidden_rows.insert(2);
+        p.recalculate();
+        p.far = Some(Pos::new(2, 4));
+    });
+    w.choose("total-sum");
+    assert!(w.table(0).sheet.input(Pos::new(2, 5)).is_empty());
+    assert_eq!(w.table(0).sheet.input(Pos::new(1, 5)), "=SUM(B2:B5)");
+    assert!(w.rt.state.notice.unwrap().contains("cell already"));
+}
+
+#[test]
+fn fb3b_one_cell_range_after_deleting_an_order_reuses_the_total() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[
+            ["Item", "Sales", "Costs"],
+            ["First", "10", "5"],
+            ["Second", "20", "7"],
+            ["", "", ""],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 2)));
+    w.choose("total-sum");
+    w.go(i, 0, 2);
+    w.choose("delete-rows");
+    assert_eq!(w.table(i).sheet.input(Pos::new(1, 2)), "=SUM(B2:B2)");
+    w.go(i, 1, 2);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 2)));
+    w.choose("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 2)), "=SUM(B2:B2)");
+    assert_eq!(p.results.value(i, Pos::new(2, 2)), Value::Num(5.0));
+}
+
 /// The sample's first table with a plain number in its last row, marked as a footer.
 fn closed() -> Canvas {
     let mut s = Canvas::new();

@@ -80,6 +80,231 @@ fn said(w: &Window) -> &str {
     w.rt.state.said.as_ref().map_or("", |said| &said.message)
 }
 
+#[cfg(unix)]
+#[test]
+fn settings_save_on_this_mac_and_apply_only_to_new_tables_and_amounts() {
+    let folder = Folder::new();
+    let path = folder.0.join("prefs.json");
+    let mut w = Window {
+        rt: build().headless_runtime((1330.0, 740.0), Env::new(false, 2.0)),
+    };
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| s.settings = settings::State::load(rune::prefs::Prefs::at(&path), true));
+    let before =
+        w.rt.capture_subtree_pixels("toolbar")
+            .unwrap()
+            .to_rgba()
+            .unwrap()
+            .2;
+    w.shortcut(',');
+    for (key, value) in [("settings-cols", "3"), ("settings-rows", "8")] {
+        w.rt.click(key);
+        w.shortcut('a');
+        w.keys(value);
+    }
+    for key in [
+        "settings-header",
+        "settings-complete",
+        "settings-euro",
+        "settings-dark",
+        "settings-save",
+    ] {
+        w.rt.click(key);
+    }
+    assert!(w.rt.state.settings.panel.is_none() && !w.rt.state.autocompleting);
+    assert!(
+        w.rt.capture_subtree_pixels("toolbar")
+            .unwrap()
+            .to_rgba()
+            .unwrap()
+            .2
+            != before
+    );
+    let stored = settings::State::load(rune::prefs::Prefs::at(&path), true);
+    assert_eq!(
+        (
+            stored.values.cols,
+            stored.values.rows,
+            stored.values.header,
+            stored.values.complete
+        ),
+        (3, 8, false, false)
+    );
+    w.rt.click("add-table");
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!((t.cols, t.rows, t.sheet.header), (3, 8, false));
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    w.rt.click("table-2-A1");
+    w.keys("12\n");
+    w.rt.click("table-2-A1");
+    w.choose("currency");
+    assert_eq!(
+        w.rt.state.project().results.display(2, Pos::new(0, 0)),
+        "€12.00"
+    );
+    w.rt.update(|s, tx| {
+        _ = agent::call(
+            s,
+            "create_table",
+            serde_json::json!({"name":"Agent","rows":[]}),
+            None,
+            tx,
+        )
+        .unwrap();
+    });
+    w.rt.frame(FRAME);
+    let t = &w.rt.state.project().tables[3];
+    assert_eq!((t.cols, t.rows, t.sheet.header), (3, 8, false));
+    w.choose("autocomplete");
+    assert!(
+        settings::State::load(rune::prefs::Prefs::at(path), false)
+            .values
+            .complete
+    );
+}
+
+#[test]
+fn settings_keep_explicit_dollars_separate_from_the_default_currency() {
+    let mut w = Window::open();
+    w.choose("settings");
+    w.rt.click("settings-euro");
+    w.rt.click("settings-save");
+    w.rt.click("table-0-B2");
+    w.keys("12\n");
+    w.rt.click("table-0-B2");
+    w.choose("usd");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$12.00");
+    assert_eq!(w.rt.state.checked("usd"), Some(true));
+    w.choose("currency");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "€12.00");
+    assert_eq!(w.rt.state.checked("usd"), Some(false));
+    assert_eq!(w.rt.state.checked("currency"), Some(true));
+}
+
+#[test]
+fn settings_native_appearance_does_not_pin_a_window_override() {
+    let app = build();
+    let handle = app.handle();
+    let mut w = Window {
+        rt: app.headless_runtime((1330.0, 740.0), Env::new(false, 2.0)),
+    };
+    w.rt.update(|s, _| s.menus.handle = Some(handle.clone()));
+    w.rt.frame(FRAME);
+    for (key, scheme) in [
+        ("settings-dark", rune::ColorScheme::Dark),
+        ("settings-system", rune::ColorScheme::System),
+    ] {
+        w.choose("settings");
+        w.rt.click(key);
+        w.rt.click("settings-save");
+        assert_eq!(handle.shared.core.take_color_scheme(), Some(scheme));
+        assert_eq!(w.rt.host.window_color_scheme, None);
+    }
+}
+
+#[test]
+fn settings_apply_to_replacements_after_deleting_all_tables_or_canvases() {
+    for command in ["delete-tables", "delete-canvas"] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let v = &mut s.settings.values;
+            (v.cols, v.rows, v.header) = (3, 8, false);
+        });
+        if command == "delete-tables" {
+            w.rt.click("table-0-title");
+            w.shortcut('a');
+            w.press(Key::Backspace);
+        } else {
+            w.choose(command);
+        }
+        let t = &w.rt.state.project().tables[0];
+        assert_eq!((t.cols, t.rows, t.sheet.header), (3, 8, false), "{command}");
+        assert_eq!(w.rt.state.project().tables.len(), 1);
+    }
+}
+
+#[test]
+fn settings_leave_cell_name_and_caption_drafts_and_focus_untouched() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.shortcut(',');
+    assert!(w.rt.state.settings.panel.is_some());
+    w.press(Key::Escape);
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    for key in ["rename-canvas", "table-0-rename"] {
+        let mut w = Window::open();
+        w.rt.click(key);
+        w.keys("Sales");
+        w.choose("settings");
+        w.press(Key::Escape);
+        w.keys("2026\n");
+        let p = w.rt.state.project();
+        assert_eq!(
+            [&p.name, &p.tables[0].name][usize::from(key != "rename-canvas")],
+            "Sales2026"
+        );
+    }
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.choose("show-caption");
+    w.choose("edit-caption");
+    w.keys("Sales");
+    w.choose("settings");
+    w.press(Key::Escape);
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables[0].caption, "Sale");
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+}
+
+#[test]
+fn settings_refuse_invalid_dimensions_without_saving_or_changing_defaults() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let path = folder.0.join("prefs.json");
+    w.rt.update(|s, _| s.settings = settings::State::load(rune::prefs::Prefs::at(&path), true));
+    w.choose("settings");
+    for (key, value) in [("settings-cols", "0"), ("settings-rows", "2001")] {
+        w.rt.click(key);
+        w.shortcut('a');
+        w.keys(value);
+    }
+    w.rt.click("settings-save");
+    assert!(w.rt.state.settings.panel.is_some());
+    assert!(w.rt.state.notice.unwrap().contains("New tables"));
+    assert!(!path.exists());
+    w.rt.click("settings-cancel");
+    w.rt.click("add-table");
+    assert_eq!(
+        (
+            w.rt.state.project().tables[2].cols,
+            w.rt.state.project().tables[2].rows
+        ),
+        (4, 6)
+    );
+}
+
+#[test]
+fn settings_fit_small_windows_and_work_without_full_keyboard_access() {
+    for dark in [false, true] {
+        for size in [(740.0, 440.0), (1000.0, 640.0), (1330.0, 740.0)] {
+            let mut w = Window {
+                rt: build().headless_runtime(size, Env::new(dark, 2.0)),
+            };
+            w.rt.frame(FRAME);
+            w.rt.set_full_keyboard_access(false);
+            w.shortcut(',');
+            let (r, _) = w.rt.presented("settings-panel").unwrap();
+            assert!(r[0] >= 0.0 && r[0] + r[2] <= size.0 && r[1] + r[3] <= size.1);
+            w.press(Key::Tab);
+            w.press(Key::Enter);
+            w.press(Key::Escape);
+            assert!(w.rt.state.settings.panel.is_none());
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn printing_exports_an_openable_light_pdf_and_cancel_preserves_the_canvas() {

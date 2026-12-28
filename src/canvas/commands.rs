@@ -569,7 +569,10 @@ impl Canvas {
     }
 
     pub(super) fn format(&mut self, id: &str, tx: &mut Tx) {
+        let currency = (id == "currency").then(|| self.settings.values.currency_command());
+        let id = currency.as_deref().unwrap_or(id);
         let id = match id {
+            "usd" => "currency",
             "fraction" => "pattern:# ?/?",
             id => id,
         };

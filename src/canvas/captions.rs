@@ -106,6 +106,7 @@ pub(super) fn view(s: &Canvas, i: usize, t: &Theme, width: f32, y: f32) -> Optio
             .on_focus_change(move |s: &mut Canvas, on, _| {
                 if !on
                     && s.shortcuts.is_none()
+                    && s.settings.panel.is_none()
                     && s.captioning.as_ref().is_some_and(|d| d.table == id)
                 {
                     s.end_caption(true);

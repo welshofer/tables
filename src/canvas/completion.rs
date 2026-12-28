@@ -121,6 +121,9 @@ impl Canvas {
 
     pub(super) fn toggle_completion(&mut self, tx: &mut Tx) {
         self.autocompleting = !self.autocompleting;
+        if let Err(why) = self.settings.remember_completion(self.autocompleting) {
+            self.refuse(why, tx);
+        }
         self.changed();
         self.say(
             format!(

@@ -120,7 +120,7 @@ fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
                 let menus::Row::Do(_, id, _) = formats::MONEY[n] else {
                     unreachable!()
                 };
-                id.to_owned()
+                if id == "usd" { "currency" } else { id }.to_owned()
             }
             "Automatic" => "auto".into(),
             "Plain Text" => "text".into(),

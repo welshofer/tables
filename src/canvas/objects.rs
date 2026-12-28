@@ -1,7 +1,7 @@
 //! Whole tables and charts: delete, duplicate, cut, copy, paste and nudge.
 
 use super::{Canvas, Project, Rename, Table, count, files, layout::held, names, pivot};
-use crate::engine::{Pos, Sheet, delimited};
+use crate::engine::{Pos, delimited};
 use rune::{Live, PopupItem, PopupMenu, Tx};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -24,7 +24,7 @@ pub(super) struct Tables {
 
 impl Project {
     /// Returns the names of the pivot tables that read one of them.
-    fn remove_tables(&mut self, gone: &[usize]) -> Vec<String> {
+    fn remove_tables(&mut self, gone: &[usize], blank: Table) -> Vec<String> {
         let mut next = 0;
         let moved: Vec<_> = (0..self.tables.len())
             .map(|i| {
@@ -47,7 +47,6 @@ impl Project {
         let settled = self.settle_pivots(&[], &[]);
         if self.tables.is_empty() {
             // Everything on a canvas is measured from a table, so one is always there.
-            let blank = Table::new("Table1", Sheet::default());
             blank.position.set(place);
             self.push_table(blank);
             self.order = vec![0];
@@ -190,8 +189,9 @@ impl Canvas {
 
     fn take_tables(&mut self) -> Vec<String> {
         let gone = self.project().selected.clone();
+        let blank = self.settings.values.blank("Table1");
         self.clear_references();
-        self.project_mut().remove_tables(&gone)
+        self.project_mut().remove_tables(&gone, blank)
     }
 
     // Everything that holds a table number, apart from the canvas itself.

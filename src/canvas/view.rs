@@ -1,6 +1,6 @@
 use super::overflow::{self, Fit};
 use super::{
-    Canvas, INITIAL_COLS, Rename, captions, carrying, charts,
+    Canvas, Rename, captions, carrying, charts,
     commands::Target,
     controls, files, fill, find, formulas, guides, hidden, inspector,
     layout::{GRID_ZOOM, Zoom},
@@ -79,7 +79,10 @@ static ADD_ROW: Icon = Icon::svg(
 
 pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     cx.keyboard_focus_only();
-    let t = theme(cx.system_dark(), cx.system_increased_contrast());
+    let t = theme(
+        s.settings.values.dark(cx.system_dark()),
+        cx.system_increased_contrast(),
+    );
     let effects = ui::use_materials(cx);
     let (w, h) = cx.window_size();
     let p = s.project();
@@ -281,6 +284,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(super::scripts::panel(s, &t, w, h));
     root = root.children(super::notices::panel(s, &t, w, h));
     root = root.children(super::shortcuts::view(s, &t, w, h));
+    root = root.children(super::settings::view(s, &t, w));
     #[cfg(target_os = "macos")]
     {
         root = root.children(super::printing::view(s, &t, w));
@@ -739,7 +743,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
         }
         button
     };
-    bar.child(if p.free_columns() >= INITIAL_COLS {
+    bar.child(if p.free_columns() >= s.settings.values.cols {
         add.on_press(|s: &mut Canvas, tx: &mut Tx| s.act("add-table", tx))
             .cursor(Cursor::Pointer)
     } else {
@@ -802,7 +806,12 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     .on_edit(|s: &mut Canvas| &mut s.title)
     .on_input_key(Canvas::rename_key)
     .on_focus_change(move |s: &mut Canvas, on, _| {
-        if !on && s.renaming == Some(target) && s.menu.is_none() && s.shortcuts.is_none() {
+        if !on
+            && s.renaming == Some(target)
+            && s.menu.is_none()
+            && s.shortcuts.is_none()
+            && s.settings.panel.is_none()
+        {
             s.end_rename(true);
         }
     });

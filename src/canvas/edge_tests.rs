@@ -283,6 +283,7 @@ fn canvases_from_before_move_to_the_corner_once_and_still_show_the_same() {
     }
     assert_eq!(s.projects[1].pan.get(), CORNER);
     w.rt.frame(1.0);
+    w.wait_save();
     assert_eq!(std::fs::read_to_string(kept).unwrap(), before);
     // From then on, space that someone leaves in the corner is theirs.
     w.rt.update(|s, _| {

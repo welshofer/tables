@@ -811,7 +811,7 @@ fn library_recovery_refuses_bad_json_and_future_versions_without_replacing_them(
 }
 
 #[test]
-fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
+fn atomic_saves_retry_error_stays_visible_and_quitting_protects_edits() {
     let file = Workspace::new();
     let mut w = file.open();
     w.rt.frame(1.0);
@@ -831,7 +831,20 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
         s.complete_save(true, tx);
     });
     assert!(w.rt.state.save_status().2);
+    assert!(w.rt.find("save-error").is_some());
+    let notice = persistence::SAVE_FAILED;
+    assert_eq!(
+        w.rt.take_announcements()
+            .iter()
+            .filter(|a| a.0 == notice)
+            .count(),
+        1
+    );
     assert_eq!(fs::read(file.path()).unwrap(), last_good);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C4"));
+    w.rt.frame(10.0);
+    assert!(w.rt.find("save-error").is_some());
+    assert!(w.rt.take_announcements().iter().all(|a| a.0 != notice));
     // Headless dialogs have no affirmative response to discarding edits.
     assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
     assert_eq!(
@@ -844,10 +857,177 @@ fn failed_save_keeps_the_last_good_file_and_retries_without_new_input() {
         s.complete_save(true, tx);
     });
     assert!(!w.rt.state.save_status().2);
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("save-error").is_none());
     drop(w);
     assert_eq!(
         file.open().rt.state.project().tables[0].sheet.input(B2),
         "3400"
+    );
+}
+
+#[test]
+fn atomic_saves_sync_before_replacement_and_keep_complete_files_on_failure() {
+    use persistence::{Barrier, store_with, sync_barrier};
+    use std::{
+        cell::RefCell,
+        io::{Error, ErrorKind, Write},
+    };
+    let file = Workspace::new();
+    file.open().rt.frame(1.0);
+    let old = fs::read(file.path()).unwrap();
+    let mut data: Value = serde_json::from_slice(&old).unwrap();
+    data["projects"][0]["name"] = "After save".into();
+    let new = serde_json::to_vec(&data).unwrap();
+    let temp = file
+        .path()
+        .with_extension(format!("{}.tmp", std::process::id()));
+    for failure in [
+        None,
+        Some(Barrier::File),
+        Some(Barrier::BeforeRename),
+        Some(Barrier::AfterRename),
+    ] {
+        fs::write(file.path(), &old).unwrap();
+        let order = RefCell::new(Vec::new());
+        let result = store_with(
+            &file.path(),
+            |out| {
+                if failure.is_none() {
+                    out.write_all(&new[..new.len() / 2])?;
+                    return Err(Error::from(ErrorKind::StorageFull));
+                }
+                out.write_all(&new)
+            },
+            || {
+                assert_eq!(*order.borrow(), [Barrier::File]);
+                assert_eq!(fs::read(file.path()).unwrap(), old);
+                assert_eq!(fs::read(&temp).unwrap(), new);
+                Ok(())
+            },
+            |barrier, handle| {
+                order.borrow_mut().push(barrier);
+                if failure == Some(barrier) {
+                    return Err(Error::from(ErrorKind::StorageFull));
+                }
+                sync_barrier(barrier, handle)
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::StorageFull);
+        let expected = if failure == Some(Barrier::AfterRename) {
+            &new
+        } else {
+            &old
+        };
+        assert_eq!(&fs::read(file.path()).unwrap(), expected);
+        assert!(!temp.exists());
+        assert!(Canvas::open(file.path()).is_ok());
+    }
+    let order = RefCell::new(Vec::new());
+    store_with(
+        &file.path(),
+        |out| out.write_all(&new),
+        || Ok(()),
+        |barrier, handle| {
+            order.borrow_mut().push(barrier);
+            sync_barrier(barrier, handle)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        *order.borrow(),
+        [Barrier::File, Barrier::BeforeRename, Barrier::AfterRename]
+    );
+    assert_eq!(
+        Canvas::open(file.path()).unwrap().project().name,
+        "After save"
+    );
+}
+
+#[test]
+#[ignore = "runs only in a subprocess"]
+fn atomic_saves_crash_child() {
+    use std::io::Write;
+    let path = PathBuf::from(std::env::var_os("TABLES_CRASH_PATH").unwrap());
+    let stage = std::env::var("TABLES_CRASH_STAGE").unwrap();
+    let _held = Canvas::open(path.clone()).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    persistence::store_with(
+        &path,
+        |out| {
+            out.write_all(&bytes[..bytes.len() / 2])?;
+            if stage == "partial" {
+                std::process::exit(99)
+            }
+            out.write_all(&bytes[bytes.len() / 2..])
+        },
+        || std::process::exit(99),
+        persistence::sync_barrier,
+    )
+    .unwrap();
+}
+
+#[test]
+fn atomic_saves_a_process_crash_never_replaces_the_previous_library() {
+    let file = Workspace::new();
+    file.open().rt.frame(1.0);
+    let old = fs::read(file.path()).unwrap();
+    for stage in ["partial", "synced"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "canvas::tests::persistence_tests::atomic_saves_crash_child",
+            ])
+            .env("TABLES_CRASH_PATH", file.path())
+            .env("TABLES_CRASH_STAGE", stage)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(99), "{output:?}");
+        assert_eq!(fs::read(file.path()).unwrap(), old);
+    }
+
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("42\n");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[0].sheet.input(B2),
+        "42"
+    );
+}
+
+#[test]
+fn atomic_saves_retry_post_rename_sync_and_quitting_still_protects_edits() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut w = file.open();
+    persistence::fail_sync(&file.path(), persistence::Barrier::AfterRename, 3);
+    w.rt.click("table-0-B2");
+    w.keys("6100\n");
+    w.rt.frame(1.0);
+    w.wait_save();
+    assert!(w.rt.state.save_status().2);
+    let written = fs::read(file.path()).unwrap();
+    w.rt.frame(4.0);
+    w.wait_save();
+    assert!(w.rt.state.save_status().2);
+    assert_eq!(fs::read(file.path()).unwrap(), written);
+    assert_eq!(
+        w.rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Defer
+    );
+    w.rt.frame(4.0);
+    w.wait_save();
+    assert!(!w.rt.state.save_status().2);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[0].sheet.input(B2),
+        "6100"
     );
 }
 

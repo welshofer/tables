@@ -1,8 +1,12 @@
 //! One atomic snapshot per workspace. Tables on a canvas can depend on each
 //! other, so a rename and the formulas that follow it must land together.
 
+mod atomic;
 mod recovery;
 mod save;
+
+#[cfg(test)]
+pub(super) use atomic::{Barrier, fail_sync, store as store_with, sync as sync_barrier};
 
 use super::charts::{self, Chart, ChartKind};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
@@ -40,6 +44,8 @@ pub(super) const VERSION: u32 = 23;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
+pub(super) const SAVE_FAILED: &str =
+    "Tables couldn’t finish saving your changes and will keep trying.";
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Serialize, Deserialize)]
@@ -811,20 +817,7 @@ pub(super) fn write_over(
     bytes: &[u8],
     ready: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = File::create_new(&temp)?;
-    let write = || -> io::Result<()> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        ready()?;
-        fs::rename(&temp, path)
-    };
-    let result = write();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    atomic::store(path, |file| file.write_all(bytes), ready, atomic::sync)
 }
 
 /// Where agents reach the app while it runs. The system takes no more than 103 bytes, which a long
@@ -1062,9 +1055,14 @@ impl Canvas {
                 store.deadline = None;
             }
             Err(err) => {
+                let first = store.error.is_none();
+                store.force = true;
                 let due = tx.clock() + RETRY_AFTER;
                 store.error = Some(err.to_string());
                 store.deadline = Some(due);
+                if first {
+                    tx.announce(SAVE_FAILED, rune::LiveRegion::Polite);
+                }
                 tx.wake_at(due);
             }
         }

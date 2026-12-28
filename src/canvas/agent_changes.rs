@@ -4,7 +4,7 @@ use super::{Canvas, agent_settings::Settings};
 use crate::engine::date;
 use crate::theme::{Theme, font};
 use crate::ui;
-use rune::{El, ScrollSpec, Tx, col, text};
+use rune::{El, Tx, col, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use std::{
@@ -209,12 +209,7 @@ pub(super) fn list(s: &Canvas, t: &Theme) -> El {
     });
     col()
         .key("agents-changes")
-        .min_h(0.0)
-        .grow(1.0)
         .gap(4.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
         .child(text("Recent Changes").font(font(13.0, 650.0)).color(t.text))
         .children(s.agents.changes.is_empty().then(|| {
             text("No agent changes recorded yet.")

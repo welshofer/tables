@@ -142,6 +142,7 @@ impl Settings {
 
 impl Canvas {
     pub(super) fn show_agents(&mut self, tx: &mut Tx) {
+        super::agent_connections::open(self);
         let access = self.agents.access();
         self.agents.access = access.as_ref().copied().unwrap_or(Access::Off);
         self.agents.error = access.err();
@@ -207,6 +208,9 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             button(key, &label).disabled(s.agents.error.is_some()).on_press(move |s: &mut Canvas, tx: &mut Tx| s.agent_access(access, tx))
         })))
         .children(s.agents.error.as_ref().or(s.agents.audit_error.as_ref()).map(|error| text(error.clone()).role("alert").color(t.danger).font(font(12.0, 400.0)).max_lines(3)))
-        .child(super::agent_changes::list(s, t))
+        .child(col().key("agents-body").grow(1.0).min_h(0.0).gap(12.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .children(super::agent_connections::panel(s, t))
+            .child(super::agent_changes::list(s, t)))
         .child(button("agents-done", "Done").on_press(Canvas::close_agents)))
 }

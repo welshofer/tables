@@ -11,6 +11,20 @@ impl Window {
 }
 
 #[test]
+fn pivot_layout_inspector_width_stays_manual_after_returning_to_the_old_width() {
+    let mut w = Window::open();
+    let i = w.with_table("Names", &[["Kind", "Amount"], ["A", "10"], ["B", "20"]]);
+    w.act("add-pivot");
+    let initial = w.rt.state.project().tables[i + 1].sheet.width(0);
+    w.go(i + 1, 0, 1);
+    w.size_field("column-width", &format!("{}\n", initial + 50.0));
+    w.size_field("column-width", &format!("{initial}\n"));
+    w.go(i, 0, 1);
+    w.keys("A source label much longer than the original column width\n");
+    assert_eq!(w.rt.state.project().tables[i + 1].sheet.width(0), initial);
+}
+
+#[test]
 fn tb3_finishing_a_narrower_width_preserves_the_clicked_cell() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

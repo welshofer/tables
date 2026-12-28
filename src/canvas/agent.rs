@@ -21,7 +21,7 @@ mod text_tools;
 
 use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::pivot::{Every, Group, How, Measure, Order, Pivot, ShowAs, Source, Top};
+use super::pivot::{Every, Group, How, Layout, Measure, Order, Pivot, ShowAs, Source, Top};
 use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
@@ -150,6 +150,11 @@ fn tools() -> Vec<Json> {
                 "by": groups,
                 "columns": groups,
                 "filter": {"type":"object","description":"Map column names to {\"Without\":[\"name\"]} to exclude values (new values count), {\"Values\":[\"name\"]} to include only these, or {\"Rule\":[\"More\",[\"10\"]]} for a numeric rule; Less also accepts dates."},
+                "layout": {"type":"object","properties":{
+                    "grand_totals":{"type":"array","items":{"type":"boolean"},"minItems":2,"maxItems":2,
+                        "description":"Row totals at the right, then column totals at the bottom. Default: both."},
+                    "repeat_names":{"type":"boolean"},"zero":{"type":"boolean"}},
+                    "description":"Default: names once, empty values blank."},
                 "values": {
                     "type": "array",
                     "description": "What to work out for each group.",
@@ -732,6 +737,8 @@ struct Summarize {
     #[serde(default)]
     filter: BTreeMap<String, Keep>,
     #[serde(default)]
+    layout: Layout,
+    #[serde(default)]
     plain: bool,
 }
 
@@ -835,6 +842,8 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
             .iter()
             .map(|(name, keep)| Ok((column(project, i, name)?, keep.clone())))
             .collect::<Result<_, String>>()?,
+        layout: a.layout,
+        auto_widths: Default::default(),
     };
     let cols = pivot.data_fields().collect();
     let source = Source {
@@ -856,9 +865,28 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         true => plain(&results.value(0, at), results.format(0, at)),
         false => json!(results.display(0, at)),
     };
-    let row = |row| (0..table.cols).map(move |col| Pos::new(col, row)).map(cell);
-    let rows: Vec<Vec<_>> = (0..table.rows).map(|r| row(r).collect()).collect();
-    let total = t.total_row(&project.results, i).map(|row| row + 1);
+    let cols: Vec<_> = (0..table.cols)
+        .filter(|col| {
+            pivot.cols.is_empty()
+                || a.layout.grand_totals[0]
+                || *col < table.cols - pivot.values.len().max(1) as u32
+        })
+        .collect();
+    let row = |row| cols.iter().map(move |&col| Pos::new(col, row)).map(cell);
+    let rows: Vec<Vec<_>> = (0..table.rows)
+        .filter(|r| {
+            a.layout.grand_totals[1]
+                || pivot.rows.is_empty()
+                || pivot.values.is_empty()
+                || r + 1 < table.rows
+        })
+        .map(|r| row(r).collect())
+        .collect();
+    let total = if t.pivot.is_some() && !t.header_col {
+        None
+    } else {
+        t.total_row(&project.results, i).map(|row| row + 1)
+    };
     Ok(json!({"id": t.id, "name": t.name, "rows": rows, "left_out_total_row": total}))
 }
 

@@ -64,8 +64,14 @@ impl Canvas {
             if !self.project().tables[i].col_visible(col) {
                 continue;
             }
-            let width = self.project().fitted_width(i, col);
+            let width = column_width(self.project().fitted_width(i, col));
+            if self.project().tables[i].sheet.width(col) == width {
+                continue;
+            }
             self.project_mut().tables[i].sheet.set_width(col, width);
+            if let Some(p) = &mut self.project_mut().tables[i].pivot {
+                p.auto_widths.remove(&col);
+            }
         }
         self.project_mut().fit_rows();
     }
@@ -97,6 +103,12 @@ impl Canvas {
         let had = d.data_rect[0] > 0.0;
         let width = (had || width != d.data).then_some(width);
         if d.phase == Phase::Up {
+            if !d.cancelled()
+                && width != Some(d.data)
+                && let Some(p) = &mut self.project_mut().tables[i].pivot
+            {
+                p.auto_widths.remove(&c);
+            }
             self.resizing = None;
             self.changed();
         }

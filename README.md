@@ -584,17 +584,7 @@ sales.add({Channel: args[0], Sales: rows[0].Sales + rows[1].Sales});
 print("Added", args[0]);
 ```
 
-- `print(…)` prints a line. Objects print as JSON. `args` holds the arguments after the script.
-- `canvases` gives a fresh list of canvases, with names, ids, tables and which one is open. `canvas` is the open one. Use `canvasNamed("Budget")` or `canvases.find(…)` for another.
-- `canvas.table("Revenue")` finds a table. Its `name` and `size` describe it. `cell("B2")` has `value`, `text` and `input`: the value, what shows and what was typed. Dates are text such as `"2026-03-01"`.
-- Set a cell’s `value`, or read and set `range("A2:B4").values` as rows of cells. A number is the value itself. `null` empties a cell.
-- Text set as a value counts as typed: `"=A2*2"` is a formula, `"12%"` a percentage and `"'007"` stays text. A range’s `inputs`, or a cell’s `input`, are what was typed; set them to copy text, numbers and formulas exactly, whatever the format of the cells.
-- `rows` gives one object per row, using the headings as names. Empty or repeated headings use column letters. The header and footer aren’t included. `add({Channel: "Phone", Sales: 900})` adds a row by heading; `add([["Phone", 900]])` adds rows of cells. Headings left out keep the formulas shared by the rows above, just as when you type a new row; an explicit `""` or `null` stays blank.
-- `header` gives the displayed headings. `columns` lists full-column ranges with a `name`; `find("Sales")` finds one by heading or letter, including its header and footer. Empty or repeated headings use column letters, as in `rows`.
-- `range("B2:D5").clear()` empties its cells in one undo step, keeping their formatting and notes. `getTable`, `getTables`, `getRange`, `getCell`, `getValues`, `setValues`, `getValue`, `setValue`, `getDisplayValues`, `getDisplayValue`, `getInputs`, `setInputs`, `clearContent` and `addRows` are equivalent method names. `canvas.tables` and `canvas.charts` give fresh lists of tables and chart titles.
-- `canvas.addTable("Prices", [["Item", "Price"], ["Tea", 4]], {header: true, footer: false})` makes a table in one step. `tool("summarize_table", {table: "Revenue", …})` runs any tool that agents have.
-
-Scripts run outside the app. They have JavaScript and these objects, but no files, network or other programs. A timestamp such as `2026-03-01T14:05` needs a time after the T; `2026-03-01T` stays text. A table is read as a whole, however large it is. Each edit is one Command-Z. Use `try` and `catch` to handle a tool’s error; an unhandled error stops the script and names its file and line.
+The [Scripting Guide](#scripting-guide) below describes all script objects with short examples. **Help → Scripting Guide** shows that same text in the app, with a copy button for each example.
 
 Use `tc run --one-step report.js` (also with `-` or `--eval`) to run in the app as one named undo action without saving a script. Output streams to Terminal; the app shows a short preview. Control-C or **Stop** interrupts the run. After an error with changes, Terminal exits with code 1 (130 after Control-C) and the app asks **Keep Changes** or **Undo Changes**; `tc call resolve_script '{"keep":false}'` makes the same choice. Without `--one-step`, each tool call keeps its usual undo step.
 
@@ -609,3 +599,118 @@ Saved scripts appear by name in **Scripts** and as **Run Name** in Quick Actions
 Click **Run** or press Command-R to run against the open canvas; **Stop** or Escape stops it. Output and errors appear below the editor, with the error line marked. Double-click the name to rename it. The script list has a **+** and a menu for Rename, Duplicate and Delete; deleted scripts stay in **Recently Deleted** until you recover them, and Command-Z in a deleted script brings it back.
 
 **Copy Script** copies the whole script and shows a Terminal command using the app’s full path. Close the editor before running that command. Escape or **Done** returns to the same cells. Scripts save as you type; an empty or repeated name keeps the previous name without losing the script’s text.
+
+### Scripting Guide
+
+Choose **Help → Scripting Guide**, or find it in Quick Actions, to read and copy these examples. Copying never runs a script. Done or Escape returns to the same cells or unfinished text. The app reads this section directly, so there is one source for the guide.
+
+<!-- scripting-guide:start -->
+#### Run and Output
+
+Choose Scripts → New Script…, paste an example and choose Run (Command-R). All changes of one app run are one undo step; Stop or Escape interrupts it. print writes a line and prints objects as JSON; args holds Terminal arguments. Examples use the first table on the open canvas. Check names and ranges before running an example that writes.
+
+```js
+print("Hello from Tables.");
+print("Arguments:", args);
+```
+
+#### Canvases and Charts
+
+canvas is the open canvas. canvases gives a fresh list with names, ids, tables, charts and an open flag. canvasNamed finds a canvas by name or id; use an id if several have the same name. A canvas’s tables and charts are fresh lists. Charts have ids and titles; use tools for chart changes.
+
+```js
+for (const page of canvases) {
+    print(page.name, page.id, page.open);
+}
+const page = canvasNamed(canvas.id);
+print(page.tables.map(table => table.name));
+print(page.charts.map(chart => [chart.title, chart.id]));
+```
+
+#### Tables
+
+canvas.table finds a table by name or id. A table has a name, id, size and used range; pivot_of identifies a pivot source when present. Reads include the whole table, even if it is large. Use fresh lists after changing objects.
+
+```js
+const table = canvas.table(canvas.tables[0].id);
+print(table.name, table.id, table.size, table.used);
+print(table.header);
+print(table.rows.slice(0, 2));
+```
+
+#### Cells
+
+table.cell gives a single cell. value is its number, text, true, false or null; text is the displayed text and cannot be set. Dates are ISO text such as “2026-03-01”; a timestamp needs a time after the T. Set value as if typing: “=A2*2” is a formula, “12%” a percentage and an apostrophe keeps text literal. input gives exact-copy text; setting it preserves the value or formula regardless of the cell’s format. Set value to null to empty a cell.
+
+```js
+const cell = canvas.tables[0].cell("B2");
+print(cell.value, cell.text, cell.input);
+cell.input = "'007";
+print(cell.value);
+```
+
+#### Ranges
+
+table.range gives a rectangle such as B2:C3. values is a list of rows; inputs gives exact-copy text in the same shape. Set either with rows that fit the rectangle. Numbers are values, not formatted text. clear empties the cells while keeping formatting and notes.
+
+```js
+const cells = canvas.tables[0].range("B2:C3");
+print(cells.values);
+cells.values = [[12, true], [null, "Tea"]];
+print(cells.inputs);
+```
+
+#### Headings and Records
+
+header gives the displayed headings. columns lists full-column ranges with a name; find locates one by heading or letter, including the header and footer. Empty or repeated headings use column letters as keys. rows contains one object per record and excludes declared header and footer rows. add accepts an object by heading or a list of rows. Omitted headings keep formulas shared by earlier rows; an explicit empty string or null stays blank.
+
+```js
+const table = canvas.tables[0];
+const first = table.columns[0];
+print(first.name, table.find(first.name).values);
+print(table.rows.slice(0, 2));
+table.add({[first.name]: "New Record"});
+```
+
+#### Create a Table
+
+canvas.addTable creates a named table from rows of values. header and footer are optional true or false settings. Choose a name not already on the canvas; this example finds a fresh name. Text values count as typed, so prefix formula-like literal text with an apostrophe.
+
+```js
+const names = canvas.tables.map(table => table.name.toLowerCase());
+let name = "Script Report", number = 2;
+while (names.includes(name.toLowerCase())) name = "Script Report " + number++;
+const table = canvas.addTable(name,
+    [["Item", "Price"], ["Tea", 4]], {header: true, footer: false});
+print(table.name);
+```
+
+#### Familiar Method Names
+
+getTable and getTables are equivalent to table and tables. getRange and getCell match range and cell. getValues, setValues, getValue and setValue match values and value; getInputs and setInputs match inputs. getDisplayValues and getDisplayValue read displayed text. clearContent matches clear, and addRows matches add. Set methods return the range for chaining.
+
+```js
+const table = canvas.getTable(canvas.getTables()[0].id);
+const cells = table.getRange("B2:B3");
+print(cells.getValues(), cells.getInputs(), cells.getDisplayValues());
+print(table.getCell("B2").getValue());
+```
+
+#### Tools and Errors
+
+tool runs an agent tool with a name and a JSON object. Use Terminal’s tools command to list available actions such as inserting rows, sorting, formatting and adding charts. summarize_table reads grouped totals without changing the canvas. Use try and catch to handle a tool error; an unhandled error stops a script and shows its line below the editor. After an error with changes, choose Keep Changes or Undo Changes. An error in a written formula stays in that cell. JavaScript has no direct access to files, the network or other programs. In Terminal, use tables --canvas run report.js; add --one-step for grouped undo.
+
+```js
+const table = canvas.tables[0];
+try {
+    const summary = tool("summarize_table", {
+        table: table.id, by: [table.columns[0].name],
+        values: [{column: table.columns[1].name, how: "sum"}],
+        plain: true
+    });
+    print(summary.rows);
+} catch (error) {
+    print(error.message);
+}
+```
+<!-- scripting-guide:end -->

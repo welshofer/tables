@@ -352,6 +352,7 @@ const BAR: &[(&str, &[Row])] = &[
         "Help",
         &[
             Do("Keyboard Shortcuts", "shortcuts", ""),
+            Do("Scripting Guide", "scripting-guide", ""),
             Do("Agents…", "agents", ""),
             Do("Tables Canvas Help", "help", ""),
             Do("Recent Notices…", "notices", ""),
@@ -432,7 +433,7 @@ pub(super) fn while_typing(id: &str) -> bool {
     match id {
         "open" | "settings" | "sidebar" | "inspector" | "focus-inspector" => true,
         "fit" | "gather" | "reset" | "zoom-in" | "zoom-out" | "zoom-reset" => true,
-        "help" | "shortcuts" | "quick" | "find" | "find-replace" => true,
+        "help" | "shortcuts" | "scripting-guide" | "quick" | "find" | "find-replace" => true,
         "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
         "notices" | "show-references" | "show-formulas" => true,
         // These say themselves what has to be finished first.
@@ -997,6 +998,9 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if self.script_guide.is_some() {
+            return false;
+        }
         if !self.project().mixed.is_empty() && id == "delete" && self.menus.text_focused {
             return false;
         }
@@ -1016,6 +1020,7 @@ impl Canvas {
                     | "inspector"
                     | "focus-inspector"
                     | "help"
+                    | "scripting-guide"
                     | "quick"
                     | "duplicate-canvas"
                     | "new"
@@ -1086,7 +1091,9 @@ impl Canvas {
                 return false;
             }
             return match id {
-                "script-new" | "script-edit" => !self.scripts.running() && !self.scripts.choice,
+                "script-new" | "script-edit" | "scripting-guide" => {
+                    !self.scripts.running() && !self.scripts.choice
+                }
                 "script-copy" => true,
                 "script-run" => {
                     cfg!(target_os = "macos")
@@ -1174,7 +1181,8 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "open" | "import" | "add-text" | "settings" | "add-plot" | "shortcuts" => true,
+            | "open" | "import" | "add-text" | "settings" | "add-plot" | "shortcuts"
+            | "scripting-guide" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1340,6 +1348,7 @@ impl Canvas {
                 | "fit"
                 | "help"
                 | "shortcuts"
+                | "scripting-guide"
                 | "show-references"
                 | "spelling"
                 | "show-formulas"
@@ -1489,6 +1498,7 @@ impl Canvas {
                 tx.focus("shortcuts-search", false);
                 tx.instant();
             }
+            "scripting-guide" => self.show_script_guide(tx),
             "open" => self.choose_open(tx),
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),

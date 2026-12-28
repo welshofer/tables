@@ -5483,6 +5483,319 @@ fn script_panel_escape_on_buttons_stops_and_output_accepts_keyboard_paging() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    for i in 0..9 {
+        let before = w.rt.state.project().tables.clone();
+        if i == 0 {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        assert!(w.rt.find("scripting-guide").is_some());
+        let copy = format!("guide-copy-{i}");
+        w.rt.update(|_, tx| {
+            tx.focus(copy.clone(), true);
+            tx.scroll_into_view(copy.clone());
+        });
+        w.rt.frame(FRAME);
+        w.press(if i % 2 == 0 {
+            Key::Enter
+        } else {
+            Key::Text(" ".into())
+        });
+        let code = clipboard.text().unwrap().as_str().to_owned();
+        assert!(
+            include_str!("../../README.md").contains(code.as_str()),
+            "{code}"
+        );
+        assert!(
+            w.rt.state
+                .project()
+                .tables
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| a.same(b))
+        );
+        w.press(Key::Escape);
+        w.saved_script(&code);
+        w.choose("script-edit");
+        w.shortcut('r');
+        w.finish_script();
+        assert!(
+            w.rt.state.scripts.editor.as_ref().unwrap().error.is_none(),
+            "{code}"
+        );
+        if i == 8 {
+            let output = &w.rt.state.scripts.editor.as_ref().unwrap().output;
+            assert!(output.trim_start().starts_with('['), "{output}");
+        }
+        w.rt.click("script-done");
+    }
+}
+
+#[test]
+fn script_guide_keeps_cell_drafts_and_returns_after_keyboard_scrolling() {
+    for (quick, filtered) in [(false, false), (true, false), (true, true)] {
+        let mut w = Window::open();
+        if filtered {
+            w.agent(
+                "filter_table",
+                json!({"table":"Revenue","filters":[{"column":"Channel","values":["Online"]}]}),
+            )
+            .unwrap();
+        }
+        w.rt.click("table-0-B2");
+        w.keys("12");
+        let selection = w.rt.state.input.range();
+        let active = w.rt.state.project().active;
+        let before = w.rt.state.project().tables[0].clone();
+        if quick {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        w.press(Key::PageDown);
+        assert!(w.rt.scroll_offset_f64("scripting-guide-list").unwrap().1 > 0.0);
+        w.keys("X");
+        w.press(Key::Escape);
+        assert!(w.rt.state.script_guide.is_none());
+        assert!(w.rt.state.editing.is_some());
+        assert_eq!(w.rt.state.input.text, "12");
+        assert_eq!(w.rt.state.input.range(), selection);
+        assert_eq!(w.rt.state.project().active, active);
+        assert!(before.same(&w.rt.state.project().tables[0]));
+        w.keys("3\n");
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    }
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.shortcut('k');
+    w.press(Key::Escape);
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    w.rt.click("table-0-B3");
+    w.keys("12");
+    w.shortcut('k');
+    w.keys("Bold");
+    w.press(Key::Enter);
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 2)),
+        "12"
+    );
+    assert!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(1, 2))
+            .bold
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_guide_keeps_script_and_name_drafts() {
+    let mut w = Window::open();
+    w.saved_script("print('Keep');");
+    w.choose("script-edit");
+    w.shortcut('a');
+    let selection = w.rt.state.scripts.editor.as_ref().unwrap().source.range();
+    w.choose("scripting-guide");
+    w.shortcut('r');
+    assert!(!w.rt.state.scripts.running());
+    w.rt.click("guide-done");
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.text,
+        "print('Keep');"
+    );
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.range(),
+        selection
+    );
+    w.rename_script();
+    w.keys("Pending Name");
+    let old = w.rt.state.scripts.saved[0].name.clone();
+    w.choose("scripting-guide");
+    assert!(w.rt.find("script-name").is_some());
+    assert_eq!(w.rt.state.scripts.saved[0].name, old);
+    w.rt.click("guide-done");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.scripts.saved[0].name, "Pending Name");
+    let mut w = Window::open();
+    let old = w.rt.state.project().name.clone();
+    w.choose("rename-canvas");
+    w.keys("Budget Draft");
+    let selection = w.rt.state.title.range();
+    w.choose("scripting-guide");
+    w.rt.click("guide-done");
+    assert!(w.rt.state.renaming.is_some());
+    assert_eq!(w.rt.state.title.text, "Budget Draft");
+    assert_eq!(w.rt.state.title.range(), selection);
+    assert_eq!(w.rt.state.project().name, old);
+    w.keys(" Name\n");
+    assert_eq!(w.rt.state.project().name, "Budget Draft Name");
+    let store = super::persistence_tests::Workspace::new();
+    let mut w = store.open();
+    w.saved_script("print('Save');");
+    w.choose("script-edit");
+    w.rename_script();
+    w.keys("Kept at Quit");
+    w.choose("scripting-guide");
+    assert_eq!(
+        w.rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Quit
+    );
+    drop(w);
+    assert_eq!(store.open().rt.state.scripts.saved[0].name, "Kept at Quit");
+}
+
+#[test]
+fn script_guide_keeps_caption_drafts_so_backspace_cannot_delete_the_table() {
+    for quick in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-title");
+        w.choose("show-caption");
+        w.choose("edit-caption");
+        w.keys("Sales");
+        if quick {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        w.press(Key::Escape);
+        w.press(Key::Backspace);
+        w.press(Key::Enter);
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+        assert_eq!(w.rt.state.project().tables[0].caption, "Sale");
+    }
+}
+
+#[test]
+fn script_guide_keeps_size_drafts_for_cancel_undo_and_quit() {
+    for route in ["undo", "cancel", "guide", "quit"] {
+        let store = super::persistence_tests::Workspace::new();
+        let mut w = store.open();
+        w.rt.click("table-0-B2");
+        w.keys("42\n");
+        let width = w.rt.state.project().tables[0].sheet.width(1);
+        w.rt.click("inspector-toggle");
+        w.reveal_control("column-width");
+        w.rt.click("column-width");
+        w.shortcut('a');
+        w.keys("180");
+        if route == "guide" || route == "quit" {
+            w.choose("scripting-guide");
+        } else {
+            w.shortcut('k');
+        }
+        if route == "undo" {
+            w.keys("Undo");
+            w.press(Key::Enter);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+            assert_eq!(w.rt.state.project().tables[0].sheet.width(1), width);
+        } else if route == "quit" {
+            assert_eq!(
+                w.rt.request_quit(rune::QuitReason::User),
+                rune::QuitResponse::Quit
+            );
+            drop(w);
+            assert_eq!(
+                store.open().rt.state.project().tables[0].sheet.width(1),
+                180.0
+            );
+        } else {
+            w.press(Key::Escape);
+            assert_eq!(w.rt.state.size_inputs[0].text, "180");
+            w.press(Key::Enter);
+            assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 180.0);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+        }
+    }
+}
+
+#[test]
+fn script_guide_quick_undo_cancels_pending_names_without_reverting_cells() {
+    for previous in [true, false] {
+        for name in ["", "Pending Name"] {
+            let mut w = Window::open();
+            if previous {
+                w.rt.click("table-0-B2");
+                w.keys("42\n");
+            }
+            let before = w.rt.state.project().tables[0].sheet.input(B2).to_owned();
+            let title = w.rt.state.project().name.clone();
+            w.choose("rename-canvas");
+            if name.is_empty() {
+                w.press(Key::Backspace);
+            } else {
+                w.keys(name);
+            }
+            w.choose("quick");
+            assert!(w.rt.state.quick.is_some());
+            w.keys("Undo");
+            w.press(Key::Enter);
+            assert!(w.rt.state.quick.is_none());
+            assert!(w.rt.state.renaming.is_none());
+            assert_eq!(w.rt.state.project().name, title);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), before);
+        }
+    }
+}
+
+#[test]
+fn script_guide_fits_windows_and_respects_locks_and_gestures() {
+    for dark in [false, true] {
+        for (width, height) in [(740.0, 440.0), (1330.0, 740.0)] {
+            let rt = build().headless_runtime((width, height), Env::new(dark, 2.0));
+            let mut w = Window { rt };
+            w.rt.frame(FRAME);
+            w.rt.set_system_screen_reader(true);
+            w.choose("scripting-guide");
+            let (rect, _) = w.rt.presented("scripting-guide").unwrap();
+            assert!(rect[0] >= 0.0 && rect[0] + rect[2] <= width);
+            assert!(rect[1] >= view::BAR && rect[1] + rect[3] <= height);
+            let done = w.rt.presented("guide-done").unwrap().0;
+            assert!(done[1] + done[3] <= height);
+            let tree = w.rt.accessibility_tree();
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.author_id() == Some("guide-copy-0")
+                        && node.label() == Some("Copy Run and Output Example"))
+            );
+            w.press(Key::Escape);
+        }
+    }
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.choose("lock");
+    w.choose("scripting-guide");
+    assert!(w.rt.state.script_guide.is_some());
+    assert!(!w.rt.state.available("add-table"));
+    w.press(Key::Escape);
+    let mut w = Window::open();
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 10.0, y + 8.0);
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("scripting-guide"));
+    w.rt.update(|s, tx| s.act("scripting-guide", tx));
+    assert!(w.rt.state.script_guide.is_none());
+    w.rt.pointer_up(x + 10.0, y + 8.0);
+    w.rt.frame(FRAME);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn script_menu_runs_named_scripts_and_quick_actions_show_their_output() {
     let mut w = Window::open();
     let id = w.saved_script("canvas.table('Revenue').cell('B2').value=7;print('Monthly report');");

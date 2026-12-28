@@ -1313,6 +1313,9 @@ impl Canvas {
     }
 
     pub(super) fn leave(&mut self, tx: &mut Tx) {
+        self.script_guide = None;
+        self.quick = None;
+        self.quick_focus = None;
         if self.scripts.editor.is_some() {
             self.close_script(tx);
         }

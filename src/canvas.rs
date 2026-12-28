@@ -74,6 +74,7 @@ mod printing;
 mod references;
 mod rows;
 mod rules;
+mod script_guide;
 mod script_menu;
 #[cfg(target_os = "macos")]
 mod script_run;
@@ -611,6 +612,7 @@ struct Canvas {
     quick: Option<crate::quick::Quick>,
     quick_focus: Option<(String, bool)>,
     shortcuts: Option<shortcuts::Panel>,
+    script_guide: Option<script_guide::Panel>,
     #[cfg(target_os = "macos")]
     printing: Option<printing::Panel>,
     /// The next choice for a cell with a menu.
@@ -763,6 +765,7 @@ impl Canvas {
             quick: None,
             quick_focus: None,
             shortcuts: None,
+            script_guide: None,
             #[cfg(target_os = "macos")]
             printing: None,
             choice: TextEdit::new(""),
@@ -1281,12 +1284,16 @@ impl Canvas {
             || self.slider_drag.is_some()
             || self.quick.is_some()
             || self.shortcuts.is_some()
+            || self.script_guide.is_some()
             || !self.drag_origins.is_empty()
             || self.drilling.is_some()
             || self.field_drag.is_some()
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.script_guide.is_some() {
+            return script_guide::key(self, ev, tx);
+        }
         if self.splitting.is_some() {
             return false;
         }

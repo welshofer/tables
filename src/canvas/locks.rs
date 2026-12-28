@@ -38,6 +38,7 @@ fn reading(id: &str) -> bool {
             | "focus-inspector"
             | "function"
             | "help"
+            | "scripting-guide"
             | "fit"
             | "export"
             | "export-excel"

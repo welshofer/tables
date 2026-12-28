@@ -651,6 +651,11 @@ impl Workspace {
                 .cells
                 .retain(|(c, r, _, _)| *c < t.cols && *r < t.rows);
         }
+        // A shrink keeps these in memory for Undo, but only the remaining part is saved.
+        let projects = snapshot.projects.iter_mut().chain(&mut snapshot.deleted);
+        for t in projects.flat_map(|p| &mut p.tables) {
+            recovery::metadata(t, &mut Repairs::default());
+        }
         snapshot
     }
 
@@ -754,12 +759,25 @@ fn keep_original(path: &Path, version: u32) -> io::Result<()> {
 
 fn replace(
     path: &Path,
-    workspace: Workspace,
+    mut workspace: Workspace,
     migrating_from: Option<u32>,
     force: bool,
 ) -> io::Result<()> {
+    #[cfg(debug_assertions)]
+    workspace.validate()?;
+    #[cfg(not(debug_assertions))]
+    let _ = workspace.migrate()?;
+    let mut repairs = Repairs::default();
+    workspace.repair(&mut repairs);
+    debug_assert!(repairs.message().is_empty(), "{}", repairs.message());
     workspace.validate()?;
     let bytes = serde_json::to_vec(&workspace)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        serde_json::from_slice::<Workspace>(&bytes)?
+            .restore()
+            .is_ok()
+    );
     if !force && migrating_from.is_none() && fs::read(path).is_ok_and(|old| old == bytes) {
         return Ok(());
     }

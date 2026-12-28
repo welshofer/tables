@@ -5612,6 +5612,144 @@ fn fx7_scripts_keep_an_iso_date_without_its_time_as_text() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa4_calculated_units_survive_undo_and_reopening() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Times",
+        &[
+            ["Clock", "Span", "Amount", "Rate"],
+            ["=TIME(1,30,0)", "=DURATION(0,0,2)", "=A2*24*50", "$50"],
+            ["=A2+B2", "=A2-TIME(0,30,0)", "=A2*24*D2", ""],
+            ["=B2+A2", "=B2*2", "", ""],
+        ],
+    );
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(2, 1)),
+        "75"
+    );
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(2, 2)),
+        "$75.00"
+    );
+    let source =
+        "const t=canvas.table('Times'); print(t.range('A2:C4').values, t.cell('C2').text);";
+    let expected = "[[\"01:30:00\",\"2:00:00\",75],[\"03:30:00\",\"1:00:00\",75],[\"03:30:00\",\"4:00:00\",null]] 75\n";
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap(), expected);
+    w.go(i, 0, 1);
+    w.keys("=TIME(2,0,0)\n");
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(2, 1)),
+        "100"
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(2, 1)),
+        "75"
+    );
+    w.run("redo");
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(2, 1)),
+        "100"
+    );
+    w.shortcut('z');
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.cli(&["run", "--eval", source], None).unwrap(), expected);
+}
+
+#[test]
+fn fa4_general_numbers_keep_more_and_fewer_decimals_working() {
+    let mut w = Window::open();
+    let i = w.with_table("General", &[["Amount"], ["4.125"]]);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i]
+            .sheet
+            .restyle(Rect::cell(Pos::new(0, 1)), |s| {
+                s.format = Format::Custom(Pattern::new("General"))
+            });
+        s.project_mut().recalculate();
+    });
+    w.go(i, 0, 1);
+    w.act("more-decimals");
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(0, 1)),
+        "4.1250"
+    );
+    w.act("fewer-decimals");
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(0, 1)),
+        "4.125"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa4_fractional_values_copy_as_numbers() {
+    let mut w = Window::open();
+    let source = concat!(
+        "canvas.addTable('Race', [['Clock','Copy','Words','Span','Other'],",
+        "['=TIME(9,0,0)-DURATION(0,0,0,0,1.5)','','','=TIMEVALUE(\"00:00:01.5\")-TIME(0,0,0)',''],",
+        "['','','','=DURATION(0,1,2,0,0,500)',''],",
+        "['','','','=TIME(0,0,0)-TIMEVALUE(\"00:00:01.5\")',''],",
+        "['','','','=TIME(1,0,0)-TIME(0,0,0)',''],",
+        "['','','','=TIME(9,0,0)-TIME(9,45,0)',''],",
+        "['','','','=DURATION(0,0,40)*52*5','']]);",
+    );
+    w.cli(&["run", "--eval", source], None).unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table":"Race","range":"C2","format":"Text"}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table":"Race","range":"E2:E7","format":"Duration"}),
+    )
+    .unwrap();
+    let source = concat!(
+        "const t=canvas.table('Race'); t.cell('B2').value=t.cell('A2').value; ",
+        "t.cell('C2').value=t.cell('A2').value; ",
+        "for (let r=2;r<=7;r++) t.cell('E'+r).value=t.cell('D'+r).value; ",
+        "t.range('F2:H2').values=[['=COUNT(B2)','=COUNT(E2:E7)','=COUNT(C2)']]; t.cell('I2').value='=E5*2'; t.cell('J2').value='=DUR2HOURS(E7)'; ",
+        "print(t.range('F2:H2').values,t.cell('B2').value,t.cell('E2').value,t.cell('E3').value,t.cell('E4').value,t.cell('E5').value,t.cell('E6').value,t.cell('I2').value,t.cell('E7').value,t.cell('J2').value);",
+    );
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[1,6,0]] 08:59:58.5 0:00:01.5 26:00:00.5 -0:00:01.5 1:00:00 -0:45:00 2:00:00 10400:00:00 10400\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa4_unpadded_shift_clocks_keep_weekly_hours() {
+    let mut w = Window::open();
+    let source = concat!(
+        "const rows=[['Start','End','Hours'],...Array.from({length:5},(_,i)=>",
+        "['9:00:00','17:00:00','=B'+(i+2)+'-A'+(i+2)]),",
+        "['Total','','=SUM(C2:C6)']]; ",
+        "const t=canvas.addTable('Shifts',rows); print(t.cell('C7').value);"
+    );
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "40:00:00\n"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_line_scripts_fa4_new_clocks_do_not_inherit_calendar_formats() {
+    let mut w = Window::open();
+    let source = "const t=canvas.addTable('Dates',[['Day'],['2026-01-05']]); t.cell('B2').value='09:30:00'; print(t.cell('B2').value);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "09:30:00\n"
+    );
+}
+
 #[test]
 fn times_and_moments_are_read_as_programs_write_them() {
     let mut w = Window::open();

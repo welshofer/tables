@@ -79,6 +79,9 @@ impl Pattern {
 
     /// The same with this many decimals. A date has none.
     pub fn with_decimals(self, places: u8) -> Self {
+        if self.0.eq_ignore_ascii_case("General") {
+            return Self::new("0").with_decimals(places);
+        }
         if self.kind() == Format::Date
             || self.fraction()
             || super::numeral::Numeral::parse(self.0).is_some()

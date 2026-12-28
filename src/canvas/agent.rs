@@ -26,6 +26,7 @@ use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Layout, Measure, Order, Pivot, ShowAs, Source, Top};
 use super::{Canvas, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
+use crate::engine::pattern::Pattern;
 use crate::engine::refs::col_index;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{editable, parse_literal};
@@ -641,12 +642,16 @@ fn iso(serial: f64, format: Format) -> Option<String> {
         Format::Custom(own) => own.text(),
         _ => "",
     };
+    let precise = |pattern| {
+        date::pattern(serial, pattern)
+            .map(|text| text.trim_end_matches('0').trim_end_matches('.').to_owned())
+    };
     if date::elapsed(shown) {
-        return date::pattern(serial, "[h]:mm:ss");
+        return precise("[h]:mm:ss.000000");
     }
     let (day, time) = (serial.floor(), "hh:mm:ss");
     match (day == 0.0, serial == day) {
-        (true, _) if date::hours_only(shown) => date::pattern(serial, time),
+        (true, _) if date::hours_only(shown) => precise("hh:mm:ss.000000"),
         (_, true) => date::pattern(serial, "yyyy-mm-dd"),
         _ => {
             let day = date::pattern(serial, "yyyy-mm-dd")?;
@@ -1052,12 +1057,73 @@ fn keep(sheet: &mut Sheet, at: Pos, text: &str) {
     }
 }
 
+/// Only new tool entries use this, so saved text keeps its type.
+fn time_value(text: &str) -> Option<(f64, Format)> {
+    let text = text.trim();
+    let (negative, text) = text.strip_prefix('-').map_or((false, text), |s| (true, s));
+    let (head, seconds) = text.rsplit_once(':')?;
+    if head.matches(':').count() != 1 {
+        return None;
+    }
+    let (whole, fraction) = seconds.split_once('.').unwrap_or((seconds, "0"));
+    if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (hours, minutes) = head.split_once(':')?;
+    let (base, pattern) = if hours.len() > 4 && hours.bytes().all(|b| b.is_ascii_digit()) {
+        let h = hours.parse::<f64>().ok()?;
+        let (part, _) = date::clock(&format!("00:{minutes}:{whole}"))?;
+        (h / 24.0 + part, "[h]:mm:ss")
+    } else {
+        date::clock(&format!("{head}:{whole}"))?
+    };
+    let serial = base + format!("0.{fraction}").parse::<f64>().ok()? / 86400.0;
+    if !serial.is_finite() {
+        return None;
+    }
+    let pattern = if negative { "[h]:mm:ss" } else { pattern };
+    let pattern = if seconds.contains('.') {
+        format!("{pattern}.000000")
+    } else {
+        pattern.into()
+    };
+    Some((
+        if negative { -serial } else { serial },
+        Format::Custom(Pattern::new(&pattern)),
+    ))
+}
+
 /// Puts cells into a sheet and says which of them are formulas. Exact ones are from `exactly`.
 fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows, exact: bool) -> Vec<Pos> {
     let mut formulas = vec![];
     for (r, row) in rows.iter().enumerate() {
         for (c, value) in row.iter().enumerate() {
             let at = Pos::new(start.col + c as u32, start.row + r as u32);
+            if !exact
+                && sheet.style(at).format != Format::Text
+                && let Json::String(text) = value
+                && let Some((serial, format)) = time_value(text)
+            {
+                let mut cell = sheet.cell(at).cloned().unwrap_or_default();
+                cell.input = if matches!(parse_literal(text).0, Value::Num(_)) {
+                    names::tidy(text).into()
+                } else {
+                    serial.to_string().into()
+                };
+                let controls = matches!(
+                    cell.style.format,
+                    Format::Checkbox | Format::Rating | Format::Menu(_)
+                );
+                if !controls
+                    && (cell.style.format == Format::Auto
+                        || cell.style.format.is_general()
+                        || !crate::engine::sheet::fits(cell.style.format, format))
+                {
+                    cell.style.format = format;
+                }
+                sheet.put(at, cell);
+                continue;
+            }
             let input = match value {
                 Json::Null => continue,
                 Json::Number(n) if exact => n.to_string(),

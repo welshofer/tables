@@ -737,7 +737,7 @@ impl Args<'_, '_> {
             .filter(|c| matches!(c.value, Value::Num(_)))
             .take(8)
             .map(|c| c.format)
-            .find(|f| !matches!(f, Format::Auto | Format::Text))
+            .find(|f| !matches!(f, Format::Auto | Format::Text) && !f.is_general())
             .unwrap_or_default();
         let ns = self.nums_at(target, hits)?;
         let value = if name == "SUMIF" {

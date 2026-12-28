@@ -128,7 +128,7 @@ pub(super) fn formats(root: &xml::Element) -> Read<Vec<Style>> {
         }
         let id = integer(e, "numFmtId", 0)?;
         let code = match id {
-            0 => None,
+            0 => Some("General"),
             1 => Some("0"),
             2 => Some("0.00"),
             3 => Some("#,##0"),

@@ -412,6 +412,9 @@ fn number_format(style: Style, value: &Value) -> String {
     } else {
         places
     };
+    if code == "General" {
+        return code.into();
+    }
     Pattern::new(code)
         .with_decimals(style.decimals.unwrap_or(places))
         .text()

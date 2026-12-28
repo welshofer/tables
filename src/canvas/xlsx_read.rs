@@ -277,7 +277,14 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
                 .and_then(|e| super::xlsx_looks::styles(&e, theme.as_ref()))
         })
         .transpose()?
-        .unwrap_or_else(|| vec![Style::default()]);
+        .unwrap_or_else(|| {
+            vec![Style {
+                format: crate::engine::Format::Custom(crate::engine::pattern::Pattern::new(
+                    "General",
+                )),
+                ..Style::default()
+            }]
+        });
     let strings = link("/sharedStrings")
         .map(|p| {
             part(&parts, p, "sst").and_then(|e| {
@@ -617,6 +624,42 @@ mod tests {
         assert_eq!(p.results.display(0, Pos::new(0, 0)), "25%");
         assert_eq!(p.results.display(0, Pos::new(2, 3)), "$75.00");
         assert_eq!(p.results.display(0, Pos::new(1, 2)), "4.125");
+    }
+
+    #[test]
+    fn fa4b_excel_without_styles_keeps_general_formula_results() {
+        let mut shown = vec![];
+        for (formula, cache) in [
+            ("50%", "0.5"),
+            ("TIME(12,0,0)", "0.5"),
+            ("DATE(2026,1,5)", "46027"),
+            ("PMT(0,10,1000)", "-100"),
+        ] {
+            let mut parts =
+                zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();
+            parts.insert("xl/worksheets/data.xml".into(), format!(
+                "<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><f>{formula}</f><v>{cache}</v></c></row></sheetData></worksheet>"
+            ).into_bytes());
+            parts.insert("xl/worksheets/summary.xml".into(), b"<worksheet/>".to_vec());
+            let path = "xl/_rels/workbook.xml.rels";
+            let links = String::from_utf8(parts.remove(path).unwrap()).unwrap().replace(
+                r#"<Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#, "");
+            parts.insert(path.into(), links.into_bytes());
+            let bytes = super::super::xlsx::zip(
+                parts
+                    .into_iter()
+                    .map(|(p, v)| (p, String::from_utf8(v).unwrap()))
+                    .collect(),
+            )
+            .unwrap();
+            let (p, _) = read(&bytes, "General").unwrap();
+            assert_eq!(
+                p.tables[0].sheet.input(Pos::new(0, 0)),
+                format!("={formula}")
+            );
+            shown.push(p.results.display(0, Pos::new(0, 0)));
+        }
+        assert_eq!(shown, ["0.5", "0.5", "46027", "-100"]);
     }
 
     #[test]

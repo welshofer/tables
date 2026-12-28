@@ -853,7 +853,7 @@ fn duplicate(source: &Project) -> Project {
     copy
 }
 
-fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
+pub(super) fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &mut Tx) {
     let Some(id) = picked else { return };
     if id == "purge" {
         #[cfg(not(target_arch = "wasm32"))]

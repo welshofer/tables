@@ -378,6 +378,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+Agents can create, open, rename and duplicate canvases with the canvas tools. `delete_canvas` requires both the exact id and current name from `list_canvases`, and only moves the canvas to Recently Deleted; it never deletes permanently. Data changes are one Command-Z, copies have independent ids, and deleting the last canvas leaves a blank one. Canvas tools wait for Find and Replace to close; in-app scripts may rename a canvas but cannot switch or delete canvases while running.
+
 Use `edit` to apply up to 20 supported editing calls together, such as entering amounts, formatting them and making a table. Calls run in order and return each reply; a failed call or a net-unchanged batch leaves the canvas and redo untouched. The whole batch is one Command-Z. Reading calls and nested batches are not accepted.
 
 An agent can use `check_formula` to preview a formula in a cell without writing it, and `find_cells` to find displayed text, numbers or formulas, including hidden cells. `describe_functions` explains a catalogue of common functions by name or topic, with arguments and working examples. Formula previews use the current calculation time and list direct referenced ranges, not an execution trace.

@@ -4,6 +4,8 @@
 
 #[path = "agent_batch.rs"]
 mod batch;
+#[path = "agent_canvases.rs"]
+mod canvases;
 #[path = "agent_charts.rs"]
 mod chart_tools;
 #[path = "agent_formats.rs"]
@@ -240,6 +242,7 @@ fn tools() -> Vec<Json> {
     tools.extend(script_tools::tools());
     tools.extend(inspect::tools());
     tools.push(batch::tool());
+    tools.extend(canvases::tools());
     tools
 }
 
@@ -347,6 +350,8 @@ pub(super) fn call(
         "find_cells" => inspect::search(s, from(args)?),
         "describe_functions" => inspect::describe(from(args)?),
         "edit" => batch::run(s, from(args)?, &who, tx),
+        "create_canvas" | "open_canvas" | "rename_canvas" | "duplicate_canvas"
+        | "delete_canvas" => canvases::call(s, tool, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }

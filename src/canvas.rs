@@ -846,10 +846,18 @@ impl Canvas {
     fn new_project(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        let name = (1..)
+        self.add_project(self.new_project_name(), tx);
+        self.rename_project(tx);
+    }
+
+    fn new_project_name(&self) -> String {
+        (1..)
             .map(|n| format!("Canvas {n}"))
             .find(|name| !self.projects.iter().any(|p| names::same(&p.name, name)))
-            .unwrap();
+            .unwrap()
+    }
+
+    fn add_project(&mut self, name: String, tx: &mut Tx) {
         self.search.clear();
         self.projects.push(Project::new(
             name,
@@ -859,7 +867,6 @@ impl Canvas {
         self.reset_layout();
         self.sidebar = true;
         tx.scroll_key_to(format!("project-{}", self.current), 0.0);
-        self.rename_project(tx);
     }
 
     fn raise(&mut self, i: usize) {

@@ -165,3 +165,210 @@ fn an_empty_footer_moves_up_with_the_grip_but_never_onto_a_filled_row() {
     p.tables[0].footer = false;
     assert_eq!(p.minimum_size(0).1, 3);
 }
+
+fn preview_rect(w: &Window, table: usize) -> [f32; 4] {
+    w.rt.presented(&format!("table-{table}-footer-preview"))
+        .unwrap()
+        .0
+}
+
+#[test]
+fn polish_footer_preview_matches_tall_footers_and_frozen_headers() {
+    for zoom in [0.5, 2.0] {
+        let mut w = Window::open();
+        w.rt.set_system_screen_reader(true);
+        w.rt.set_viewport((2300.0, 1800.0), 2.0);
+        w.rt.click("table-0-B2");
+        w.run("footer");
+        w.rt.update(|s, tx| {
+            let t = &mut s.project_mut().tables[0];
+            t.freeze_row = true;
+            t.freeze_col = true;
+            t.heights.insert(5, 72.0);
+            t.hidden_rows.insert(3);
+            t.sheet.restyle(Rect::new(B2, Pos::new(3, 4)), |style| {
+                style.size = Some(24);
+                style.wrap = true;
+            });
+            s.project_mut().recalculate();
+            s.zoom_at(zoom, [24.0; 2], tx);
+        });
+        w.rt.frame(FRAME);
+        let (x, y) = w.at("table-0-add-row");
+        w.rt.pointer_down(x, y);
+        w.rt.pointer_move(x, y + 68.0 * zoom);
+        w.rt.frame(FRAME);
+        let preview = preview_rect(&w, 0);
+        let t = &w.rt.state.project().tables[0];
+        assert_eq!(t.rows, 8);
+        assert_eq!(t.sheet.input(Pos::new(1, 5)), "=SUM(B2:B5)");
+        assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+            node.label()
+                .is_some_and(|text| text.contains("Footer row will move to row 8"))
+        }));
+        w.rt.pointer_up(x, y + 68.0 * zoom);
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("table-0-footer-preview").is_none());
+        let footer = w.rt.presented("table-0-B8").unwrap().0;
+        assert!(
+            (preview[1] - footer[1]).abs() < 1.0,
+            "{zoom}: {preview:?}, {footer:?}"
+        );
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(1, 7)),
+            "=SUM(B2:B7)"
+        );
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    }
+}
+
+#[test]
+fn polish_footer_preview_filters_blanks_and_speaks_each_position_once() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.run("footer");
+    w.menu("table-0-col-0", "filter:0:1");
+    w.rt.take_announcements();
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 68.0);
+    w.rt.frame(FRAME);
+    let before = preview_rect(&w, 0);
+    let said = w.rt.take_announcements();
+    assert_eq!(
+        said.iter()
+            .filter(|(text, _)| text.contains("Footer row will move to row 8"))
+            .count(),
+        1
+    );
+    w.rt.pointer_move(x, y + 70.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.take_announcements().is_empty());
+    w.rt.wheel_event(WheelEvent::new(0.0, -40.0).precise(true).at(x, y + 70.0));
+    w.rt.frame(FRAME);
+    let after = preview_rect(&w, 0);
+    assert!((after[1] - before[1] + 40.0).abs() < 1.0);
+    w.rt.pointer_up(x, y + 70.0);
+    w.rt.frame(FRAME);
+    let footer = w.rt.presented("table-0-B8").unwrap().0;
+    assert!((after[1] - footer[1]).abs() < 1.0);
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .visible_rows()
+            .collect::<Vec<_>>(),
+        [0, 1, 7]
+    );
+}
+
+#[test]
+fn polish_footer_preview_scroll_reveals_the_marker_and_escape_restores_everything() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.set_viewport((1000.0, 500.0), 2.0);
+    w.run("new");
+    w.keys("Short\n");
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        (t.cols, t.rows, t.footer) = (1, 3, true);
+        t.position.set([24.0; 2]);
+        for (row, input) in ["Amount", "$4", "=SUM(A2:A2)"].into_iter().enumerate() {
+            t.sheet.enter(Pos::new(0, row as u32), input);
+        }
+        t.sheet.restyle(Rect::cell(Pos::new(0, 1)), |style| {
+            style.size = Some(36);
+            style.wrap = true;
+        });
+        s.project_mut().recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A2");
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 68.0);
+    w.rt.frame(FRAME);
+    let visible = |w: &Window| {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("table-0-footer-preview"))
+            .map_or(0.0, |e| e.visible[3])
+    };
+    let before = visible(&w);
+    w.rt.wheel_event(WheelEvent::new(0.0, -80.0).precise(true).at(x, y + 68.0));
+    w.rt.frame(FRAME);
+    assert!(visible(&w) > before + 10.0);
+    w.rt.take_announcements();
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y + 68.0);
+    w.rt.frame(1.0);
+    assert!(w.rt.find("table-0-footer-preview").is_none());
+    assert_eq!(
+        w.rt.take_announcements()
+            .iter()
+            .filter(|(text, _)| text == "Resize canceled. Footer row is row 3.")
+            .count(),
+        1
+    );
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(t.rows, 3);
+    assert_eq!(t.sheet.input(Pos::new(0, 2)), "=SUM(A2:A2)");
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[0].rows, 3);
+}
+
+#[test]
+fn polish_footer_preview_corrects_voiceover_when_the_drag_returns_to_its_start() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.run("footer");
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.take_announcements();
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 18.0);
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text.contains("row 7"))
+    );
+    w.rt.pointer_move(x, y + 16.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-0-footer-preview").is_none());
+    assert_eq!(
+        w.rt.take_announcements()
+            .iter()
+            .filter(|(text, _)| text == "Footer row stays in row 6.")
+            .count(),
+        1
+    );
+    w.rt.pointer_up(x, y + 16.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.take_announcements().is_empty());
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+}
+
+#[test]
+fn polish_footer_preview_dismisses_a_refused_paste_notice() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.run("footer");
+    w.rt.frame(0.6);
+    w.drag(w.at("table-0-B2"), w.at("table-0-B3"));
+    w.shortcut('x');
+    w.rt.click("table-0-B5");
+    w.shortcut('v');
+    assert!(w.rt.state.notice.is_some());
+    let (x, y) = w.at("table-0-add-row");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x, y + 18.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.notice.is_none());
+    assert!(w.rt.find("table-0-footer-preview").is_some());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y + 18.0);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+}

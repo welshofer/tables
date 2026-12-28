@@ -276,6 +276,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
 }
 
 fn footer(s: &Canvas, t: &Theme) -> El {
+    let preview = s
+        .resizing
+        .and_then(|i| s.footer_preview(i))
+        .map(|preview| preview.message());
     let error = s.name_error().or(s.notice);
     let said = s.said.as_ref().filter(|_| !s.footer_taken());
     let said = said.map(|said| said.message.as_str());
@@ -286,7 +290,9 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     } else if s.renaming.is_some() {
         "Press Return to finish, or Escape to cancel."
     } else if s.resizing.is_some() {
-        "Drag to resize    ·    Esc to cancel"
+        preview
+            .as_deref()
+            .unwrap_or("Drag to resize    ·    Esc to cancel")
     } else if s.pull.is_some() {
         "Drag over the cells to fill    ·    Esc to cancel"
     } else if s.captioning.is_some() {
@@ -325,6 +331,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
             .children(ui::summary_pairs(p.summary(), t, true, Canvas::command))
     } else {
         text(help)
+            .label(help)
+            .help(help)
             .font(font(12.0, 400.0))
             .color(match (error, said) {
                 (Some(_), _) => t.danger,
@@ -1584,6 +1592,7 @@ fn table(
                 .inert(),
         )
         .children(captions::view(s, i, t, width, height))
+        .children(super::footer_preview::marker(s, t, i))
         .children((!table.show_title).then(|| title(s, i, t, width)))
         .children(
             table

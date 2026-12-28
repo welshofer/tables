@@ -69,13 +69,9 @@ mod totals;
 mod transpose;
 mod view;
 mod xlsx;
-#[cfg(test)]
 mod xlsx_parts;
-#[cfg(test)]
 mod xlsx_read;
-#[cfg(test)]
 mod xml;
-#[cfg(test)]
 mod zipped;
 
 #[cfg(unix)]
@@ -1230,6 +1226,10 @@ impl Canvas {
                 _ => return false,
             };
             self.act(id, tx);
+            return true;
+        }
+        if ev.key == Key::Command('o') && !ev.mods.shift {
+            self.act("open", tx);
             return true;
         }
         if let Key::Command(c @ ('f' | 'g' | 'k')) = ev.key {

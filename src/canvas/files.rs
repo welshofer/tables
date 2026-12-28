@@ -1,14 +1,16 @@
-//! CSV import and export, and a whole canvas exported to Excel.
+//! CSV tables and Excel workbooks, opened or exported through native dialogs.
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::write_over;
 use super::{Canvas, Table, rows};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The files that can become tables, by their extension.
-pub(super) const KINDS: [&str; 4] = ["csv", "tsv", "tab", "txt"];
+const CSV: [&str; 4] = ["csv", "tsv", "tab", "txt"];
+pub(super) const KINDS: [&str; 5] = ["csv", "tsv", "tab", "txt", "xlsx"];
 const LARGEST: u64 = 32 << 20;
 /// So many files can come in at once.
 const MOST: usize = 100;
@@ -53,6 +55,91 @@ fn read(path: &Path) -> Result<Table, &'static str> {
 }
 
 impl Canvas {
+    pub(super) fn choose_open(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Open".into(),
+            filters: vec![("Spreadsheets".into(), KINDS.map(Into::into).to_vec())],
+            ..Default::default()
+        };
+        tx.open_files(options, |s: &mut Self, picked, tx| match picked {
+            Ok(Some(paths)) => s.receive_files(&paths, None, tx),
+            Ok(None) => {}
+            Err(_) => s.refuse("Couldn’t open the file picker.", tx),
+        });
+    }
+
+    pub(super) fn receive_files(&mut self, paths: &[PathBuf], at: Option<[f32; 2]>, tx: &mut Tx) {
+        self.notice = None;
+        if paths.len() > MOST {
+            return self.say(format!("Import up to {MOST} files at once."), tx);
+        }
+        if paths.iter().any(|p| {
+            !p.extension()
+                .is_some_and(|e| KINDS.iter().any(|k| e.eq_ignore_ascii_case(k)))
+        }) {
+            return self.refuse("Open CSV, tab-separated, or Excel workbook files.", tx);
+        }
+        let (books, csv): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+        });
+        if books.len() > 1 {
+            return self.refuse("Open one Excel workbook at a time.", tx);
+        }
+        if !books.is_empty() && !csv.is_empty() {
+            return self.refuse("Open CSV files and Excel workbooks separately.", tx);
+        }
+        if !csv.is_empty() {
+            self.import_files(&csv, at, tx);
+        }
+        for path in books {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let base = if stem.trim().is_empty() {
+                "Workbook"
+            } else {
+                stem.trim()
+            };
+            let name = (1..)
+                .map(|n| {
+                    if n == 1 {
+                        base.into()
+                    } else {
+                        format!("{base} ({n})")
+                    }
+                })
+                .find(|n| !self.projects.iter().any(|p| super::names::same(&p.name, n)))
+                .unwrap();
+            let decoded =
+                Self::workbook_bytes(&path).and_then(|b| super::xlsx_read::read(&b, &name));
+            match decoded {
+                Ok((p, skipped)) => {
+                    if !self.finish_command(tx) {
+                        return;
+                    }
+                    p.arrange(self.viewport);
+                    self.projects.push(p);
+                    self.search.clear();
+                    self.switch_project(self.projects.len() - 1, tx);
+                    self.sidebar = true;
+                    tx.scroll_key_to(format!("project-{}", self.current), 0.0);
+                    let limits = match skipped {
+                        0 => String::new(),
+                        1 => " 1 formula uses its saved value.".into(),
+                        n => format!(" {n} formulas use their saved values."),
+                    };
+                    self.say(format!("Opened {name}.{limits}"), tx);
+                }
+                Err(why) => self.say(
+                    format!(
+                        "Couldn’t open {}. {why}",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    tx,
+                ),
+            }
+        }
+    }
+
     pub(super) fn export_excel(&mut self, tx: &mut Tx) {
         self.finish(true, tx);
         let p = self.project();
@@ -85,7 +172,7 @@ impl Canvas {
     }
 
     pub(super) fn choose_files(&mut self, tx: &mut Tx) {
-        let kinds = KINDS.map(Into::into).to_vec();
+        let kinds = CSV.map(Into::into).to_vec();
         let options = FileDialogOptions {
             title: "Import CSV".into(),
             filters: vec![("Tables".into(), kinds)],
@@ -96,6 +183,29 @@ impl Canvas {
             Ok(None) => {}
             Err(_) => s.refuse("Couldn’t open the file picker.", tx),
         });
+    }
+
+    fn workbook_bytes(path: &Path) -> Result<Vec<u8>, &'static str> {
+        const UNREADABLE: &str = "Check that it is still there and that you may open it.";
+        const LARGE: &str = "Excel workbooks must be smaller than 64 MB.";
+        const MAX: u64 = 64 << 20;
+        let meta = std::fs::metadata(path).map_err(|_| UNREADABLE)?;
+        if !meta.is_file() {
+            return Err(UNREADABLE);
+        }
+        if meta.len() > MAX {
+            return Err(LARGE);
+        }
+        let mut bytes = vec![];
+        std::fs::File::open(path)
+            .map_err(|_| UNREADABLE)?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| UNREADABLE)?;
+        if bytes.len() as u64 > MAX {
+            return Err(LARGE);
+        }
+        Ok(bytes)
     }
 
     /// Makes a table of each file, beside each other from where they were dropped.

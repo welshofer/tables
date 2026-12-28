@@ -39,7 +39,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Rename Canvas…", "rename-canvas", ""),
             Do("Delete Canvas", "delete-canvas", ""),
             Line,
-            Do("Import CSV…", "import", "cmd+o"),
+            Do("Open…", "open", "cmd+o"),
+            Do("Import CSV…", "import", ""),
             Do("Export Table as CSV…", "export", ""),
             Do("Export to Excel…", "export-excel", ""),
             #[cfg(target_os = "macos")]
@@ -963,7 +964,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "import" | "add-text" | "shortcuts" => true,
+            | "open" | "import" | "add-text" | "shortcuts" => true,
             "autocomplete" => true,
             "delete-duplicates" => {
                 self.transpose_choice().is_some()
@@ -1059,6 +1060,7 @@ impl Canvas {
         let looking = matches!(
             id,
             "function"
+                | "open"
                 | "sidebar"
                 | "inspector"
                 | "focus-inspector"
@@ -1176,6 +1178,7 @@ impl Canvas {
                 tx.focus("shortcuts-search", false);
                 tx.instant();
             }
+            "open" => self.choose_open(tx),
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),
             "export-excel" => self.export_excel(tx),

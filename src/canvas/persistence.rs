@@ -828,6 +828,28 @@ pub(super) fn socket() -> Option<PathBuf> {
 }
 
 impl Canvas {
+    pub(super) fn agent_preview(&self) -> io::Result<Self> {
+        let mut s = Workspace::capture(self).restore()?;
+        s.initial_layout = self.initial_layout;
+        s.viewport = self.viewport;
+        s.agent_staging = true;
+        #[cfg(target_os = "macos")]
+        {
+            s.scripts.calling = self.scripts.calling;
+        }
+        for (copy, original) in s.projects.iter_mut().zip(&self.projects) {
+            copy.spliced = original.spliced.clone();
+            copy.reshaped = original.reshaped;
+            copy.results.at(original.results.moment(), &copy.tables);
+            copy.refresh();
+        }
+        Ok(s)
+    }
+
+    pub(super) fn agent_state_valid(&self) -> io::Result<()> {
+        Workspace::capture(self).restore().map(|_| ())
+    }
+
     pub(super) fn launch() -> io::Result<Self> {
         let dirs = rune::dirs::AppDirs::new(CANVAS_ID)
             .ok_or_else(|| Error::other("Couldn’t locate your application data directory."))?;

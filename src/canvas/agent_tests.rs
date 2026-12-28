@@ -4,6 +4,217 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc4_script_editor_calls_keep_their_allowed_execution_context() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    w.shortcut('a');
+    w.keys("print('ready');");
+    w.rt.state.scripts.calling = true;
+    let out = w.agent(
+        "edit",
+        json!({"calls": [
+            {"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[7]]}}
+        ]}),
+    );
+    w.rt.state.scripts.calling = false;
+    out.unwrap();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$7.00");
+    assert_eq!(w.rt.state.scripts.saved[0].source, "print('ready');");
+}
+
+#[test]
+fn mcp_mc4_restored_implicit_widths_are_a_no_op_and_keep_redo() {
+    let mut w = Window::open();
+    w.agent(
+        "format_cells",
+        json!({"table": "Revenue", "range": "B2", "italic": true}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    let before = w.rt.state.project().tables[0].clone();
+    let out = w.agent(
+        "edit",
+        json!({"calls": [
+            {"tool": "format_table", "arguments": {"table": "Revenue", "widths": {"A": 180}}},
+            {"tool": "format_table", "arguments": {"table": "Revenue", "widths": {"A": 104}}}
+        ]}),
+    );
+    assert!(out.is_err());
+    assert!(before.same(&w.rt.state.project().tables[0]));
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert!(w.rt.state.project().tables[0].sheet.style(B2).italic);
+}
+
+#[test]
+fn mcp_mc4_unchanged_canvases_keep_their_original_calculation_moment() {
+    let mut w = Window::open();
+    w.menu("project-0", "duplicate");
+    w.rt.update(|s, _| {
+        s.projects[0].tables[0]
+            .sheet
+            .enter(Pos::new(0, 0), "=RAND()");
+        s.projects[0].recalculate();
+    });
+    let moment = w.rt.state.projects[0].results.moment();
+    let value = w.rt.state.projects[0].results.value(0, Pos::new(0, 0));
+    let (a, b) = (
+        w.rt.state.projects[0].tables[0].id,
+        w.rt.state.projects[1].tables[0].id,
+    );
+    w.agent(
+        "edit",
+        json!({"calls": [
+            {"tool": "write_cells", "arguments": {"table": a, "start": "B2", "rows": [["$4800"]]}},
+            {"tool": "write_cells", "arguments": {"table": b, "start": "B2", "rows": [[9]]}}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.projects[0].results.moment(), moment);
+    assert_eq!(
+        w.rt.state.projects[0].results.value(0, Pos::new(0, 0)),
+        value
+    );
+}
+
+#[test]
+fn mcp_mc4_pending_cut_follows_every_splice_in_the_batch() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.shortcut('x');
+    w.agent("edit", json!({"calls": [
+        {"tool": "edit_columns", "arguments": {"table": "Revenue", "range": "B:B", "action": "insert_before"}},
+        {"tool": "edit_rows", "arguments": {"table": "Revenue", "range": "3:3", "action": "insert_before"}},
+        {"tool": "format_cells", "arguments": {"table": "Revenue", "range": "B2", "format": "Auto", "size": 20}},
+        {"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [["$4800"]]}},
+        {"tool": "format_cells", "arguments": {"table": "Revenue", "range": "B2", "clear": true}}
+    ]})).unwrap();
+    w.rt.click("table-0-B3");
+    w.shortcut('v');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    assert_eq!(w.input(0, 2, 1), "$4800");
+    assert_eq!(w.input(0, 1, 2), "");
+    assert!(w.rt.state.notice.unwrap().contains("cut cells changed"));
+}
+
+#[test]
+fn mcp_mc4_mixed_edits_commit_together_save_and_undo_once() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let before = w.rt.state.project().tables.clone();
+    let out = w.agent("edit", json!({"calls": [
+        {"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[6000]]}},
+        {"tool": "format_cells", "arguments": {"table": "Revenue", "range": "B2", "bold": true, "format": "Currency", "currency": "EUR"}},
+        {"tool": "create_table", "arguments": {"name": "Budget", "rows": [["Name", "Amount"], ["Rent", 100]]}},
+        {"tool": "format_table", "arguments": {"table": "Budget", "name": "Plan", "widths": {"A": 180}}},
+        {"tool": "create_chart", "arguments": {"table": "Plan"}},
+        {"tool": "create_text", "arguments": {"text": "Plan heading", "bold": true}}
+    ]})).unwrap();
+    assert_eq!(out["results"].as_array().unwrap().len(), 6);
+    assert_eq!(w.rt.state.project().charts.len(), 2);
+    assert_eq!(w.rt.state.project().tables[2].name, "Plan");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "€6,000.00");
+    let saved = w.rt.state.project().tables.clone();
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert!(w.rt.state.project().charts.is_empty());
+    assert!(
+        before
+            .iter()
+            .zip(&w.rt.state.project().tables)
+            .all(|(a, b)| a.same(b))
+    );
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(
+        w.rt.state.project().charts[0].id.to_string(),
+        out["results"][4]["id"].as_str().unwrap()
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let reopened = file.open();
+    assert_eq!(reopened.rt.state.project().charts.len(), 2);
+    assert!(
+        saved
+            .iter()
+            .zip(&reopened.rt.state.project().tables)
+            .all(|(a, b)| a.same(b))
+    );
+}
+
+#[test]
+fn mcp_mc4_late_failure_changes_nothing_and_preserves_redo_and_footer() {
+    let mut w = Window::open();
+    w.agent(
+        "format_cells",
+        json!({"table": "Revenue", "range": "B2", "italic": true}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    let before = w.rt.state.project().tables.clone();
+    let moment = w.rt.state.project().results.moment();
+    let said = w.rt.state.said.as_ref().map(|s| s.message.clone());
+    let args = json!({"calls": [
+        {"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[7000]]}},
+        {"tool": "format_table", "arguments": {"table": "Revenue", "widths": {"Z": 100}}}
+    ]});
+    assert!(w.agent("edit", args).unwrap_err().contains("2"));
+    assert!(w.agent("edit", json!({"calls": [
+        {"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[7000]]}},
+        {"tool": "read_table", "arguments": {"table": "Revenue"}}
+    ]})).unwrap_err().contains("2"));
+    assert!(
+        before
+            .iter()
+            .zip(&w.rt.state.project().tables)
+            .all(|(a, b)| a.same(b))
+    );
+    assert_eq!(w.rt.state.project().results.moment(), moment);
+    assert_eq!(w.rt.state.said.as_ref().map(|s| s.message.clone()), said);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert!(w.rt.state.project().tables[0].sheet.style(B2).italic);
+}
+
+#[test]
+fn mcp_mc4_cross_canvas_edits_are_one_step_and_drags_block_the_batch() {
+    let mut w = Window::open();
+    w.menu("project-0", "duplicate");
+    let a = w.rt.state.projects[0].tables[0].id;
+    let b = w.rt.state.projects[1].tables[0].id;
+    let args = json!({"calls": [
+        {"tool": "write_cells", "arguments": {"table": a, "start": "B2", "rows": [[7]]}},
+        {"tool": "write_cells", "arguments": {"table": b, "start": "B2", "rows": [[9]]}}
+    ]});
+    w.agent("edit", args.clone()).unwrap();
+    assert_eq!(w.rt.state.projects[0].results.display(0, B2), "$7.00");
+    assert_eq!(w.rt.state.projects[1].results.display(0, B2), "$9.00");
+    w.shortcut('z');
+    for p in &w.rt.state.projects {
+        assert_eq!(p.results.display(0, B2), "$4,800.00");
+    }
+    let (x, y) = w.at("table-0-B2");
+    w.rt.pointer_down(x, y);
+    assert!(w.agent("edit", args).is_err());
+    w.rt.pointer_up(x, y);
+}
+
+#[test]
+fn mcp_mc4_empty_recursive_read_only_and_net_unchanged_batches_are_errors() {
+    let mut w = Window::open();
+    for calls in [
+        json!([]),
+        json!([{"tool": "edit", "arguments": {"calls": []}}]),
+        json!([{"tool": "read_table", "arguments": {"table": "Revenue"}}]),
+        json!([
+            {"tool": "format_cells", "arguments": {"table": "Revenue", "range": "B2", "bold": true}},
+            {"tool": "format_cells", "arguments": {"table": "Revenue", "range": "B2", "bold": false}}
+        ]),
+    ] {
+        assert!(w.agent("edit", json!({"calls": calls})).is_err());
+    }
+    assert!(!w.rt.state.project().tables[0].sheet.style(B2).bold);
+}
+
+#[test]
 fn mcp_mc3_plain_text_inherited_by_a_new_row_gets_a_formula_warning() {
     for range in ["A2:A3", "A2:A4"] {
         let mut w = Window::open();

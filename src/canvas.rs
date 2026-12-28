@@ -516,6 +516,7 @@ fn count(n: usize, what: &str) -> String {
 }
 
 struct Canvas {
+    agent_staging: bool,
     storage: Option<persistence::Autosave>,
     #[cfg(target_os = "macos")]
     google: google::State,
@@ -644,6 +645,7 @@ impl Canvas {
 
     fn with_projects(projects: Vec<Project>) -> Self {
         Self {
+            agent_staging: false,
             storage: None,
             #[cfg(target_os = "macos")]
             google: google::State::default(),

@@ -358,6 +358,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+Use `edit` to apply up to 20 supported editing calls together, such as entering amounts, formatting them and making a table. Calls run in order and return each reply; a failed call or a net-unchanged batch leaves the canvas and redo untouched. The whole batch is one Command-Z. Reading calls and nested batches are not accepted.
+
 An agent can use `check_formula` to preview a formula in a cell without writing it, and `find_cells` to find displayed text, numbers or formulas, including hidden cells. `describe_functions` explains a catalogue of common functions by name or topic, with arguments and working examples. Formula previews use the current calculation time and list direct referenced ranges, not an execution trace.
 
 Ask an agent to sort by several column letters with `sort_table`, or combine displayed values and the app’s text, number and date rules with `filter_table`. Each call is one Command-Z. Empty `by` clears the saved sort without restoring an older order; empty `filters` clears filtering, without removing manual hides or changing cell addresses. Sort linked tables in Google Sheets so every cell moves together.

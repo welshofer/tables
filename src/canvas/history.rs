@@ -374,6 +374,9 @@ impl Canvas {
     /// event, but waits for a drag to finish so that a whole gesture is a single step.
     /// Says whether something had to make room for it.
     pub(super) fn record(&mut self) -> bool {
+        if self.agent_staging {
+            return false;
+        }
         self.record_step(false)
     }
 

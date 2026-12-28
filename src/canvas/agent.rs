@@ -2,6 +2,8 @@
 //! people see, and every answer says enough to go on without guessing. Each call that changes
 //! something is one step to undo.
 
+#[path = "agent_batch.rs"]
+mod batch;
 #[path = "agent_charts.rs"]
 mod chart_tools;
 #[path = "agent_formats.rs"]
@@ -232,6 +234,7 @@ fn tools() -> Vec<Json> {
     #[cfg(target_os = "macos")]
     tools.extend(script_tools::tools());
     tools.extend(inspect::tools());
+    tools.push(batch::tool());
     tools
 }
 
@@ -321,6 +324,7 @@ pub(super) fn call(
         "check_formula" => inspect::check(s, from(args)?),
         "find_cells" => inspect::search(s, from(args)?),
         "describe_functions" => inspect::describe(from(args)?),
+        "edit" => batch::run(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -1210,6 +1214,9 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
 
 /// Ends what is one step to undo. `before` is what was selected when it began.
 fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
+    if s.agent_staging {
+        return;
+    }
     s.changed();
     s.record();
     s.look_again(s.project().active != before);

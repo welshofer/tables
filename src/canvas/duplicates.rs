@@ -160,11 +160,12 @@ impl Draft {
 
 impl Canvas {
     fn tidy_cut_waiting(&self) -> bool {
-        self.table_clip.is_some() || (0..self.project().tables.len()).any(|i| self.cut_from(i))
+        self.table_clip.as_ref().is_some_and(|c| !c.single_object())
+            || (0..self.project().tables.len()).any(|i| self.cut_from(i))
     }
 
     fn refuse_tidy_cut(&mut self, tx: &mut Tx) {
-        let message = if self.table_clip.is_some() {
+        let message = if self.table_clip.as_ref().is_some_and(|c| !c.single_object()) {
             "Finish any table cut, then copy a cell before removing rows."
         } else {
             "Finish the cut-and-paste operation before removing rows."

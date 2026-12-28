@@ -1537,6 +1537,17 @@ impl Canvas {
                 }
                 'c' | 'x' if self.project().cells_selected() => self.copy(c == 'x', tx),
                 'c' | 'x' if !self.project().selected.is_empty() => self.copy_tables(c == 'x', tx),
+                'c' | 'x' if self.project().chart.is_some() && !(ev.mods.shift || ev.mods.ctrl) => {
+                    if self.chart_data.is_some() {
+                        self.refuse(
+                            "Finish or cancel Edit Data before copying or cutting this chart.",
+                            tx,
+                        );
+                    } else {
+                        self.notice = None;
+                        self.copy_mixed(c == 'x', tx)
+                    }
+                }
                 'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
                 'v' if ev.mods.shift && self.project().cells_selected() => self.paste_values(tx),
                 'v' if !ev.mods.shift => {

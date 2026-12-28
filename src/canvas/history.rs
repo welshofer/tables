@@ -741,6 +741,25 @@ impl Canvas {
 
     fn go_to(&mut self, to: &State, at: Uuid, reorder: bool, tx: &mut Tx) {
         let current = self.project().id;
+        // Chart-only restores advance the epoch even when every table is unchanged.
+        let single_source =
+            self.table_clip
+                .as_ref()
+                .and_then(|c| c.origin)
+                .filter(|&(id, epoch)| {
+                    self.projects.iter().find(|p| p.id == id).is_some_and(|p| {
+                        p.reshaped == epoch
+                            && to.page(id).is_some_and(|page| {
+                                page.content.tables.len() == p.tables.len()
+                                    && page
+                                        .content
+                                        .tables
+                                        .iter()
+                                        .zip(&p.tables)
+                                        .all(|(a, b)| a.same(b))
+                            })
+                    })
+                });
         let focused = tx
             .focused()
             .and_then(|key| key.strip_prefix("canvas-open-"))
@@ -794,6 +813,12 @@ impl Canvas {
             .unwrap_or(self.current)
             .min(self.projects.len() - 1);
         self.projects[self.current].ensure_calculated();
+        if let Some(before) = single_source
+            && let Some(p) = self.projects.iter().find(|p| p.id == before.0)
+            && let Some(clip) = self.table_clip.as_mut()
+        {
+            clip.keep_single_source(before, p);
+        }
 
         self.check_cut();
         self.check_cut_cells(reorder.then_some(at));

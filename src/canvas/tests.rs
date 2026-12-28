@@ -1074,6 +1074,250 @@ fn paste_values_freezes_a_cross_table_formula_and_keeps_the_destination_style() 
     assert!(p.tables[1].sheet.style(D5).bold);
 }
 
+#[test]
+fn polish_clipboard_unrelated_edits_and_undo_keep_a_cut_ready() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.shortcut('x');
+    w.rt.click("table-0-C3");
+    w.keys("1700\n");
+    w.shortcut('z');
+    w.rt.click("table-0-A5");
+    w.run("row-below");
+    w.shortcut('z');
+    assert!(w.rt.find("table-0-copied-0-0").is_some());
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.rt.click("table-1-D5");
+    let before = w.input(1, 3, 4).to_owned();
+    w.shortcut('v');
+    assert_eq!(w.input(0, 1, 1), "");
+    assert_eq!(w.input(1, 3, 4), "$4800");
+    assert!(w.rt.find("table-0-copied-0-0").is_none());
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    assert_eq!(w.input(1, 3, 4), before);
+    w.act("redo");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.input(0, 1, 1), "");
+    assert_eq!(w.input(1, 3, 4), "$4800");
+}
+
+#[test]
+fn polish_clipboard_changed_sources_lose_the_outline_and_cannot_clear_cells() {
+    for change in ["input", "style", "insert"] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.shortcut('x');
+        assert!(w.rt.find("table-0-copied-0-0").is_some());
+        match change {
+            "input" => w.keys("5100\n"),
+            "style" => w.run("bold"),
+            _ => w.run("row-above"),
+        }
+        assert!(w.rt.find("table-0-copied-0-0").is_none(), "{change}");
+        w.shortcut('z');
+        assert!(w.rt.find("table-0-copied-0-0").is_none(), "{change}");
+        w.rt.click("table-1-D5");
+        let before = w.input(1, 3, 4).to_owned();
+        w.shortcut('v');
+        assert!(
+            w.rt.state
+                .notice
+                .unwrap()
+                .starts_with("The cut cells changed")
+        );
+        assert_eq!(w.input(0, 1, 1), "$4800");
+        assert_eq!(w.input(1, 3, 4), before);
+    }
+}
+
+#[test]
+fn polish_clipboard_source_identity_survives_unrelated_table_deletion_and_undo() {
+    let mut w = Window::open();
+    w.rt.click("table-1-A2");
+    w.shortcut('x');
+    w.menu("table-0-title", "delete-tables");
+    assert_eq!(w.rt.state.project().tables[0].name, "Summary");
+    assert!(w.rt.find("table-0-copied-0-0").is_some());
+    w.shortcut('z');
+    assert!(w.rt.find("table-1-copied-0-0").is_some());
+    w.act("redo");
+    assert!(w.rt.find("table-0-copied-0-0").is_some());
+    w.rt.click("table-0-D5");
+    w.shortcut('v');
+    assert_eq!(w.input(0, 0, 1), "");
+    assert_eq!(w.input(0, 3, 4), "Revenue");
+    w.shortcut('z');
+    assert_eq!(w.input(0, 0, 1), "Revenue");
+}
+
+#[test]
+fn polish_clipboard_escape_keeps_focused_work_and_only_ends_the_copy() {
+    for place in ["cell", "inspector", "toolbar", "find", "notice", "canvas"] {
+        let mut w = Window::open();
+        w.rt.set_system_screen_reader(true);
+        w.rt.click("table-0-B2");
+        w.shortcut(if place == "inspector" { 'c' } else { 'x' });
+        match place {
+            "cell" => {
+                w.rt.click("table-0-C3");
+                w.keys("1700");
+            }
+            "inspector" => {
+                w.press(Key::Function(6));
+                w.press(Key::Tab);
+            }
+            "toolbar" => w.rt.update(|_, tx| tx.focus("insert", true)),
+            "find" => {
+                w.shortcut('f');
+                w.keys("Online");
+            }
+            "notice" => {
+                w.run("copy-style");
+                w.run("notices");
+            }
+            _ => w.shortcut('n'),
+        }
+        w.rt.frame(FRAME);
+        let active = w.rt.state.project().active;
+        let focused =
+            w.rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key);
+        let _ = w.rt.take_announcements();
+        w.press(Key::Escape);
+        assert!(w.rt.state.clip.is_none(), "{place}");
+        assert_eq!(w.rt.state.project().active, active, "{place}");
+        let after =
+            w.rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key);
+        assert_eq!(after, focused, "{place}");
+        let said = w.rt.take_announcements();
+        assert!(
+            said.iter().any(|s| s.0
+                == if place == "inspector" {
+                    "Copy cancelled."
+                } else {
+                    "Cut cancelled."
+                }),
+            "{place}: {said:?}"
+        );
+        match place {
+            "cell" => {
+                assert!(w.rt.state.editing.is_some());
+                assert_eq!(w.rt.state.input.text, "1700");
+            }
+            "find" => assert!(w.rt.state.find.visible),
+            "notice" => assert!(w.rt.state.notices.panel.is_some()),
+            _ => {}
+        }
+        assert_eq!(w.rt.state.projects[0].tables[0].sheet.input(B2), "$4800");
+    }
+}
+
+#[test]
+fn polish_clipboard_outline_stays_in_frozen_panes_at_half_and_double_zoom() {
+    for zoom in [0.5, 2.0] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[0].freeze_row = true;
+            p.tables[0].freeze_col = true;
+            p.active = (0, Pos::new(0, 0));
+            p.far = Some(B2);
+            p.zoom = zoom;
+        });
+        w.rt.frame(FRAME);
+        w.shortcut('c');
+        for part in ["0-0", "0-1", "1-0", "1-1"] {
+            assert!(w.rt.presented(&format!("table-0-copied-{part}")).is_some());
+        }
+        w.press(Key::Escape);
+        assert!(
+            w.rt.elements()
+                .iter()
+                .all(|e| !e.key.as_ref().is_some_and(|k| k.contains("-copied-")))
+        );
+    }
+}
+
+#[test]
+fn polish_clipboard_sort_and_its_history_cannot_move_same_looking_records() {
+    for when in ["sort", "undo", "redo", "agent"] {
+        let mut w = Window::open();
+        if !matches!(when, "sort" | "agent") {
+            w.menu("table-0-col-1", "sort-up");
+        }
+        if when == "redo" {
+            w.shortcut('z');
+        }
+        w.rt.click("table-0-D2");
+        w.shortcut('x');
+        match when {
+            "sort" => w.menu("table-0-col-1", "sort-up"),
+            "undo" => w.shortcut('z'),
+            "agent" => {
+                w.agent(
+                    "sort_table",
+                    serde_json::json!({
+                        "table": "Revenue", "by": [{"column": "B"}]
+                    }),
+                )
+                .unwrap();
+            }
+            _ => w.act("redo"),
+        }
+        let source = [w.input(0, 3, 1).to_owned(), w.input(0, 3, 4).to_owned()];
+        w.rt.click("table-1-D5");
+        let target = w.input(1, 3, 4).to_owned();
+        w.shortcut('v');
+        assert!(
+            w.rt.state
+                .notice
+                .is_some_and(|s| s.starts_with("The cut cells changed")),
+            "{when}"
+        );
+        assert_eq!(
+            [w.input(0, 3, 1), w.input(0, 3, 4)],
+            source.each_ref().map(String::as_str)
+        );
+        assert_eq!(w.input(1, 3, 4), target);
+    }
+}
+
+#[test]
+fn polish_clipboard_selection_does_not_fill_the_outline_gaps() {
+    for (key, many) in [('c', false), ('x', true)] {
+        let mut w = Window::open();
+        if many {
+            w.drag(w.at("table-0-B2"), w.at("table-0-C3"));
+        } else {
+            w.rt.click("table-0-B2");
+        }
+        w.shortcut(key);
+        let dash =
+            w.rt.instances()
+                .iter()
+                .find(|q| q.kind() == Some(rune::render::Kind::Dashed))
+                .unwrap();
+        assert!(
+            !w.rt.instances().iter().any(|q| {
+                q.kind() == Some(rune::render::Kind::Rect)
+                    && q.rect == dash.rect
+                    && q.params[0] > 0.0
+                    && q.border[3] > 0.0
+            }),
+            "A solid selection fills the clipboard outline’s gaps."
+        );
+    }
+}
+
 impl Window {
     fn paste_menu(&mut self, id: &str) {
         self.run(id);

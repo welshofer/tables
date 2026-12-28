@@ -187,7 +187,6 @@ impl Canvas {
 
     // Everything that holds a table number, apart from the canvas itself.
     fn clear_references(&mut self) {
-        self.clip = None;
         self.chart_data = None;
         self.find = Default::default();
         self.notice = None;

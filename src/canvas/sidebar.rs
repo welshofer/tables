@@ -881,8 +881,6 @@ pub(super) fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &
             if s.refuse_locked(s.projects[i].has_locks(), tx) {
                 return;
             }
-            // Removing a canvas changes the indices held by the internal clipboard.
-            s.clip = None;
             let message = format!("Moved “{}” to Recently Deleted.", s.projects[i].name);
             s.deleted.insert(0, s.projects.remove(i));
             if s.projects.is_empty() {

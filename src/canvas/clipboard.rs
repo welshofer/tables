@@ -6,6 +6,27 @@ use super::{Canvas, names};
 use crate::actions;
 use crate::engine::{Cell, Format, Pos, Rect, Sheet, Splice, Value, delimited, value};
 use rune::Tx;
+use uuid::Uuid;
+
+const CUT_CHANGED: &str = "The cut cells changed. Cut them again to move them.";
+
+#[derive(Clone, Copy)]
+pub(super) enum CellMove {
+    Splice(Splice),
+    Sorted(Rect),
+}
+
+impl CellMove {
+    pub(super) fn inverse(self) -> Self {
+        match self {
+            Self::Splice(edit) => Self::Splice(Splice {
+                count: -edit.count,
+                ..edit
+            }),
+            sorted => sorted,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Paste {
@@ -19,6 +40,7 @@ pub(super) struct Clipboard {
     text: String,
     project: usize,
     table: usize,
+    source: (Uuid, Uuid),
     // Keep original numbers so relative references and cuts survive filters and hidden columns.
     cols: Vec<u32>,
     rows: Vec<u32>,
@@ -62,10 +84,22 @@ pub(super) fn same_text(saved: &str, text: &str) -> bool {
 }
 
 impl Clipboard {
-    /// Whether cells stand somewhere else after rows or columns were added or deleted.
-    fn check(&mut self, edit: Splice) {
-        let list = if edit.cols { &self.cols } else { &self.rows };
-        self.moved |= list.iter().any(|n| edit.moved(*n) != Some(*n));
+    /// Whether copied cells changed places.
+    fn check(&mut self, change: CellMove) {
+        match change {
+            CellMove::Splice(edit) => {
+                let list = if edit.cols { &self.cols } else { &self.rows };
+                self.moved |= list.iter().any(|n| edit.moved(*n) != Some(*n));
+            }
+            CellMove::Sorted(r) => {
+                let meets = |list: &[u32], first, last| {
+                    list.get(list.partition_point(|&n| n < first))
+                        .is_some_and(|&n| n <= last)
+                };
+                self.moved |= meets(&self.cols, r.min.col, r.max.col)
+                    && meets(&self.rows, r.min.row, r.max.row);
+            }
+        }
     }
 
     fn unchanged(&self, source: &Sheet) -> bool {
@@ -158,13 +192,39 @@ impl Canvas {
             .is_some_and(|c| c.cut && c.project == self.current && c.table == table)
     }
 
+    pub(super) fn check_cut_moves(&mut self, edits: impl Iterator<Item = (Uuid, Uuid, CellMove)>) {
+        if let Some(clip) = &mut self.clip {
+            for (p, t, edit) in edits {
+                if clip.source == (p, t) {
+                    clip.check(edit);
+                }
+            }
+        }
+    }
+
     /// Notices when cut cells have gone somewhere else since the last time, whoever added rows or
     /// columns before them. In their old place there could be the same formula by now.
     pub(super) fn check_cut(&mut self) {
-        for (p, project) in self.projects.iter_mut().enumerate() {
-            for (table, edit) in project.spliced.drain(..) {
+        let Some(clip) = &mut self.clip else {
+            self.projects.iter_mut().for_each(|p| p.moves.clear());
+            return;
+        };
+        let source = self.projects.iter().enumerate().find_map(|(p, project)| {
+            (project.id == clip.source.0)
+                .then(|| project.tables.iter().position(|t| t.id == clip.source.1))
+                .flatten()
+                .map(|t| (p, t))
+        });
+        let Some((p, table)) = source else {
+            self.clip = None;
+            self.projects.iter_mut().for_each(|p| p.moves.clear());
+            return;
+        };
+        (clip.project, clip.table) = (p, table);
+        for project in &mut self.projects {
+            for (table, edit) in project.moves.drain(..) {
                 if let Some(clip) = &mut self.clip
-                    && (clip.project, clip.table) == (p, table)
+                    && clip.source == (project.id, table)
                 {
                     clip.check(edit);
                 }
@@ -172,20 +232,58 @@ impl Canvas {
         }
     }
 
-    /// How large the table is that copied cells come from.
-    pub(super) fn clip_size(&self) -> Option<(u32, u32)> {
-        let clip = self.clip.as_ref()?;
-        let table = self.projects.get(clip.project)?.tables.get(clip.table)?;
-        Some((table.cols, table.rows))
+    /// Check saved inputs only after content changes, not on every animation frame.
+    pub(super) fn check_cut_cells(&mut self, reordered: Option<Uuid>) {
+        if let Some(clip) = &mut self.clip
+            && clip.cut
+            && !clip.moved
+        {
+            let table = &self.projects[clip.project].tables[clip.table];
+            clip.moved = reordered == Some(clip.source.0)
+                || !clip.unchanged(&table.sheet)
+                || positions(&clip.cols, &clip.rows)
+                    .any(|p| p.col >= table.cols || p.row >= table.rows || !table.visible(p));
+            if clip.moved {
+                self.notice = Some(CUT_CHANGED);
+            }
+        }
     }
 
-    /// Undo and redo bring back a table as it was. If it had another size before, cut cells may be
-    /// anywhere.
-    pub(super) fn lose_cut(&mut self, before: Option<(u32, u32)>) {
-        let moved = self.clip_size() != before;
-        if let Some(clip) = &mut self.clip {
-            clip.moved |= moved || clip.cut;
+    pub(super) fn copied_range(&self, table: usize) -> Option<Rect> {
+        let clip = self.clip.as_ref()?;
+        if clip.moved || (clip.project, clip.table) != (self.current, table) {
+            return None;
         }
+        Some(Rect::new(
+            Pos::new(*clip.cols.first()?, *clip.rows.first()?),
+            Pos::new(*clip.cols.last()?, *clip.rows.last()?),
+        ))
+    }
+
+    pub(super) fn cancel_copy_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        if ev.key != rune::Key::Escape
+            || self.pressing
+            || self.panning
+            || self.resizing.is_some()
+            || self.pull.is_some()
+            || self.moving.is_some()
+            || !self.drag_origins.is_empty()
+        {
+            return false;
+        }
+        let Some(clip) = self.clip.take() else {
+            return false;
+        };
+        tx.announce(
+            if clip.cut {
+                "Cut cancelled."
+            } else {
+                "Copy cancelled."
+            },
+            rune::LiveRegion::Polite,
+        );
+        tx.instant();
+        true
     }
 
     /// Whether the canvas has the clipboard, rather than a text field or something on top.
@@ -253,6 +351,7 @@ impl Canvas {
             text,
             project: self.current,
             table,
+            source: (project.id, project.tables[table].id),
             cells: positions(&cols, &rows)
                 .map(|p| {
                     (
@@ -316,6 +415,7 @@ impl Canvas {
         let values_only = kind == Paste::Values;
         let formats_only = kind == Paste::Formats;
         self.check_cut();
+        self.check_cut_cells(None);
         if self.is_fixed(tx) {
             return;
         }
@@ -479,7 +579,7 @@ impl Canvas {
             !c.unchanged(&source.sheet) || cells.any(|p| !source.visible(p))
         };
         if moving.is_some_and(changed) {
-            self.refuse("The cut cells changed. Cut them again to move them.", tx);
+            self.refuse(CUT_CHANGED, tx);
             return;
         }
         project.grow(i, dst.max.col + 1, dst.max.row + 1);

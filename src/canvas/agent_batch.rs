@@ -119,7 +119,7 @@ pub(super) fn run(s: &mut Canvas, a: Batch, who: &str, tx: &mut Tx) -> Reply {
         p.charts = next.charts;
         p.results = next.results;
         p.order = next.order;
-        p.spliced = next.spliced;
+        p.moves.extend(next.moves);
         p.reshaped = next.reshaped;
         (p.active, p.far, p.selected, p.chart) = (next.active, next.far, next.selected, next.chart);
         p.decimal_cache.set(None);

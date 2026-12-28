@@ -190,7 +190,10 @@ impl Project {
 
     pub(super) fn splice(&mut self, edit: Splice) {
         let target = self.active.0;
-        self.spliced.push((target, edit));
+        self.moves.push((
+            self.tables[target].id,
+            super::clipboard::CellMove::Splice(edit),
+        ));
         self.reshaped += u64::from(edit.cols);
         self.splice_charts(target, edit);
         self.tables[target].splice_rules(edit);
@@ -410,6 +413,19 @@ impl Project {
         }
         if table.closing_row() != next.closing_row() {
             return Err("Sorting would change which rows count as data. Choose a different order.");
+        }
+        let mut moved = mapping
+            .iter()
+            .filter(|(from, to)| from != to)
+            .map(|(&row, _)| row);
+        if let Some(first) = moved.next() {
+            let last = moved.next_back().unwrap_or(first);
+            let area = Rect::new(
+                Pos::new(region.min.col, first),
+                Pos::new(region.max.col, last),
+            );
+            self.moves
+                .push((next.id, super::clipboard::CellMove::Sorted(area)));
         }
         self.tables[i] = next;
         for (j, changes) in changes.into_iter().enumerate().filter(|(j, _)| *j != i) {

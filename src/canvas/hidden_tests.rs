@@ -111,6 +111,8 @@ fn nothing_done_to_a_selection_reaches_what_is_hidden() {
     w.shortcut('f');
     w.keys("Retail\n");
     assert_ne!(w.rt.state.project().active.1, pos("A3"));
+    // The first Escape ends the earlier copy; the next closes Find.
+    w.press(Key::Escape);
     w.press(Key::Escape);
     // A chart and an exported file have what can be seen.
     let text = w.rt.state.project().table_text(0, ',');

@@ -1429,15 +1429,33 @@ fn table(
                 .inert()
         };
         if let Some(r) = range {
-            let mut mark = overlay(r).border(2.0, color);
+            let waiting = s.copied_range(i) == Some(r);
+            let mut mark = overlay(r);
+            if !waiting {
+                mark = mark.border(2.0, color);
+            }
             if !r.is_single() {
                 mark = mark.fill(color.alpha(if t.dark { 0.17 } else { 0.09 }));
-                body = body.child(overlay(Rect::cell(project.active.1)).border(1.5, color));
+                let active = overlay(Rect::cell(project.active.1));
+                body = body.child(if waiting {
+                    active.fill(color.alpha(if t.dark { 0.13 } else { 0.07 }))
+                } else {
+                    active.border(1.5, color)
+                });
             }
             body = body.child(mark);
             if let Some(to) = s.filling().filter(|&to| to != r) {
                 body = body.child(overlay(to).border(1.5, color.alpha(0.6)));
             }
+        }
+        if let Some(r) = s.copied_range(i) {
+            body = body.child(
+                overlay(r)
+                    .key(format!("table-{i}-copied-{}-{}", cols.start, lines.start))
+                    .border(2.0, color)
+                    .border_dash(4.0, 3.0)
+                    .looping(rune::LoopSpec::dash_phase(1.0)),
+            );
         }
         for &(r, ink) in &highlights {
             body = body.child(

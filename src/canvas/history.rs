@@ -3,7 +3,7 @@
 //! a step shares the cell blocks that did not change.
 
 use super::google::Auto;
-use super::{Canvas, Project, Table, charts::Chart, count, layout::GRID_ZOOM};
+use super::{Canvas, Project, Table, charts::Chart, clipboard::CellMove, count, layout::GRID_ZOOM};
 use crate::engine::Pos;
 use rune::{LiveRegion, Tx};
 use std::collections::{HashSet, VecDeque};
@@ -49,6 +49,9 @@ struct State {
     current: Uuid,
 }
 
+/// Which cells of which table of which canvas changed places.
+type Moves = Vec<(Uuid, Uuid, CellMove)>;
+
 struct Step {
     before: State,
     after: State,
@@ -59,6 +62,7 @@ struct Step {
     reorder: bool,
     script: Option<String>,
     name: Option<String>,
+    moves: Moves,
 }
 
 #[derive(Default)]
@@ -70,7 +74,7 @@ pub(super) struct History {
     // Canvases undo took away, kept whole in case redo brings them back.
     parked: Vec<Project>,
     pub(super) reorder: bool,
-    group: Option<(State, String)>,
+    group: Option<(State, String, Moves)>,
 }
 
 impl History {
@@ -408,10 +412,15 @@ impl Canvas {
     }
 
     fn record_step(&mut self, merge: bool) -> bool {
-        self.check_cut();
         if !self.settled() {
             return false;
         }
+        let moves: Moves = self
+            .projects
+            .iter()
+            .flat_map(|p| p.moves.iter().map(|&(id, edit)| (p.id, id, edit)))
+            .collect();
+        self.check_cut();
         let reorder = std::mem::take(&mut self.history.reorder);
         let mut after = self.state();
         let moved = self.push_aside(&after);
@@ -424,7 +433,9 @@ impl Canvas {
         let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
             return false;
         };
-        if self.history.group.is_some() {
+        self.check_cut_cells(None);
+        if let Some((.., earlier)) = &mut self.history.group {
+            earlier.extend(moves);
             return moved;
         }
         let at = after.changed(&before);
@@ -442,6 +453,7 @@ impl Canvas {
             reorder,
             script: None,
             name,
+            moves,
         });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
@@ -453,19 +465,19 @@ impl Canvas {
 
     pub(super) fn begin_script_step(&mut self, name: String) {
         self.record();
-        self.history.group = Some((self.state(), name));
+        self.history.group = Some((self.state(), name, vec![]));
     }
 
     pub(super) fn script_changed(&self) -> bool {
         self.history
             .group
             .as_ref()
-            .is_some_and(|(before, _)| !self.state().same_values(before))
+            .is_some_and(|(before, ..)| !self.state().same_values(before))
     }
 
     pub(super) fn end_script_step(&mut self, keep: bool, tx: &mut Tx) {
         self.record();
-        let Some((before, name)) = self.history.group.take() else {
+        let Some((before, name, moves)) = self.history.group.take() else {
             return;
         };
         let after = self.state();
@@ -485,6 +497,7 @@ impl Canvas {
                 reorder: false,
                 name: Some(format!("Script “{name}”")),
                 script: Some(name),
+                moves,
             });
             if self.history.undo.len() > LIMIT {
                 self.history.undo.pop_front();
@@ -569,6 +582,16 @@ impl Canvas {
             );
             return;
         };
+        if redo {
+            self.check_cut_moves(step.moves.iter().copied());
+        } else {
+            self.check_cut_moves(
+                step.moves
+                    .iter()
+                    .rev()
+                    .map(|&(p, t, edit)| (p, t, edit.inverse())),
+            );
+        }
         self.go_to(
             if redo { &step.after } else { &step.before },
             step.at,
@@ -601,15 +624,7 @@ impl Canvas {
         tx.instant();
     }
 
-    fn table_ids(&self) -> Vec<Uuid> {
-        self.projects
-            .iter()
-            .flat_map(|p| std::iter::once(p.id).chain(p.tables.iter().map(|t| t.id)))
-            .collect()
-    }
-
     fn go_to(&mut self, to: &State, at: Uuid, reorder: bool) {
-        let (tables, size) = (self.table_ids(), self.clip_size());
         // Move canvases whole, so one that returns keeps its link and its place on screen.
         for i in (0..self.projects.len()).rev() {
             let id = self.projects[i].id;
@@ -648,11 +663,8 @@ impl Canvas {
             .min(self.projects.len() - 1);
         self.projects[self.current].ensure_calculated();
 
-        // Copied cells can be pasted again, unless the table numbers they hold have moved.
-        if self.table_ids() != tables {
-            self.clip = None;
-        }
-        self.lose_cut(size);
+        self.check_cut();
+        self.check_cut_cells(reorder.then_some(at));
         self.chart_data = None;
         self.picking = None;
         self.tab_run = None;

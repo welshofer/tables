@@ -151,11 +151,17 @@ impl Plot<'_> {
         let (least, most) = ends.fold((0.0_f64, 0.0_f64), |(least, most), n| {
             (least.min(n), most.max(n))
         });
-        let left = if horizontal {
+        let label_left = if chart.axis_titles[1].is_some() {
+            28.0
+        } else {
+            4.0
+        };
+        let left = (if horizontal {
             (w * 0.21).clamp(74.0, 150.0)
         } else {
             62.0 * zoom
-        };
+        }) + label_left
+            - 4.0;
         let right = if horizontal {
             // The longest bar has its value behind it as well.
             let room = if chart.values && !stacked { 24.0 } else { 0.0 };
@@ -164,7 +170,13 @@ impl Plot<'_> {
             (w * 0.038).clamp(14.0, 32.0)
         };
         let top = legend_end + (h * 0.065).clamp(12.0, 26.0);
-        let bottom = h - (h * 0.154).clamp(35.0, 56.0);
+        let bottom = h
+            - (h * 0.154).clamp(35.0, 56.0)
+            - if chart.axis_titles[0].is_some() {
+                22.0
+            } else {
+                0.0
+            };
         let width = w - left - right;
         let height = bottom - top;
 
@@ -190,8 +202,8 @@ impl Plot<'_> {
         };
         let y_label = |label: String, y| {
             axis_label(label)
-                .absolute(4.0, y - 8.0 * zoom)
-                .size(left - 12.0, 16.0 * zoom)
+                .absolute(label_left, y - 8.0 * zoom)
+                .size(left - label_left - 8.0, 16.0 * zoom)
                 .align(Align::End)
         };
         let x_label = |label: String, x: f32, space: f32| {
@@ -206,8 +218,16 @@ impl Plot<'_> {
         } else {
             (height, 36.0, 18.0)
         };
+        let original = axis
+            + if horizontal {
+                label_left - 4.0
+            } else if chart.axis_titles[0].is_some() {
+                22.0
+            } else {
+                0.0
+            };
         let steps = chart.steps.map_or_else(
-            || (axis / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
+            || (original / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
             usize::from,
         );
         let values: Vec<_> = (0..=steps)
@@ -217,7 +237,11 @@ impl Plot<'_> {
             })
             .chain(std::iter::once(0.0))
             .collect();
-        let room = if horizontal { 54.0 * zoom } else { left - 12.0 };
+        let room = if horizontal {
+            54.0 * zoom
+        } else {
+            left - label_left - 8.0
+        };
         let axis_labels =
             super::ticks::currency(&values, self.unit, room, 11.0 * zoom).or_else(|| {
                 bounds.iter().any(Option::is_some).then(|| {
@@ -247,7 +271,12 @@ impl Plot<'_> {
             let fraction = step as f64 / steps as f64;
             let n = low * (1.0 - fraction) + high * fraction;
             let at = position(n);
-            let near_zero = low <= 0.0 && high >= 0.0 && (at - baseline).abs() < clearance * zoom;
+            let distance = if chart.steps.is_none() {
+                (n.abs() / (high - low) * original as f64) as f32
+            } else {
+                (at - baseline).abs()
+            };
+            let near_zero = low <= 0.0 && high >= 0.0 && distance < clearance * zoom;
             if near_zero && chart.steps.is_none() {
                 continue;
             }
@@ -462,6 +491,7 @@ impl Plot<'_> {
                 marks.push(mark.label(label.clone()).help(label));
             }
         }
+        card = super::titles::draw(card, chart, t, i, [left, top, width, height]);
         let lines = line.then(|| {
             canvas(lines)
                 .key(format!("chart-{i}-lines"))

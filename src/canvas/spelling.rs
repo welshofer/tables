@@ -102,6 +102,7 @@ impl Canvas {
                     Rename::Table(i) => p.tables.get(i)?.id,
                     Rename::Chart(i) => p.charts.get(i)?.id,
                     Rename::Axis(..) => return None,
+                    Rename::AxisTitle(id, _) => id,
                 };
                 Some((&self.title, id, None))
             }),

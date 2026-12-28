@@ -545,7 +545,10 @@ impl Canvas {
     }
 
     pub(super) fn undo(&mut self, redo: bool, tx: &mut Tx) {
-        if matches!(self.renaming, Some(super::Rename::Axis(..))) {
+        if matches!(
+            self.renaming,
+            Some(super::Rename::Axis(..) | super::Rename::AxisTitle(..))
+        ) {
             self.end_rename(false);
             tx.blur();
             tx.instant();

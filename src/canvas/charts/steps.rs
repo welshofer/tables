@@ -22,6 +22,9 @@ impl Canvas {
                     .map_or_else(|| "Automatic".to_owned(), |n| n.to_string());
                 menu = menu.item(PopupItem::new(key, format!("{}: {value}…", side.title())));
             }
+            menu = menu
+                .item(PopupItem::new("x-title", "X Axis Title…"))
+                .item(PopupItem::new("y-title", "Y Axis Title…"));
             menu = menu.separator();
         }
         let menu = (2..=16).fold(
@@ -51,6 +54,12 @@ impl Canvas {
                 {
                     s.notice = Some("This chart changed. Open its menu again.");
                     tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                    return;
+                }
+                if matches!(picked, "x-title" | "y-title") {
+                    if s.axis_chart(id).is_some() {
+                        s.rename(Rename::AxisTitle(id, picked == "y-title"), tx);
+                    }
                     return;
                 }
                 if let Some(side) = match picked {
@@ -93,11 +102,19 @@ pub(super) fn control(s: &Canvas, chart: &Chart, t: &Theme) -> El {
             .placeholder("Automatic", t.muted)
             .help("Leave empty for Automatic. Press Return to finish or Escape to cancel.");
     }
+    if let Some(target @ Rename::AxisTitle(id, _)) = s.renaming
+        && id == chart.id
+    {
+        return crate::canvas::view::name_field(s, t, target)
+            .font(font(12.0, 400.0))
+            .placeholder("None", t.muted)
+            .help("Leave empty to remove the title. Press Return to finish or Escape to cancel.");
+    }
     let steps = chart
         .steps
         .map_or_else(|| "Automatic".into(), |n| n.to_string());
     let fixed = bounds::supported(chart.kind) && chart.bounds.iter().any(Option::is_some);
-    let value = if fixed {
+    let value = if fixed || chart.axis_titles.iter().any(Option::is_some) {
         "Custom".to_owned()
     } else {
         steps.clone()

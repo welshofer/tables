@@ -47,6 +47,9 @@ impl Canvas {
                 s.switch_project(p, tx);
             }
             if picked == "delete" {
+                if matches!(s.renaming, Some(Rename::AxisTitle(id, _)) if id == chart) {
+                    s.end_rename(false);
+                }
                 s.select_chart(i, tx);
             } else if !super::super::layers::named(picked) || s.project().chart != Some(i) {
                 s.open_object(project, chart, true, tx);
@@ -79,7 +82,10 @@ impl Canvas {
             self.switch_project(p, tx);
         }
         if chart {
-            if self.project().chart != Some(i) || self.wording.is_none() {
+            if self.project().chart != Some(i)
+                || (self.wording.is_none()
+                    && !matches!(self.renaming, Some(Rename::AxisTitle(chart, _)) if chart == id))
+            {
                 self.open_object(project, id, true, tx);
             }
             self.chart_menu(project, id, format!("chart-{i}"), tx);

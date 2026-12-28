@@ -139,7 +139,22 @@ impl Plot<'_> {
             (el(), 34.0)
         };
         let mut card = card.child(legend);
-        let (left, right, top, bottom) = (64.0, w - 39.0, end + 16.0, h - 38.0);
+        let label_left = if chart.axis_titles[1].is_some() {
+            28.0
+        } else {
+            4.0
+        };
+        let (left, right, top, bottom) = (
+            60.0 + label_left,
+            w - 39.0,
+            end + 16.0,
+            h - 38.0
+                - if chart.axis_titles[0].is_some() {
+                    22.0
+                } else {
+                    0.0
+                },
+        );
         let (width, height) = (right - left, bottom - top);
         let extent = |(low, high): (f64, f64), n: f64| (low.min(n), high.max(n));
         let empty = (f64::INFINITY, f64::NEG_INFINITY);
@@ -169,8 +184,16 @@ impl Plot<'_> {
             })
             .reduce(super::temporal::common)
             .unwrap();
-        let xsteps = (width / 112.0).floor().clamp(1.0, 16.0) as usize;
-        let ysteps = (height / 36.0).round().clamp(2.0, 16.0) as usize;
+        let xsteps = ((width + label_left - 4.0) / 112.0)
+            .floor()
+            .clamp(1.0, 16.0) as usize;
+        let original = height
+            + if chart.axis_titles[0].is_some() {
+                22.0
+            } else {
+                0.0
+            };
+        let ysteps = (original / 36.0).round().clamp(2.0, 16.0) as usize;
         let xlabels = super::temporal::Labels::new(xunit, xlow, xhigh);
         let ylabels = super::temporal::Labels::new(self.unit, ylow, yhigh);
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
@@ -202,20 +225,21 @@ impl Plot<'_> {
                 },
             );
         let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
-        let ymoney = super::ticks::currency(&yticks, self.unit, left - 12.0, 11.0).or_else(|| {
-            bounded.then(|| {
-                let labels: Vec<_> = yticks
-                    .iter()
-                    .map(|&n| {
-                        ylabels
-                            .date(n)
-                            .unwrap_or_else(|| super::ticks::precise(n, self.unit))
-                    })
-                    .collect();
-                let size = super::ticks::fit(&labels, left - 12.0, 11.0);
-                (labels, size)
-            })
-        });
+        let ymoney = super::ticks::currency(&yticks, self.unit, left - label_left - 8.0, 11.0)
+            .or_else(|| {
+                bounded.then(|| {
+                    let labels: Vec<_> = yticks
+                        .iter()
+                        .map(|&n| {
+                            ylabels
+                                .date(n)
+                                .unwrap_or_else(|| super::ticks::precise(n, self.unit))
+                        })
+                        .collect();
+                    let size = super::ticks::fit(&labels, left - label_left - 8.0, 11.0);
+                    (labels, size)
+                })
+            });
         let label = |name: String| {
             text(name.clone())
                 .help(name)
@@ -286,8 +310,8 @@ impl Plot<'_> {
                 )
                 .font(font(ymoney.as_ref().map_or(11.0, |(_, size)| *size), 450.0))
                 .key(format!("chart-{i}-tick-{k}"))
-                .absolute(4.0, at - 8.0)
-                .size(left - 12.0, 16.0)
+                .absolute(label_left, at - 8.0)
+                .size(left - label_left - 8.0, 16.0)
                 .align(Align::End),
             );
         }
@@ -323,6 +347,7 @@ impl Plot<'_> {
                 );
             }
         }
+        card = super::titles::draw(card, chart, t, i, [left, top, width, height]);
         if bounded {
             card.child(super::bounds::clip(
                 points,

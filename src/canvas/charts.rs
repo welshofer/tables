@@ -11,6 +11,7 @@ mod scatter;
 mod steps;
 mod temporal;
 mod ticks;
+mod titles;
 pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At};
@@ -82,6 +83,7 @@ pub(super) struct Chart {
     pub(super) grid_lines: bool,
     pub(super) steps: Option<u8>,
     pub(super) bounds: [Option<f64>; 2],
+    pub(super) axis_titles: [Option<String>; 2],
     /// Every mark has its value beside it.
     pub(super) values: bool,
 }
@@ -106,6 +108,7 @@ impl Chart {
             grid_lines: true,
             steps: None,
             bounds: [None; 2],
+            axis_titles: [None, None],
             values: false,
         }
     }
@@ -139,6 +142,7 @@ impl Chart {
             grid_lines,
             steps,
             bounds,
+            axis_titles,
             values,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
@@ -153,6 +157,7 @@ impl Chart {
             && *grid_lines == other.grid_lines
             && *steps == other.steps
             && *bounds == other.bounds
+            && *axis_titles == other.axis_titles
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -171,6 +176,7 @@ impl Clone for Chart {
         Self {
             position: Live::new(self.position.get()),
             title: self.title.clone(),
+            axis_titles: self.axis_titles.clone(),
             ..*self
         }
     }
@@ -384,8 +390,8 @@ impl Canvas {
         if self.refuse_locked(self.project().locked_selection(), tx) {
             return;
         }
-        // Undo brings back what was typed until now.
-        self.end_rename(true);
+        // Axis titles are canceled; other edits are kept for Undo.
+        self.end_rename(!matches!(self.renaming, Some(Rename::AxisTitle(..))));
         self.end_text();
         self.chart_data = None;
         let p = self.project_mut();
@@ -899,7 +905,11 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
         .child(button(t, "chart-apply", "Done", t.accent).on_press(Canvas::apply_chart))
     } else {
         base.child(button(t, "chart-edit", "Edit Data", t.accent).on_press(Canvas::edit_chart))
-            .child(button(t, "chart-delete", "Remove", t.danger).on_press(Canvas::remove_chart))
+            .child(
+                button(t, "chart-delete", "Remove", t.danger)
+                    .preserve_focus_on_press(matches!(s.renaming, Some(Rename::AxisTitle(..))))
+                    .on_press(Canvas::remove_chart),
+            )
     }
 }
 
@@ -951,6 +961,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(
                 button(t, "chart-inspector-delete", "Remove Chart", t.danger)
+                    .preserve_focus_on_press(matches!(s.renaming, Some(Rename::AxisTitle(..))))
                     .on_press(Canvas::remove_chart),
             );
     }

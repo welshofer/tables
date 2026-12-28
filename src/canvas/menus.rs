@@ -204,6 +204,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Plain Text", "text", ""),
             Do("Checkbox", "checkbox", ""),
             Do("Star Rating", "rating", ""),
+            Do("Stepper", "stepper", ""),
             Do("Pop-Up Menu", "choices", ""),
             Line,
             Do("Highlight Cells…", "highlight", ""),
@@ -649,7 +650,8 @@ impl Canvas {
         let words = p.words();
         let style = words.map_or_else(|| p.style(), |i| p.charts[i].style);
         let menu = matches!(style.format, Format::Menu(_));
-        let format = |f| Some(cells && !menu && p.results.format(i, pos) == f);
+        let format =
+            |f| Some(cells && !menu && style.control.is_none() && p.results.format(i, pos) == f);
         let align = |a| {
             let cell = || view::alignment(style.align, &p.results.value(i, pos));
             let words = words.map(|_| style.align.unwrap_or(HAlign::Left));
@@ -677,6 +679,12 @@ impl Canvas {
             "text" => format(Format::Text),
             "checkbox" => format(Format::Checkbox),
             "rating" => format(Format::Rating),
+            "stepper" => Some(
+                cells
+                    && style
+                        .control
+                        .is_some_and(|c| c.kind() == crate::engine::NumericKind::Stepper),
+            ),
             "fraction" => Some(cells && formats::is(p.results.format(i, pos), id)),
             "numerals" => Some(
                 cells && crate::engine::numeral::Numeral::of(p.results.format(i, pos)).is_some(),
@@ -1014,6 +1022,7 @@ impl Canvas {
             "wrap" | "top" | "middle" | "bottom" | "rating" | "fraction" => self.format(id, tx),
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),
+            "stepper" => self.add_stepper(tx),
             "bold" | "italic" | "underline" | "strike" | "bigger" | "smaller" | "left"
             | "center" | "right" | "auto" | "number" | "currency" | "percent" | "date" | "text"
             | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),

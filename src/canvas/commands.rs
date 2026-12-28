@@ -563,6 +563,13 @@ impl Canvas {
                         style.format = format;
                     }
                     change(style);
+                    if matches!(
+                        id,
+                        "auto" | "number" | "currency" | "percent" | "date" | "text" | "rating"
+                    ) || id.starts_with("pattern:")
+                    {
+                        style.control = None;
+                    }
                 },
                 tx,
             );

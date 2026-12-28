@@ -1425,7 +1425,7 @@ pub(super) fn changes_cells(id: &str) -> bool {
     if id == "transpose-table" {
         return true;
     }
-    if matches!(id, "paste-transposed" | "paste-formats") {
+    if matches!(id, "paste-transposed" | "paste-formats" | "stepper") {
         return true;
     }
     CHANGES.split(' ').any(|change| change == id)

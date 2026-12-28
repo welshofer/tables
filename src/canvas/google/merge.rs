@@ -283,6 +283,12 @@ fn merge(
             decimals,
             ..h.1
         };
+        if matches!(
+            format,
+            Format::Text | Format::Checkbox | Format::Rating | Format::Menu(_)
+        ) {
+            style.control = None;
+        }
         for look in changed(&b.1, &g.1) {
             if look.same(&h.1, &b.1) {
                 look.copy(&g.1, &mut style);

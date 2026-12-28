@@ -34,6 +34,7 @@ mod menus;
 mod moving;
 mod names;
 mod notes;
+mod numbers;
 mod numerals;
 mod object_keys;
 mod objects;
@@ -521,6 +522,7 @@ struct Canvas {
     captioning: Option<captions::Draft>,
     sizing: Option<dimensions::Draft>,
     size_inputs: [TextEdit; 2],
+    number_open: Option<(Uuid, Uuid, Pos)>,
     wording: Option<charts::words::Draft>,
     ranging: Option<pivot::options::Draft>,
     /// What Copy Style took.
@@ -641,6 +643,7 @@ impl Canvas {
             captioning: None,
             sizing: None,
             size_inputs: [0, 1].map(|_| TextEdit::new("")),
+            number_open: None,
             wording: None,
             ranging: None,
             look: None,
@@ -982,6 +985,7 @@ impl Canvas {
     }
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
+        self.number_open = None;
         self.completion = Default::default();
         self.end_caption(commit);
         self.end_size(commit, tx);
@@ -1029,7 +1033,7 @@ impl Canvas {
     }
 
     fn command_blocked(&self) -> bool {
-        self.busy() || self.find.visible
+        self.busy() || self.pressing || self.panning || self.find.visible
     }
 
     /// Whether someone is naming, dragging or choosing something.
@@ -1111,6 +1115,13 @@ impl Canvas {
         }
         if self.editing.is_some() || tx.text_focused() {
             return false;
+        }
+        if tx
+            .focused()
+            .is_none_or(|key| key == "canvas" || key.starts_with("table-"))
+            && self.number_key(ev, tx)
+        {
+            return true;
         }
         if (ev.key == Key::Enter || matches!(&ev.key, Key::Text(text) if text == " "))
             && let Some(group) = match tx.focused() {

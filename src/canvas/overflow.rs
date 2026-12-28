@@ -34,14 +34,20 @@ pub(super) fn fit(
 ) -> Fit {
     let sheet = &p.tables[i].sheet;
     let own = sheet.width(at.col);
+    let padding = PADDING
+        + if style.control.is_some() && p.active == (i, at) {
+            26.0
+        } else {
+            0.0
+        };
     let need = styled_width(shown, style);
-    if need <= own - PADDING {
+    if need <= own - padding {
         return Fit::Whole;
     }
     if let Value::Num(n) = value {
         let format = p.results.format(i, at);
         let width = |s: &str| styled_width(s, style);
-        let short = squeeze(*n, format, style.decimals, own - PADDING, width);
+        let short = squeeze(*n, format, style.decimals, own - padding, width);
         return match short == shown {
             true => Fit::Whole,
             false => Fit::Short(short),
@@ -54,7 +60,10 @@ pub(super) fn fit(
         }
         let at = Pos::new(c, at.row);
         let blank = sheet.input(at).is_empty() && p.results.value(i, at) == Value::Empty;
-        blank && busy != Some(at) && !controls::known(sheet.style(at).format)
+        blank
+            && busy != Some(at)
+            && !controls::known(sheet.style(at).format)
+            && sheet.style(at).control.is_none()
     };
     let side = alignment(style.align, value);
     if side == HAlign::Center || matches!(style.format, Format::Menu(_)) {

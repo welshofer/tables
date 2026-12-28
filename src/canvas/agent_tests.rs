@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
@@ -632,6 +633,28 @@ fn numeral_system_formats_validate_agent_options_and_keep_numeric_replies() {
         .unwrap();
     assert_eq!(read["rows"], json!([[35]]));
     assert!(read.to_string().contains("[base:36:3:minus]0"));
+}
+
+#[test]
+fn tb4a_agents_read_stepper_numbers_and_keep_controls_when_changing_the_look() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("7\n");
+    w.rt.click("table-0-B2");
+    w.act("stepper");
+    let args = json!({"table": "Revenue", "range": "B2", "plain": true, "styles": true});
+    let read = w.agent("read_table", args).unwrap();
+    assert_eq!(read["rows"][0][0], 7);
+    assert_eq!(read["styles"]["B2"]["control"]["kind"], "Stepper");
+    let args = json!({"table": "Revenue", "range": "B2", "clear": true, "bold": true});
+    w.agent("format_cells", args).unwrap();
+    let style = w.rt.state.project().tables[0].sheet.style(B2);
+    assert!(style.control.is_some());
+    let args = json!({"table": "Revenue", "range": "B2", "format": "Text"});
+    assert!(w.agent("format_cells", args).is_err());
+    let args = json!({"table": "Revenue", "range": "B2", "control": null, "bold": false});
+    assert!(w.agent("format_cells", args).is_err());
+    assert_eq!(w.rt.state.project().results.value(0, B2), Value::Num(7.0));
 }
 
 #[test]

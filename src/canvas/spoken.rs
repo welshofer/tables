@@ -46,7 +46,12 @@ impl Project {
         } else {
             ""
         };
-        format!("{p}, {shown}{formula}{link}{note}")
+        let control = if sheet.style(p).control.is_some() {
+            ", stepper"
+        } else {
+            ""
+        };
+        format!("{p}, {shown}{formula}{link}{note}{control}")
     }
 
     /// `Column B, Sales`

@@ -178,10 +178,10 @@ pub(super) fn button(s: &Canvas, t: &Theme) -> El {
         return button
             .disabled(true)
             .opacity(0.6)
-            .help("Change the cell format from Text to use formulas");
+            .help("Change the cell format from Plain Text to use formulas.");
     }
     button
-        .help("Search and insert a function")
+        .help("Search for a function and insert it.")
         .cursor(Cursor::Pointer)
         .hover(t.hover)
         .press(t.press)
@@ -288,7 +288,7 @@ pub(super) fn browser(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     let hits = browser.results();
     let search = text_input(&browser.search, font(13.0, 400.0))
         .key("function-search")
-        .label("Search functions")
+        .label("Search Functions")
         .active_descendant(
             hits.get(browser.selected)
                 .map_or_else(String::new, |f| format!("function-{}", f.name)),
@@ -322,7 +322,7 @@ pub(super) fn browser(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         });
     if hits.is_empty() {
         list = list.child(
-            text("No matching functions")
+            text("No functions match this search.")
                 .w_full()
                 .mt(24.0)
                 .align(Align::Center)

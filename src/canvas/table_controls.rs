@@ -233,7 +233,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         .children(own.then(|| {
             toggle(
                 "table-header",
-                "Header row",
+                "Header Row",
                 |t| t.sheet.header,
                 |t, on| t.sheet.header = on,
             )
@@ -241,7 +241,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         .children(own.then(|| {
             toggle(
                 "table-header-col",
-                "Header column",
+                "Header Column",
                 |t| t.header_col,
                 |t, on| t.header_col = on,
             )
@@ -259,7 +259,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
         }))
         .child(toggle(
             "table-banded",
-            "Alternating rows",
+            "Alternating Rows",
             |t| t.banded,
             |t, on| t.banded = on,
         ))

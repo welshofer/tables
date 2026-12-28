@@ -439,7 +439,7 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
     let of: fn(&mut Canvas) -> &mut Draft = |s| &mut s.draft;
     let [choose, fields] = s
         .draft
-        .fields(t, "rule", "Highlight cells", of, Canvas::add_rule);
+        .fields(t, "rule", "Highlight Cells", of, Canvas::add_rule);
     let tints = [
         Tint::Red,
         Tint::Orange,

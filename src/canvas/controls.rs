@@ -377,7 +377,7 @@ pub(super) fn list(s: &Canvas, own: Pattern, t: &Theme) -> El {
     });
     let field = text_input(&s.choice, font(12.0, 400.0))
         .key("choice-new")
-        .label("Add a choice")
+        .label("Add Choice")
         .placeholder("Add a choice", t.muted)
         .single_line()
         .align_y(Align::Center)

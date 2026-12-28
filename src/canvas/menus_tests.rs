@@ -1,4 +1,108 @@
 use super::*;
+
+#[test]
+fn polish_wording_searches_show_complete_sentences_without_changing_selection() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    let active = w.rt.state.project().active;
+    w.rt.click("canvas-search");
+    w.keys("A name that is not here");
+    let all = w.rt.elements();
+    let empty = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("sidebar-empty-search"))
+        .unwrap();
+    assert_eq!(empty.text.as_deref(), Some("Nothing matches this search."));
+    assert!(!empty.text_cut);
+    w.rt.click("clear-search");
+    assert_eq!(w.rt.state.project().active, active);
+    w.shortcut('f');
+    w.keys("A name that is not here\n");
+    let all = w.rt.elements();
+    let count = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("find-count"))
+        .unwrap();
+    assert_eq!(count.text.as_deref(), Some("No matches found."));
+    assert_eq!(w.rt.state.project().active, active);
+}
+
+#[test]
+fn polish_wording_filtered_rows_read_in_full_in_a_one_column_table() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.sheet = Sheet::default();
+        (t.cols, t.rows, t.sheet.header) = (1, 2, false);
+        t.sheet.enter(Pos::new(0, 0), "10");
+        t.sheet.enter(Pos::new(0, 1), "20");
+        p.active = (0, Pos::new(0, 0));
+        p.far = None;
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.run("fit-columns");
+    assert!(w.rt.state.project().tables[0].sheet.width(0) < 50.0);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.keep_rows(
+            0,
+            0,
+            Some(filters::Keep::Rule(rules::Test::More, vec!["30".into()])),
+        );
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let all = w.rt.elements();
+    let empty = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("table-0-empty-filter"))
+        .unwrap();
+    assert_eq!(empty.text.as_deref(), Some("No rows match."));
+    assert!(!empty.text_cut);
+    let [_, height] = empty.text_size.unwrap();
+    assert!(
+        height <= empty.visible[3] + 0.5,
+        "{height} exceeds {:?}",
+        empty.visible
+    );
+    w.run("filter-clear");
+    assert!(w.rt.find("table-0-A2").is_some());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 1)),
+        "20"
+    );
+}
+
+#[test]
+fn polish_wording_empty_paste_is_plain_and_spoken_once_for_cells_and_tables() {
+    for key in ["table-0-B2", "table-0-title"] {
+        let mut w = Window::open();
+        w.rt.set_system_screen_reader(true);
+        w.rt.click(key);
+        let before = w.rt.state.project().tables[0].sheet.clone();
+        let _ = w.rt.take_announcements();
+        if key == "table-0-B2" {
+            w.run("paste-values");
+        } else {
+            w.rt.update(|s, tx| s.paste("", tx));
+        }
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.notice, Some("There’s no text to paste."));
+        let said = w.rt.take_announcements();
+        assert_eq!(
+            said.iter()
+                .filter(|s| s.0 == "There’s no text to paste.")
+                .count(),
+            1
+        );
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(B2),
+            before.input(B2)
+        );
+    }
+}
 use crate::engine::{Cell, Value};
 use rune::MenuItem;
 

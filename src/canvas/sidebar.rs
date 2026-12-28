@@ -64,7 +64,8 @@ pub(super) fn sidebar(s: &Canvas, t: &Theme, lights: f32) -> El {
     let mut matches = matching(s).peekable();
     if matches.peek().is_none() {
         list = list.child(
-            text("No matches")
+            text("Nothing matches this search.")
+                .key("sidebar-empty-search")
                 .font(font(13.0, 400.0))
                 .color(t.muted)
                 .align(Align::Center)
@@ -292,7 +293,7 @@ fn search(s: &Canvas, t: &Theme) -> El {
     search.child(
         el().key("clear-search")
             .role("button")
-            .label("Clear search")
+            .label("Clear Search")
             .size(18.0, 18.0)
             .center()
             .radius(9.0)

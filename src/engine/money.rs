@@ -141,10 +141,13 @@ fn both_ways(mut amounts: impl Iterator<Item = f64> + Clone) -> Res<()> {
 }
 
 /// Cost, salvage value, life and period of something that loses value.
-fn asset(a: &Args<'_, '_>) -> Res<[f64; 4]> {
+fn asset(a: &Args<'_, '_>, extra: u32) -> Res<[f64; 4]> {
     let asset = [a.num(0)?, a.num(1)?, a.num(2)?, a.num(3)?];
     let [cost, salvage, life, period] = asset;
-    let fits = cost >= 0.0 && salvage >= 0.0 && (1.0..=life.ceil()).contains(&period);
+    let fits = cost >= 0.0
+        && salvage >= 0.0
+        && life > 0.0
+        && (1.0..=life.ceil() + f64::from(extra)).contains(&period);
     (fits && life <= 1e5).then_some(asset).ok_or(ErrorKind::Num)
 }
 
@@ -231,7 +234,14 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
             })
         })(),
         "CUMIPMT" | "CUMPRINC" => (|| {
-            let plan = loan(1, 2, 0.0, a.num_or(5, 0.0)? != 0.0)?;
+            let timing = a.num_or(5, 0.0)?;
+            if timing != 0.0 && timing != 1.0 {
+                return Err(ErrorKind::Num);
+            }
+            let plan = loan(1, 2, 0.0, timing == 1.0)?;
+            if plan.rate <= 0.0 || plan.now <= 0.0 {
+                return Err(ErrorKind::Num);
+            }
             let (first, last) = (a.num(3)?.ceil(), a.num(4)?.floor());
             if first < 1.0 || last < first || last > plan.periods || last > 1e5 {
                 return Err(ErrorKind::Num);
@@ -319,28 +329,32 @@ fn run(a: &Args<'_, '_>, name: &str) -> Option<Res<f64>> {
             }
             Ok((a.num(0)? - a.num(1)?) / life)
         })(),
-        "SYD" => asset(a).and_then(|[cost, salvage, life, period]| {
+        "SYD" => asset(a, 0).and_then(|[cost, salvage, life, period]| {
             let left = life - period + 1.0;
             (left >= 0.0)
                 .then_some((cost - salvage) * left * 2.0 / (life * (life + 1.0)))
                 .ok_or(ErrorKind::Num)
         }),
         "DB" => (|| {
-            let ([cost, salvage, life, period], months) = (asset(a)?, a.num_or(4, 12.0)?.trunc());
+            let months = a.num_or(4, 12.0)?.trunc();
+            let [cost, salvage, life, period] = asset(a, u32::from(months < 12.0))?;
             if cost == 0.0 || !(1.0..=12.0).contains(&months) {
                 return Err(ErrorKind::Num);
             }
             let rate = round_half_up(1.0 - (salvage / cost).powf(1.0 / life), 3);
             let mut now = cost * rate * months / 12.0;
             let mut lost = now;
-            for _ in 2..=period as i64 {
+            for current in 2..=period as i64 {
                 now = (cost - lost) * rate;
+                if current as f64 > life.ceil() {
+                    now *= (12.0 - months) / 12.0;
+                }
                 lost += now;
             }
             Ok(now)
         })(),
         "DDB" => (|| {
-            let ([cost, salvage, life, period], factor) = (asset(a)?, a.num_or(4, 2.0)?);
+            let ([cost, salvage, life, period], factor) = (asset(a, 0)?, a.num_or(4, 2.0)?);
             if factor <= 0.0 {
                 return Err(ErrorKind::Num);
             }
@@ -459,7 +473,7 @@ mod tests {
             ("DB(1000000,100000,6,1,7)", "186083.333333"),
             ("DB(1000000,100000,6,2,7)", "259639.416667"),
             ("DB(1000000,100000,6,6,7)", "55841.756736"),
-            ("DB(1000000,100000,6,7,7)", "#NUM!"),
+            ("DB(1000000,100000,6,7,7)", "15845.098474"),
             ("DDB(2400,300,3650,1)", "1.315068"),
             ("DDB(2400,300,10,2,1.5)", "306.000000"),
             ("DDB(2400,300,10,10)", "22.122547"),

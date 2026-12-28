@@ -380,6 +380,10 @@ Chart size, position, type and series selection autosave with the canvas. Charts
 
 ### Linked formulas
 
+`SEARCH` ignores case and accepts `?` for one character and `*` for any run; use `~?`, `~*` or `~~` for those characters themselves. `FIND` remains literal and case-sensitive. Both report positions in the original text.
+
+`CUMIPMT` and `CUMPRINC` need a positive rate and principal; timing is 0 for payments at the end or 1 at the start. `DB` includes the final part of the year when the first year is partial: `=DB(1000000,100000,6,7,7)` is 15,845.10.
+
 In Tables Canvas, **DURATION** combines optional weeks, days, hours, minutes, seconds and milliseconds, without wrapping after 24 hours. **DUR2DAYS**, **DUR2HOURS**, **DUR2MINUTES**, **DUR2SECONDS**, **DUR2MILLISECONDS** and **DUR2WEEKS** return plain numbers; **STRIPDURATION** returns days without duration formatting. Durations use days for arithmetic and export to Excel as calculated values, not financial DURATION formulas; imported financial durations keep their saved values. Classic leaves duration functions unsupported, preserving previously imported formula text instead of interpreting financial durations as elapsed time. They stay local for Google; Classic refuses incompatible financial-duration imports or sends without changing Google’s cells.
 
 **WORKDAY.INTL** and **NETWORKDAYS.INTL** accept weekend codes or a seven-character Monday-first workweek, where 1 means off and 0 means working, plus an optional holiday range. For example, weekend code 7 makes Friday and Saturday days off.

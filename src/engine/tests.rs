@@ -1246,6 +1246,138 @@ fn dates_are_serial_numbers() {
 }
 
 #[test]
+fn fa3_cumulative_payments_require_positive_rate_and_principal() {
+    check(&[
+        ("=CUMIPMT(0,12,100,1,12,0)", "#NUM!"),
+        ("=CUMPRINC(0,12,100,1,12,0)", "#NUM!"),
+        ("=CUMIPMT(-0.01,12,100,1,12,0)", "#NUM!"),
+        ("=CUMPRINC(-0.01,12,100,1,12,0)", "#NUM!"),
+        ("=CUMIPMT(0.01,12,0,1,12,0)", "#NUM!"),
+        ("=CUMPRINC(0.01,12,0,1,12,0)", "#NUM!"),
+        ("=CUMIPMT(0.01,12,-100,1,12,0)", "#NUM!"),
+        ("=CUMPRINC(0.01,12,-100,1,12,0)", "#NUM!"),
+        ("=PMT(0,10,1000)", "-$100.00"),
+    ]);
+}
+
+#[test]
+fn fa3_cumulative_timing_accepts_only_zero_or_one() {
+    check(&[
+        ("=CUMIPMT(0.01,12,100,1,12,2)", "#NUM!"),
+        ("=CUMPRINC(0.01,12,100,1,12,2)", "#NUM!"),
+        ("=CUMIPMT(0.01,12,100,1,12,-1)", "#NUM!"),
+        ("=CUMPRINC(0.01,12,100,1,12,-1)", "#NUM!"),
+        ("=CUMIPMT(0.01,12,100,1,12,0.5)", "#NUM!"),
+        ("=CUMPRINC(0.01,12,100,1,12,0.5)", "#NUM!"),
+        (
+            "=TEXT(CUMIPMT(5%/12,360,200000,1,12,0),\"0.000000\")",
+            "-9932.988261",
+        ),
+        (
+            "=TEXT(CUMPRINC(5%/12,360,200000,1,12),\"0.000000\")",
+            "-2950.730691",
+        ),
+        ("=TEXT(CUMIPMT(0.01,12,100,1,1,1),\"0.000000\")", "0.000000"),
+    ]);
+}
+
+#[test]
+fn fa3_fixed_depreciation_finishes_a_partial_first_year() {
+    check(&[
+        ("=TEXT(DB(1000000,100000,6,7,7),\"0.00\")", "15845.10"),
+        ("=TEXT(DB(1200,120,1,2,3),\"0.00\")", "627.75"),
+        ("=TEXT(DB(1000000,100000,6,1,7),\"0.00\")", "186083.33"),
+        ("=TEXT(DB(1000000,100000,6,2,7),\"0.00\")", "259639.42"),
+        ("=TEXT(DB(1000000,100000,6,6,7),\"0.00\")", "55841.76"),
+        ("=TEXT(DB(1000000,100000,6,6),\"0.00\")", "46722.52"),
+        ("=DB(1000000,100000,6,7)", "#NUM!"),
+        ("=DB(1000000,100000,6,8,7)", "#NUM!"),
+        ("=DB(1200,120,0,1,3)", "#NUM!"),
+        ("=DB(1200,120,1,2,0)", "#NUM!"),
+    ]);
+}
+
+#[test]
+fn fa3_search_matches_wildcards_escapes_and_earliest_positions() {
+    check(&[
+        ("=SEARCH(\"?\",\"cat?\")", "1"),
+        ("=SEARCH(\"c?t\",\"xxCat\")", "3"),
+        ("=SEARCH(\"a*E\",\"xxapple\")", "3"),
+        ("=SEARCH(\"*e\",\"xxapple\")", "1"),
+        ("=SEARCH(\"??b\",\"aaab\")", "2"),
+        ("=SEARCH(\"a**?b\",\"zaXXb\")", "2"),
+        ("=SEARCH(\"~*\",\"x*y\")", "2"),
+        ("=SEARCH(\"~?\",\"why?\")", "4"),
+        ("=SEARCH(\"~~\",\"x~y\")", "2"),
+        ("=SEARCH(\"~\",\"x~y\")", "2"),
+        ("=SEARCH(\"~z\",\"x~z\")", "2"),
+        ("=SEARCH(\"*\",\"\")", "1"),
+        ("=SEARCH(\"*?\",\"\")", "#VALUE!"),
+        ("=SEARCH(\"\",\"\")", "1"),
+        ("=SEARCH(\"*\",\"abc\",3)", "3"),
+        ("=SEARCH(\"a*b\",\"zaaab\",3)", "3"),
+        ("=SEARCH(\"?\",\"abc\",4)", "#VALUE!"),
+        ("=SEARCH(\"\",\"abc\",4)", "#VALUE!"),
+        ("=SEARCH(\"?\",\"abc\",0)", "#VALUE!"),
+        ("=SEARCH(\"a*z\",\"abc\")", "#VALUE!"),
+    ]);
+}
+
+#[test]
+fn fa3_search_counts_characters_and_find_stays_literal() {
+    check(&[
+        ("=SEARCH(\"FÉ\",\"xxCafé\")", "5"),
+        ("=SEARCH(\"ς\",\"ΟΣ\")", "2"),
+        ("=SEARCH(\"Σ\",\"ος\")", "2"),
+        ("=SEARCH(\"Σ\",\"οςσ\")", "2"),
+        ("=SEARCH(\"x\",\"İx\")", "2"),
+        ("=SEARCH(\"i\",\"İx\")", "1"),
+        ("=SEARCH(\"?x\",\"İx\")", "1"),
+        ("=SEARCH(\"É?\",\"xxéx\")", "3"),
+        ("=SEARCH(\"🙂?\",\"é🙂z\")", "2"),
+        ("=FIND(\"🙂\",\"é🙂z\")", "2"),
+        ("=FIND(\"*\",\"ab*cd\")", "3"),
+        ("=FIND(\"?\",\"ab?cd\")", "3"),
+        ("=FIND(\"~?\",\"ab?cd\")", "#VALUE!"),
+        ("=FIND(\"A\",\"a\")", "#VALUE!"),
+    ]);
+}
+
+#[test]
+fn fa3_wildcard_literal_runs_keep_unicode_case_matches() {
+    check(&[
+        ("=SEARCH(\"i\",\"İbrahim\")", "1"),
+        ("=SEARCH(\"i*\",\"İbrahim\")", "1"),
+        ("=SEARCH(\"i?\",\"İx\")", "1"),
+        ("=SEARCH(\"i*\",\"xxİbrahim\")", "3"),
+        ("=SEARCH(\"Straße\",\"STRASSE\")", "1"),
+        ("=SEARCH(\"Straße*\",\"STRASSE 25\")", "1"),
+        ("=SEARCH(\"weiss*\",\"WEIẞ\")", "1"),
+        ("=SEARCH(\"weiẞ*\",\"Weiss\")", "1"),
+        ("=SEARCH(\"weiss\",\"WEIẞ\")", "1"),
+        ("=SEARCH(\"ss?\",\"ẞx\")", "1"),
+        ("=SEARCH(\"~?*\",\"é?xyz\")", "2"),
+    ]);
+}
+
+#[test]
+fn fa3_search_rejects_partial_uppercase_expansions() {
+    check(&[
+        ("=SEARCH(\"s\",\"Weiß\")", "#VALUE!"),
+        ("=SEARCH(\"s\",\"WEIẞ\")", "#VALUE!"),
+        ("=SEARCH(\"s\",\"Großstadt\")", "5"),
+        ("=SEARCH(\"s*\",\"Großstadt\")", "5"),
+        ("=SEARCH(\"ss\",\"Sß\")", "2"),
+        ("=SEARCH(\"ss\",\"ß\")", "1"),
+        ("=SEARCH(\"ss*\",\"Sßx\")", "2"),
+        ("=SEARCH(\"s?\",\"ßx\")", "#VALUE!"),
+        ("=SEARCH(\"ß?\",\"SSx\")", "1"),
+        ("=SEARCH(\"s*\",\"GROẞSTADT\")", "5"),
+        ("=SEARCH(\"ss\",\"Sẞ\")", "2"),
+    ]);
+}
+
+#[test]
 fn loan_functions_match_published_figures() {
     // A 30-year, $400,000 mortgage at 6.5%.
     check(&[

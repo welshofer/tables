@@ -499,6 +499,7 @@ enum Rename {
     Project,
     Table(usize),
     Chart(usize),
+    Axis(uuid::Uuid, charts::bounds::Side),
 }
 
 impl Rename {
@@ -507,6 +508,7 @@ impl Rename {
             Self::Project => "canvas-name",
             Self::Table(_) => "table-name",
             Self::Chart(_) => "chart-name",
+            Self::Axis(..) => "chart-axis-value",
         }
     }
 }
@@ -918,11 +920,12 @@ impl Canvas {
         self.finish(true, tx);
         self.renaming = Some(target);
         let name = match target {
-            Rename::Project => &*self.project().name,
-            Rename::Table(i) => &*self.project().tables[i].name,
-            Rename::Chart(i) => self.project().chart_title(i),
+            Rename::Project => self.project().name.clone(),
+            Rename::Table(i) => self.project().tables[i].name.clone(),
+            Rename::Chart(i) => self.project().chart_title(i).to_owned(),
+            Rename::Axis(id, side) => self.axis_value(id, side),
         };
-        self.title = TextEdit::new(name.to_owned());
+        self.title = TextEdit::new(name);
         self.title.set_selection(0, self.title.text.len());
         tx.focus(target.key(), false);
         tx.instant();
@@ -930,6 +933,9 @@ impl Canvas {
 
     fn name_error(&self) -> Option<&'static str> {
         let target = self.renaming?;
+        if let Rename::Axis(id, side) = target {
+            return self.axis_error(id, side);
+        }
         let name = self.title.text.trim();
         if let Rename::Chart(_) = target {
             // Without a title of its own, a chart has the name of its table.
@@ -945,7 +951,7 @@ impl Canvas {
                 .enumerate()
                 .any(|(j, p)| j != self.current && names::same(&p.name, name)),
             Rename::Table(i) => return self.project().table_name_error(i, name),
-            Rename::Chart(_) => false,
+            Rename::Chart(_) | Rename::Axis(..) => false,
         };
         duplicate.then_some("That name is already in use. Choose another name.")
     }
@@ -964,6 +970,10 @@ impl Canvas {
 
     /// Gives this the name that was typed.
     fn name(&mut self, target: Rename) {
+        if let Rename::Axis(id, side) = target {
+            self.set_axis(id, side);
+            return;
+        }
         let new = self.title.text.trim();
         let project = &mut self.projects[self.current];
         let i = match target {
@@ -977,15 +987,23 @@ impl Canvas {
                 }
                 return;
             }
+            Rename::Axis(..) => return,
         };
         project.rename_table(i, new);
     }
 
     fn rename_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if matches!(self.renaming, Some(Rename::Axis(..))) && ev.key == Key::Command('z') {
+            self.undo(ev.mods.shift, tx);
+            return true;
+        }
         match ev.key {
             Key::Escape => self.end_rename(false),
             Key::Enter | Key::Tab => {
-                if self.name_error().is_some() {
+                if let Some(message) = self.name_error() {
+                    if matches!(self.renaming, Some(Rename::Axis(..))) {
+                        tx.announce(message, rune::LiveRegion::Assertive);
+                    }
                     self.title.set_selection(0, self.title.text.len());
                     return true;
                 }

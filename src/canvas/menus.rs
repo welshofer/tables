@@ -996,12 +996,8 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
-            "undo" => {
-                self.sizing.is_some() || self.number_draft.is_some() || self.history.can_undo()
-            }
-            "redo" => {
-                self.sizing.is_some() || self.number_draft.is_some() || self.history.can_redo()
-            }
+            "undo" => self.field_draft() || self.history.can_undo(),
+            "redo" => self.field_draft() || self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
             "add-table" => p.free_columns() >= INITIAL_COLS,
@@ -1025,6 +1021,13 @@ impl Canvas {
             _ if setting(id).is_some() => p.chart.is_none(),
             _ => cells && p.restructuring(id).is_ok(),
         }
+    }
+
+    /// A size or number is being typed, which Undo takes back before it changes the canvas.
+    fn field_draft(&self) -> bool {
+        self.sizing.is_some()
+            || self.number_draft.is_some()
+            || matches!(self.renaming, Some(super::Rename::Axis(..)))
     }
 
     fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
@@ -1065,8 +1068,7 @@ impl Canvas {
                 | "help"
                 | "shortcuts"
         ) || (self.wording.is_some() && styles(id))
-            || ((self.sizing.is_some() || self.number_draft.is_some())
-                && matches!(id, "undo" | "redo"))
+            || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
         if !looking && !id.starts_with("zoom-") {
             if !self.finish_command(tx) || !self.can_act(id, tx) {

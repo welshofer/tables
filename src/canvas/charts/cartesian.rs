@@ -23,8 +23,13 @@ fn strip([from, to]: [[f32; 2]; 2], [next_from, next_to]: [[f32; 2]; 2]) -> Vec<
 
 impl Plot<'_> {
     /// About the largest value on either side of zero. A power of two, which divides exactly.
-    pub(super) fn largest(&self) -> f64 {
-        match self.max.max(-self.min) {
+    pub(super) fn largest(&self, bounds: [Option<f64>; 2]) -> f64 {
+        let largest = bounds
+            .into_iter()
+            .flatten()
+            .map(f64::abs)
+            .fold(self.max.max(-self.min), f64::max);
+        match largest {
             0.0 => 1.0,
             // The logarithm of the largest number there is comes out as 1024, one too many.
             largest => largest.log2().floor().min(1023.0).exp2(),
@@ -32,9 +37,14 @@ impl Plot<'_> {
     }
 
     /// Each value of each series, from zero or on top of the series before it.
-    pub(super) fn spans(&self, rows: &[u32], kind: ChartKind, stacked: bool) -> Vec<Vec<Span>> {
+    pub(super) fn spans(
+        &self,
+        rows: &[u32],
+        kind: ChartKind,
+        stacked: bool,
+        scale: f64,
+    ) -> Vec<Vec<Span>> {
         let area = kind == ChartKind::Area;
-        let scale = self.largest();
         let mut ends = vec![[0.0_f64; 2]; rows.len()];
         let mut span = |c: u32, k: usize| {
             let n = self.number(Pos::new(c, rows[k])).map(|n| n / scale);
@@ -130,7 +140,13 @@ impl Plot<'_> {
         } else {
             self.rows.clone()
         };
-        let spans = self.spans(&rows, kind, stacked);
+        let bounds = if super::bounds::supported(kind) {
+            chart.bounds
+        } else {
+            [None; 2]
+        };
+        let scale = self.largest(bounds);
+        let spans = self.spans(&rows, kind, stacked, scale);
         let ends = spans.iter().flatten().flatten().map(|(_, end)| *end);
         let (least, most) = ends.fold((0.0_f64, 0.0_f64), |(least, most), n| {
             (least.min(n), most.max(n))
@@ -153,13 +169,9 @@ impl Plot<'_> {
         let height = bottom - top;
 
         // Keep an axis when all the values are zero.
-        let scale = self.largest();
-        let (low, high) = match least == most {
-            true => (0.0, 1.0),
-            false => (least, most),
-        };
+        let (low, high) = super::bounds::range(least, most, bounds.map(|n| n.map(|n| n / scale)));
         let position = |n: f64| {
-            let fraction = ((n - low) / (high - low)) as f32;
+            let fraction = ((n - low) / (high - low)).clamp(-4096.0, 4096.0) as f32;
             if horizontal {
                 left + fraction * width
             } else {
@@ -206,8 +218,18 @@ impl Plot<'_> {
             .chain(std::iter::once(0.0))
             .collect();
         let room = if horizontal { 54.0 * zoom } else { left - 12.0 };
-        let currency = super::ticks::currency(&values, self.unit, room, 11.0 * zoom);
-        let value_font = currency.as_ref().map_or(11.0 * zoom, |(_, size)| *size);
+        let axis_labels =
+            super::ticks::currency(&values, self.unit, room, 11.0 * zoom).or_else(|| {
+                bounds.iter().any(Option::is_some).then(|| {
+                    let labels: Vec<_> = values
+                        .iter()
+                        .map(|&n| super::ticks::precise(n, self.unit))
+                        .collect();
+                    let size = super::ticks::fit(&labels, room, 11.0 * zoom);
+                    (labels, size)
+                })
+            });
+        let value_font = axis_labels.as_ref().map_or(11.0 * zoom, |(_, size)| *size);
         let tick = |at, label| {
             if horizontal {
                 (
@@ -225,13 +247,13 @@ impl Plot<'_> {
             let fraction = step as f64 / steps as f64;
             let n = low * (1.0 - fraction) + high * fraction;
             let at = position(n);
-            let near_zero = (at - baseline).abs() < clearance * zoom;
+            let near_zero = low <= 0.0 && high >= 0.0 && (at - baseline).abs() < clearance * zoom;
             if near_zero && chart.steps.is_none() {
                 continue;
             }
             // A stack can be higher than the largest number there is.
             let n = Some(n * scale).filter(|n| n.is_finite());
-            let shown = currency.as_ref().map_or_else(
+            let shown = axis_labels.as_ref().map_or_else(
                 || n.map_or_else(String::new, |n| self.tick(n)),
                 |(labels, _)| labels[step].clone(),
             );
@@ -243,14 +265,16 @@ impl Plot<'_> {
                 card = card.child(label.key(format!("chart-{i}-tick-{step}")));
             }
         }
-        let zero = currency.as_ref().map_or_else(
+        let zero = axis_labels.as_ref().map_or_else(
             || "0".to_owned(),
             |(labels, _)| labels.last().unwrap().clone(),
         );
         let (zero, rule) = tick(baseline, zero);
-        card = card
-            .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
-            .child(zero);
+        if low <= 0.0 && high >= 0.0 {
+            card = card
+                .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
+                .child(zero);
+        }
 
         let (start, span, spacing) = if horizontal {
             (top, height, 18.0 * zoom)
@@ -356,8 +380,16 @@ impl Plot<'_> {
                     // The area only goes on here.
                     continue;
                 }
-                if let Some(n) = self.number(at).filter(|_| chart.values) {
-                    let label = self.tick(n);
+                if let Some(n) = self.number(at).filter(|n| {
+                    chart.values
+                        && (bounds.iter().all(Option::is_none)
+                            || *n / scale >= low && *n / scale <= high)
+                }) {
+                    let label = if bounds.iter().any(Option::is_some) {
+                        self.p.results.display(self.table, at)
+                    } else {
+                        self.tick(n)
+                    };
                     let long = label.chars().count() as f32 * 6.4 * zoom + 4.0;
                     // As high as a digit, with a little room. Next to a point it takes more to tell
                     // which one is meant.
@@ -434,6 +466,17 @@ impl Plot<'_> {
             let lines = canvas(lines).absolute(0.0, 0.0).size(w, h);
             card = card.child(lines.inert().a11y_hidden());
         }
-        card.children(marks).children(labels)
+        if bounds.iter().any(Option::is_some) {
+            card.child(
+                el().key(format!("chart-{i}-plot"))
+                    .absolute(left, top)
+                    .size(width, height)
+                    .clip_rounded(0.0)
+                    .child(el().absolute(-left, -top).size(w, h).children(marks)),
+            )
+            .children(labels)
+        } else {
+            card.children(marks).children(labels)
+        }
     }
 }

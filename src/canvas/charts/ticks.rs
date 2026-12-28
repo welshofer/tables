@@ -1,5 +1,19 @@
 use crate::engine::{Format, value};
 
+pub(super) fn precise(n: f64, format: Format) -> String {
+    let (n, suffix) = if format.kind() == Format::Percent && (n * 100.0).is_finite() {
+        (n * 100.0, "%")
+    } else {
+        (n, "")
+    };
+    format!("{}{suffix}", value::general(n, 12))
+}
+
+pub(super) fn fit(labels: &[String], room: f32, size: f32) -> f32 {
+    let width = labels.iter().map(|s| s.chars().count()).max().unwrap_or(1) as f32 * size * 0.64;
+    size * (room / width).min(1.0)
+}
+
 pub(super) fn currency(
     values: &[f64],
     format: Format,
@@ -70,6 +84,6 @@ pub(super) fn currency(
         }
     }
     // Close balances need their interval precision even on a narrow axis.
-    let fitted = size * (room / width(&shown)).min(1.0);
+    let fitted = fit(&shown, room, size);
     Some((shown, fitted))
 }

@@ -71,6 +71,8 @@ mod xlsx;
 #[cfg(test)]
 mod xlsx_parts;
 #[cfg(test)]
+mod xlsx_read;
+#[cfg(test)]
 mod xml;
 #[cfg(test)]
 mod zipped;

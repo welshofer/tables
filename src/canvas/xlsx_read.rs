@@ -1,0 +1,603 @@
+//! Assemble checked workbook parts without changing the workspace.
+
+use super::xlsx_parts::{
+    BAD, Read, formats, input, integer, part, position, relationships, required, rich, text, value,
+    yes,
+};
+use super::{Project, Table, layout, names, xml, zipped};
+use crate::engine::{Cell, Pos, Sheet, Style, Value, functions, parse::Expr};
+use std::collections::{BTreeMap, BTreeSet};
+
+const LARGE: &str = "A table holds up to 100 columns and 2,000 rows.";
+const REFRESH: &str =
+    "Some formulas have no saved value. Open and save the workbook in Excel first.";
+
+fn formula(raw: &str, titles: &[(String, String)]) -> Option<String> {
+    if raw.encode_utf16().count() > 8192 {
+        return None;
+    }
+    let mut out = String::from("=");
+    let (mut quote, mut marks) = (None, 0);
+    for c in raw.chars() {
+        match (quote, c) {
+            (Some(q), c) if q == c => quote = None,
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '!') => {
+                out += "::";
+                marks += 1;
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    if quote.is_some() {
+        return None;
+    }
+    let refs = names::references(&out);
+    if refs.iter().filter(|r| r.name.is_some()).count() != marks
+        || refs.iter().any(|r| {
+            r.name
+                .as_ref()
+                .is_some_and(|n| !titles.iter().any(|(old, _)| names::same(old, n)))
+        })
+    {
+        return None;
+    }
+    out = names::renamed(&out, titles);
+    let masked = names::masked(&out);
+    let (tokens, _) = crate::engine::parse::tokenize(&masked);
+    for (i, t) in tokens.iter().enumerate().rev() {
+        if let crate::engine::parse::Tok::Name(name) = &t.tok {
+            if !tokens
+                .get(i + 1)
+                .is_some_and(|t| matches!(t.tok, crate::engine::parse::Tok::Open))
+            {
+                continue;
+            }
+            let plain = name
+                .trim_start_matches("_XLFN.")
+                .trim_start_matches("_XLWS.");
+            if plain != name {
+                out.replace_range(t.span.clone(), plain);
+            }
+        }
+    }
+    Some(out)
+}
+fn supported(e: &Expr, known: &[String]) -> bool {
+    match e {
+        Expr::Name(n) => known.iter().any(|k| k == n),
+        Expr::Call(n, a) if n == "LET" => {
+            let Some((last, pairs)) = a.split_last() else {
+                return false;
+            };
+            if a.len() > 255 {
+                return false;
+            }
+            let mut known = known.to_vec();
+            for pair in pairs.chunks(2) {
+                let [Expr::Name(n), value] = pair else {
+                    return false;
+                };
+                if !supported(value, &known) {
+                    return false;
+                }
+                known.push(n.clone());
+            }
+            supported(last, &known)
+        }
+        Expr::Call(n, a) => functions::find(n).is_some_and(|f| {
+            let most = f
+                .args
+                .split(',')
+                .filter(|s| !s.is_empty() && !s.contains('…'))
+                .count();
+            a.len() <= 255
+                && (f.args.contains('…') || a.len() <= most)
+                && !matches!(f.name, "COLUMN" | "FORMULATEXT" | "SPARK")
+                && a.iter().all(|e| supported(e, known))
+        }),
+        Expr::Binary(_, a, b) => supported(a, known) && supported(b, known),
+        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => supported(a, known),
+        Expr::Cached(..) => false,
+        _ => true,
+    }
+}
+fn table(
+    root: &xml::Element,
+    name: &str,
+    titles: &[(String, String)],
+    styles: &[Style],
+    strings: &[String],
+    later: bool,
+) -> Read<(Table, BTreeMap<Pos, Option<Value>>, usize)> {
+    let mut t = Table::new(name, Sheet::default());
+    t.sheet.header = false;
+    let mut cells = vec![];
+    let mut next_row = 0;
+    for row in root
+        .first("sheetData")
+        .into_iter()
+        .flat_map(|e| e.all("row"))
+    {
+        let r = integer(row, "r", next_row + 1)?.checked_sub(1).ok_or(BAD)?;
+        if r >= 1_048_576 {
+            return Err(BAD);
+        }
+        next_row = r + 1;
+        if yes(row.attr("hidden")) && r < layout::MAX_TABLE_ROWS {
+            t.hidden_rows.insert(r);
+        }
+        let mut col = 0;
+        for cell in row.all("c") {
+            let at = cell.attr("r").map_or(Ok(Pos::new(col, r)), position)?;
+            if at.row != r {
+                return Err(BAD);
+            }
+            col = at.col + 1;
+            cells.push((at, cell));
+        }
+    }
+    let mut shared = BTreeMap::new();
+    for &(at, cell) in &cells {
+        if let Some(f) = cell
+            .first("f")
+            .filter(|f| f.attr("t") == Some("shared") && !f.text().is_empty())
+        {
+            let id = required(f, "si")?.to_owned();
+            if shared
+                .insert(id, (at, formula(&f.text(), titles)))
+                .is_some()
+            {
+                return Err(BAD);
+            }
+        }
+    }
+    let (mut cols, mut rows, mut skipped) = (0, 0, 0);
+    let (mut seen, mut caches) = (BTreeSet::new(), BTreeMap::new());
+    for (at, e) in cells {
+        if !seen.insert(at) {
+            return Err(BAD);
+        }
+        let mut style = *styles.get(integer(e, "s", 0)? as usize).ok_or(BAD)?;
+        if e.attr("t") == Some("d") {
+            style.format = crate::engine::Format::Date;
+        }
+        let cached = value(e, strings, style, later)?;
+        let f = e.first("f");
+        if f.is_some() && cached.as_ref().is_none_or(|v| *v == Value::Empty) {
+            return Err(REFRESH);
+        }
+        if at.col >= layout::MAX_TABLE_COLS || at.row >= layout::MAX_TABLE_ROWS {
+            if f.is_some() || cached.as_ref().is_some_and(|v| *v != Value::Empty) {
+                return Err(LARGE);
+            }
+            continue;
+        }
+        let mut typed = cached.as_ref().map(input).unwrap_or_default();
+        if let Some(f) = f {
+            let local = if f.attr("t") == Some("shared") && f.text().is_empty() {
+                shared.get(required(f, "si")?).and_then(|(from, body)| {
+                    body.as_ref().map(|body| {
+                        names::shifted(
+                            body,
+                            i64::from(at.col) - i64::from(from.col),
+                            i64::from(at.row) - i64::from(from.row),
+                        )
+                    })
+                })
+            } else {
+                formula(&f.text(), titles)
+            };
+            if let Some(local) = local.filter(|_| {
+                f.attr("t") != Some("dataTable")
+                    && !f
+                        .attr("ref")
+                        .is_some_and(|r| f.attr("t") == Some("array") && r.contains(':'))
+            }) {
+                typed = local;
+                caches.insert(at, cached);
+            } else {
+                if cached.is_none() {
+                    return Err(REFRESH);
+                }
+                skipped += 1;
+            }
+        }
+        if !typed.is_empty() || f.is_some() {
+            (cols, rows) = (cols.max(at.col + 1), rows.max(at.row + 1));
+        }
+        t.sheet.put(
+            at,
+            Cell {
+                input: typed.into(),
+                style,
+                note: None,
+            },
+        );
+    }
+    (t.cols, t.rows) = (cols.max(1), rows.max(1));
+    for c in root.first("cols").into_iter().flat_map(|e| e.all("col")) {
+        let lo = integer(c, "min", 0)?.checked_sub(1).ok_or(BAD)?;
+        let hi = integer(c, "max", 0)?;
+        if lo >= hi || hi > 16_384 {
+            return Err(BAD);
+        }
+        let width = c
+            .attr("width")
+            .map(|w| w.parse::<f32>().map_err(|_| BAD))
+            .transpose()?;
+        if width.is_some_and(|w| !w.is_finite() || w < 0.0) {
+            return Err(BAD);
+        }
+        for col in lo..hi.min(layout::MAX_TABLE_COLS) {
+            if let Some(w) = width {
+                t.sheet.set_width(col, w * 7.5);
+            }
+            if yes(c.attr("hidden")) {
+                t.hidden_cols.insert(col);
+            }
+        }
+    }
+    Ok((t, caches, skipped))
+}
+
+pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
+    let parts = zipped::read(bytes)?;
+    let roots = relationships(&parts, "")?;
+    let path = roots
+        .values()
+        .find(|(kind, _)| kind.ends_with("/officeDocument"))
+        .ok_or(BAD)?
+        .1
+        .clone();
+    let book = part(&parts, &path, "workbook")?;
+    let links = relationships(&parts, &path)?;
+    let link = |kind: &str| {
+        links
+            .values()
+            .find(|(k, _)| k.ends_with(kind))
+            .map(|(_, p)| p)
+    };
+    let styles = link("/styles")
+        .map(|p| part(&parts, p, "styleSheet").and_then(|e| formats(&e)))
+        .transpose()?
+        .unwrap_or_else(|| vec![Style::default()]);
+    let strings = link("/sharedStrings")
+        .map(|p| {
+            part(&parts, p, "sst").and_then(|e| {
+                e.all("si")
+                    .map(|e| text(&rich(e)))
+                    .collect::<Read<Vec<_>>>()
+            })
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let sheets: Vec<_> = book.first("sheets").ok_or(BAD)?.all("sheet").collect();
+    if sheets.is_empty() || sheets.len() > crate::engine::refs::MAX_COLS as usize {
+        return Err(BAD);
+    }
+    let mut titles: Vec<(String, String)> = vec![];
+    for s in &sheets {
+        let raw = text(required(s, "name")?)?;
+        let base = raw.trim().replace(['\r', '\n'], " ");
+        if base.is_empty() {
+            return Err(BAD);
+        }
+        let local = (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base} ({n})")
+                }
+            })
+            .find(|n| !titles.iter().any(|(_, other)| names::same(n, other)))
+            .ok_or(BAD)?;
+        titles.push((raw, local));
+    }
+    let later = book
+        .first("workbookPr")
+        .is_some_and(|e| yes(e.attr("date1904")));
+    let (mut tables, mut caches, mut skipped) = (vec![], vec![], 0);
+    let mut targets = BTreeSet::new();
+    for (s, (_, name)) in sheets.iter().zip(&titles) {
+        let id = s
+            .attrs
+            .iter()
+            .find(|(n, _)| n.rsplit(':').next() == Some("id"))
+            .map(|(_, v)| v)
+            .ok_or(BAD)?;
+        let (kind, path) = links.get(id).ok_or(BAD)?;
+        if !targets.insert(path) {
+            return Err(BAD);
+        }
+        if !kind.ends_with("/worksheet") {
+            return Err("This workbook contains a sheet that isn’t a table.");
+        }
+        let root = part(&parts, path, "worksheet")?;
+        let (mut t, cached, n) = table(&root, name, &titles, &styles, &strings, later)?;
+        t.tint = Table::tint_for(tables.len());
+        tables.push(t);
+        caches.push(cached);
+        skipped += n;
+    }
+    let refs: Vec<_> = tables
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| {
+            t.sheet
+                .cells()
+                .values()
+                .filter(|c| c.is_formula())
+                .flat_map(move |c| names::references(&c.input).into_iter().map(move |r| (i, r)))
+        })
+        .collect();
+    for (owner, r) in refs {
+        let Some(i) = r.source(&tables, owner) else {
+            continue;
+        };
+        let max = r.reference.rect().max;
+        let t = &mut tables[i];
+        if r.reference.start.col.is_some() && max.col < layout::MAX_TABLE_COLS {
+            t.cols = t.cols.max(max.col + 1);
+        }
+        if r.reference.start.row.is_some() && max.row < layout::MAX_TABLE_ROWS {
+            t.rows = t.rows.max(max.row + 1);
+        }
+    }
+    if tables.iter().map(|t| t.cols).sum::<u32>() > crate::engine::refs::MAX_COLS {
+        return Err("This workbook exceeds the 702-column limit across all sheets.");
+    }
+    for t in &mut tables {
+        for c in t.cols..layout::MAX_TABLE_COLS {
+            t.sheet.reset_width(c);
+        }
+        t.hidden_rows.retain(|r| *r < t.rows);
+        t.hidden_cols.retain(|c| *c < t.cols);
+        t.keep_some();
+        let blanks: Vec<_> = t
+            .sheet
+            .cells()
+            .keys()
+            .copied()
+            .filter(|p| p.col >= t.cols || p.row >= t.rows)
+            .collect();
+        for at in blanks {
+            t.sheet.put(at, Cell::default());
+        }
+    }
+    let mut p = Project::new(name.into(), tables);
+    for round in 0..8 {
+        let mut wrong = vec![BTreeSet::new(); p.tables.len()];
+        for (i, cached) in caches.iter().enumerate() {
+            for (&at, value) in cached {
+                let safe = names::references(p.tables[i].sheet.input(at))
+                    .iter()
+                    .all(|r| r.target(&p.tables, i).is_some())
+                    && p.results
+                        .inspect(&p.tables, i, at, p.tables[i].sheet.input(at), |e, _| {
+                            supported(e, &[])
+                        });
+                let same = value
+                    .as_ref()
+                    .is_some_and(|v| match (p.results.value(i, at), v) {
+                        (Value::Num(a), Value::Num(b)) => {
+                            (a - b).abs() <= 1e-10 * a.abs().max(b.abs()).max(f64::MIN_POSITIVE)
+                        }
+                        (a, b) => a == *b,
+                    });
+                if !safe || !same {
+                    wrong[i].insert(at);
+                }
+            }
+        }
+        let all: Vec<_> = wrong
+            .iter()
+            .enumerate()
+            .flat_map(|(i, c)| c.iter().map(move |&at| (i, at)))
+            .collect();
+        if all.is_empty() {
+            break;
+        }
+        let first: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|&(i, at)| {
+                round == 7
+                    || !names::references(p.tables[i].sheet.input(at))
+                        .iter()
+                        .filter_map(|r| r.target(&p.tables, i))
+                        .any(|(j, r)| {
+                            (r.min.col..=r.max.col).any(|c| {
+                                wrong[j]
+                                    .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
+                                    .next()
+                                    .is_some()
+                            })
+                        })
+            })
+            .collect();
+        let fix = if first.is_empty() { all } else { first };
+        for (i, at) in fix {
+            let value = caches[i].remove(&at).flatten().ok_or(REFRESH)?;
+            let style = p.tables[i].sheet.style(at);
+            p.tables[i].sheet.put(
+                at,
+                Cell {
+                    input: input(&value).into(),
+                    style,
+                    note: None,
+                },
+            );
+            skipped += 1;
+        }
+        p.recalculate();
+    }
+    Ok((p, skipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Rect;
+
+    fn changed(path: &str, change: impl FnOnce(String) -> String) -> Vec<u8> {
+        let mut p = zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();
+        let old = String::from_utf8(p.remove(path).unwrap()).unwrap();
+        p.insert(path.into(), change(old).into_bytes());
+        super::super::xlsx::zip(
+            p.into_iter()
+                .map(|(p, v)| (p, String::from_utf8(v).unwrap()))
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn excel_workbooks_keep_every_sheet_and_live_shared_formulas() {
+        let (mut p, n) = read(
+            include_bytes!("../../tests/fixtures/open-1900.xlsx"),
+            "Orders",
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(
+            p.tables.iter().map(|t| &*t.name).collect::<Vec<_>>(),
+            ["Data & costs", "Summary"]
+        );
+        assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::num(46027.0));
+        assert_eq!(p.results.value(1, Pos::new(1, 0)), Value::text("007"));
+        assert!(p.tables[0].hidden_rows.contains(&1) && p.tables[0].hidden_cols.contains(&3));
+        assert_eq!(p.tables[0].sheet.input(Pos::new(1, 3)), "=SUM(B3,4)");
+        assert!(p.tables[1].sheet.input(Pos::new(1, 0)).contains("XLOOKUP("));
+        p.tables[0].sheet.enter(Pos::new(1, 1), "200%");
+        p.recalculate();
+        assert_eq!(p.results.value(0, Pos::new(1, 3)), Value::num(10.0));
+        assert_eq!(p.results.value(1, Pos::new(0, 0)), Value::num(12.0));
+        let p = read(include_bytes!("../../tests/fixtures/open-1904.xlsx"), "Old")
+            .unwrap()
+            .0;
+        assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::num(1462.0));
+    }
+
+    #[test]
+    fn excel_workbooks_keep_cached_differences_and_refuse_missing_results() {
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace("SUM(B2,4)", "SEARCH(\"?\",\"cat?\")")
+                .replace("<v>4.125</v>", "<v>1</v>")
+        });
+        let (p, n) = read(&bytes, "Orders").unwrap();
+        assert!(n >= 2);
+        assert_eq!(p.tables[0].sheet.input(Pos::new(1, 2)), "1");
+        let bytes = changed("xl/worksheets/data.xml", |s| s.replace("<v>99</v>", ""));
+        assert_eq!(read(&bytes, "Orders").err(), Some(REFRESH));
+        for bytes in [
+            changed("xl/worksheets/data.xml", |s| {
+                s.replace("r=\"F2\"", "r=\"CW2\"")
+            }),
+            changed("xl/worksheets/data.xml", |s| {
+                s.replace("r=\"F2\"", "r=\"A2\"")
+            }),
+            changed("xl/_rels/workbook.xml.rels", |s| {
+                s.replace("worksheets/summary.xml", "worksheets/data.xml")
+            }),
+        ] {
+            assert!(read(&bytes, "Orders").is_err());
+        }
+    }
+
+    #[test]
+    fn excel_workbooks_refuse_uncalculated_totals_but_keep_empty_text() {
+        for cache in ["", "<v/>"] {
+            let bytes = changed("xl/worksheets/data.xml", |s| {
+                s.replace("<v>4.125</v>", cache)
+            });
+            assert_eq!(read(&bytes, "Orders").err(), Some(REFRESH));
+        }
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace(
+                "<c r=\"A3\"><f>_xlfn.MYSTERY(2)</f><v>99</v></c>",
+                "<c r=\"A3\" t=\"str\"><f>IF(TRUE,\"\",1)</f><v/></c>",
+            )
+        });
+        let (p, _) = read(&bytes, "Orders").unwrap();
+        assert_eq!(p.results.value(0, Pos::new(0, 2)), Value::text(""));
+        assert!(p.tables[0].sheet.input(Pos::new(0, 2)).starts_with("=IF("));
+    }
+
+    #[test]
+    fn excel_workbooks_named_ranges_use_values_while_let_stays_live() {
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace(
+                "_xlfn.MYSTERY(2)",
+                "IFERROR(VLOOKUP(A2,PriceList,2,FALSE),0)",
+            )
+            .replace("<v>99</v>", "<v>0</v>")
+            .replace("SUM(B2,4)", "LET(items,B2:B2,SUM(items)+4)")
+        });
+        let (p, n) = read(&bytes, "Orders").unwrap();
+        assert!(n >= 1);
+        assert_eq!(p.tables[0].sheet.input(Pos::new(0, 2)), "0");
+        assert!(p.tables[0].sheet.input(Pos::new(1, 2)).starts_with("=LET("));
+    }
+
+    #[test]
+    fn excel_workbooks_oversized_ranges_use_saved_values_even_when_zero() {
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace("_xlfn.MYSTERY(2)", "COUNT(B5:B5000)")
+                .replace("<v>99</v>", "<v>0</v>")
+        });
+        let (p, n) = read(&bytes, "Orders").unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(p.tables[0].sheet.input(Pos::new(0, 2)), "0");
+    }
+
+    #[test]
+    fn excel_workbooks_referenced_blank_cells_keep_hidden_rows_widths_and_styles() {
+        let bytes = changed("xl/worksheets/data.xml", |s| {
+            s.replace("</cols>", "<col min=\"8\" max=\"8\" width=\"30\"/><col min=\"9\" max=\"9\" width=\"77\"/></cols>")
+                .replace(
+                    "<row r=\"1\">",
+                    "<row r=\"1\"><c r=\"G1\"><f>SUM(B5:H100)</f><v>0</v></c>",
+                )
+                .replace(
+                    "</sheetData>",
+                    "<row r=\"100\" hidden=\"1\"><c r=\"H100\" s=\"1\"/></row></sheetData>",
+                )
+        });
+        let (p, _) = read(&bytes, "Orders").unwrap();
+        let t = &p.tables[0];
+        assert_eq!((t.cols, t.rows), (8, 100));
+        assert!(t.hidden_rows.contains(&99));
+        assert_eq!(t.sheet.width(7), 225.0);
+        assert_eq!(t.sheet.width(8), crate::engine::sheet::DEFAULT_COL_WIDTH);
+        assert_eq!(
+            t.sheet.style(Pos::new(7, 99)).format.kind(),
+            crate::engine::Format::Percent
+        );
+    }
+
+    #[test]
+    fn excel_workbooks_round_trip_values_widths_and_literal_strings() {
+        let mut t = Table::new("Costs", Sheet::default());
+        t.sheet.header = false;
+        (t.cols, t.rows) = (2, 2);
+        t.sheet.enter(Pos::new(0, 0), "'007");
+        t.sheet.enter(Pos::new(1, 0), "12%");
+        t.sheet.enter(Pos::new(1, 1), "=SUM(B1,2)");
+        t.sheet.set_width(0, 150.0);
+        t.sheet.restyle(Rect::cell(Pos::new(1, 0)), |s| {
+            s.format = crate::engine::Format::Percent
+        });
+        let p = Project::new("Costs".into(), vec![t]);
+        let bytes = super::super::xlsx::workbook(&p).unwrap().0;
+        let (q, n) = read(&bytes, "Costs").unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(q.results.value(0, Pos::new(0, 0)), Value::text("007"));
+        assert_eq!(q.results.value(0, Pos::new(1, 1)), Value::num(2.12));
+        assert_eq!(q.tables[0].sheet.width(0), 150.0);
+        assert!(q.tables[0].sheet.input(Pos::new(1, 1)).starts_with('='));
+    }
+}

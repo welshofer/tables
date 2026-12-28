@@ -626,7 +626,7 @@ fn push(out: &mut Vec<u8>, fields: &[u32], size: usize) {
         out.extend_from_slice(&n.to_le_bytes()[..size]);
     }
 }
-fn zip(entries: Vec<(String, String)>) -> Written<Vec<u8>> {
+pub(super) fn zip(entries: Vec<(String, String)>) -> Written<Vec<u8>> {
     let count = u16::try_from(entries.len()).map_err(|_| LARGE)? as u32;
     let (mut out, mut dir) = (vec![], vec![]);
     for (name, text) in entries {

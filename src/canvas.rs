@@ -59,6 +59,8 @@ mod tests;
 mod transpose;
 mod view;
 mod xlsx;
+#[cfg(test)]
+mod zipped;
 
 #[cfg(unix)]
 pub(super) use agent::SERVICE;

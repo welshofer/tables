@@ -1040,6 +1040,35 @@ fn scatter_dates_use_numeric_spacing_and_axis_specific_formats() {
 }
 
 #[test]
+fn fx7_imported_date_patterns_with_empty_zero_sections_keep_date_axes() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Day", "Y", "", ""],
+            ["1/1/2026", "4", "", ""],
+            ["1/2/2026", "4", "", ""],
+            ["1/5/2026", "4", "", ""],
+        ],
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0]
+            .sheet
+            .restyle(Rect::new(Pos::new(0, 1), Pos::new(0, 3)), |style| {
+                style.format =
+                    Format::Custom(crate::engine::pattern::Pattern::new(r#"[=0]"";yyyy-mm-dd"#));
+            });
+        p.recalculate();
+    });
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    let labels = scatter_ticks(&w, "chart-0-x-tick-");
+    assert!(labels.contains(&"Jan 2, 2026".into()) && labels.contains(&"Jan 4, 2026".into()));
+}
+
+#[test]
 fn scatter_timestamps_keep_same_day_measurements_distinct() {
     for [start, end] in [
         ["1/5/2026 23:59:20", "1/6/2026 00:00:40"],

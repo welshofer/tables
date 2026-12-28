@@ -454,6 +454,64 @@ fn dynamic_references_batch_large_determined_ranges() {
 }
 
 #[test]
+fn fx7_historical_dates_keep_their_time_and_editable_text() {
+    for (input, day, shown) in [
+        (
+            "1899-12-29 12:00",
+            date::serial(1899, 12, 29),
+            "Dec 29, 1899 12:00 PM",
+        ),
+        (
+            "1899-12-30 12:00",
+            date::serial(1899, 12, 30),
+            "Dec 30, 1899 12:00 PM",
+        ),
+        (
+            "1800-01-01 12:00",
+            date::serial(1800, 1, 1),
+            "Jan 1, 1800 12:00 PM",
+        ),
+    ] {
+        let s = sheet(&[("A1", input)]);
+        let c = calc(&s);
+        assert_eq!(c.value(pos("A1")), Value::Num(day + 0.5), "{input}");
+        assert_eq!(c.display(&s, pos("A1")), shown, "{input}");
+        assert_eq!(
+            value::editable(&(day + 0.5).to_string(), Format::Date),
+            shown
+        );
+    }
+    let s = sheet(&[("A1", "=TIMEVALUE(\"9:30\")")]);
+    assert_eq!(calc(&s).value(pos("A1")), Value::Num(9.5 / 24.0));
+    assert_eq!(value::parse_literal("1:2").0, Value::text("1:2"));
+}
+
+#[test]
+fn fx7_saved_automatic_historical_timestamps_keep_date_display() {
+    for format in [Format::Auto, Format::Text] {
+        let mut s = Sheet::default();
+        s.put(
+            pos("A1"),
+            Cell {
+                input: "1899-12-29 12:00".into(),
+                style: Style {
+                    format,
+                    ..Style::default()
+                },
+                ..Cell::default()
+            },
+        );
+        let c = calc(&s);
+        if format == Format::Auto {
+            assert_eq!(c.value(pos("A1")), Value::Num(-0.5));
+            assert_eq!(c.display(&s, pos("A1")), "Dec 29, 1899 12:00 PM");
+        } else {
+            assert_eq!(c.value(pos("A1")), Value::text("1899-12-29 12:00"));
+        }
+    }
+}
+
+#[test]
 fn address_text_functions_cover_modes_limits_and_wrong_arguments() {
     check(&[
         ("=ADDRESS(2,3)", "$C$2"),

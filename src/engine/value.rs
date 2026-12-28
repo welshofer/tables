@@ -306,10 +306,7 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
     {
         return (Value::Num(time), Format::Custom(Pattern::new(own)));
     }
-    if s.contains(':')
-        && let Some((day, time)) = date::moment(s)
-        && day > 0.0
-    {
+    if let Some((day, time)) = date::timestamp(s) {
         return (Value::Num(day + time), Format::Date);
     }
     // `€1,200`, `-£5` or `12.50 €`.
@@ -631,7 +628,7 @@ mod tests {
             ("0.07", own("0.0%"), "7%"),
             // What someone typed stays, and so does what has no such name.
             ("1/5/2026", Format::Date, "1/5/2026"),
-            ("-3", Format::Date, "-3"),
+            ("-3", Format::Date, "Dec 27, 1899"),
             ("46027", Format::Number, "46027"),
             ("=A1", Format::Date, "=A1"),
             ("soon", Format::Date, "soon"),

@@ -1,6 +1,223 @@
 use super::*;
 use charts::Chart;
 
+fn tx1_dictionary(text: &str) -> Vec<(usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for word in ["wrnog", "mispelled", "مررحبا"] {
+        found.extend(lower.match_indices(word).map(|(a, _)| (a, a + word.len())));
+    }
+    found
+}
+
+fn tx1_errors(w: &mut Window) -> Vec<String> {
+    w.rt.frame(1.2);
+    let tree = w.rt.accessibility_tree();
+    tree.nodes
+        .iter()
+        .filter(|(_, n)| n.is_spelling_error())
+        .filter_map(|(_, n)| n.value().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn tx1_typing_checks_prose_in_boxes_notes_and_cells_and_remembers_the_choice() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let prose = "wrnog AB-120 WRNOG hello@wrnog.example https://wrnog.example wrnog.example مررحبا";
+    w.act("add-text");
+    w.keys(prose);
+    w.rt.update(|s, _| s.wording.as_mut().unwrap().text.set_caret(0));
+    assert_eq!(tx1_errors(&mut w), ["wrnog", "مررحبا"]);
+    w.act("spelling");
+    w.act("send-back");
+    assert_eq!(w.rt.state.wording.as_ref().unwrap().text.text, prose);
+    assert!(tx1_errors(&mut w).is_empty());
+    w.act("spelling");
+    w.press(Key::Escape);
+    w.rt.update(|s, _| s.project().pan_to([0.0; 2]));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B2");
+    w.act("note");
+    w.keys(prose);
+    w.rt.update(|s, _| s.noting.as_mut().unwrap().text.set_caret(0));
+    assert_eq!(tx1_errors(&mut w), ["wrnog", "مررحبا"]);
+    w.press(Key::Escape);
+    w.keys(prose);
+    w.rt.update(|s, _| s.input.set_caret(0));
+    assert_eq!(tx1_errors(&mut w), ["wrnog", "مررحبا"]);
+    w.act("spelling");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    assert!(!file.open().rt.state.spelling.on);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    old["version"] = (persistence::VERSION - 1).into();
+    old.as_object_mut().unwrap().remove("spelling");
+    std::fs::write(file.path(), old.to_string()).unwrap();
+    let w = file.open();
+    assert!(w.rt.state.spelling.on);
+    let first = w.rt.state.project().layer_order()[0];
+    assert_eq!(first, layers::Layer::Chart(words(&w).id));
+}
+
+#[test]
+fn tx1_word_menu_is_keyboard_reachable_and_ignore_applies_to_this_session() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let mut w = Window::open();
+    w.act("add-text");
+    w.keys("wrnog—hello wrnog");
+    w.rt.update(|s, _| s.wording.as_mut().unwrap().text.set_selection(0, 5));
+    w.press(Key::ContextMenu);
+    w.pick("ignore-spelling");
+    assert!(tx1_errors(&mut w).is_empty());
+    w.press(Key::Escape);
+    w.rt.update(|s, _| s.project().pan_to([0.0; 2]));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A2");
+    w.keys("mispelled");
+    w.rt.update(|s, _| s.input.set_selection(0, 9));
+    w.press(Key::ContextMenu);
+    let before = rune::spell::thread_learn_count();
+    w.pick("learn-spelling");
+    assert_eq!(rune::spell::thread_learn_count(), before + 1);
+    w.press(Key::Escape);
+    w.go(0, 0, 2);
+    w.keys("Right late\n");
+    w.go(0, 0, 1);
+    w.keys("wrnog");
+    assert!(tx1_errors(&mut w).is_empty());
+    w.rt.update(|s, _| s.input.set_selection(0, 5));
+    assert!(w.rt.accessibility_action(
+        "cell-input",
+        rune::a11y::Action::ReplaceSelectedText,
+        Some(rune::a11y::ActionData::Value("Right".into()))
+    ));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.input.text, "Right");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.input.text, "wrnog");
+    let mut redo = KeyEvent::from(Key::Command('z'));
+    redo.mods = Mods::CMD | Mods::SHIFT;
+    w.rt.key(redo);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.input.text, "Right");
+    w.act("spelling-next");
+    assert_eq!(w.input(0, 0, 1), "Right");
+}
+
+#[test]
+fn tx1_document_check_selects_titles_cells_and_boxes_and_corrections_undo_and_save() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.act("add-text");
+    w.keys("mispelled");
+    w.press(Key::Escape);
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.name = "wrnog orders".into();
+        for (row, input) in [
+            (1, "wrnog"),
+            (2, "=\"wrnog\""),
+            (3, "Right late"),
+            (4, "wrnog"),
+        ] {
+            t.sheet.enter(Pos::new(0, row), input);
+        }
+        t.hidden_rows.insert(4);
+        s.project_mut().recalculate();
+    });
+    w.shortcut(';');
+    assert!(w.rt.state.renaming == Some(Rename::Table(0)));
+    assert_eq!(w.rt.state.title.selected(), "wrnog");
+    w.keys("Right");
+    w.shortcut(';');
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(0, 1)));
+    assert_eq!(w.rt.state.input.selected(), "wrnog");
+    w.keys("Right");
+    assert_eq!(w.rt.state.input.text, "Right");
+    w.shortcut(';');
+    assert_eq!(
+        w.rt.state.wording.as_ref().unwrap().text.selected(),
+        "mispelled"
+    );
+    w.keys("Spelled");
+    w.press(Key::Escape);
+    w.act("undo");
+    assert_eq!(words(&w).title.as_deref(), Some("mispelled"));
+    w.act("redo");
+    w.shortcut(';');
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .starts_with("No misspelled")
+    );
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables[0].name, "Right orders");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(0, 1)),
+        "Right"
+    );
+    assert_eq!(words(&w).title.as_deref(), Some("Spelled"));
+}
+
+#[test]
+fn tx1_stale_word_menus_do_not_ignore_different_text() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let mut w = Window::open();
+    w.act("add-text");
+    w.keys("wrnog");
+    w.rt.update(|s, _| s.wording.as_mut().unwrap().text.set_selection(0, 5));
+    w.press(Key::ContextMenu);
+    w.rt.update(|s, _| s.wording.as_mut().unwrap().text.insert("Right"));
+    w.pick("ignore-spelling");
+    assert!(w.rt.state.spelling.skip("wrnog").is_empty());
+}
+
+#[test]
+fn tx1_manual_check_keeps_word_menu_when_typing_checks_are_off() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let mut w = Window::open();
+    w.act("add-text");
+    w.keys("wrnog");
+    w.press(Key::Escape);
+    w.act("spelling");
+    w.act("spelling-next");
+    w.press(Key::ContextMenu);
+    let menu =
+        w.rt.popup_menu()
+            .or_else(|| w.rt.state.menu.as_ref().map(|m| m.menu()));
+    assert!(
+        menu.is_some_and(
+            |m| m.find("learn-spelling").is_some() && m.find("ignore-spelling").is_some()
+        )
+    );
+    w.pick("ignore-spelling");
+    assert!(tx1_errors(&mut w).is_empty());
+    assert!(!w.rt.state.spelling.on);
+}
+
+#[test]
+fn tx1_document_check_skips_generated_pivot_cells() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let mut w = Window::open();
+    let source = w.with_table("Products", &[["Product", "Count"], ["wrnog", "1"]]);
+    w.act("add-pivot");
+    assert!(w.rt.state.project().tables.last().unwrap().pivot.is_some());
+    w.act("spelling-next");
+    assert_eq!(w.rt.state.project().active, (source, Pos::new(0, 1)));
+    w.act("spelling-next");
+    assert_eq!(w.rt.state.project().active, (source, Pos::new(0, 1)));
+    assert!(w.rt.state.editing.is_some());
+}
+
 fn words(w: &Window) -> &Chart {
     w.rt.state.project().charts.last().unwrap()
 }

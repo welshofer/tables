@@ -310,6 +310,9 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 
 ### Text boxes
 
+**Edit → Spelling and Grammar → Check Spelling While Typing** remembers your choice and marks words in text boxes, notes and the cell being edited using your Mac’s dictionary. Open a marked word’s menu for up to five suggestions, **Learn Spelling**, or **Ignore** for this session. Codes, capitals, numbers, web and mail addresses, and formulas are left alone. **Check Document Now** (Command-;) selects the next misspelled word in visible plain-text cells, table titles, text boxes and chart titles.
+Manual checking still offers corrections when checking while typing is off, and leaves generated pivot results alone.
+
 **Insert → Text Box**, in the toolbar or menu bar, adds a heading or an explanation beside your tables. Type, then press Escape or click elsewhere. Double-click it or press Return to go on. Drag a side to change its width; its height follows. The commands for text in the menus and the inspector set its size, style and colors, also while you type. It is moved, lined up, duplicated and deleted like a chart, and stays on this Mac.
 
 ### Linked charts

@@ -7,12 +7,14 @@ fn main() {
     println!("cargo:rerun-if-changed=src/scrolling.m");
     println!("cargo:rerun-if-changed=src/script.m");
     println!("cargo:rerun-if-changed=src/pdf.m");
+    println!("cargo:rerun-if-changed=src/spelling.m");
     cc::Build::new()
         .file("src/app.m")
         .file("src/session.m")
         .file("src/scrolling.m")
         .file("src/script.m")
         .file("src/pdf.m")
+        .file("src/spelling.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");

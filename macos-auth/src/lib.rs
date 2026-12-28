@@ -245,3 +245,47 @@ pub mod scrolling {
         unsafe { tables_scrolling_passes(option, phase, momentum, time) }
     }
 }
+
+/// A document check on AppKit's main thread. Ranges are UTF-8 byte offsets.
+pub mod spelling {
+    use super::*;
+
+    unsafe extern "C" {
+        fn tables_spelling_check(
+            text: *const c_char,
+            reply: extern "C" fn(*mut c_void, usize, usize),
+            state: *mut c_void,
+        );
+    }
+
+    pub fn check(text: &str) -> Vec<(usize, usize)> {
+        struct Check {
+            bytes: Vec<usize>,
+            found: Vec<(usize, usize)>,
+        }
+        extern "C" fn reply(state: *mut c_void, a: usize, b: usize) {
+            // SAFETY: AppKit borrows the state synchronously during check.
+            let state = unsafe { &mut *state.cast::<Check>() };
+            if let (Some(&a), Some(&b)) = (state.bytes.get(a), state.bytes.get(b))
+                && a < b
+            {
+                state.found.push((a, b));
+            }
+        }
+        let Ok(input) = CString::new(text) else {
+            return Vec::new();
+        };
+        let mut bytes = Vec::new();
+        for (i, c) in text.char_indices() {
+            bytes.extend(std::iter::repeat_n(i, c.len_utf16()));
+        }
+        bytes.push(text.len());
+        let mut state = Check {
+            bytes,
+            found: Vec::new(),
+        };
+        // SAFETY: neither input nor state escapes the synchronous call.
+        unsafe { tables_spelling_check(input.as_ptr(), reply, (&mut state as *mut Check).cast()) };
+        state.found
+    }
+}

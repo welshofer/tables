@@ -337,7 +337,11 @@ Manual checking still offers corrections when checking while typing is off, and 
 
 **Insert → Function Plot** draws a function such as `sin(x)` or `x^2 - 4`. Type in the inspector and the curve follows; Return keeps it and Escape cancels. Move, resize, duplicate and rename it like a chart, or double-click the curve to edit it.
 
-Functions use math notation: `-x^2` is negative, `2x` multiplies and angles are in radians. Powers, roots, logarithms, trigonometric functions, `abs`, `sign`, `floor`, `min`, `max`, and `pi` are available; `x!` has values at whole numbers. The plot shows x from −10 to 10, with automatic vertical axes and breaks at poles or jumps. More functions in one plot and your own ranges follow in separate changes.
+**Add Function** draws up to six functions together, each with its own color and a legend. Use the × beside a function to remove it; Undo brings it back, including what you had just typed. A mistake in one function does not hide the others.
+
+Curves stay above axis labels, and a number that would cross a curve is left out so the line stays unbroken.
+
+Functions use math notation: `-x^2` is negative, `2x` multiplies and angles are in radians. Powers, roots, logarithms, trigonometric functions, `abs`, `sign`, `floor`, `min`, `max`, and `pi` are available; `x!` has values at whole numbers. The plot shows x from −10 to 10, with automatic vertical axes and breaks at poles or jumps. Choosing your own ranges follows next.
 
 ### Linked charts
 

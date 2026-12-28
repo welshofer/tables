@@ -378,7 +378,7 @@ impl Canvas {
             return;
         }
         if self.project().curves().is_some() {
-            self.edit_function(0, tx);
+            self.edit_plot(tx);
             return;
         }
         self.project_mut().leave_overview();
@@ -485,7 +485,7 @@ impl Canvas {
         }
         match ev.key {
             Key::Enter if self.project().words().is_some() => self.edit_text(tx),
-            Key::Enter if self.project().curves().is_some() => self.edit_function(0, tx),
+            Key::Enter if self.project().curves().is_some() => self.edit_plot(tx),
             Key::Escape if self.chart_data.is_some() => self.cancel_chart_preview(tx),
             Key::Escape => self.deselect_chart(),
             Key::Enter if self.chart_data.is_some() => self.apply_chart(tx),
@@ -972,7 +972,7 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
                     .truncate_fade(),
             );
             let card = match (&plot, source) {
-                (Some(plot), _) => curves::draw(card, t, chart.size, plot),
+                (Some(plot), _) => curves::draw(card, t, chart.size, plot, i),
                 (_, Some((table, r))) => {
                     Plot::for_kind(p, table, r, chart.kind, chart.labels_for(table, r))
                         .draw(card, t, i)

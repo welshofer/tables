@@ -7,7 +7,15 @@ impl Window {
         self.rt.state.project().charts.last().unwrap()
     }
     fn functions(&self) -> String {
-        self.plot().plot.as_ref().unwrap().functions[0].text.clone()
+        self.plot()
+            .plot
+            .as_ref()
+            .unwrap()
+            .functions
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ")
     }
     fn has_spoken(&mut self, expected: &str) -> bool {
         let tree = self.rt.accessibility_tree();
@@ -106,4 +114,167 @@ fn a_plot_can_be_named_from_the_keyboard() {
     assert_eq!(w.rt.state.title.text, "y = x^2");
     w.keys("Wave\n");
     assert_eq!(w.plot().title.as_deref(), Some("Wave"));
+}
+
+fn add_function(w: &mut Window, text: &str) {
+    w.rt.click("function-add");
+    w.rt.frame(FRAME);
+    w.keys(text);
+}
+
+#[test]
+fn several_functions_keep_their_colors_errors_undo_and_saved_text() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-plot");
+    w.keys("\n");
+    add_function(&mut w, "cos(x)\n");
+    assert_eq!(w.functions(), "sin(x) | cos(x)");
+    add_function(&mut w, "sinus(x)\n");
+    assert!(w.has_spoken("sin(x)") && w.has_spoken("cos(x)"));
+    let why = crate::engine::curve::Math::read("sinus(x)").unwrap_err();
+    assert!(w.has_spoken(&format!("Function 3: sinus(x). {why}")));
+    w.rt.click("function-remove-1");
+    assert_eq!(w.functions(), "sin(x) | sinus(x)");
+    w.shortcut('z');
+    assert_eq!(w.functions(), "sin(x) | cos(x) | sinus(x)");
+    for text in ["\n", "2x\x1b"] {
+        add_function(&mut w, text);
+        assert_eq!(w.functions(), "sin(x) | cos(x) | sinus(x)");
+    }
+    for text in ["x\n", "x^2\n", "x^3\n"] {
+        add_function(&mut w, text);
+    }
+    assert!(
+        !w.rt
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("function-add"))
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().functions(),
+        "sin(x) | cos(x) | sinus(x) | x | x^2 | x^3"
+    );
+}
+
+#[test]
+fn removing_or_emptying_rows_settles_the_function_being_typed() {
+    let mut w = Window::open();
+    w.act("add-plot");
+    w.keys("\n");
+    add_function(&mut w, "x^2");
+    w.rt.click("function-remove-0");
+    assert_eq!(w.functions(), "x^2");
+    w.shortcut('z');
+    assert_eq!(w.functions(), "sin(x) | x^2");
+    add_function(&mut w, "3x");
+    w.rt.click("function-0");
+    w.press(Key::Backspace);
+    w.rt.click("function-1");
+    w.keys("x^3");
+    w.rt.click("function-remove-0");
+    assert_eq!(w.functions(), "3x");
+    w.shortcut('z');
+    assert_eq!(w.functions(), "x^3 | 3x");
+}
+
+#[test]
+fn another_function_can_be_added_entirely_from_the_keyboard() {
+    let mut w = Window::open();
+    w.act("add-plot");
+    w.keys("\n");
+    w.press(Key::Function(6));
+    for _ in 0..40 {
+        w.press(Key::Tab);
+        if w.rt
+            .elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("function-add"))
+        {
+            break;
+        }
+    }
+    w.keys(" ");
+    w.keys("cos(x)\n");
+    assert_eq!(w.functions(), "sin(x) | cos(x)");
+    w.rt.click("function-remove-0");
+    w.rt.click("function-0");
+    w.press(Key::Backspace);
+    w.press(Key::Enter);
+    w.rt.click("chart-title-edit");
+    w.press(Key::Enter);
+    assert_eq!(w.plot().title, None);
+}
+
+#[test]
+fn opening_a_multi_function_plot_never_guesses_which_expression_to_replace() {
+    for pending in [false, true] {
+        let mut w = Window::open();
+        w.act("add-plot");
+        w.keys("\n");
+        add_function(&mut w, if pending { "cos(x)" } else { "cos(x)\n" });
+        if pending {
+            w.rt.click("chart-edit");
+        } else {
+            w.act("fit");
+            let (x, middle) = w.at("chart-0");
+            let y = middle + (66.0 + 260.0 * 0.12 / 2.24 - 170.0) * w.rt.state.project().zoom;
+            for _ in 0..2 {
+                w.rt.pointer_move(x, y);
+                w.rt.pointer_down(x, y);
+                w.rt.pointer_up(x, y);
+                w.rt.frame(FRAME);
+            }
+        }
+        assert!(
+            w.rt.state.wording.is_none(),
+            "Never select sine after opening the visible cosine."
+        );
+        w.keys("cos(2x)\n");
+        assert_eq!(w.functions(), "sin(x) | cos(x)");
+        w.rt.click("function-1");
+        w.keys("cos(2x)\n");
+        assert_eq!(w.functions(), "sin(x) | cos(2x)");
+    }
+}
+
+#[test]
+fn numbers_never_cover_the_function_curve() {
+    for (function, hidden) in [
+        ("sin(x)/x", vec!["chart-0-y-tick-1", "chart-0-y-tick-0.8"]),
+        ("1/x", vec!["chart-0-x-tick--5"]),
+        ("x^2-4", vec![]),
+    ] {
+        let mut w = Window::open();
+        w.act("add-plot");
+        w.keys(&format!("{function}\n"));
+        let elements = w.rt.elements();
+        let curve = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some("chart-0-curves"))
+            .unwrap();
+        for key in hidden {
+            assert!(
+                !elements.iter().any(|e| e.key.as_deref() == Some(key)),
+                "{function}: {key}"
+            );
+        }
+        for (n, element) in elements.iter().enumerate() {
+            if element.key.as_ref().is_some_and(|key| {
+                key.starts_with("chart-0-x-tick-") || key.starts_with("chart-0-y-tick-")
+            }) {
+                assert!(n < curve, "Numbers must be drawn before the curve.");
+            }
+        }
+
+        if function == "x^2-4" {
+            assert!(
+                elements
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("chart-0-x-tick-5"))
+            );
+        }
+    }
 }

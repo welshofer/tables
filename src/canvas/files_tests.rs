@@ -1617,6 +1617,25 @@ fn durations_export_as_values_without_financial_duration_formulas() {
 }
 
 #[test]
+fn regex_functions_export_values_not_different_excel_regex_formulas() {
+    let mut t = Table::new("Orders", Sheet::default());
+    t.sheet.enter(B2, r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#);
+    let p = Project::new("Orders".into(), vec![t]);
+    assert_eq!(p.results.value(0, B2), Value::text("42"));
+    let names = xlsx::sheet_names(&p.tables);
+    for formula in [
+        r#"=REGEXMATCH("ID-42","ID-\d+")"#,
+        r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#,
+    ] {
+        assert_eq!(xlsx::formula(formula, &p, 0, &names), None);
+    }
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    let parts = excel_parts(&bytes);
+    assert!(!excel_cell(&parts["xl/worksheets/sheet1.xml"], 'B', 2).contains("<f>"));
+    assert!(notice.contains("Some formulas were exported as values"));
+}
+
+#[test]
 fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
     let titles = "Revenue|Q1 / Sales|revenue|'[ ]:*?/\\'||A very long sheet name that must be shortened|A VERY LONG SHEET NAME THAT MUST BE SHORTENED|Bob's Q1|😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
     let new = |n| Table::new(n, Sheet::default());

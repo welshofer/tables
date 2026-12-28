@@ -1706,6 +1706,73 @@ fn durations_build_convert_and_preserve_long_signed_subsecond_spans() {
 }
 
 #[test]
+fn regex_functions_match_and_capture_everyday_text() {
+    check(&[
+        (
+            r#"=REGEXMATCH("Order-204","^(?:Order|Invoice)-\d\d\d$")"#,
+            "TRUE",
+        ),
+        (r#"=REGEXMATCH("no","(?i)^(YES|NO)$")"#, "TRUE"),
+        (r#"=REGEXMATCH("notable","\bnot\b")"#, "FALSE"),
+        (r#"=REGEXMATCH("café 42","\b\d+\b")"#, "TRUE"),
+        (r#"=REGEXMATCH("Été","(?i)^été$")"#, "TRUE"),
+        (r#"=REGEXMATCH("José","(?i)^[A-ZÀ-ß]+$")"#, "TRUE"),
+        (r#"=REGEXMATCH("JOSÉ","(?i)^[A-ZÀ-ß]+$")"#, "TRUE"),
+        (r#"=REGEXMATCH("ß","(?i)^[a-z]+$")"#, "FALSE"),
+        (r#"=REGEXMATCH("K","(?i)^[A-Z]$")"#, "TRUE"),
+        (r#"=REGEXEXTRACT("café-42","café-(\d+)")"#, "42"),
+        (
+            r#"=REGEXEXTRACT("<a>first</a><a>last</a>","<a>(.*?)</a>")"#,
+            "first",
+        ),
+        (
+            r#"=REGEXEXTRACT("<a>first</a><a>last</a>","<a>(.*)</a>")"#,
+            "first</a><a>last",
+        ),
+        (r#"=REGEXEXTRACT("abc","[0-9]+")"#, "#N/A"),
+        (r#"=REGEXEXTRACT("cat","(c)(at)")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("","^$")"#, "TRUE"),
+        (r#"=REGEXMATCH("a_b 5","^[\w ]+$")"#, "TRUE"),
+    ]);
+}
+
+#[test]
+fn regex_functions_refuse_bad_syntax_and_bound_expensive_calculation() {
+    check(&[
+        (r#"=REGEXMATCH("a","[")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("a","[z-a]")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("ID-42","^ID-[[:digit:]]+$")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("ID-d]","^ID-[[:digit:]]+$")"#, "#VALUE!"),
+        (
+            r#"=REGEXMATCH("+1-202-555-0100","^[+-[:digit:]]+$")"#,
+            "#VALUE!",
+        ),
+        (r#"=REGEXMATCH("a","a{3,2}")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("a","^*")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("aa","(a)\1")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("a","(?=a)")"#, "#VALUE!"),
+        (r#"=REGEXMATCH("a")"#, "#VALUE!"),
+        (r#"=REGEXMATCH(1/0,"a")"#, "#DIV/0!"),
+        (r#"=REGEXMATCH(REPT("a",1000)&"b","^(a+)+$")"#, "FALSE"),
+        (r#"=REGEXMATCH("a","(a?)*")"#, "TRUE"),
+    ]);
+    for formula in [
+        r#"=REGEXMATCH(REPT("a",1000),"a*a*a*b")"#.to_owned(),
+        format!(
+            "=REGEXMATCH(\"a\",\"{}a{}\")",
+            "(?:".repeat(33),
+            ")".repeat(33)
+        ),
+    ] {
+        let s = sheet(&[("A1", &formula)]);
+        assert_eq!(
+            calc(&s).value(pos("A1")),
+            Value::Err(super::value::ErrorKind::Limit)
+        );
+    }
+}
+
+#[test]
 fn every_listed_function_is_implemented() {
     assert!(
         FUNCTIONS.windows(2).all(|w| w[0].name < w[1].name),

@@ -384,6 +384,8 @@ In Tables Canvas, **DURATION** combines optional weeks, days, hours, minutes, se
 
 **WORKDAY.INTL** and **NETWORKDAYS.INTL** accept weekend codes or a seven-character Monday-first workweek, where 1 means off and 0 means working, plus an optional holiday range. For example, weekend code 7 makes Friday and Saturday days off.
 
+**REGEXMATCH** and **REGEXEXTRACT** check or extract text using classes, groups, alternatives, anchors and greedy or lazy repetition; `(?i)` ignores case, and `\d`, `\w`, `\s` and `\b` use familiar digit, word, space and word-boundary rules. Extraction accepts at most one capturing group and otherwise returns the whole match. Invalid patterns refuse, and oversized or expensive patterns stop with “This formula needs too much calculation.” These formulas export to Excel as values and stay local for Google; Classic refuses to send a table containing them without changing Google’s cells. Numbers’ REGEX objects and REGEX.EXTRACT, capture-group spills, backreferences, lookarounds, POSIX classes and Unicode property escapes aren’t supported.
+
 Use `WRAPROWS` or `WRAPCOLS` to arrange a list and `EXPAND` to pad a result to a larger rectangle. `FREQUENCY` counts numbers by bin limits; `XLOOKUP` can return a whole matching row or column, and `XMATCH` can return positions for a row or column of lookup values inside another formula.
 
 **View → Show Formulas** (Control-`) shows the written formula in each cell instead of its result, shortened like text when it is long. Turn it off to see results again. This view choice lasts for the app session; it isn’t saved, copied or exported, and VoiceOver reads the formula as well as its result.

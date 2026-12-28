@@ -28,6 +28,7 @@ mod probability;
 mod ranges;
 mod reference_ranges;
 pub mod refs;
+mod regex;
 pub(crate) mod shape_arrays;
 pub mod sheet;
 mod statistics;

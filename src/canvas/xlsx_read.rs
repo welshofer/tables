@@ -94,7 +94,10 @@ fn supported(e: &Expr, known: &[String]) -> bool {
                 .count();
             a.len() <= 255
                 && (f.args.contains('…') || a.len() <= most)
-                && !matches!(f.name, "COLUMN" | "DURATION" | "FORMULATEXT" | "SPARK")
+                && !matches!(
+                    f.name,
+                    "COLUMN" | "DURATION" | "FORMULATEXT" | "SPARK" | "REGEXMATCH" | "REGEXEXTRACT"
+                )
                 && a.iter().all(|e| supported(e, known))
         }),
         Expr::Binary(_, a, b) => supported(a, known) && supported(b, known),

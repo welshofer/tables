@@ -187,6 +187,268 @@ fn fb2_agent_footer_uses_the_same_rule_after_validating_all_arguments() {
     assert!(before.same(w.table(i)));
 }
 
+const FB3_ORDERS: [[&str; 2]; 5] = [
+    ["Item", "Amount"],
+    ["First", "10"],
+    ["Hidden", "40"],
+    ["First", "20"],
+    ["", ""],
+];
+
+fn fb3_footer<const N: usize>(w: &mut Window, data: &[[&str; N]]) -> usize {
+    let i = w.with_table("Orders", data);
+    w.go(i, (N - 1).min(1) as u32, 1);
+    w.choose("footer");
+    i
+}
+
+fn fb3_input(w: &Window, i: usize) -> &str {
+    w.table(i).sheet.input(Pos::new(1, 4))
+}
+
+fn fb3_value(w: &Window, i: usize) -> Value {
+    w.rt.state.project().results.value(i, Pos::new(1, 4))
+}
+
+fn fb3_said(w: &Window) -> &str {
+    &w.rt.state.said.as_ref().unwrap().message
+}
+
+fn fb3_keep(w: &mut Window, i: usize, column: u32, values: &[&str]) {
+    let keep = filters::Keep::Values(values.iter().map(|value| (*value).into()).collect());
+    w.rt.update(|s, _| s.project_mut().keep_rows(i, column, Some(keep)));
+}
+
+#[test]
+fn fb3_filtered_totals_follow_filters_including_hidden_end_rows() {
+    for inferred in [false, true] {
+        let mut w = Window::open();
+        let i = fb3_footer(&mut w, &FB3_ORDERS);
+        w.rt.update(|s, tx| s.command(if inferred { "filter:0:2" } else { "filter:0:1" }, tx));
+        w.go(i, 1, if inferred { 4 } else { 1 });
+        if !inferred {
+            w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+        }
+        w.choose("total-sum");
+        assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+        let shown = if inferred { 40.0 } else { 30.0 };
+        assert_eq!(fb3_value(&w, i), Value::Num(shown));
+        assert!(fb3_said(&w).contains("visible rows"));
+        w.act("filter-clear");
+        assert_eq!(fb3_value(&w, i), Value::Num(70.0));
+    }
+}
+
+#[test]
+fn fb3_filtered_totals_undo_and_reopen_without_losing_visibility() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let i = fb3_footer(&mut w, &FB3_ORDERS);
+    w.rt.update(|s, tx| s.command("filter:0:1", tx));
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+    w.choose("total-sum");
+    assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+    assert_eq!(w.table(i).rows, 5);
+    assert!(fb3_said(&w).contains("visible rows"));
+    w.shortcut('z');
+    assert_eq!(fb3_input(&w, i), "");
+    w.act("redo");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i]
+            .sheet
+            .set_note(Pos::new(1, 4), Some("Visible total"))
+    });
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+    assert_eq!(fb3_value(&w, i), Value::Num(30.0));
+    assert_eq!(w.table(i).sheet.note(Pos::new(1, 4)), Some("Visible total"));
+    w.act("filter-clear");
+    assert_eq!(fb3_value(&w, i), Value::Num(70.0));
+}
+
+#[test]
+fn fb3_filtered_body_totals_stay_out_of_charts_sorting_and_pivots() {
+    let mut w = Window::open();
+    let i = w.with_table("Orders", &FB3_ORDERS[..4]);
+    w.go(i, 1, 1);
+    w.rt.update(|s, tx| s.command("filter:1:filled", tx));
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+    w.choose("total-sum");
+    assert_eq!(w.table(i).closing_row(), Some(4));
+    w.act("filter-clear");
+    w.act("add-chart");
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 3);
+    w.go(i, 1, 1);
+    w.choose("sort-up");
+    assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+    w.go(i, 0, 0);
+    w.act("add-pivot");
+    let p = w.rt.state.project();
+    let pivot = p.tables.len() - 1;
+    assert_eq!(
+        p.results
+            .value(pivot, Pos::new(1, p.tables[pivot].rows - 1)),
+        Value::Num(70.0)
+    );
+}
+
+#[test]
+fn fb3_all_total_commands_follow_visible_rows_and_keep_count_numeric() {
+    for (id, code, filtered, all) in [
+        ("total-sum", 109, 30.0, 70.0),
+        ("total-average", 101, 15.0, 70.0 / 3.0),
+        ("total-min", 105, 10.0, 10.0),
+        ("total-max", 104, 20.0, 40.0),
+        ("total-count", 102, 2.0, 3.0),
+    ] {
+        let mut w = Window::open();
+        let i = fb3_footer(&mut w, &FB3_ORDERS);
+        w.rt.update(|s, tx| s.command("filter:0:1", tx));
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+        if id == "total-sum" {
+            w.command('t', true);
+        } else {
+            w.choose(id);
+        }
+        assert_eq!(fb3_input(&w, i), format!("=SUBTOTAL({code},B2:B4)"));
+        assert_eq!(fb3_value(&w, i), Value::Num(filtered));
+        if id == "total-count" {
+            let format = w.table(i).sheet.style(Pos::new(1, 4)).format;
+            assert_eq!(format, Format::Number);
+        }
+        w.act("filter-clear");
+        assert_eq!(fb3_value(&w, i), Value::Num(all));
+    }
+}
+
+#[test]
+fn fb3_hidden_only_runs_do_not_count_a_visible_closing_total_or_block_labels() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[
+            ["Item", "Amount"],
+            ["First", "10"],
+            ["Second", "20"],
+            ["", "=SUM(B2:B3)"],
+            ["", ""],
+        ],
+    );
+    w.rt.update(|s, tx| s.command("filter:0:blank", tx));
+    w.go(i, 1, 4);
+    let before = w.table(i).clone();
+    w.command('t', true);
+    assert!(before.same(w.table(i)));
+    assert!(w.rt.state.notice.unwrap().contains("Select numbers"));
+}
+
+#[test]
+fn fb3_hidden_label_runs_leave_adjacent_visible_amounts_available() {
+    let mut w = Window::open();
+    let i = fb3_footer(&mut w, &FB3_ORDERS);
+    w.rt.update(|s, tx| s.command("filter:0:2", tx));
+    w.go(i, 0, 4);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 4)));
+    w.choose("total-sum");
+    assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+    assert_eq!(fb3_value(&w, i), Value::Num(40.0));
+    assert!(w.table(i).sheet.input(Pos::new(0, 4)).is_empty());
+}
+
+#[test]
+fn fb3_whole_headerless_columns_include_filtered_leading_records() {
+    let mut w = Window::open();
+    let i = fb3_footer(&mut w, &[["10"], ["20"], ["40"], [""]]);
+    w.rt.update(|s, _| s.project_mut().tables[i].sheet.header = false);
+    fb3_keep(&mut w, i, 0, &["20", "40"]);
+    w.rt.frame(FRAME);
+    w.rt.click(&format!("table-{i}-col-0"));
+    w.choose("total-sum");
+    let input = w.table(i).sheet.input(Pos::new(0, 3));
+    assert_eq!(input, "=SUBTOTAL(109,A1:A3)");
+    w.act("filter-clear");
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(i, Pos::new(0, 3)), Value::Num(70.0));
+}
+
+#[test]
+fn fb3_visible_matches_do_not_replace_mismatched_single_range_totals() {
+    let mut w = Window::open();
+    let mut data = FB3_ORDERS;
+    data[3][0] = "Last";
+    let i = fb3_footer(&mut w, &data);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i]
+            .sheet
+            .enter(Pos::new(1, 4), "=SUM(B2:B3)")
+    });
+    fb3_keep(&mut w, i, 0, &["First", "Hidden"]);
+    w.rt.frame(FRAME);
+    w.rt.click(&format!("table-{i}-col-1"));
+    w.choose("total-sum");
+    assert_eq!(fb3_input(&w, i), "=SUM(B2:B3)");
+    assert!(w.rt.state.notice.unwrap().contains("cell already"));
+}
+
+#[test]
+fn fb3_mixed_totals_name_their_different_visibility_rules() {
+    let mut w = Window::open();
+    let i = fb3_footer(
+        &mut w,
+        &[
+            ["Item", "Sales", "Costs"],
+            ["First", "10", "1"],
+            ["Hidden", "40", "4"],
+            ["First", "20", "2"],
+            ["", "", ""],
+        ],
+    );
+    w.rt.update(|s, tx| s.command("filter:0:1", tx));
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+    w.choose("total-sum");
+    w.act("filter-clear");
+    w.go(i, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 3)));
+    w.choose("total-sum");
+    assert!(fb3_said(&w).contains("Some totals follow visible rows"));
+    assert!(fb3_said(&w).contains("others include all rows"));
+    w.rt.update(|s, tx| s.command("filter:0:1", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(fb3_value(&w, i), Value::Num(30.0));
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(i, Pos::new(2, 4)), Value::Num(7.0));
+}
+
+#[test]
+fn fb3_matching_subtotals_below_data_do_not_block_adjacent_totals() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Orders",
+        &[
+            ["Item", "Sales", "Costs"],
+            ["First", "10", "1"],
+            ["Second", "20", "2"],
+            ["Third", "40", "4"],
+            ["", "", ""],
+            ["", "", ""],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.rt.update(|s, tx| s.command("filter:1:filled", tx));
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+    w.choose("total-sum");
+    w.act("filter-clear");
+    w.go(i, 1, 5);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(2, 5)));
+    w.command('t', true);
+    assert_eq!(fb3_input(&w, i), "=SUBTOTAL(109,B2:B4)");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(2, 4)), "=SUM(C2:C4)");
+    assert_eq!(p.results.value(i, Pos::new(2, 4)), Value::Num(7.0));
+}
+
 /// The sample's first table with a plain number in its last row, marked as a footer.
 fn closed() -> Canvas {
     let mut s = Canvas::new();
@@ -972,7 +1234,14 @@ fn totals_of_whole_columns_stay_above_the_result_and_work_with_nonblank_filters(
         w.shortcut('a');
         w.command('t', true);
         let p = w.rt.state.project();
-        assert_eq!(p.tables[i].sheet.input(Pos::new(1, 3)), "=SUM(B2:B3)");
+        assert_eq!(
+            p.tables[i].sheet.input(Pos::new(1, 3)),
+            if filtered {
+                "=SUBTOTAL(109,B2:B3)"
+            } else {
+                "=SUM(B2:B3)"
+            }
+        );
         assert_eq!(p.results.value(i, Pos::new(1, 3)), Value::Num(30.0));
         assert!(p.tables[i].row_visible(3));
         assert_eq!(p.tables[i].rows, 4);

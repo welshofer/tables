@@ -1,4 +1,4 @@
-//! Totals are ordinary formulas, entered together without replacing any cells.
+//! Totals are ordinary formulas, entered together without replacing data.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project};
@@ -12,13 +12,44 @@ const FOOTER_FULL: &str =
     "This cell already has something in it. Clear it or choose another column.";
 
 impl Project {
-    fn total_number(&self, at: Pos) -> bool {
+    fn subtotal(&self, at: Pos) -> bool {
+        let t = &self.tables[self.active.0];
+        let input = super::names::tidy(t.sheet.input(at));
+        input.starts_with("=SUBTOTAL(")
+            && t.sheet
+                .closing_total(at, |input| super::names::local_expression(input, &t.name))
+    }
+
+    fn total_input(&self, at: Pos, source: Rect, function: &str) -> String {
+        let t = &self.tables[self.active.0];
+        let input = super::names::tidy(t.sheet.input(at));
+        let physical = format!("={function}({}:{})", source.min, source.max);
+        if t.filter.is_some() && input == physical && !self.subtotal(at) {
+            return input;
+        }
+        let follows = t.filter.is_some() || self.subtotal(at);
+        if follows && source.cols() == 1 && at.col == source.min.col {
+            let code = match function {
+                "AVERAGE" => 101,
+                "COUNT" => 102,
+                "MAX" => 104,
+                "MIN" => 105,
+                _ => 109,
+            };
+            format!("=SUBTOTAL({code},{}:{})", source.min, source.max)
+        } else {
+            format!("={function}({})", self.total_source(source).0)
+        }
+    }
+
+    fn total_number(&self, at: Pos, closed: Option<u32>) -> bool {
         let (i, _) = self.active;
         let t = &self.tables[i];
         t.visible(at)
             && !(t.sheet.header && at.row == 0)
             && !(t.header_col && at.col == 0)
             && !t.is_footer(at.row)
+            && closed != Some(at.row)
             && matches!(self.results.value(i, at), Value::Num(_))
     }
 
@@ -37,6 +68,8 @@ impl Project {
         loop {
             let prior = if across {
                 Pos::new(t.next_col(cursor.col, -1), cursor.row)
+            } else if t.filter.is_some() {
+                Pos::new(cursor.col, cursor.row.saturating_sub(1))
             } else {
                 Pos::new(cursor.col, t.next_row(cursor.row, -1))
             };
@@ -47,7 +80,15 @@ impl Project {
             if closed == Some(prior.row) {
                 continue;
             }
-            if !self.total_number(prior) {
+            if !across
+                && t.filter.is_some()
+                && !t.row_visible(prior.row)
+                && !(t.sheet.header && prior.row == 0)
+            {
+                first = prior;
+                continue;
+            }
+            if !self.total_number(prior, closed) {
                 break;
             }
             first = prior;
@@ -63,13 +104,17 @@ impl Project {
         } else {
             Pos::new(at.col, at.row - 1)
         };
-        Some(Rect::new(first, last))
+        let source = Rect::new(first, last);
+        source
+            .iter()
+            .any(|at| self.total_number(at, closed))
+            .then_some(source)
     }
 
     fn total_targets(&self, function: &str) -> Result<Vec<(Pos, Rect)>, &'static str> {
         let (i, _) = self.active;
         let t = &self.tables[i];
-        let r = self.range();
+        let r = self.structure_range();
         let closed = t.total_row(&self.results, i);
         let empty = r.iter().all(|at| !t.visible(at) || self.total_empty(at));
         let mut targets = Vec::new();
@@ -108,7 +153,7 @@ impl Project {
                 let row = closed.unwrap_or(r.max.row + 1);
                 for col in r.min.col..=r.max.col {
                     let source = Rect::new(Pos::new(col, top), Pos::new(col, bottom));
-                    if source.iter().any(|at| self.total_number(at)) {
+                    if source.iter().any(|at| self.total_number(at, closed)) {
                         targets.push((Pos::new(col, row), source));
                     }
                 }
@@ -119,15 +164,23 @@ impl Project {
                 return Err(NO_ROOM);
             }
         }
+        if targets.is_empty()
+            || targets
+                .iter()
+                .any(|(_, source)| !source.iter().any(|at| self.total_number(at, closed)))
+        {
+            return Err(NO_NUMBERS);
+        }
         for (at, source) in &mut targets {
             if let Some(row) = closed.filter(|_| source.cols() == 1 && at.col == source.min.col) {
                 at.row = row;
+                source.max.row = source.max.row.min(row - 1);
                 if !t.row_visible(row) {
                     return Err("Show the closing row before inserting a total.");
                 }
                 if !self.total_empty(*at)
                     && super::names::tidy(t.sheet.input(*at))
-                        != format!("={function}({})", self.total_source(*source).0)
+                        != self.total_input(*at, *source, function)
                 {
                     return Err(FOOTER_FULL);
                 }
@@ -154,13 +207,6 @@ impl Project {
                 .filter(|target| vertical(target))
                 .for_each(|(at, _)| at.row = row);
         }
-        if targets.is_empty()
-            || targets
-                .iter()
-                .any(|(_, source)| !source.iter().any(|at| self.total_number(at)))
-        {
-            return Err(NO_NUMBERS);
-        }
         for (at, source) in targets.iter_mut().filter(|target| vertical(target)) {
             source.max.row = source.max.row.min(at.row - 1);
         }
@@ -173,7 +219,7 @@ impl Project {
         let closed = t.total_row(&self.results, i);
         let number = source
             .iter()
-            .find(|&at| closed != Some(at.row) && self.total_number(at))
+            .find(|&at| self.total_number(at, closed))
             .unwrap();
         let mut runs: Vec<Rect> = Vec::new();
         for at in source
@@ -232,9 +278,9 @@ impl Canvas {
         let entries: Vec<_> = targets
             .iter()
             .map(|&(at, source)| {
-                let (references, format, decimals) = p.total_source(source);
+                let (_, format, decimals) = p.total_source(source);
                 let mut cell = p.tables[i].sheet.cell(at).cloned().unwrap_or_default();
-                cell.input = format!("={function}({references})").into();
+                cell.input = p.total_input(at, source, function).into();
                 cell.style.format =
                     if function == "COUNT" || matches!(format, Format::Checkbox | Format::Rating) {
                         Format::Number
@@ -250,7 +296,7 @@ impl Canvas {
             for (at, cell) in &entries {
                 tables[i].rows = tables[i].rows.max(at.row + 1);
                 tables[i].cols = tables[i].cols.max(at.col + 1);
-                if tables[i].sheet.input(*at).is_empty() {
+                if super::names::tidy(tables[i].sheet.input(*at)) != &*cell.input {
                     tables[i].sheet.put(*at, cell.clone());
                 }
             }
@@ -274,6 +320,20 @@ impl Canvas {
         let p = self.project_mut();
         let i = p.active.0;
         let mut existing = true;
+        let follows = entries
+            .iter()
+            .filter(|(_, cell)| cell.input.starts_with("=SUBTOTAL("))
+            .count();
+        let filtered = p.tables[i].filter.is_some();
+        let visibility = if follows > 0 && follows < entries.len() {
+            "Some totals follow visible rows; others include all rows in their range."
+        } else if follows > 0 {
+            "Totals follow visible rows."
+        } else if filtered {
+            "Totals include all rows in their range."
+        } else {
+            ""
+        };
         let rows = entries.iter().map(|(at, ..)| at.row + 1).max().unwrap();
         if rows > p.tables[i].rows {
             p.make_rows(i, rows - p.tables[i].rows);
@@ -306,10 +366,25 @@ impl Canvas {
         self.changed();
         tx.blur();
         tx.instant();
-        if existing {
-            self.say("These cells already contain the same totals.".into(), tx);
-        } else if partial {
-            self.say("Totals inserted. Only the first is selected.".into(), tx);
+        let mut message = if existing {
+            "These cells already contain the same totals.".to_owned()
+        } else {
+            String::new()
+        };
+        if !visibility.is_empty() {
+            if !message.is_empty() {
+                message.push(' ');
+            }
+            message.push_str(visibility);
+        }
+        if partial && !existing {
+            if message.is_empty() {
+                message.push_str("Totals inserted.");
+            }
+            message.push_str(" Only the first is selected.");
+        }
+        if !message.is_empty() {
+            self.say(message, tx);
         }
     }
 }

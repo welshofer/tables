@@ -1,7 +1,7 @@
 //! A sheet's contents, and the edits people make to them.
 //!
-//! `Sheet` is cheap to clone: its cells sit behind an `Rc` that an edit copies on first write, so
-//! undo keeps whole sheets instead of inverse operations.
+//! `Sheet` is cheap to clone: an edit copies only its small shared cell block, so
+//! undo keeps sheets instead of inverse operations.
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
+use super::cells::Cells;
 use super::date;
 use super::eval::{Computed, Env, Values};
 use super::parse::{self, Expr};
@@ -206,7 +207,7 @@ const START_ROWS: u32 = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
-    cells: Rc<BTreeMap<Pos, Cell>>,
+    cells: Rc<Cells>,
     widths: Rc<BTreeMap<u32, f32>>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
@@ -239,7 +240,7 @@ impl Sheet {
         self.rows
     }
 
-    pub fn cells(&self) -> &BTreeMap<Pos, Cell> {
+    pub fn cells(&self) -> &Cells {
         &self.cells
     }
 
@@ -268,33 +269,7 @@ impl Sheet {
         if Rc::ptr_eq(&self.cells, &other.cells) {
             return vec![];
         }
-        let (mut a, mut b) = (self.cells.iter().peekable(), other.cells.iter().peekable());
-        let mut changed = Vec::new();
-        while a.peek().is_some() || b.peek().is_some() {
-            match (a.peek(), b.peek()) {
-                (Some((p, x)), Some((q, y))) if p == q => {
-                    if x != y {
-                        changed.push(**p);
-                    }
-                    a.next();
-                    b.next();
-                }
-                (Some((p, _)), Some((q, _))) if p < q => {
-                    changed.push(**p);
-                    a.next();
-                }
-                (_, Some((q, _))) => {
-                    changed.push(**q);
-                    b.next();
-                }
-                (Some((p, _)), None) => {
-                    changed.push(**p);
-                    a.next();
-                }
-                (None, None) => break,
-            }
-        }
-        changed
+        self.cells.changed(&other.cells)
     }
 
     pub fn width(&self, col: u32) -> f32 {
@@ -1258,4 +1233,102 @@ fn summary_cache_follows_the_range_and_recalculation() {
     calc.run(&sheet, 0.0);
     assert_eq!(calc.summary(Rect::cell(b)).sum, 14.0);
     assert_eq!(calc.summary(all).sum, 21.0);
+}
+
+#[test]
+fn sp4_undo_snapshots_share_unchanged_cell_blocks() {
+    let mut sheet = Sheet::default();
+    let cell = Cell {
+        input: "1".into(),
+        ..Cell::default()
+    };
+    for col in 0..50 {
+        for row in 0..2_000 {
+            sheet.put(Pos::new(col, row), cell.clone());
+        }
+    }
+    let mut steps = Vec::new();
+    let at = Pos::new(1, 1);
+    for n in 0..100 {
+        steps.push(sheet.clone());
+        sheet.enter(at, &n.to_string());
+    }
+    let mut retained = HashMap::new();
+    for step in steps.iter().chain(std::iter::once(&sheet)) {
+        for cells in step.cells.blocks.values() {
+            retained.entry(Rc::as_ptr(cells)).or_insert(cells.len());
+        }
+    }
+    assert!(retained.values().sum::<usize>() <= 100_000 + 100 * 256);
+    for (n, step) in steps.iter().enumerate().rev() {
+        sheet = step.clone();
+        assert_eq!(
+            sheet.input(at),
+            if n == 0 {
+                "1".into()
+            } else {
+                (n - 1).to_string()
+            }
+        );
+        assert_eq!(sheet.input(Pos::new(49, 1_999)), "1");
+    }
+}
+
+#[test]
+fn sp4_chunked_changes_and_ranges_match_a_plain_cell_map() {
+    let mut sheet = Sheet::default();
+    let mut plain = BTreeMap::new();
+    let mut seed = 73_u64;
+    let mut snapshots = Vec::new();
+    for n in 0..1_000 {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let at = Pos::new((seed >> 32) as u32 % 5, (seed >> 16) as u32 % 700);
+        let cell = if n % 7 == 0 {
+            Cell::default()
+        } else {
+            Cell {
+                input: n.to_string().into(),
+                note: (n % 5 == 0).then(|| "Note".into()),
+                ..Cell::default()
+            }
+        };
+        if cell.is_blank() {
+            plain.remove(&at);
+        } else {
+            plain.insert(at, cell.clone());
+        }
+        sheet.put(at, cell);
+        if n % 31 == 0 {
+            snapshots.push(sheet.clone());
+            let actual: BTreeMap<_, _> =
+                sheet.cells().iter().map(|(p, c)| (*p, c.clone())).collect();
+            assert_eq!(actual, plain);
+            let bounds = Pos::new(0, 250)..=Pos::new(4, 520);
+            let actual: Vec<_> = sheet
+                .cells()
+                .range(bounds.clone())
+                .rev()
+                .map(|(p, _)| *p)
+                .collect();
+            assert_eq!(
+                actual,
+                plain
+                    .range(bounds)
+                    .rev()
+                    .map(|(p, _)| *p)
+                    .collect::<Vec<_>>()
+            );
+            if snapshots.len() > 1 {
+                let old = &snapshots[snapshots.len() - 2];
+                let keys: std::collections::BTreeSet<_> =
+                    plain.keys().chain(old.cells().keys()).copied().collect();
+                let expected: Vec<_> = keys
+                    .into_iter()
+                    .filter(|p| plain.get(p) != old.cell(*p))
+                    .collect();
+                assert_eq!(sheet.changed_cells(old), expected);
+            }
+        }
+    }
+    assert_eq!(sheet.cells().len(), plain.len());
 }

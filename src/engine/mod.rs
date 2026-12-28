@@ -2,6 +2,7 @@
 
 mod arrays;
 mod calendar;
+mod cells;
 mod closing;
 pub mod curve;
 pub mod date;

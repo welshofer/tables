@@ -1,4 +1,45 @@
 use super::*;
+
+#[test]
+fn sp4_large_table_edits_undo_redo_and_reopen_with_notes() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let last = Pos::new(49, 1_999);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        (t.cols, t.rows) = (50, 2_000);
+        let cell = crate::engine::Cell {
+            input: "1".into(),
+            ..Default::default()
+        };
+        for col in 0..50 {
+            for row in 0..2_000 {
+                t.sheet.put(Pos::new(col, row), cell.clone());
+            }
+        }
+        t.sheet.enter(B2, "$5");
+        t.sheet.set_note(last, Some("Unchanged note"));
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-B2");
+    w.keys("9\n");
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12.00");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$8.00");
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12.00");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().results.display(1, B2), "$12.00");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(last),
+        Some("Unchanged note")
+    );
+}
 use std::collections::BTreeMap;
 
 impl Window {

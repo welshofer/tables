@@ -307,8 +307,13 @@ fn merge(
             out.clashes.push(Pos::new(at.0, at.1));
         }
         // Agree on the spelling here when only that differs, so it isn't an edit to send.
-        let agreed = if alike(&merged, g) { &merged } else { g };
-        if *agreed != blank {
+        let mut agreed = if alike(&merged, g) {
+            merged.clone()
+        } else {
+            g.clone()
+        };
+        agreed.1.borders = Default::default();
+        if agreed != blank {
             out.agreed.push((at.0, at.1, agreed.0.clone(), agreed.1));
         }
         if merged != *h {

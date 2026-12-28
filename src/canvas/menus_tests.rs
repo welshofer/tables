@@ -107,6 +107,162 @@ use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 #[test]
+fn cell_borders_choose_styles_and_resolve_shared_lines_after_copy_and_undo() {
+    use crate::engine::borders::Line;
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    let value = w.rt.state.project().results.value(0, B2);
+    w.choose("border:outline");
+    assert!(w.rt.find("table-0-borders-0-0").is_some());
+    assert!(
+        xlsx::workbook(w.rt.state.project())
+            .unwrap()
+            .1
+            .contains("Cell borders aren’t included.")
+    );
+    w.choose("border:line:Thick");
+    w.choose("border:color:Blue");
+    w.rt.click("table-0-C2");
+    w.choose("border:left");
+    let edge = |w: &Window, at: Pos, side: usize| {
+        let table = &w.rt.state.project().tables[0];
+        borders::resolved(table, at, &borders::neighbors(table))[side].unwrap()
+    };
+    assert_eq!(edge(&w, B2, 1).color, Tint::Blue);
+    assert_eq!(w.rt.state.project().results.value(0, B2), value);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C2"));
+    w.shortcut('c');
+    w.rt.click("table-0-A3");
+    w.choose("border:color:Red");
+    w.choose("border:right");
+    w.rt.click("table-0-B3");
+    w.shortcut('v');
+    assert_eq!(edge(&w, Pos::new(1, 2), 1).color, Tint::Blue);
+    assert_eq!(edge(&w, Pos::new(1, 2), 3).color, Tint::Gray);
+    w.rt.click("table-0-C3");
+    w.choose("border:none");
+    assert_eq!(edge(&w, Pos::new(1, 2), 1).line, Line::None);
+    w.shortcut('z');
+    assert_eq!(edge(&w, Pos::new(1, 2), 1).line, Line::Thick);
+    w.rt.click("table-0-B2");
+    w.choose("copy-style");
+    w.rt.click("table-0-B4");
+    w.choose("border:right");
+    w.rt.click("table-0-C4");
+    w.choose("paste-style");
+    assert_eq!(edge(&w, Pos::new(2, 3), 3).color, Tint::Gray);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C4"));
+    w.choose("border:line:Dashed");
+    w.choose("border:inside");
+    assert_eq!(edge(&w, B2, 2).line, Line::Dashed);
+    assert_eq!(edge(&w, B2, 0).line, Line::Thin);
+    let hidden = w.rt.state.project().tables[0]
+        .sheet
+        .style(Pos::new(1, 2))
+        .borders;
+    w.rt.click("table-0-row-2");
+    w.choose("hide-rows");
+    w.drag(w.at("table-0-B2"), w.at("table-0-C4"));
+    w.choose("border:color:Red");
+    w.choose("border:outline");
+    assert_eq!(edge(&w, Pos::new(1, 3), 2).color, Tint::Red);
+    assert_eq!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(1, 2))
+            .borders,
+        hidden
+    );
+}
+
+#[test]
+fn cell_borders_follow_inserted_moved_and_sorted_rows_and_reopen() {
+    let own = |w: &Window, at| w.rt.state.project().tables[0].sheet.style(at).borders;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.choose("border:color:Red");
+    w.choose("border:outline");
+    let original = own(&w, B2);
+    assert!(original.iter().all(Option::is_some));
+    w.rt.click("table-0-row-1");
+    w.choose("row-above");
+    assert_eq!(own(&w, Pos::new(1, 2)), original);
+    w.rt.click("table-0-row-2");
+    w.choose("move-rows-down");
+    assert_eq!(own(&w, Pos::new(1, 3)), original);
+    w.shortcut('z');
+    w.rt.click("table-0-B3");
+    w.choose("sort-up");
+    let at = w.rt.state.project().tables[0]
+        .sheet
+        .cells()
+        .iter()
+        .find_map(|(&at, c)| (c.input.as_ref() == "$4800").then_some(at))
+        .unwrap();
+    assert_ne!(at, Pos::new(1, 2));
+    assert_eq!(own(&w, at), original);
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(own(&w, at), original);
+}
+
+#[test]
+fn cell_borders_keep_percentage_inheritance_and_fills() {
+    let own = |w: &Window| {
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(1, 3))
+            .borders
+    };
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("20%\n");
+    w.rt.click("table-0-B2");
+    w.choose("percent");
+    w.choose("border:outline");
+    w.shortcut('c');
+    w.rt.click("table-0-B3");
+    w.shortcut('v');
+    w.rt.click("table-0-row-2");
+    w.choose("row-below");
+    w.rt.click("table-0-B4");
+    w.keys("5\n");
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(1, 3)),
+        Value::Num(0.05)
+    );
+    w.rt.click("table-0-row-3");
+    w.choose("delete");
+    w.choose("clear-style");
+    w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+    w.choose("border:all");
+    let held = own(&w);
+    w.rt.click("table-0-B4");
+    w.keys("5\n");
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(1, 3)),
+        Value::Num(0.05)
+    );
+    assert_eq!(own(&w), held);
+    w.rt.click("table-0-B2");
+    w.choose("border:color:Blue");
+    w.choose("border:right");
+    w.rt.click("table-0-C3");
+    w.choose("border:none");
+    w.drag(w.at("table-0-B2"), w.at("table-0-B3"));
+    w.choose("fill-down");
+    let table = &w.rt.state.project().tables[0];
+    assert_eq!(
+        borders::resolved(table, Pos::new(1, 2), &borders::neighbors(table))[1]
+            .unwrap()
+            .line,
+        crate::engine::borders::Line::Thin
+    );
+}
+
+#[test]
 fn duration_number_formats_choose_styles_and_units_without_changing_values() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

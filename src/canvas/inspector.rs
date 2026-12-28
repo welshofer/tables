@@ -437,6 +437,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(rule())
         .child(section("Cell Fill"))
         .child(swatches(true))
+        .child(super::borders::panel(s, t))
         .child(rule())
         .child(
             row()

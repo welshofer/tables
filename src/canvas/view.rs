@@ -1173,6 +1173,7 @@ fn table(
     let highlight = (!rows.is_empty() && !columns.is_empty()).then(|| table.highlighter());
     let paint = |p: Pos, slot: usize, style: &Style| palette.paint(t, table, p, slot, style);
     let gap = if table.gridlines { 1.0 } else { 0.0 };
+    let border_neighbors = super::borders::neighbors(table);
     // What is in a row is kept together, as VoiceOver moves in a table by its rows.
     let together = |key: String, y: f32, h: f32, inside: Vec<El>| {
         let row = el().key(key).role("row").absolute(0.0, y).size(width, h);
@@ -1213,6 +1214,7 @@ fn table(
             }
         }
         let mut over = Vec::new();
+        let mut strokes = rune::Shape::new();
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
@@ -1235,6 +1237,8 @@ fn table(
             }
             for (&Line { slot, r, y, h }, cells) in lined().zip(&mut cells) {
                 let p = Pos::new(c, r);
+                strokes =
+                    super::borders::paint(strokes, table, p, &border_neighbors, [x, y, w, h], t);
                 let chosen = range.is_some() && p == project.active.1;
                 let mut style = table.sheet.style(p);
                 let calculated = project.results.value(i, p);
@@ -1449,6 +1453,15 @@ fn table(
                 let last = c == table.last_col();
                 body = body.children(hidden::marks(t, i, table, true, c, [x, right], last));
             }
+        }
+        if !strokes.is_empty() {
+            body = body.child(
+                rune::canvas(strokes)
+                    .key(format!("table-{i}-borders-{}-{}", cols.start, lines.start))
+                    .absolute(0.0, 0.0)
+                    .size(width, height)
+                    .inert(),
+            );
         }
         let overlay = |rect: Rect| {
             let x = table.x(rect.min.col);

@@ -7,6 +7,38 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[test]
+fn cell_borders_stay_local_through_other_google_format_changes() {
+    let source = tab(0, "Work", &[&["12"]]);
+    let (mut s, mut google) = Canvas::linked(&[source]);
+    s.project_mut().active = (0, Pos::new(0, 0));
+    s.act("border:all", &mut Tx::default());
+    let before = s.project().style().borders;
+    assert!(before.iter().all(Option::is_some));
+    assert_eq!(s.sends(&mut google), done(0, 0));
+    s.act("bold", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(s.project().style().borders, before);
+    s.types(0, Pos::new(0, 0), "13");
+    s.google_compare(&[], &mut Tx::default());
+    s.google_take(0..1, &mut Tx::default());
+    assert_eq!(s.project().tables[0].sheet.input(A1), "12");
+    assert_eq!(s.project().style().borders, before);
+    let mut s = Canvas::imports(&[tab(0, "Work", &[&["Name"], &["12"]])]);
+    s.project_mut().active = (0, A2);
+    s.act("border:all", &mut Tx::default());
+    s.arrives(2, &[tab(0, "Work", &[&["Name"]])]).unwrap();
+    assert_eq!(s.cell(0, A2), "");
+    assert!(
+        s.project().tables[0]
+            .sheet
+            .style(A2)
+            .borders
+            .iter()
+            .all(Option::is_some)
+    );
+}
+
+#[test]
 fn duration_number_formats_send_existing_elapsed_patterns_to_google() {
     let source = tab(0, "Work", &[&["0.04513888888888889"]]);
     let (mut s, mut google) = Canvas::linked(&[source]);

@@ -464,6 +464,7 @@ pub(super) fn style(v: &Value, colors: &mut HashMap<[u8; 3], Tint>) -> Style {
     );
     Style {
         control: None,
+        borders: Default::default(),
         format,
         decimals,
         bold: text["bold"] == true,

@@ -154,6 +154,51 @@ fn fx8_retyping_plain_text_or_the_same_number_adds_no_undo_step() {
 }
 
 #[test]
+fn cell_borders_are_keyboard_and_voiceover_reachable_and_refuse_stale_pickers() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    w.rt.click("inspector-toggle");
+    let tree = w.rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Cell Borders: Thin, Gray"))
+    );
+    w.shortcut('k');
+    w.keys("Borders Dashed");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.border.line, crate::engine::borders::Line::Dashed);
+    w.press(Key::Function(6));
+    for _ in 0..100 {
+        if focused(&w).as_deref() == Some("cell-borders") {
+            break;
+        }
+        w.press(Key::Tab);
+    }
+    assert_eq!(focused(&w).as_deref(), Some("cell-borders"));
+    let active = w.rt.state.project().active;
+    w.keys(" ");
+    w.pick("border:line:Dashed");
+    w.keys(" ");
+    w.pick("border:outline");
+    assert_eq!(w.rt.state.project().active, active);
+    assert_eq!(
+        w.rt.state.project().style().borders[0].unwrap().line,
+        crate::engine::borders::Line::Dashed
+    );
+    w.keys(" ");
+    let before = w.rt.state.project().style();
+    w.rt.update(|s, _| s.project_mut().tables[0].id = uuid::Uuid::new_v4());
+    w.pick("border:none");
+    assert_eq!(w.rt.state.project().style(), before);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The selection changed. Choose the borders again.")
+    );
+}
+
+#[test]
 fn duration_number_formats_offer_keyboard_and_voiceover_unit_choices() {
     let mut w = Window::open();
     w.rt.set_full_keyboard_access(false);

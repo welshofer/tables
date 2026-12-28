@@ -52,7 +52,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 33 there were no plots of math functions.
 // Before 35 chart series used only automatic colors.
 // Before 36 charts with axes always placed their legends at the top.
-pub(super) const VERSION: u32 = 36;
+// Before 37 individual cells had no borders.
+pub(super) const VERSION: u32 = 37;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;

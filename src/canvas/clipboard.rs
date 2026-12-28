@@ -299,6 +299,9 @@ impl Clipboard {
         kind: Paste,
     ) {
         let w = self.cols.len();
+        let border_order = crate::engine::borders::next_order(sheet);
+        let border_first =
+            crate::engine::borders::first_order(self.cells.iter().map(|(c, _)| c.style));
         for (index, &row) in rows.iter().enumerate() {
             for (across, &c) in cols.iter().enumerate() {
                 let p = Pos::new(c, row);
@@ -321,6 +324,7 @@ impl Clipboard {
                         kept.input = text.into();
                     }
                     kept.style = cell.style;
+                    crate::engine::borders::stamp(&mut kept.style, border_order, border_first);
                     sheet.put(p, kept);
                     continue;
                 }
@@ -329,6 +333,7 @@ impl Clipboard {
                     continue;
                 }
                 let mut cell = cell.clone();
+                crate::engine::borders::stamp(&mut cell.style, border_order, border_first);
                 if cell.is_formula() && !moving {
                     let dc = i64::from(p.col) - i64::from(self.cols[col]);
                     let dr = i64::from(p.row) - i64::from(self.rows[source]);

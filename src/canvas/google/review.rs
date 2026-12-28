@@ -157,7 +157,9 @@ impl Canvas {
             let t = &mut p.tables[i];
             t.cols += wider;
             t.rows = t.rows.max(d.at.row + 1);
-            t.sheet.put(d.at, d.google);
+            let mut cell = d.google;
+            cell.style.borders = t.sheet.style(d.at).borders;
+            t.sheet.put(d.at, cell);
         }
         p.recalculate();
         let count = count(total - left.len(), "cell");

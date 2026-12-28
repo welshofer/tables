@@ -169,6 +169,7 @@ impl Plot<'_> {
         let baseline = position(0.0);
         let axis_label = |label: String| {
             text(label.clone())
+                .label(label.clone())
                 .help(label)
                 .align_y(Align::Center)
                 .truncate_fade()

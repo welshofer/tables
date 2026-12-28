@@ -1,4 +1,45 @@
 use super::*;
+
+#[test]
+fn polish_numbers_chart_axes_use_compact_large_and_small_labels() {
+    for (largest, marker) in [
+        (1e6_f64, "K"),
+        (999_500.0, "M"),
+        (1e9, "B"),
+        (1e15, "E"),
+        (1e-10, "E-"),
+    ] {
+        let mut w = Window::open();
+        w.rt.set_system_screen_reader(true);
+        let first = largest.to_string();
+        let second = (largest / 2.0).to_string();
+        let i = w.with_table(
+            "Amounts",
+            &[["Kind", "Amount"], ["First", &first], ["Second", &second]],
+        );
+        w.go(i, 0, 0);
+        w.act("add-chart");
+        let tree = w.rt.accessibility_tree();
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                node.author_id()
+                    .filter(|id| id.starts_with("chart-0-tick-"))
+                    .and_then(|_| node.label())
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert!(
+            labels.iter().any(|label| label.contains(marker)),
+            "{largest}: {labels:?}"
+        );
+        assert!(
+            labels.iter().all(|label| label.len() <= 8),
+            "{largest}: {labels:?}"
+        );
+    }
+}
 use charts::ChartKind;
 use std::collections::HashSet;
 

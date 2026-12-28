@@ -602,7 +602,7 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::super::trace::pieces;
+    use super::super::trace::{heights, pieces};
     use super::*;
 
     /// A function, a place, and its value there.
@@ -882,5 +882,91 @@ mod tests {
             let isolated = draw(text, 396).iter().any(|line| line.as_slice() == [p]);
             assert!(isolated, "{text}");
         }
+    }
+    fn automatic(text: &str, aspect: f64) -> [f64; 2] {
+        let functions: Vec<_> = text
+            .split(';')
+            .map(|s| Math::read(s.trim()).unwrap())
+            .collect();
+        heights(&functions, RANGE, 400, aspect)
+    }
+    fn height_near(found: [f64; 2], expected: [f64; 2]) {
+        for (a, b) in found.into_iter().zip(expected) {
+            assert!(
+                (a - b).abs() < 1e-8 * b.abs().max(1.0),
+                "{found:?} != {expected:?}"
+            );
+        }
+    }
+    #[test]
+    fn automatic_heights_fit_whole_functions_and_bounded_jumps() {
+        for (text, low, high) in [
+            ("x^2", -6.0, 106.0),
+            ("sin(x)", -1.12, 1.12),
+            ("3x-4", -37.6, 29.6),
+            ("exp(x)", -0.06 * 10f64.exp(), 1.06 * 10f64.exp()),
+            ("floor(x)", -11.2, 11.2),
+            ("20sign(x)", -22.4, 22.4),
+            ("|x|/x", -1.12, 1.12),
+            ("100000+x", 99988.8, 100011.2),
+        ] {
+            height_near(automatic(text, 2.0 / 3.0), [low, high]);
+        }
+    }
+    #[test]
+    fn automatic_heights_use_samples_or_the_equal_scale_window() {
+        for text in ["1/x", "tan(x)", "1/(sqrt(x)-1)"] {
+            height_near(automatic(text, 2.0 / 3.0), [-7.504, 7.504]);
+        }
+        height_near(automatic("1/(3x-8.7)", 2.0 / 3.0), [-7.4686666667, 7.502]);
+        height_near(automatic("1/x^2", 2.0 / 3.0), [-0.402, 7.102]);
+        height_near(
+            automatic("sqrt(x)", 2.0 / 3.0),
+            [-0.06 * 10f64.sqrt(), 1.06 * 10f64.sqrt()],
+        );
+        height_near(automatic("(x^2-1)/(x-1)", 2.0), [-10.2, 12.2]);
+        let log = automatic("ln(x)", 2.0 / 3.0);
+        assert!(log[0] < -3.0 && log[0] > -3.5 && log[1] > 2.3 && log[1] < 3.0);
+        let sinc = automatic("sin(pi*x)/(pi*x)", 2.0 / 3.0);
+        assert!(sinc[0] < -0.22 && sinc[0] > -0.4 && sinc[1] > 1.0 && sinc[1] < 1.3);
+        height_near(automatic("asin(3x)", 2.0 / 3.0), [-0.56 * PI, 0.56 * PI]);
+        for text in ["asin(3(x-3))", "asin(-3(x-3))"] {
+            let range = automatic(text, 2.0 / 3.0);
+            assert!(
+                range[0] <= -PI / 2.0 && range[1] >= PI / 2.0,
+                "{text}: {range:?}"
+            );
+        }
+        let decimal = Math::read("asin(1.4(x-3))").unwrap();
+        let range = heights(&[decimal], RANGE, 360, 2.0 / 3.0);
+        assert!(range[0] <= -PI / 2.0 && range[1] >= PI / 2.0, "{range:?}");
+        let wide = Math::read("1/(10x)").unwrap();
+        height_near(heights(&[wide], RANGE, 1200, 2.0 / 3.0), [-6.72, 6.72]);
+    }
+    #[test]
+    fn automatic_heights_keep_each_function_constants_and_empty_plots() {
+        height_near(
+            automatic("sin(x);20+sqrt(1-x^2)", 2.0 / 3.0),
+            [-2.32, 22.32],
+        );
+        height_near(automatic("1/x", 1.0), [-11.2, 11.2]);
+        height_near(automatic("sin(x);sqrt(-1)", 2.0 / 3.0), [-1.12, 1.12]);
+        let constant = automatic("7", 2.0 / 3.0);
+        assert!(constant[0] > 6.0 && constant[0] < 7.0 && constant[1] > 7.0 && constant[1] < 8.0);
+        for text in ["0*x+7", "sin(0*x)+7"] {
+            height_near(automatic(text, 2.0 / 3.0), constant);
+        }
+        for text in [
+            "exp(0*x)-1",
+            "0*x+1-1",
+            "cos(0*x)-1",
+            "1.00^x-1",
+            "1^(2x)-1",
+        ] {
+            height_near(automatic(text, 2.0 / 3.0), automatic("0", 2.0 / 3.0));
+        }
+        height_near(automatic("cos(800*pi*x)", 2.0 / 3.0), [-1.12, 1.12]);
+        assert_eq!(automatic("sqrt(-1)", 2.0 / 3.0), [-1.0, 1.0]);
+        assert_eq!(heights(&[], RANGE, 400, 2.0 / 3.0), [-1.0, 1.0]);
     }
 }

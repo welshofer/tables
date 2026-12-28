@@ -1,21 +1,42 @@
 use super::curve::{Math, Over};
 use std::collections::VecDeque;
-fn places(math: &Math, out: &mut Vec<f64>) {
+fn places(math: &Math, out: &mut Vec<f64>, fitting: bool) {
     if let Some([a, b]) = math.affine().filter(|a| a[0] != 0.0) {
         out.push(-b / a);
     }
+    if fitting
+        && let Math::Call(known, args) = math
+        && matches!(known.name, "asin" | "acos" | "asec" | "acsc" | "acosh")
+        && let Some([a, b]) = args.first().and_then(Math::affine).filter(|a| a[0] != 0.0)
+    {
+        for end in [-1.0, 1.0]
+            .into_iter()
+            .filter(|end| *end == 1.0 || known.name != "acosh")
+        {
+            let mut at = (end - b) / a;
+            let up = (a * end < 0.0) == matches!(known.name, "asin" | "acos");
+            for _ in 0..3 {
+                out.push(at);
+                if math.at(at).is_finite() {
+                    break;
+                }
+                at -= (args[0].at(at) - end) / a;
+                at = if up { at.next_up() } else { at.next_down() };
+            }
+        }
+    }
     match math {
-        Math::Neg(a) => places(a, out),
-        Math::Op(_, sides) => sides.iter().for_each(|a| places(a, out)),
-        Math::Call(_, args) => args.iter().for_each(|a| places(a, out)),
+        Math::Neg(a) => places(a, out, fitting),
+        Math::Op(_, sides) => sides.iter().for_each(|a| places(a, out, fitting)),
+        Math::Call(_, args) => args.iter().for_each(|a| places(a, out, fitting)),
         _ => {}
     }
 }
-fn grid(math: &Math, x: [f64; 2], columns: usize) -> Vec<f64> {
+fn grid(math: &Math, x: [f64; 2], columns: usize, fitting: bool) -> Vec<f64> {
     let step = (x[1] - x[0]) / columns as f64;
     let mut points: Vec<_> = (0..columns).map(|i| x[0] + step * i as f64).collect();
     points.push(x[1]);
-    places(math, &mut points);
+    places(math, &mut points, fitting);
     if x[1].floor() - x[0].ceil() <= 2048.0 {
         for i in 0..=(x[1].floor() - x[0].ceil()).max(-1.0) as i32 {
             points.push(x[0].ceil() + i as f64);
@@ -138,7 +159,7 @@ pub fn pieces(
     }
     let margin = ((seen[1] - seen[0]) * 0.06).max(f64::MIN_POSITIVE);
     let clip = [seen[0] - margin, seen[1] + margin];
-    let xs = grid(math, x, columns);
+    let xs = grid(math, x, columns, false);
     let mut trace = Trace {
         math,
         clip,
@@ -168,4 +189,75 @@ pub fn pieces(
         }
     }
     trace.lines
+}
+
+pub fn heights(functions: &[Math], x: [f64; 2], columns: usize, aspect: f64) -> [f64; 2] {
+    if columns == 0 || !x.iter().all(|n| n.is_finite()) || x[0] >= x[1] {
+        return [-1.0, 1.0];
+    }
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        2.0 / 3.0
+    };
+    let mut h = (x[1] / 2.0 - x[0] / 2.0) * aspect;
+    if !h.is_finite() || h <= 0.0 {
+        h = 1.0;
+    }
+    let unit = 10.0_f64.powf(h.log10().floor() - 1.0);
+    if unit > 0.0 && unit.is_finite() {
+        h = ((h / unit).round() * unit).min(f64::MAX);
+    }
+    let mut all = [f64::INFINITY, f64::NEG_INFINITY];
+    let mut flat = true;
+    for math in functions {
+        let xs = grid(math, x, columns, true);
+        let mut sample = [f64::INFINITY, f64::NEG_INFINITY];
+        for y in xs.iter().map(|x| math.at(*x)).filter(|y| y.is_finite()) {
+            sample = [sample[0].min(y), sample[1].max(y)];
+        }
+        if sample[0] > sample[1] {
+            continue;
+        }
+        flat &= sample[0] == sample[1];
+        let mut bounds = sample;
+        let whole = xs.windows(2).all(|p| {
+            let r = math.fitting([p[0], p[1]]);
+            bounds = [bounds[0].min(r.low), bounds[1].max(r.high)];
+            r.whole && r.low.is_finite() && r.high.is_finite()
+        });
+        let range = if whole {
+            bounds
+        } else if sample[0] >= -h && sample[1] <= h {
+            sample
+        } else {
+            let cut = [sample[0].max(-h), sample[1].min(h)];
+            // An empty intersection must not discard a whole function.
+            if cut[0] <= cut[1] { cut } else { sample }
+        };
+        all = [all[0].min(range[0]), all[1].max(range[1])];
+    }
+    if all[0] > all[1] {
+        return [-1.0, 1.0];
+    }
+    let roundoff = all[0].abs().max(all[1].abs()).max(f64::MIN_POSITIVE) * f64::EPSILON * 16.0;
+    if all[0] == all[1] || flat && all[1] - all[0] <= roundoff {
+        let room = all[0].abs().max(1.0) * 0.1;
+        all = [
+            (all[0] - room).max(-f64::MAX),
+            (all[1] + room).min(f64::MAX),
+        ];
+    }
+    let span = all[1] - all[0];
+    if all[0] > 0.0 && all[0] <= span {
+        all[0] = 0.0;
+    }
+    if all[1] < 0.0 && -all[1] <= span {
+        all[1] = 0.0;
+    }
+    let room = (all[1] - all[0]) * 0.06;
+    [
+        (all[0] - room).max(-f64::MAX),
+        (all[1] + room).min(f64::MAX),
+    ]
 }

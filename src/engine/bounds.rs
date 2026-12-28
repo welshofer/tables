@@ -154,9 +154,26 @@ fn raised(mut a: Over, b: Over, exponent: Option<f64>) -> Over {
     }
     out
 }
-fn run(known: &Known, args: &[Over]) -> Over {
+fn fixed(args: &[Over]) -> bool {
+    args.iter().all(|a| a.whole && a.low == a.high)
+}
+fn run(known: &Known, args: &[Over], jumps: bool) -> Over {
+    if jumps && fixed(args) {
+        let values: Vec<_> = args.iter().map(|a| a.low).collect();
+        return Over::point((known.of)(&values));
+    }
     let empty = args.iter().find(|a| a.none).copied();
-    empty.unwrap_or_else(|| (known.rule)(args))
+    let mut out = empty.unwrap_or_else(|| (known.rule)(args));
+    if jumps
+        && matches!(known.name, "sign" | "floor" | "ceil" | "round")
+        && args.iter().all(|a| a.whole)
+        && !out.none
+        && out.low.is_finite()
+        && out.high.is_finite()
+    {
+        out.whole = true;
+    }
+    out
 }
 pub(super) fn pole(a: Over, start: f64, f: impl Fn(f64) -> f64) -> Over {
     if phase(a, start, PI) {
@@ -216,6 +233,13 @@ pub(super) fn fact(a: Over) -> Over {
 }
 impl Math {
     pub fn over(&self, x: [f64; 2]) -> Over {
+        self.bound(x, false)
+    }
+    // Fitting may include bounded jumps; drawing still requires continuity.
+    pub(in crate::engine) fn fitting(&self, x: [f64; 2]) -> Over {
+        self.bound(x, true)
+    }
+    fn bound(&self, x: [f64; 2], jumps: bool) -> Over {
         if x.iter().any(|n| n.is_nan()) || x[0] > x[1] {
             return Over::empty();
         }
@@ -226,20 +250,38 @@ impl Math {
             Self::Num(n) => Over::point(*n),
             Self::X => Over::exact(x[0], x[1], x.iter().all(|n| n.is_finite())),
             Self::Neg(a) => {
-                let mut a = a.over(x);
+                let mut a = a.bound(x, jumps);
                 (a.low, a.high) = (-a.high, -a.low);
                 a
             }
             Self::Op(op, sides) => {
-                let (a, b) = (sides[0].over(x), sides[1].over(x));
+                let (a, b) = (sides[0].bound(x, jumps), sides[1].bound(x, jumps));
+                if jumps
+                    && *op == '^'
+                    && a.whole
+                    && a.low == 1.0
+                    && a.high == 1.0
+                    && b.whole
+                    && b.low.is_finite()
+                    && b.high.is_finite()
+                {
+                    return Over::point(1.0);
+                }
+                if jumps && fixed(&[a, b]) {
+                    return Over::point(self.at(x[0]));
+                }
                 if matches!(op, '+' | '-' | '*' | '/') {
                     a.op(*op, b)
                 } else {
                     raised(a, b, (b.whole && b.low == b.high).then_some(b.low))
                 }
             }
-            Self::Call(fun, args) if args.len() == 1 => run(fun, &[args[0].over(x)]),
-            Self::Call(fun, args) => run(fun, &args.iter().map(|a| a.over(x)).collect::<Vec<_>>()),
+            Self::Call(fun, args) if args.len() == 1 => run(fun, &[args[0].bound(x, jumps)], jumps),
+            Self::Call(fun, args) => run(
+                fun,
+                &args.iter().map(|a| a.bound(x, jumps)).collect::<Vec<_>>(),
+                jumps,
+            ),
         }
     }
 }

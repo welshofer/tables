@@ -12,7 +12,7 @@ pub(super) fn tool() -> Json {
         json!({
             "table": {"type": "string", "description": "Table id or name from list_canvases."},
             "name": {"type": "string", "description": "Unique on its canvas, ignoring case. Formulas follow the new name."},
-            "header_row": {"type": "boolean"}, "header_column": {"type": "boolean"}, "footer_row": {"type": "boolean", "description": "A footer needs at least two rows."},
+            "header_row": {"type": "boolean"}, "header_column": {"type": "boolean"}, "footer_row": {"type": "boolean", "description": "A footer needs at least two rows. Ordinary data in the last row stays; a new empty footer is added below it."},
             "alternating_rows": {"type": "boolean"}, "grid_lines": {"type": "boolean"},
             "freeze_row": {"type": "boolean", "description": "Freeze the first row."},
             "freeze_column": {"type": "boolean", "description": "Freeze the first column."},
@@ -55,6 +55,9 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
         && (a.header_row.is_some() || a.header_column.is_some() || a.footer_row.is_some())
     {
         return Err("A pivot table’s headings and footer follow its fields.".into());
+    }
+    if let Some(on) = a.footer_row {
+        t.footer_growth(on)?;
     }
     if let Some(name) = &a.name
         && let Some(error) = project.table_name_error(i, name)
@@ -108,7 +111,11 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
     }
     for (id, on) in settings {
         if let Some(on) = on {
-            menus::setting(id).unwrap().1(&mut project.tables[i], on);
+            if id == "footer" {
+                project.set_footers(&[i], on)?;
+            } else {
+                menus::setting(id).unwrap().1(&mut project.tables[i], on);
+            }
         }
     }
     if let Some(color) = a.color {

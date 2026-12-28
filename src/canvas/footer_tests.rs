@@ -4,6 +4,189 @@ use crate::engine::Value;
 const A2: Pos = Pos::new(0, 1);
 const A5: Pos = Pos::new(0, 4);
 
+const FB2_ORDERS: [[&str; 2]; 3] = [["Item", "Amount"], ["First", "10"], ["Second", "20"]];
+
+#[test]
+fn fb2_footer_preserves_the_last_entry_in_filters_pivots_and_totals() {
+    let mut w = Window::open();
+    let i = w.with_table("Orders", &FB2_ORDERS);
+    w.go(i, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 2)));
+    w.choose("footer");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].rows, 4);
+    assert!(!p.tables[i].is_footer(2) && p.tables[i].is_footer(3));
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 2)), "20");
+    assert!(p.tables[i].sheet.input(Pos::new(1, 3)).is_empty());
+    assert_eq!(p.summary().sum, 30.0);
+    w.rt.update(|s, tx| s.command("filter:0:1", tx));
+    w.rt.frame(FRAME);
+    assert!(!w.table(i).row_visible(2));
+    w.act("filter-clear");
+    w.go(i, 0, 0);
+    w.act("add-pivot");
+    let p = w.rt.state.project();
+    let pivot = p.tables.len() - 1;
+    assert_eq!(
+        p.results
+            .value(pivot, Pos::new(1, p.tables[pivot].rows - 1)),
+        Value::Num(30.0)
+    );
+    w.go(i, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 2)));
+    w.choose("total-sum");
+    assert_eq!(w.table(i).sheet.input(Pos::new(1, 3)), "=SUM(B2:B3)");
+}
+
+#[test]
+fn fb2_footer_growth_is_one_undo_and_reopens_with_notes_and_charts() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table("Orders", &FB2_ORDERS);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i]
+            .sheet
+            .set_note(Pos::new(0, 2), Some("Keep this entry"));
+        p.tables[1].sheet.enter(A2, "=ROWS(Orders::A:A)");
+        p.tables[1].sheet.enter(B2, "=Orders::B3");
+        p.recalculate();
+    });
+    w.go(i, 0, 0);
+    w.act("add-chart");
+    w.go(i, 1, 1);
+    let before = w.table(i).clone();
+    w.choose("footer");
+    assert_eq!(w.table(i).rows, 4);
+    assert_eq!(w.rt.state.project().results.value(1, A2), Value::Num(4.0));
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 3);
+    assert!(w.rt.find("chart-0-bar-B3").is_some());
+    w.shortcut('z');
+    assert!(before.same(w.table(i)));
+    assert_eq!(w.rt.state.project().results.value(1, A2), Value::Num(3.0));
+    assert_eq!(w.rt.state.project().charts[0].range.max.row, 2);
+    w.act("redo");
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert!(p.tables[i].is_footer(3));
+    assert_eq!(
+        p.tables[i].sheet.note(Pos::new(0, 2)),
+        Some("Keep this entry")
+    );
+    assert_eq!(p.tables[1].sheet.input(B2), "=Orders::B3");
+    assert_eq!(p.results.value(1, B2), Value::Num(20.0));
+    assert_eq!(p.results.value(1, A2), Value::Num(4.0));
+    assert_eq!(p.charts[0].range.max.row, 3);
+}
+
+#[test]
+fn fb2_footer_inspector_reuses_totals_empty_rows_and_existing_footers() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.rt.set_viewport((1800.0, 1200.0), 2.0);
+    w.rt.set_system_screen_reader(true);
+    let total = w.with_table(
+        "Totals",
+        &[
+            ["Item", "Amount"],
+            ["First", "10"],
+            ["Total", "=SUM(B2:B2)"],
+        ],
+    );
+    w.go(total, 1, 1);
+    w.choose("footer");
+    let kept = w.table(total).clone();
+    assert_eq!(kept.rows, 3);
+    let empty = w.with_table(
+        "Empty Footer",
+        &[["Item", "Amount"], ["First", "10"], ["", ""]],
+    );
+    let entries = w.with_table("Entries", &FB2_ORDERS);
+    let before = w.table(entries).clone();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.selected = vec![total, empty, entries];
+        p.chart = None;
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("inspector-toggle");
+    w.reveal_control("table-footer");
+    assert!(w.rt.accessibility_action("table-footer", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(kept.same(w.table(total)));
+    assert!(w.table(empty).is_footer(2));
+    assert_eq!(w.table(empty).rows, 3);
+    assert!(w.table(entries).is_footer(3));
+    assert_eq!(w.table(entries).rows, 4);
+    w.shortcut('z');
+    assert!(before.same(w.table(entries)));
+    assert!(!w.table(empty).footer && kept.same(w.table(total)));
+}
+
+#[test]
+fn fb2_full_tables_refuse_growth_and_messages_do_not_call_entries_totals() {
+    let mut w = Window::open();
+    let i = w.with_table("Orders", &FB2_ORDERS);
+    w.go(i, 1, 1);
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[i];
+        t.rows = layout::MAX_TABLE_ROWS;
+        t.sheet.enter(Pos::new(1, t.rows - 1), "20");
+    });
+    let before = w.table(i).clone();
+    w.act("footer");
+    assert!(before.same(w.table(i)));
+    assert!(w.rt.state.notice.unwrap().contains("row limit"));
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].footer = true;
+        p.far = Some(Pos::new(1, 2));
+        p.refresh();
+    });
+    w.act("total-sum");
+    let message = w.rt.state.notice.unwrap();
+    assert!(message.contains("cell already"));
+    assert!(!message.contains("has a total"));
+    assert_eq!(
+        w.table(i)
+            .sheet
+            .input(Pos::new(1, layout::MAX_TABLE_ROWS - 1)),
+        "20"
+    );
+}
+
+#[test]
+fn fb2_agent_footer_uses_the_same_rule_after_validating_all_arguments() {
+    let mut w = Window::open();
+    let i = w.with_table("Orders", &FB2_ORDERS);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[1].sheet.enter(A2, "=ROWS(Orders::A:A)");
+        p.recalculate();
+    });
+    let before = w.table(i).clone();
+    assert!(
+        w.agent(
+            "format_table",
+            serde_json::json!({"table": "Orders", "footer_row": true, "widths": {"A": 801}})
+        )
+        .is_err()
+    );
+    assert!(before.same(w.table(i)));
+    w.agent(
+        "format_table",
+        serde_json::json!({"table": "Orders", "footer_row": true}),
+    )
+    .unwrap();
+    assert!(w.table(i).is_footer(3));
+    assert_eq!(w.rt.state.project().results.value(1, A2), Value::Num(4.0));
+    assert_eq!(w.table(i).sheet.input(Pos::new(1, 2)), "20");
+    w.shortcut('z');
+    assert!(before.same(w.table(i)));
+}
+
 /// The sample's first table with a plain number in its last row, marked as a footer.
 fn closed() -> Canvas {
     let mut s = Canvas::new();
@@ -524,7 +707,7 @@ fn totals_use_empty_footers_and_refuse_full_footers_and_table_limits() {
     w.press(Key::Backspace);
     w.drag(w.at("table-0-B2"), w.at("table-0-C5"));
     w.tool("total-average");
-    assert!(w.rt.state.notice.unwrap().contains("row already"));
+    assert!(w.rt.state.notice.unwrap().contains("cell already"));
     assert_eq!(w.table(0).sheet.input(Pos::new(1, 5)), "");
     w.rt.click("table-0-C6");
     w.press(Key::Backspace);

@@ -8,7 +8,8 @@ use rune::{LiveRegion, Tx};
 const NO_NUMBERS: &str =
     "Select numbers, or empty cells below or beside numbers, to insert a total.";
 const NO_ROOM: &str = "There’s no room for an empty total cell in this table.";
-const FOOTER_FULL: &str = "This row already has a total. Clear it or choose another column.";
+const FOOTER_FULL: &str =
+    "This cell already has something in it. Clear it or choose another column.";
 
 impl Project {
     fn total_number(&self, at: Pos) -> bool {

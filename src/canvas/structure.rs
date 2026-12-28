@@ -12,6 +12,27 @@ impl Canvas {
 }
 
 impl Table {
+    pub(super) fn footer_growth(&self, on: bool) -> Result<bool, &'static str> {
+        if self.locked {
+            return Err(super::locks::LOCKED);
+        }
+        if self.pivot.is_some() {
+            return Err("A pivot table’s headings and footer follow its fields.");
+        }
+        let last = self.rows - 1;
+        let occupied = self.sheet.cells().iter().any(|(at, cell)| {
+            at.row == last
+                && at.col < self.cols
+                && (!cell.input.is_empty() || self.sheet.note(*at).is_some())
+        });
+        let add =
+            on && !self.footer && (self.rows < 2 || (occupied && self.closing_row() != Some(last)));
+        if add && self.rows == MAX_TABLE_ROWS {
+            return Err("Adding a footer would exceed this table’s row limit.");
+        }
+        Ok(add)
+    }
+
     /// The columns to sort by with their place in the list, without those a smaller table lacks.
     pub(super) fn sort_keys(&self) -> impl Iterator<Item = (usize, (u32, bool))> {
         let keys = self.sort.iter().copied().enumerate();
@@ -24,6 +45,32 @@ impl Table {
 }
 
 impl Project {
+    pub(super) fn set_footers(&mut self, tables: &[usize], on: bool) -> Result<(), &'static str> {
+        let growth = tables
+            .iter()
+            .map(|&i| Ok((i, self.tables[i].footer_growth(on)?)))
+            .collect::<Result<Vec<_>, &'static str>>()?;
+        let grew = growth.iter().any(|(_, add)| *add);
+        for (i, add) in growth {
+            if add {
+                let (cols, rows) = (self.tables[i].cols, self.tables[i].rows);
+                self.grow(i, cols, rows + 1);
+                for chart in self
+                    .charts
+                    .iter_mut()
+                    .filter(|c| !c.unlinked && c.table == i && c.range.max.row + 1 == rows)
+                {
+                    chart.range.max.row = rows;
+                }
+            }
+            self.tables[i].footer = on;
+        }
+        if grew {
+            self.results.again(&self.tables);
+        }
+        Ok(())
+    }
+
     /// The rows or columns a command adds or deletes, or why it can't. None for other commands.
     pub(super) fn restructuring(&self, id: &str) -> Result<Option<Splice>, &'static str> {
         self.restructuring_range(id, self.structure_range())

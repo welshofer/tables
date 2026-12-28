@@ -42,6 +42,7 @@ const BAR: &[(&str, &[Row])] = &[
             Line,
             Do("Open…", "open", "cmd+o"),
             Do("Import CSV…", "import", ""),
+            Do("Share a Copy…", "share", "cmd+shift+e"),
             Do("Export Table as CSV…", "export", ""),
             Do("Export to Excel…", "export-excel", ""),
             Do("Export as Canvas…", "export-canvas", ""),
@@ -434,8 +435,8 @@ pub(super) fn while_typing(id: &str) -> bool {
         "help" | "shortcuts" | "quick" | "find" | "find-replace" => true,
         "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
         "notices" | "show-references" | "show-formulas" => true,
-        // Says itself what has to be finished first.
-        "export-canvas" => true,
+        // These say themselves what has to be finished first.
+        "export-canvas" | "share" => true,
         _ => false,
     }
 }
@@ -1134,6 +1135,7 @@ impl Canvas {
             return false;
         }
         match id {
+            "share" => true,
             "notices" => !self.notices.recent.is_empty(),
             _ if id.starts_with("border:") => cells,
             "script-new" => true,
@@ -1327,6 +1329,7 @@ impl Canvas {
         let looking = matches!(
             id,
             "function"
+                | "share"
                 | "open"
                 | "export-canvas"
                 | "sidebar"
@@ -1359,6 +1362,7 @@ impl Canvas {
         }
         match id {
             "table-from-selection" => self.table_from_selection(None, tx),
+            "share" => self.share_copy(tx),
             "lock" | "unlock" => self.lock(id == "lock", tx),
             "show-formulas" => self.toggle_formulas(tx),
             "shape-rectangle" => self.add_shape(super::shapes::Kind::Rectangle, tx),

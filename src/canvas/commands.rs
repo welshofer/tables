@@ -559,7 +559,12 @@ impl Canvas {
             | "gridlines" | "fill-down" | "fill-right" => return self.act(id, tx),
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
-            "paste" => return tx.request_paste(),
+            "paste" => {
+                if !self.paste_copied_blank(tx) {
+                    tx.request_paste();
+                }
+                return;
+            }
             "paste-values" => return self.paste_values(tx),
             "fit-columns" => self.fit_columns(),
             "fit-rows" => self.fit_selected_rows(),

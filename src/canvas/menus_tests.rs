@@ -207,6 +207,7 @@ fn fc2_all_menu_commands_respect_the_active_text_field() {
             let id = item.item_id();
             let reading = match id {
                 "delete" | "undo" | "redo" | "open" | "settings" | "export-canvas" => true,
+                "share" => true,
                 "sidebar" | "inspector" | "focus-inspector" | "fit" => true,
                 "gather" | "reset" | "help" | "shortcuts" | "quick" => true,
                 "find" | "find-replace" | "find-next" | "find-previous" => true,
@@ -1286,7 +1287,7 @@ impl Window {
         self.rt.frame(FRAME);
     }
 
-    fn headings() -> Self {
+    pub(super) fn headings() -> Self {
         let mut rt = build()
             .in_window_popup_menus(true)
             .headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
@@ -1307,7 +1308,7 @@ impl Window {
         self.popup().find(id).unwrap().title().to_owned()
     }
 
-    fn dismiss_popup(&mut self) {
+    pub(super) fn dismiss_popup(&mut self) {
         if self.rt.state.menu.is_none() {
             self.rt.resolve_popup(None).unwrap();
         } else {
@@ -2559,7 +2560,7 @@ fn toolbar_arrows_reach_menus_without_full_keyboard_access_and_keep_shortcuts() 
     w.rt.click("table-0-B2");
     w.rt.set_full_keyboard_access(false);
     w.rt.update(|_, tx| tx.focus("add-table", true));
-    for key in ["insert", "arrange", "quick", "inspector-toggle"] {
+    for key in ["insert", "arrange", "share", "quick", "inspector-toggle"] {
         w.press(Key::Right);
         w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(key)));
     }

@@ -723,7 +723,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
     let formatting = p.cells_selected() && p.active_visible();
     // The buttons lose their labels before the canvas loses its name.
     let space = width - lights;
-    let compact = space < if formatting { 960.0 } else { 640.0 };
+    let compact = space < if formatting { 1030.0 } else { 710.0 };
     let mut bar = row()
         .key("toolbar")
         .role("toolbar")
@@ -809,6 +809,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
     })
     .child(menu("insert", "Insert", &INSERT))
     .child(menu("arrange", "Arrange", &GATHER))
+    .child(super::sharing::button(s, t, compact))
     .child(
         ui::icon_button(t, "quick", "More", &icons::MORE, false)
             .tab_always(true)

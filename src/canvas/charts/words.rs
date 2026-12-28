@@ -89,6 +89,9 @@ impl Canvas {
 
     /// Starts typing in the selected text box.
     pub(in crate::canvas) fn edit_text(&mut self, tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project();
@@ -117,6 +120,9 @@ impl Canvas {
 
     /// Changes how the selected text box looks. Whoever is typing in it can go on.
     pub(in crate::canvas) fn restyle_words(&mut self, change: impl Fn(&mut Style), tx: &mut Tx) {
+        if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
         let p = self.project_mut();
         let Some(i) = p.words() else { return };
         change(&mut p.charts[i].style);
@@ -265,7 +271,7 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     } else {
         card = card.hover(t.hover);
     }
-    resize::handles(card, t, i, [w, h], selected, true)
+    resize::handles(card, t, i, [w, h], selected, true, chart.locked)
 }
 
 /// What the inspector offers for a text box.

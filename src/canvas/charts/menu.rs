@@ -32,6 +32,7 @@ impl Canvas {
             .item(PopupItem::new("duplicate", "Duplicate"))
             .item(PopupItem::new("delete", "Delete").destructive(true));
         let menu = super::super::layers::menu(self, menu);
+        let menu = super::super::locks::menu(self, menu);
         tx.popup_menu(menu, at, move |s: &mut Canvas, picked, tx| {
             let Some(picked) = picked else { return };
             let Some((p, i)) = s.object_at(project, chart, true, tx) else {
@@ -57,6 +58,7 @@ impl Canvas {
                 "duplicate" => s.duplicate_objects(tx),
                 "delete" => s.remove_chart(tx),
                 id if super::super::layers::named(id) => s.act(id, tx),
+                id @ ("lock" | "unlock") => s.act(id, tx),
                 _ => {}
             }
             s.go_on_typing(tx);

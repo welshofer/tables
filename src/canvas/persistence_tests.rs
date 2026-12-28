@@ -471,6 +471,42 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn chart_object_locks_reopen_copy_and_leave_older_objects_unlocked() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.act("add-chart");
+    w.act("lock");
+    w.act("add-text");
+    w.keys("Note\x1b");
+    w.act("lock");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert!(w.rt.state.project().charts.iter().all(|c| c.locked));
+    w.menu("project-0", "duplicate");
+    assert!(w.rt.state.project().charts.iter().all(|c| c.locked));
+    w.rt.frame(1.0);
+    drop(w);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    json["version"] = (persistence::VERSION - 1).into();
+    for p in json["projects"].as_array_mut().unwrap() {
+        for c in p["charts"].as_array_mut().unwrap() {
+            c.as_object_mut().unwrap().remove("locked");
+        }
+    }
+    fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    let w = file.open();
+    assert!(
+        w.rt.state
+            .projects
+            .iter()
+            .flat_map(|p| &p.charts)
+            .all(|c| !c.locked)
+    );
+}
+
+#[test]
 fn object_locks_are_saved_copied_and_old_objects_start_unlocked() {
     let file = Workspace::new();
     let mut w = file.open();

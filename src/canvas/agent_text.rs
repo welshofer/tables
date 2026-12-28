@@ -53,6 +53,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
             .as_deref()
             .ok_or("Give a text-box id from list_canvases objects.")?;
         let (p, i) = super::chart_tools::object(s, id)?;
+        if s.projects[p].charts[i].locked {
+            return Err(crate::canvas::locks::LOCKED.into());
+        }
         if s.projects[p].charts[i].kind != ChartKind::Text {
             return Err("That id belongs to a chart. Use change_chart.".into());
         }

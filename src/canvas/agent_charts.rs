@@ -81,6 +81,7 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
     } else {
         out["unlinked"] = json!(true);
     }
+    out["locked"] = json!(c.locked);
     out
 }
 
@@ -110,6 +111,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
             .as_deref()
             .ok_or("Give a chart id from list_canvases objects.")?;
         let (p, i) = object(s, id)?;
+        if s.projects[p].charts[i].locked {
+            return Err(crate::canvas::locks::LOCKED.into());
+        }
         if s.projects[p].charts[i].kind == ChartKind::Text {
             return Err("That id belongs to a text box. Use change_text.".into());
         }

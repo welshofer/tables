@@ -27,6 +27,9 @@ use rune::Tx;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value as Json, json};
 use std::borrow::Cow;
+#[cfg(target_os = "macos")]
+#[path = "agent_scripts.rs"]
+mod script_tools;
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -216,6 +219,8 @@ fn tools() -> Vec<Json> {
     tools.extend(text_tools::tools());
     tools.extend(structural::tools());
     tools.extend(organize::tools());
+    #[cfg(target_os = "macos")]
+    tools.extend(script_tools::tools());
     tools
 }
 
@@ -271,6 +276,10 @@ pub(super) fn call(
     }
     let who = spoken(client);
     match tool {
+        #[cfg(target_os = "macos")]
+        "list_scripts" | "run_script" | "read_script_output" | "stop_script" => {
+            script_tools::call(s, tool, args, tx)
+        }
         "list_canvases" => {
             from::<Nothing>(args)?;
             Ok(list(s))
@@ -347,6 +356,10 @@ fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
             "The person is typing in {at} of “{name}”. Try again in a moment, or ask them to press \
              Return or Escape there."
         ));
+    }
+    #[cfg(target_os = "macos")]
+    if s.scripts.calling && !s.panning && !s.pressing && s.pull.is_none() {
+        return Ok(());
     }
     // A rule for the selected cells, say. What is found is looked up again.
     let find = tx.focused().is_some_and(|key| key.starts_with("find-"));

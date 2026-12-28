@@ -3,11 +3,27 @@
 #include <string.h>
 
 typedef const char *(*TablesCall)(void *, const char *, const char *, bool *);
+typedef bool (*TablesStop)(void *);
+extern void JSContextGroupSetExecutionTimeLimit(JSContextGroupRef, double,
+                                               bool (*)(JSContextRef, void *), void *);
+extern void JSContextGroupClearExecutionTimeLimit(JSContextGroupRef);
+
+struct TablesRun { TablesStop stop; void *state; };
+static bool tables_should_stop(JSContextRef context, void *data) {
+    struct TablesRun *run = data;
+    if (run->stop(run->state)) return true;
+    // A declined deadline must be armed again.
+    JSContextGroupSetExecutionTimeLimit(JSContextGetGroup(context), 0.02, tables_should_stop, data);
+    return false;
+}
 
 char *tables_script_run(const char *setup, const char *source, TablesCall call,
-                       void *state, unsigned *line) {
+                       void *state, unsigned *line, TablesStop stop) {
     @autoreleasepool {
         JSContext *context = [JSContext new];
+        struct TablesRun run = {stop, state};
+        JSContextGroupRef group = JSContextGetGroup(context.JSGlobalContextRef);
+        JSContextGroupSetExecutionTimeLimit(group, 0.02, tables_should_stop, &run);
         context[@"__tablesCall"] = ^NSString *(NSString *name, NSString *json) {
             bool failed = false;
             const char *reply = call(state, name.UTF8String ?: "", json.UTF8String ?: "", &failed);
@@ -26,7 +42,10 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
                       withSourceURL:[NSURL URLWithString:@"tables-script://user"]];
         }
         JSValue *error = context.exception;
-        if (!error) return NULL;
+        if (!error) {
+            JSContextGroupClearExecutionTimeLimit(group);
+            return NULL;
+        }
         *line = error[@"line"].toUInt32;
         // Tool errors begin in the helpers. Report the first frame in the person's script.
         for (NSString *frame in [error[@"stack"].toString componentsSeparatedByString:@"\n"]) {
@@ -38,6 +57,8 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
         }
         JSValue *message = error[@"message"];
         NSString *text = message.isUndefined ? error.toString : message.toString;
-        return strdup(text.UTF8String ?: "The script stopped.");
+        char *reply = strdup(text.UTF8String ?: "The script stopped.");
+        JSContextGroupClearExecutionTimeLimit(group);
+        return reply;
     }
 }

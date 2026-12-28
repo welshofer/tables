@@ -20,6 +20,7 @@ pub mod javascript {
             call: Call,
             state: *mut c_void,
             line: *mut u32,
+            stop: extern "C" fn(*mut c_void) -> bool,
         ) -> *mut c_char;
         fn free(ptr: *mut c_void);
     }
@@ -30,11 +31,26 @@ pub mod javascript {
         source: &str,
         call: F,
     ) -> Result<(), (u32, String)> {
-        struct State<F> {
+        run_with_cancel(setup, source, call, || false)
+    }
+
+    /// Checks cancellation between JavaScript instructions, including inside an endless loop.
+    pub fn run_with_cancel<F: FnMut(&str, &str) -> Result<String, String>, G: Fn() -> bool>(
+        setup: &str,
+        source: &str,
+        call: F,
+        stop: G,
+    ) -> Result<(), (u32, String)> {
+        struct State<F, G> {
             call: F,
             reply: CString,
+            stop: G,
         }
-        extern "C" fn invoke<F: FnMut(&str, &str) -> Result<String, String>>(
+        extern "C" fn stopped<F, G: Fn() -> bool>(state: *mut c_void) -> bool {
+            let state = unsafe { &*state.cast::<State<F, G>>() };
+            catch_unwind(AssertUnwindSafe(|| (state.stop)())).unwrap_or(true)
+        }
+        extern "C" fn invoke<F: FnMut(&str, &str) -> Result<String, String>, G>(
             state: *mut c_void,
             name: *const c_char,
             json: *const c_char,
@@ -42,7 +58,7 @@ pub mod javascript {
         ) -> *const c_char {
             // SAFETY: the native function borrows this state and these UTF-8 strings only
             // during this call. The reply stays alive until the next call or the run ends.
-            let state = unsafe { &mut *state.cast::<State<F>>() };
+            let state = unsafe { &mut *state.cast::<State<F, G>>() };
             let (name, json) = unsafe { (CStr::from_ptr(name), CStr::from_ptr(json)) };
             let reply = catch_unwind(AssertUnwindSafe(|| {
                 (state.call)(&name.to_string_lossy(), &json.to_string_lossy())
@@ -58,6 +74,7 @@ pub mod javascript {
         let mut state = State {
             call,
             reply: CString::default(),
+            stop,
         };
         let mut line = 1;
         // SAFETY: evaluation is synchronous. The callback and its borrowed state cannot escape.
@@ -66,18 +83,27 @@ pub mod javascript {
             tables_script_run(
                 setup.as_ptr(),
                 source.as_ptr(),
-                invoke::<F>,
-                (&mut state as *mut State<F>).cast(),
+                invoke::<F, G>,
+                (&mut state as *mut State<F, G>).cast(),
                 &mut line,
+                stopped::<F, G>,
             )
         };
         if error.is_null() {
+            if (state.stop)() {
+                return Err((0, "The script was stopped.".into()));
+            }
             return Ok(());
         }
         let message = unsafe { CStr::from_ptr(error) }
             .to_string_lossy()
             .into_owned();
         unsafe { free(error.cast()) };
+        let message = if (state.stop)() {
+            "The script was stopped.".into()
+        } else {
+            message
+        };
         Err((line, message))
     }
 }

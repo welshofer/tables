@@ -1,0 +1,175 @@
+//! JavaScript stays off the UI thread. A canceled call never reaches a table.
+
+use super::{Canvas, agent, cli};
+use rune::{LiveRegion, Tx};
+use serde_json::Value as Json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, Sender},
+};
+use std::time::Duration;
+use uuid::Uuid;
+
+enum Event {
+    Call(String, Json, Sender<Result<String, String>>),
+    Finished(Result<(), (u32, String)>),
+}
+
+pub(super) struct Run {
+    events: Receiver<Event>,
+    cancel: Arc<AtomicBool>,
+    canvas: Uuid,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Canvas {
+    pub(super) fn run_script(&mut self, tx: &mut Tx) {
+        if self.scripts.running() || self.script_name_error().is_some() {
+            return;
+        }
+        self.commit_script_name(tx);
+        let Some(e) = self.scripts.editor.as_mut() else {
+            return;
+        };
+        e.output.clear();
+        e.error = None;
+        e.message = "Running the script. Press Escape to stop.".into();
+        let source = e.source.text.clone();
+        let (send, events) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.scripts.run = Some(Run {
+            events,
+            cancel: cancel.clone(),
+            canvas: self.project().id,
+        });
+        std::thread::spawn(move || {
+            let result = tables_macos_auth::javascript::run_with_cancel(
+                &cli::script_setup(&[]),
+                &source,
+                |name, args| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("The script was stopped.".into());
+                    }
+                    let args = serde_json::from_str(args)
+                        .map_err(|e| format!("Couldn’t read the script’s call: {e}."))?;
+                    let (answer, reply) = mpsc::channel();
+                    send.send(Event::Call(name.into(), args, answer))
+                        .map_err(|_| "The script was stopped.")?;
+                    loop {
+                        match reply.recv_timeout(Duration::from_millis(20)) {
+                            Ok(result) => return result,
+                            Err(_) if cancel.load(Ordering::Relaxed) => {
+                                return Err("The script was stopped.".into());
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                return Err("The script was stopped.".into());
+                            }
+                            _ => {}
+                        }
+                    }
+                },
+                || cancel.load(Ordering::Relaxed),
+            );
+            let _ = send.send(Event::Finished(result));
+        });
+        tx.request_poll();
+    }
+
+    pub(super) fn stop_script(&mut self, tx: &mut Tx) {
+        if let Some(run) = &self.scripts.run {
+            run.cancel.store(true, Ordering::Relaxed);
+            tx.request_poll();
+        }
+    }
+
+    pub(super) fn script_poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let Some(run) = &self.scripts.run else {
+            return false;
+        };
+        tx.wake_at(clock + 0.016);
+        let Ok(event) = run.events.try_recv() else {
+            return false;
+        };
+        match event {
+            Event::Call(name, args, reply) => {
+                let result =
+                    if run.cancel.load(Ordering::Relaxed) || self.project().id != run.canvas {
+                        Err("The script was stopped.".into())
+                    } else if name == "print" {
+                        let e = self.scripts.editor.as_mut().unwrap();
+                        let text = args["text"].as_str().unwrap_or_default();
+                        if e.output.len() + text.len() > 32768 {
+                            Err("The output is full. Print a smaller report.".into())
+                        } else {
+                            e.output.push_str(text);
+                            Ok("null".into())
+                        }
+                    } else {
+                        self.scripts.calling = true;
+                        let result = agent::call(self, &name, args, Some("Script"), tx)
+                            .map(|r| r.to_string());
+                        self.scripts.calling = false;
+                        result
+                    };
+                let _ = reply.send(result);
+            }
+            Event::Finished(result) => {
+                self.scripts.run = None;
+                if let Some(e) = self.scripts.editor.as_mut() {
+                    match result {
+                        Ok(()) => e.output.push_str("Finished.\n"),
+                        Err((line, message)) => {
+                            let message = message.chars().take(500).collect::<String>();
+                            e.output.push_str(&format!("The script stopped: {message}\nChanges made before it stopped were kept.\n"));
+                            e.error = Some((line, message));
+                            if line > 0 {
+                                let start: usize = e
+                                    .source
+                                    .text
+                                    .split_inclusive('\n')
+                                    .take(line as usize - 1)
+                                    .map(str::len)
+                                    .sum();
+                                let end = start
+                                    + e.source.text[start..]
+                                        .split('\n')
+                                        .next()
+                                        .unwrap_or("")
+                                        .len();
+                                e.source.set_selection(start, end);
+                            }
+                        }
+                    }
+                    tx.announce(
+                        if e.error.is_some() {
+                            "The script stopped. Check its output."
+                        } else {
+                            "The script finished."
+                        },
+                        LiveRegion::Polite,
+                    );
+                    e.message = if e.error.is_some() {
+                        "The script stopped. Ask your agent for its output."
+                    } else {
+                        "The script finished."
+                    }
+                    .into();
+                }
+                self.scripts.last = None;
+                self.scripts.last = Some(self.scripts.output());
+                if self.scripts.agent_run {
+                    self.scripts.agent_run = false;
+                    self.scripts.editor = None;
+                    tx.blur();
+                }
+            }
+        }
+        true
+    }
+}

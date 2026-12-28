@@ -327,11 +327,7 @@ fn script(
     mut call: impl FnMut(&str, &Json) -> Result<Json, String>,
     out: &mut impl Write,
 ) -> Result<Printed, String> {
-    let setup = format!(
-        "{}(__tablesCall, {});",
-        include_str!("script.js"),
-        json!(args)
-    );
+    let setup = script_setup(args);
     let mut closed = false;
     let result = tables_macos_auth::javascript::run(&setup, source, |name, text| {
         if closed {
@@ -356,6 +352,15 @@ fn script(
         })?;
     }
     Ok((None, vec![]))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn script_setup(args: &[String]) -> String {
+    format!(
+        "{}(__tablesCall, {});",
+        include_str!("script.js"),
+        json!(args)
+    )
 }
 
 fn render(output: Output, result: Json) -> Result<Printed, String> {

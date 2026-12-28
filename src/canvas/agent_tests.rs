@@ -1403,6 +1403,27 @@ fn mcp_f1_invalid_styles_no_ops_and_drafts_change_nothing() {
 }
 
 impl Window {
+    #[cfg(target_os = "macos")]
+    fn finish_script(&mut self) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while self.rt.state.scripts.running() {
+            assert!(std::time::Instant::now() < until, "Script did not finish.");
+            self.rt.frame(FRAME);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.rt.frame(FRAME);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn saved_script(&mut self, source: &str) -> String {
+        self.script_menu("script-new");
+        self.shortcut('a');
+        self.keys(source);
+        let id = self.rt.state.scripts.saved.last().unwrap().id.to_string();
+        self.rt.click("script-done");
+        id
+    }
+
     fn script_menu(&mut self, id: &str) {
         let item = self
             .rt
@@ -2562,6 +2583,163 @@ fn script_editor_copy_instructions_run_after_closing() {
     w.rt.click("script-done");
     w.cli(&["run", "-"], Some(source)).unwrap();
     assert_eq!(w.input(0, 1, 1), "7");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_start_read_output_and_undo() {
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value = 7;\nprint(7);");
+    let list = w.cli(&["call", "list_scripts"], None).unwrap();
+    let list: Json = serde_json::from_str(&list).unwrap();
+    assert_eq!(list["scripts"][0]["id"], id);
+    assert_eq!(list["scripts"][0]["name"], "Script 1");
+    assert_eq!(
+        w.agent("run_script", json!({"script":id})).unwrap()["running"],
+        true
+    );
+    w.finish_script();
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert_eq!(output["output"], "7\nFinished.\n");
+    assert!(output["error"].is_null());
+    assert_eq!(w.input(0, 1, 1), "7");
+    assert!(w.rt.state.scripts.editor.is_none());
+    assert!(
+        w.agent(
+            "write_cells",
+            json!({"table":"Revenue","start":"C2","rows":[[8]]})
+        )
+        .is_ok()
+    );
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.script_menu("script-edit");
+    assert_eq!(
+        w.agent("read_script_output", json!({})).unwrap()["output"],
+        "7\nFinished.\n"
+    );
+    w.rt.click("script-done");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_locate_errors_and_keep_completed_edits() {
+    let mut w = Window::open();
+    w.saved_script(
+        "canvas.table('Revenue').cell('B2').value = 9;\nprint('Before');\ncanvas.table('Missing');",
+    );
+    w.agent("run_script", json!({"script":"script 1"})).unwrap();
+    w.finish_script();
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert_eq!(output["error"]["line"], 3);
+    assert!(output["output"].as_str().unwrap().starts_with("Before\n"));
+    assert_eq!(w.input(0, 1, 1), "9");
+    assert!(
+        w.agent("run_script", json!({"script":"Missing"}))
+            .unwrap_err()
+            .contains("list_scripts")
+    );
+    assert!(w.agent("stop_script", json!({})).is_ok());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_stop_an_endless_loop_without_losing_source() {
+    let mut w = Window::open();
+    let source = "while (true) {} canvas.table('Revenue').cell('B2').value = 999;";
+    let id = w.saved_script(source);
+    for escape in [false, true] {
+        w.agent("run_script", json!({"script":id})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(
+            w.agent("read_script_output", json!({})).unwrap()["running"],
+            true
+        );
+        w.keys("Ignored");
+        if escape {
+            w.press(Key::Escape);
+        } else {
+            w.agent("stop_script", json!({})).unwrap();
+        }
+        w.finish_script();
+        let output = w.agent("read_script_output", json!({})).unwrap();
+        assert!(
+            output["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stopped")
+        );
+        assert_eq!(w.rt.state.scripts.saved[0].source, source);
+        assert_eq!(w.input(0, 1, 1), "$4800");
+        assert!(w.rt.state.scripts.editor.is_none());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_limit_output_and_validate_before_starting() {
+    let mut w = Window::open();
+    let id = w.saved_script("print('x'.repeat(32769));");
+    assert!(
+        w.agent("run_script", json!({"script":id,"extra":true}))
+            .is_err()
+    );
+    assert!(!w.rt.state.scripts.running());
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert!(output["output"].as_str().unwrap().len() < 1000);
+    assert!(
+        output["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("output is full")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_reject_nested_runs_without_claiming_success() {
+    let mut w = Window::open();
+    let id = w.saved_script("tool('run_script', {script:'Script 1'}); print('Unreachable');");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert!(
+        output["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already running")
+    );
+    assert!(!output["output"].as_str().unwrap().contains("Unreachable"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_runner_agents_closing_keeps_current_partial_output_not_old_success() {
+    let mut w = Window::open();
+    let id = w.saved_script("print('Old');");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    let id = w.saved_script("print('Partial'); while (true) {}");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while w.agent("read_script_output", json!({})).unwrap()["output"] == "" {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    w.rt.click("script-done");
+    let output = w.agent("read_script_output", json!({})).unwrap();
+    assert_eq!(output["script"], id);
+    assert!(output["output"].as_str().unwrap().starts_with("Partial\n"));
+    assert!(
+        output["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("stopped")
+    );
+    assert_eq!(output["running"], false);
 }
 
 #[test]

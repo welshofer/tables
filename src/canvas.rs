@@ -44,6 +44,8 @@ mod persistence;
 mod pivot;
 mod rows;
 mod rules;
+#[cfg(target_os = "macos")]
+mod script_run;
 mod scripts;
 mod sidebar;
 mod spoken;

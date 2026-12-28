@@ -1,7 +1,8 @@
 //! Columns, horizontal bars, lines and areas share a signed value axis.
 
+use super::axis::{Axis, Count, Measure};
 use super::{Chart, ChartKind, Plot, SIZE, swatch};
-use crate::engine::Pos;
+use crate::engine::{Format, Pos, Value, date, value};
 use crate::theme::{Theme, font};
 use rune::{Align, Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -22,6 +23,18 @@ fn strip([from, to]: [[f32; 2]; 2], [next_from, next_to]: [[f32; 2]; 2]) -> Vec<
 }
 
 impl Plot<'_> {
+    pub(super) fn measure(&self, whole: bool) -> Measure {
+        match self.unit {
+            Format::Custom(own) if own.kind() == Format::Date && date::hours_only(own.text()) => {
+                Measure::Time
+            }
+            unit if whole && !matches!(unit.kind(), Format::Currency | Format::Percent) => {
+                Measure::Whole
+            }
+            _ => Measure::Plain,
+        }
+    }
+
     /// About the largest value on either side of zero. A power of two, which divides exactly.
     pub(super) fn largest(&self, bounds: [Option<f64>; 2]) -> f64 {
         let largest = bounds
@@ -186,8 +199,53 @@ impl Plot<'_> {
         let width = w - left - right;
         let height = bottom - top;
 
+        let (axis, interval, clearance) = if horizontal {
+            (width, 76.0, 56.0)
+        } else {
+            (height, 36.0, 18.0)
+        };
+        let original = axis
+            + if horizontal {
+                label_left - 4.0 + legend.right
+            } else if chart.axis_titles[0].is_some() {
+                22.0 + legend.bottom - (legend.automatic_top - legend_end)
+            } else {
+                legend.bottom - (legend.automatic_top - legend_end)
+            };
+        let steps = chart.steps.map_or_else(
+            || (original / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
+            usize::from,
+        );
         // Keep an axis when all the values are zero.
         let (low, high) = super::bounds::range(least, most, bounds.map(|n| n.map(|n| n / scale)));
+        let whole = spans
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|(_, n)| (n * scale).fract() == 0.0);
+        let lines = Axis::new(
+            low * scale,
+            high * scale,
+            bounds.map(|n| n.is_some()),
+            match chart.steps {
+                Some(_) => Count::Exactly(steps),
+                None => Count::About(steps),
+            },
+            self.measure(whole),
+        );
+        let (low, high, lines) = lines.map_or_else(
+            || {
+                let line = |step| {
+                    let fraction = step as f64 / steps as f64;
+                    low * (1.0 - fraction) + high * fraction
+                };
+                (low, high, (0..=steps).map(line).collect())
+            },
+            |axis| {
+                let lines: Vec<_> = axis.ticks.iter().map(|n| n / scale).collect();
+                (axis.low / scale, axis.high / scale, lines)
+            },
+        );
         let position = |n: f64| {
             let fraction = ((n - low) / (high - low)).clamp(-4096.0, 4096.0) as f32;
             if horizontal {
@@ -219,28 +277,9 @@ impl Plot<'_> {
                 .size(space, 18.0 * zoom)
                 .align(Align::Center)
         };
-        let (axis, interval, clearance) = if horizontal {
-            (width, 76.0, 56.0)
-        } else {
-            (height, 36.0, 18.0)
-        };
-        let original = axis
-            + if horizontal {
-                label_left - 4.0 + legend.right
-            } else if chart.axis_titles[0].is_some() {
-                22.0 + legend.bottom - (legend.automatic_top - legend_end)
-            } else {
-                legend.bottom - (legend.automatic_top - legend_end)
-            };
-        let steps = chart.steps.map_or_else(
-            || (original / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
-            usize::from,
-        );
-        let values: Vec<_> = (0..=steps)
-            .map(|step| {
-                let fraction = step as f64 / steps as f64;
-                (low * (1.0 - fraction) + high * fraction) * scale
-            })
+        let values: Vec<_> = lines
+            .iter()
+            .map(|n| n * scale)
             .chain(std::iter::once(0.0))
             .collect();
         let room = if horizontal {
@@ -250,11 +289,13 @@ impl Plot<'_> {
         };
         let axis_labels =
             super::ticks::currency(&values, self.unit, room, 11.0 * zoom).or_else(|| {
-                bounds.iter().any(Option::is_some).then(|| {
-                    let labels: Vec<_> = values
-                        .iter()
-                        .map(|&n| super::ticks::precise(n, self.unit))
-                        .collect();
+                let precise = bounds.iter().any(Option::is_some);
+                (precise || self.unit.kind() == Format::Date).then(|| {
+                    let label = |&n: &f64| match self.unit.kind() {
+                        Format::Date => value::display(&Value::Num(n), self.unit, None),
+                        _ => super::ticks::precise(n, self.unit),
+                    };
+                    let labels: Vec<_> = values.iter().map(label).collect();
                     let size = super::ticks::fit(&labels, room, 11.0 * zoom);
                     (labels, size)
                 })
@@ -273,9 +314,8 @@ impl Plot<'_> {
                 )
             }
         };
-        for step in 0..=steps {
-            let fraction = step as f64 / steps as f64;
-            let n = low * (1.0 - fraction) + high * fraction;
+        let places = super::ticks::places(&values);
+        for (step, &n) in lines.iter().enumerate() {
             let at = position(n);
             let distance = if chart.steps.is_none() {
                 (n.abs() / (high - low) * original as f64) as f32
@@ -289,7 +329,7 @@ impl Plot<'_> {
             // A stack can be higher than the largest number there is.
             let n = Some(n * scale).filter(|n| n.is_finite());
             let shown = axis_labels.as_ref().map_or_else(
-                || n.map_or_else(String::new, |n| self.tick(n)),
+                || n.map_or_else(String::new, |n| self.tick_with(n, places)),
                 |(labels, _)| labels[step].clone(),
             );
             let (label, rule) = tick(at, shown);

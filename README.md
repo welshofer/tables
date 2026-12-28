@@ -386,7 +386,7 @@ Turn off **Gridlines** in the chart inspector for a cleaner plot; axis labels, m
 
 Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where space is tight, they use **$15K** or smaller text to keep nearby balances distinct, without moving the plot or changing its dates.
 
-Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly spaced value-axis intervals, or **Automatic** to fit the chart’s size. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The choice is copied, saved and undone, and marks stop at the plot’s edge; scatter charts keep their X axis unchanged.
+Value axes are labeled in round steps, such as $3,000, $6,000 and $9,000, in whole numbers for things that are counted, and in minutes or hours for durations. Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly spaced intervals, or **Automatic** to fit the chart’s size. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The choice is copied, saved and undone, and marks stop at the plot’s edge; scatter charts keep their X axis unchanged.
 
 Choose **X Axis Title** or **Y Axis Title** from **Axis** to name what each axis measures. Press Return to finish or Escape to cancel; an empty title removes it. Titles are copied, saved and undone with the chart.
 

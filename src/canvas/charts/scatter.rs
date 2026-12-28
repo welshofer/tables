@@ -1,4 +1,5 @@
 //! Paired numbers on two independently scaled axes.
+use super::axis::{Axis, Count};
 use super::{Chart, Plot};
 use crate::engine::{Format, Pos, value};
 use crate::theme::{Theme, font};
@@ -197,7 +198,24 @@ impl Plot<'_> {
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
         let bounded = chart.bounds.iter().any(Option::is_some);
         let value_steps = chart.steps.map_or(ysteps, usize::from);
-        let yaxis = if bounded {
+        let lines = (bounded || chart.steps.is_some())
+            .then(|| {
+                let (low, high) = if bounded {
+                    super::bounds::range(ylow, yhigh, chart.bounds)
+                } else {
+                    (ylow, yhigh)
+                };
+                let typed = chart.bounds.map(|n| n.is_some());
+                let count = match chart.steps {
+                    Some(_) => Count::Exactly(value_steps),
+                    None => Count::About(value_steps),
+                };
+                Axis::new(low, high, typed, count, self.measure(false))
+            })
+            .flatten();
+        let yaxis = if let Some(axis) = &lines {
+            Scale::bounded(axis.low, axis.high, value_steps, [None; 2])
+        } else if bounded {
             Scale::bounded(ylow, yhigh, value_steps, chart.bounds)
         } else {
             Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps))
@@ -208,20 +226,17 @@ impl Plot<'_> {
             ylabels
         };
         let xticks: Vec<_> = xaxis.ticks().collect();
-        let yticks: Vec<_> = chart
-            .steps
-            .or_else(|| bounded.then_some(value_steps as u8))
-            .map_or_else(
-                || yaxis.ticks().collect(),
-                |steps| {
-                    (0..=steps)
-                        .map(|i| {
-                            let fraction = f64::from(i) / f64::from(steps);
-                            (yaxis.low * (1.0 - fraction) + yaxis.high * fraction) * yaxis.unit
-                        })
-                        .collect()
-                },
-            );
+        let even = chart.steps.or(bounded.then_some(value_steps as u8));
+        let yticks: Vec<_> = match (lines, even) {
+            (Some(axis), _) => axis.ticks,
+            (None, Some(steps)) => (0..=steps)
+                .map(|i| {
+                    let fraction = f64::from(i) / f64::from(steps);
+                    (yaxis.low * (1.0 - fraction) + yaxis.high * fraction) * yaxis.unit
+                })
+                .collect(),
+            (None, None) => yaxis.ticks().collect(),
+        };
         let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
         let ymoney = super::ticks::currency(&yticks, self.unit, left - label_left - 8.0, 11.0)
             .or_else(|| {

@@ -286,7 +286,7 @@ impl Canvas {
             return;
         };
         // Nor in the middle of a drag, whose step would swallow the update.
-        if !self.settled() || (i == self.current && self.in_use()) {
+        if self.history.grouped() || !self.settled() || (i == self.current && self.in_use()) {
             self.google.rounds.news = Some((project, news));
             return;
         }

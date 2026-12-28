@@ -2915,6 +2915,7 @@ fn script_runner_agents_locate_errors_and_keep_completed_edits() {
     assert_eq!(output["error"]["line"], 3);
     assert!(output["output"].as_str().unwrap().starts_with("Before\n"));
     assert_eq!(w.input(0, 1, 1), "9");
+    w.agent("resolve_script", json!({"keep":true})).unwrap();
     assert!(
         w.agent("run_script", json!({"script":"Missing"}))
             .unwrap_err()
@@ -3158,6 +3159,186 @@ fn script_panel_escape_on_buttons_stops_and_output_accepts_keyboard_paging() {
     let before = w.rt.scroll_offset_f64("script-output").unwrap().1;
     w.press(Key::PageUp);
     assert!(before > 100.0 && w.rt.scroll_offset_f64("script-output").unwrap().1 < before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_undo_redo_restores_all_edits_and_created_tables() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let id = w.saved_script("const t=canvas.table('Revenue'); t.cell('B2').value=7; t.cell('C2').value=8; canvas.addTable('Archive', [['Name'],['Tea']]);");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    let item =
+        w.rt.state
+            .menu_items()
+            .into_iter()
+            .find(|i| i.item_id() == "script-undo")
+            .unwrap();
+    assert_eq!(item.title(), "Undo Script “Script 1”");
+    w.script_menu("script-undo");
+    assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["$4800", "$1900"]);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    w.script_menu("script-redo");
+    assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["7", "8"]);
+    assert_eq!(w.rt.state.project().tables.len(), 3);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables.len(), 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_failure_requires_keep_or_undo_and_blocks_other_canvases() {
+    for keep in [false, true] {
+        let mut w = Window::open();
+        w.menu("project-0", "duplicate");
+        let other = w.rt.state.projects[0].tables[0].id.to_string();
+        let id = w.saved_script("const t=canvas.table('Revenue'); t.cell('B2').value=9; t.cell('C2').value=10; throw new Error('Stopped');");
+        w.agent("run_script", json!({"script":id})).unwrap();
+        w.finish_script();
+        assert_eq!(
+            w.agent("read_script_output", json!({})).unwrap()["needs_choice"],
+            true
+        );
+        assert!(
+            w.agent(
+                "write_cells",
+                json!({"table":other,"start":"B2","rows":[[88]]})
+            )
+            .is_err()
+        );
+        assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+        w.agent("resolve_script", json!({"keep":keep})).unwrap();
+        assert!(!w.rt.state.history.grouped());
+        assert_eq!(w.input(0, 1, 1), if keep { "9" } else { "$4800" });
+        assert!(w.rt.state.scripts.editor.is_none());
+        if keep {
+            w.shortcut('z');
+            assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["$4800", "$1900"]);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_panel_recovery_and_no_op_runs_preserve_undo() {
+    let mut w = Window::open();
+    w.script_menu("script-new");
+    w.shortcut('a');
+    w.keys("canvas.table('Revenue').cell('B2').value=6; throw new Error('Stopped');");
+    w.shortcut('r');
+    w.finish_script();
+    assert!(w.rt.state.scripts.choice);
+    w.rt.click("script-done");
+    assert!(w.rt.state.scripts.editor.is_some());
+    w.rt.click("script-revert");
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    w.rt.click("script-done");
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[5]]}),
+    )
+    .unwrap();
+    let id = w.saved_script("print('No changes');");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    w.shortcut('z');
+    assert_eq!(w.input(0, 1, 1), "$4800");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_menu_cannot_end_or_move_cell_and_name_drafts() {
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value=7; canvas.addTable('Archive', [['Name'],['Tea']]);");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    let undo =
+        w.rt.state
+            .menu_items()
+            .into_iter()
+            .find(|i| i.item_id() == "script-undo")
+            .unwrap();
+    w.rt.click("table-0-C3");
+    w.keys("Draft");
+    assert!(
+        !w.rt
+            .state
+            .menu_items()
+            .iter()
+            .find(|i| i.item_id() == "script-undo")
+            .unwrap()
+            .is_enabled()
+    );
+    w.rt.update(|s, tx| {
+        undo.invoke(s, tx);
+    });
+    w.press(Key::Enter);
+    assert_eq!(w.input(0, 2, 2), "Draft");
+    assert_eq!(w.input(0, 1, 1), "7");
+    w.shortcut('z');
+    let undo =
+        w.rt.state
+            .menu_items()
+            .into_iter()
+            .find(|i| i.item_id() == "script-undo")
+            .unwrap();
+    w.rt.update(|s, tx| s.begin_rename(2, tx));
+    w.shortcut('a');
+    w.keys("Renamed");
+    w.rt.update(|s, tx| {
+        undo.invoke(s, tx);
+    });
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables[2].name, "Renamed");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_temporary_changes_preserve_existing_redo() {
+    for exact in [false, true] {
+        for failed in [false, true] {
+            let mut w = Window::open();
+            w.rt.update(|s, _| {
+                s.project_mut().tables[0]
+                    .sheet
+                    .restyle(Rect::cell(B2), |style| style.format = Format::Percent)
+            });
+            w.agent(
+            "write_cells",
+            json!({"table":"Revenue","start":"B2","rows":[[if exact { json!(0.15) } else { json!("15%") }]]}),
+        )
+        .unwrap();
+            w.agent(
+                "write_cells",
+                json!({"table":"Revenue","start":"C2","rows":[[8]]}),
+            )
+            .unwrap();
+            w.shortcut('z');
+            let member = if exact { "input" } else { "value" };
+            let code = format!(
+                "const r=canvas.table('Revenue').cell('B2');const before=r.{member};r.value=7;print(r.value);r.{member}=before;{}",
+                if failed {
+                    "throw new Error('Stopped');"
+                } else {
+                    ""
+                }
+            );
+            let id = w.saved_script(&code);
+            w.agent("run_script", json!({"script":id})).unwrap();
+            w.finish_script();
+            assert!(!w.rt.state.scripts.choice);
+            assert_eq!(w.input(0, 1, 1), if exact { "0.15" } else { "15%" });
+            assert!(w.rt.state.history.can_redo());
+            let mut redo = KeyEvent::from(Key::Command('z'));
+            redo.mods = Mods::CMD | Mods::SHIFT;
+            w.rt.key(redo);
+            w.rt.frame(FRAME);
+            assert_eq!(w.input(0, 2, 1), "8");
+        }
+    }
 }
 
 #[test]

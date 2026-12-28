@@ -30,10 +30,21 @@ impl Drop for Run {
 
 impl Canvas {
     pub(super) fn run_script(&mut self, tx: &mut Tx) {
-        if self.scripts.running() || self.script_deleted() || self.script_name_error().is_some() {
+        if self.scripts.running()
+            || self.scripts.choice
+            || self.script_deleted()
+            || self.script_name_error().is_some()
+        {
             return;
         }
         self.commit_script_name(tx);
+        let name = self
+            .scripts
+            .editor
+            .as_ref()
+            .map(|e| e.name.text.clone())
+            .unwrap_or_default();
+        self.begin_script_step(name);
         let Some(e) = self.scripts.editor.as_mut() else {
             return;
         };
@@ -121,12 +132,22 @@ impl Canvas {
             }
             Event::Finished(result) => {
                 self.scripts.run = None;
+                self.scripts.choice = result.is_err() && self.script_changed();
+                if !self.scripts.choice {
+                    self.end_script_step(true, tx);
+                }
                 if let Some(e) = self.scripts.editor.as_mut() {
                     match result {
                         Ok(()) => e.output.push_str("Finished.\n"),
                         Err((line, message)) => {
                             let message = message.chars().take(500).collect::<String>();
-                            e.output.push_str(&format!("The script stopped: {message}\nChanges made before it stopped were kept.\n"));
+                            e.output
+                                .push_str(&format!("The script stopped: {message}\n"));
+                            e.output.push_str(if self.scripts.choice {
+                                "Choose Keep Changes or Undo Changes.\n"
+                            } else {
+                                "No changes were made.\n"
+                            });
                             e.error = Some((line, message));
                             if line > 0 {
                                 let start: usize = e
@@ -164,7 +185,7 @@ impl Canvas {
                 }
                 self.scripts.last = None;
                 self.scripts.last = Some(self.scripts.output());
-                if self.scripts.agent_run {
+                if self.scripts.agent_run && !self.scripts.choice {
                     self.scripts.agent_run = false;
                     self.scripts.editor = None;
                     tx.blur();

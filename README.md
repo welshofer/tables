@@ -371,6 +371,8 @@ Then ask for something like "Which channel in my Sales overview has the best mar
 
 Agents can run saved scripts with `list_scripts` and `run_script`, then read their output and error line with `read_script_output`. `stop_script` or Escape stops even an endless loop; changes already made stay available to undo. Scripts run in the background and can also be called from Terminal with `tc call run_script '{"script":"Monthly Report"}'`.
 
+A saved script’s edits are one undo step, named for the script. If it stops after making changes, choose **Keep Changes** or **Undo Changes**; agents use `resolve_script` with `keep: true` or `false` when `read_script_output` reports `needs_choice`. Other edits wait until that choice is made.
+
 Ask “Show these as euros” or “Make these cells bold.” `format_cells` changes number formats, currency, decimals, colors, alignment, wrapping and text styles using the sparse `Style` fields from `read_table`; several ranges are one Command-Z. It cannot set checkbox, rating or pop-up menu formats: existing controls keep their format and choices, even when `clear: true` resets their look. Literal text and omitted decimals stay unchanged; invalid, unchanged, busy or selection-hiding requests are refused.
 
 Ask “Make the header green” or “Rename this table and fit column C.” `format_table` sets names, headers, a footer, alternating rows, gridlines, colors, widths and frozen headings as one undo step; names must be unique, a footer needs two rows, and each column gets one width. Pivot cells and headings keep following their source.

@@ -55,6 +55,7 @@ struct Step {
     /// What came from Google. Undoing it would send Google's edits back out.
     merge: bool,
     reorder: bool,
+    script: Option<String>,
 }
 
 #[derive(Default)]
@@ -65,12 +66,36 @@ pub(super) struct History {
     // Canvases undo took away, kept whole in case redo brings them back.
     parked: Vec<Project>,
     pub(super) reorder: bool,
+    group: Option<(State, String)>,
 }
 
 impl History {
     pub(super) fn committed(&self, id: Uuid) -> Option<(&str, &[Table], &[Chart])> {
         let content = &self.now.as_ref()?.page(id)?.content;
         Some((&content.name, &content.tables, &content.charts))
+    }
+
+    pub(super) fn grouped(&self) -> bool {
+        self.group.is_some()
+    }
+
+    pub(super) fn script_table(&self, id: Uuid) -> Option<&Table> {
+        self.group
+            .as_ref()?
+            .0
+            .pages
+            .iter()
+            .flat_map(|page| &page.content.tables)
+            .find(|table| table.id == id)
+    }
+
+    pub(super) fn script_name(&self, redo: bool) -> Option<&str> {
+        let step = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        step.script.as_deref()
     }
 
     pub(super) fn can_undo(&self) -> bool {
@@ -107,6 +132,22 @@ impl History {
 }
 
 impl Content {
+    fn same(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.tables.len() == other.tables.len()
+            && self.charts.len() == other.charts.len()
+            && self
+                .tables
+                .iter()
+                .zip(&other.tables)
+                .all(|(a, b)| a.same(b))
+            && self
+                .charts
+                .iter()
+                .zip(&other.charts)
+                .all(|(a, b)| a.same(b))
+    }
+
     fn of(p: &Project) -> Self {
         Self {
             name: p.name.clone(),
@@ -174,6 +215,13 @@ impl Page {
 }
 
 impl State {
+    fn same_values(&self, other: &Self) -> bool {
+        self.pages.len() == other.pages.len()
+            && self.pages.iter().zip(&other.pages).all(|(a, b)| {
+                a.id == b.id && (Rc::ptr_eq(&a.content, &b.content) || a.content.same(&b.content))
+            })
+    }
+
     fn page(&self, id: Uuid) -> Option<&Page> {
         self.pages.iter().find(|page| page.id == id)
     }
@@ -204,6 +252,9 @@ impl State {
 impl Step {
     /// What going back or forward over this step does, for someone who can't see it happen.
     fn describe(&self, redo: bool) -> String {
+        if let Some(name) = &self.script {
+            return format!("{} Script “{name}”.", if redo { "Redid" } else { "Undid" });
+        }
         let (from, to) = match redo {
             true => (&self.before, &self.after),
             false => (&self.after, &self.before),
@@ -314,6 +365,9 @@ impl Canvas {
         let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
             return false;
         };
+        if self.history.group.is_some() {
+            return moved;
+        }
         let at = after.changed(&before);
         let h = &mut self.history;
         h.undo.push_back(Step {
@@ -322,6 +376,7 @@ impl Canvas {
             at,
             merge,
             reorder,
+            script: None,
         });
         if h.undo.len() > LIMIT {
             h.undo.pop_front();
@@ -329,6 +384,49 @@ impl Canvas {
         h.redo.clear();
         h.parked.clear();
         moved
+    }
+
+    pub(super) fn begin_script_step(&mut self, name: String) {
+        self.record();
+        self.history.group = Some((self.state(), name));
+    }
+
+    pub(super) fn script_changed(&self) -> bool {
+        self.history
+            .group
+            .as_ref()
+            .is_some_and(|(before, _)| !self.state().same_values(before))
+    }
+
+    pub(super) fn end_script_step(&mut self, keep: bool, tx: &mut Tx) {
+        self.record();
+        let Some((before, name)) = self.history.group.take() else {
+            return;
+        };
+        let after = self.state();
+        if after.same_values(&before) {
+            return;
+        }
+        let at = after.changed(&before);
+        if !keep {
+            self.go_to(&before, at, false);
+            tx.announce(format!("Undid Script “{name}”."), LiveRegion::Polite);
+        } else {
+            self.history.undo.push_back(Step {
+                before,
+                after,
+                at,
+                merge: false,
+                reorder: false,
+                script: Some(name),
+            });
+            if self.history.undo.len() > LIMIT {
+                self.history.undo.pop_front();
+            }
+            self.history.redo.clear();
+            self.history.parked.clear();
+        }
+        self.changed();
     }
 
     /// Moves what tables would cover that have grown since the last step.

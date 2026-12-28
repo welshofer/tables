@@ -494,9 +494,9 @@ pub(super) fn highlights<'a>(
         if !chart.kind.radial() {
             return None;
         }
-        let plot = Plot::new(p, i, range);
+        let plot = Plot::for_kind(p, i, range, chart.kind);
         let column = plot.radial_column(chart)?;
-        let labels = !plot.series.contains(&range.min.col);
+        let labels = !plot.series.contains(&range.min.col) || plot.date_labels;
         Some((column, labels, plot.slice_colors(column, t)))
     });
     move |at: Pos| {
@@ -525,14 +525,18 @@ struct Plot<'a> {
     max: f64,
     unit: Format,
     x: Option<u32>,
+    dates: bool,
+    date_labels: bool,
+    kind: ChartKind,
 }
 
 pub(super) fn numeric_series(p: &Project, table: usize, range: Rect) -> Vec<u32> {
-    Plot::new(p, table, range).series
+    // Explicit Values choices include temporal columns, too.
+    Plot::for_kind(p, table, range, ChartKind::Pie).series
 }
 
 pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
-    Plot::new(p, c.table, c.range).radial_column(c)
+    Plot::for_kind(p, c.table, c.range, c.kind).radial_column(c)
 }
 
 /// The rows a chart of these cells would show.
@@ -544,7 +548,7 @@ pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
 #[cfg(test)]
 pub(super) fn categories(p: &Project, i: usize) -> Vec<String> {
     let c = &p.charts[i];
-    let plot = Plot::new(p, c.table, c.range);
+    let plot = Plot::for_kind(p, c.table, c.range, c.kind);
     plot.rows.iter().map(|&row| plot.category(row)).collect()
 }
 
@@ -585,6 +589,9 @@ impl<'a> Plot<'a> {
             max: 0.0,
             unit: Format::Auto,
             x: None,
+            dates: true,
+            date_labels: false,
+            kind,
         };
         let mut unit = None;
         if t.pivot.is_some() && t.header_col {
@@ -619,6 +626,29 @@ impl<'a> Plot<'a> {
                     !t.is_footer(*r) || (range.rows() == 1 && kind != ChartKind::Scatter)
                 }
         };
+        if kind != ChartKind::Scatter {
+            plot.date_labels = t.col_visible(range.min.col)
+                && (first..=range.max.row).filter(shown).any(|row| {
+                    let at = Pos::new(range.min.col, row);
+                    p.results.format(table, at).kind() == Format::Date && plot.number(at).is_some()
+                })
+                && (first..=range.max.row).filter(shown).any(|row| {
+                    (range.min.col + 1..=range.max.col)
+                        .filter(|&col| t.col_visible(col))
+                        .any(|col| plot.number(Pos::new(col, row)).is_some())
+                });
+        }
+        if kind != ChartKind::Scatter && !kind.radial() {
+            plot.dates = !(first..=range.max.row).filter(shown).any(|row| {
+                (range.min.col..=range.max.col)
+                    .filter(|&col| t.col_visible(col))
+                    .any(|col| {
+                        let at = Pos::new(col, row);
+                        p.results.format(table, at).kind() != Format::Date
+                            && plot.number(at).is_some()
+                    })
+            });
+        }
         if kind == ChartKind::Scatter {
             plot.x = (range.min.col..=range.max.col).find(|&col| {
                 t.col_visible(col)
@@ -683,11 +713,8 @@ impl<'a> Plot<'a> {
                 return None;
             }
         }
-        // A leading date column labels categories rather than plotting
-        // spreadsheet date serials alongside measurements.
-        if at.col == self.range.min.col
-            && self.range.cols() > 1
-            && self.x.is_none()
+        if (!self.dates
+            || (self.date_labels && at.col == self.range.min.col && !self.kind.radial()))
             && self.p.results.format(self.table, at).kind() == Format::Date
         {
             return None;
@@ -719,7 +746,7 @@ impl<'a> Plot<'a> {
                 .unwrap_or_else(|| "Grand Total".into());
         }
         let c = self.range.min.col;
-        if !self.series.contains(&c) && self.p.tables[self.table].col_visible(c) {
+        if (!self.series.contains(&c) || self.date_labels) && t.col_visible(c) {
             let name = self.p.results.display(self.table, Pos::new(c, row));
             if !name.is_empty() {
                 return name;
@@ -754,6 +781,21 @@ impl<'a> Plot<'a> {
         chart
             .series_in(self.table, self.range)
             .filter(|col| self.series.contains(col))
+            .or_else(|| {
+                self.series.iter().copied().find(|&col| {
+                    self.rows.iter().any(|&row| {
+                        let at = Pos::new(col, row);
+                        self.p.results.format(self.table, at).kind() != Format::Date
+                            && self.number(at).is_some()
+                    })
+                })
+            })
+            .or_else(|| {
+                self.series
+                    .iter()
+                    .copied()
+                    .find(|&col| !self.date_labels || col != self.range.min.col)
+            })
             .or_else(|| self.series.first().copied())
     }
 

@@ -1,6 +1,146 @@
 use super::*;
 
 #[test]
+fn fb1_dates_are_not_automatic_chart_amounts() {
+    for kind in ["column", "bar", "line", "area", "pie", "donut"] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Orders",
+            &[
+                ["Item", "When", "Amount"],
+                ["First", "1/1/2026", "10"],
+                ["Second", "1/2/2026", "30"],
+            ],
+        );
+        w.go(i, 0, 0);
+        w.act(&if kind == "column" {
+            "add-chart".to_owned()
+        } else {
+            format!("add-chart-{kind}")
+        });
+        let mark = match kind {
+            "pie" | "donut" => "slice",
+            "line" | "area" => "point",
+            _ => "bar",
+        };
+        assert!(
+            w.rt.find(&format!("chart-0-{mark}-B2")).is_none(),
+            "{kind} plotted the date as an amount"
+        );
+        assert!(w.rt.find(&format!("chart-0-{mark}-C2")).is_some(), "{kind}");
+        if matches!(kind, "pie" | "donut") {
+            assert!(chart_says(&w, "First · 10 · 25%"), "{kind}");
+            assert!(chart_says(&w, "Second · 30 · 75%"), "{kind}");
+        } else {
+            assert!(
+                scatter_ticks(&w, "chart-0-tick-")
+                    .iter()
+                    .all(|tick| !tick.contains('K')),
+                "{kind} scaled the axis to date serials"
+            );
+        }
+    }
+}
+
+#[test]
+fn fb1_clocks_and_durations_yield_to_amounts_but_stay_without_them() {
+    for inputs in [
+        ["9:30 AM", "10:30 AM"],
+        ["26:05", "27:05"],
+        ["1/1/2026 9:30 AM", "1/2/2026 10:30 AM"],
+    ] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Times",
+            &[
+                ["Item", "When", "Amount"],
+                ["First", inputs[0], "10"],
+                ["Second", inputs[1], "30"],
+            ],
+        );
+        w.go(i, 0, 0);
+        w.act("add-chart");
+        assert!(w.rt.find("chart-0-bar-B2").is_none(), "{inputs:?}");
+        assert!(w.rt.find("chart-0-bar-C2").is_some());
+        w.rt.update(|s, _| {
+            s.project_mut().tables[i].hidden_cols.insert(2);
+        });
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("chart-0-bar-B2").is_some(), "{inputs:?}");
+        assert!(w.rt.find("chart-0-bar-C2").is_none());
+    }
+}
+
+#[test]
+fn fb1_dates_remain_categories_explicit_values_and_scatter_axes() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Dates",
+        &[["When", "Amount"], ["1/1/2026", "10"], ["1/2/2026", "30"]],
+    );
+    w.go(i, 0, 0);
+    w.act("add-chart-pie");
+    assert!(chart_says(&w, "Jan 1, 2026 · 10 · 25%"));
+    assert!(w.rt.find("chart-series-0").is_some());
+    assert!(w.rt.accessibility_action("chart-series-0", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-slice-A2").is_some());
+    assert_eq!(w.rt.state.project().charts[0].series, Some(0));
+    w.shortcut('z');
+    assert!(w.rt.find("chart-0-slice-B2").is_some());
+    w.act("redo");
+    assert!(w.rt.find("chart-0-slice-A2").is_some());
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].series, Some(0));
+    assert!(w.rt.find("chart-0-slice-A2").is_some());
+    w.rt.click("chart-0");
+    w.rt.update(|_, tx| tx.focus("chart-type-scatter", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Text(" ".into()));
+    assert_eq!(w.rt.state.project().charts[0].kind, ChartKind::Scatter);
+    assert!(w.rt.find("chart-0-point-B2").is_some());
+    assert!(
+        scatter_ticks(&w, "chart-0-x-tick-")
+            .iter()
+            .any(|tick| tick.contains("2026"))
+    );
+}
+
+#[test]
+fn fb1_leading_dates_label_duration_charts_instead_of_hiding_hours() {
+    for kind in ["add-chart", "add-chart-pie"] {
+        let mut w = Window::open();
+        let i = w.with_table(
+            "Hours",
+            &[
+                ["When", "Hours"],
+                ["1/1/2026", "2:00"],
+                ["1/2/2026", "6:00"],
+            ],
+        );
+        w.go(i, 0, 0);
+        w.act(kind);
+        let mark = if kind == "add-chart" { "bar" } else { "slice" };
+        assert!(w.rt.find(&format!("chart-0-{mark}-A2")).is_none());
+        assert!(w.rt.find(&format!("chart-0-{mark}-B2")).is_some());
+        if kind == "add-chart-pie" {
+            assert!(chart_says(&w, "25%") && chart_says(&w, "75%"));
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                p.tables[i].sheet.enter(Pos::new(0, 2), "TBD");
+                p.recalculate();
+            });
+            w.rt.frame(FRAME);
+            assert!(chart_says(&w, "TBD"));
+        }
+    }
+}
+
+#[test]
 fn polish_numbers_chart_axes_use_compact_large_and_small_labels() {
     for (largest, marker) in [
         (1e6_f64, "K"),

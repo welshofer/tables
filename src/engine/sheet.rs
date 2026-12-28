@@ -537,6 +537,11 @@ impl Sheet {
         super::closing::row(self, area, expression)
     }
 
+    pub(crate) fn closing_total(&self, at: Pos, expression: impl Fn(&str) -> Option<Expr>) -> bool {
+        self.cell(at).is_some_and(|cell| cell.is_formula())
+            && expression(self.input(at)).is_some_and(|expr| super::closing::above(&expr, at))
+    }
+
     fn own_closing_row(&self) -> Option<u32> {
         let (cols, rows) = self.used();
         let area = Rect::new(

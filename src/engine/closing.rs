@@ -100,9 +100,25 @@ pub(crate) fn above(expr: &Expr, at: Pos) -> bool {
     let Expr::Call(name, args) = expr else {
         return false;
     };
-    matches!(name.as_str(), "SUM" | "AVERAGE" | "MIN" | "MAX" | "COUNT")
-        && !args.is_empty()
-        && args.iter().all(|arg| {
+    let ranges = if name == "SUBTOTAL" {
+        match args.split_first() {
+            Some((Expr::Num(code), ranges))
+                if matches!(
+                    *code,
+                    1.0 | 2.0 | 4.0 | 5.0 | 9.0 | 101.0 | 102.0 | 104.0 | 105.0 | 109.0
+                ) =>
+            {
+                ranges
+            }
+            _ => return false,
+        }
+    } else if matches!(name.as_str(), "SUM" | "AVERAGE" | "MIN" | "MAX" | "COUNT") {
+        args.as_slice()
+    } else {
+        return false;
+    };
+    !ranges.is_empty()
+        && ranges.iter().all(|arg| {
             let Expr::Ref(reference) = arg else {
                 return false;
             };

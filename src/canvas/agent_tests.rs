@@ -4,6 +4,254 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+fn mcp_mc3_plain_text_inherited_by_a_new_row_gets_a_formula_warning() {
+    for range in ["A2:A3", "A2:A4"] {
+        let mut w = Window::open();
+        w.agent(
+            "create_table",
+            json!({"name": "Channels", "rows": [["Channel"], ["Online"], ["Retail"], [""]]}),
+        )
+        .unwrap();
+        w.agent(
+            "format_cells",
+            json!({"table": "Channels", "range": range, "format": "Text"}),
+        )
+        .unwrap();
+        let before = w.rt.state.project().tables[2].clone();
+        let expected = w.rt.state.project().results.display(0, Pos::new(0, 3));
+        let out = w
+            .agent(
+                "check_formula",
+                json!({"table": "Channels", "cell": "A4", "formula": "=Revenue::A4"}),
+            )
+            .unwrap();
+        assert_eq!(out["value"], expected);
+        assert!(out["warning"].is_string());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+    }
+}
+
+#[test]
+fn mcp_mc3_pivot_destinations_and_retained_outside_cells_are_not_used() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    let name = w.rt.state.project().tables.last().unwrap().name.clone();
+    assert!(
+        w.agent(
+            "check_formula",
+            json!({"table": name, "cell": "B2", "formula": "=42"})
+        )
+        .is_err()
+    );
+    let mut w = Window::open();
+    w.rt.state.project_mut().tables[0].cols = 2;
+    let out = w
+        .agent(
+            "find_cells",
+            json!({"table": "Revenue", "query": "SUM", "in": "formulas"}),
+        )
+        .unwrap();
+    assert_eq!(out["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(out["matches"][0]["cell"], "B6");
+}
+
+#[test]
+fn mcp_mc3_numeric_zero_finds_only_numbers_not_formatted_blanks_or_booleans() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        json!({"name": "Balances", "header_row": false, "rows": [[""], [0], [false]]}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table": "Balances", "range": "A1:A3", "format": "Currency"}),
+    )
+    .unwrap();
+    let out = w
+        .agent(
+            "find_cells",
+            json!({"table": "Balances", "query": 0, "limit": 1}),
+        )
+        .unwrap();
+    assert_eq!(out["matches"][0]["cell"], "A2");
+    assert_eq!(out["more"], 0);
+}
+
+#[test]
+fn mcp_mc3_formula_previews_include_automatic_row_continuation() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name": "Profit", "rows": [["Cost", "Profit"], ["=Revenue::C2", ""], ["=Revenue::C3", ""], ["", ""]]})).unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    let formula = "=Revenue::B4-A4";
+    let out = w
+        .agent(
+            "check_formula",
+            json!({"table": "Profit", "cell": "B4", "formula": formula}),
+        )
+        .unwrap();
+    assert_eq!(out["value"], 1300);
+    assert!(before.same(&w.rt.state.project().tables[2]));
+    w.agent(
+        "write_cells",
+        json!({"table": "Profit", "start": "B4", "rows": [[formula]]}),
+    )
+    .unwrap();
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 3)),
+        crate::engine::Value::Num(1300.0)
+    );
+    assert_eq!(w.input(2, 0, 3), "=Revenue::C4");
+}
+
+#[test]
+fn mcp_mc3_checks_formulas_with_references_and_errors_without_writing() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        json!({"name": "Words", "header_row": false, "rows": [["hello"]]}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table": "Words", "range": "A1", "format": "Text"}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables.clone();
+    let moment = w.rt.state.project().results.moment();
+    let out = w
+        .agent(
+            "check_formula",
+            json!({"table": "Summary", "cell": "B2", "formula": "=SUM(Revenue::B2:B5)"}),
+        )
+        .unwrap();
+    assert_eq!(out["value"], 12000);
+    assert_eq!(out["references"][0]["table"], json!(before[0].id));
+    assert_eq!(out["references"][0]["range"], "B2:B5");
+    let error = w
+        .agent(
+            "check_formula",
+            json!({"table": "Summary", "cell": "B2", "formula": "=1/0"}),
+        )
+        .unwrap();
+    assert_eq!(error["error"]["code"], "#DIV/0!");
+    assert!(!error["error"]["explanation"].as_str().unwrap().is_empty());
+    let text = w
+        .agent(
+            "check_formula",
+            json!({"table": "Words", "cell": "A1", "formula": "=1+1"}),
+        )
+        .unwrap();
+    assert_eq!(text["value"], 2);
+    assert!(text["warning"].is_string());
+    for args in [
+        json!({"table": "Summary", "cell": "B2:C3", "formula": "=2"}),
+        json!({"table": "Summary", "cell": "Z99", "formula": "=2"}),
+        json!({"table": "Summary", "cell": "B2", "formula": "2+2"}),
+    ] {
+        assert!(w.agent("check_formula", args).is_err());
+    }
+    assert!(
+        before
+            .iter()
+            .zip(&w.rt.state.project().tables)
+            .all(|(a, b)| a.same(b))
+    );
+    assert_eq!(w.rt.state.project().results.moment(), moment);
+}
+
+#[test]
+fn mcp_mc3_finds_text_numbers_and_formulas_including_hidden_cells() {
+    let mut w = Window::open();
+    w.agent(
+        "write_cells",
+        json!({"table": "Revenue", "start": "B2", "rows": [["=0.1+0.2"]]}),
+    )
+    .unwrap();
+    w.agent(
+        "edit_rows",
+        json!({"table": "Revenue", "range": "3:3", "action": "hide"}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables.clone();
+    let out = w
+        .agent("find_cells", json!({"table": "Revenue", "query": 0.3}))
+        .unwrap();
+    assert_eq!(out["matches"][0]["cell"], "B2");
+    let out = w
+        .agent("find_cells", json!({"table": "Revenue", "query": "reta"}))
+        .unwrap();
+    assert_eq!(out["matches"][0]["cell"], "A3");
+    assert_eq!(out["matches"][0]["hidden"], true);
+    let out = w
+        .agent(
+            "find_cells",
+            json!({"query": "SUM", "in": "formulas", "limit": 1}),
+        )
+        .unwrap();
+    assert_eq!(out["matches"].as_array().unwrap().len(), 1);
+    assert!(out["more"].as_u64().unwrap() > 0);
+    assert!(
+        before
+            .iter()
+            .zip(&w.rt.state.project().tables)
+            .all(|(a, b)| a.same(b))
+    );
+    assert!(
+        w.agent(
+            "find_cells",
+            json!({"table": "Revenue", "canvas": "Sales overview", "query": "a"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn mcp_mc3_common_function_examples_work_and_reads_preserve_redo() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name": "Examples", "header_row": false, "rows": [[1,10,"",0],[2,20,"",0],[3,30,"",0],[4,40,"",0],[5,50,"",0]]})).unwrap();
+    let functions = w.agent("describe_functions", json!({})).unwrap();
+    for f in functions["functions"].as_array().unwrap() {
+        assert!(!f["arguments"].as_str().unwrap().is_empty() || f["name"] == "TODAY");
+        let out = w
+            .agent(
+                "check_formula",
+                json!({"table": "Examples", "cell": "D1", "formula": f["example"]}),
+            )
+            .unwrap();
+        assert!(out.get("error").is_none(), "{}: {}", f["name"], out);
+    }
+    let logic = w
+        .agent("describe_functions", json!({"topic": "Logic"}))
+        .unwrap();
+    assert!(
+        logic["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "IF")
+    );
+    w.agent(
+        "format_cells",
+        json!({"table": "Revenue", "range": "B2", "bold": true}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    w.agent(
+        "check_formula",
+        json!({"table": "Summary", "cell": "B2", "formula": "=42"}),
+    )
+    .unwrap();
+    w.agent("find_cells", json!({"query": "SUM", "in": "formulas"}))
+        .unwrap();
+    w.agent("describe_functions", json!({"name": "SUM"}))
+        .unwrap();
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert!(w.rt.state.project().tables[0].sheet.style(B2).bold);
+}
+
+#[test]
 fn mcp_mc2_replacing_and_clearing_filters_keeps_whole_columns_selected() {
     let mut w = Window::open();
     w.agent("create_table", json!({"name": "Orders", "header_row": false, "rows": [["Closed", 1], ["Open", 2], ["Open", 3]]})).unwrap();

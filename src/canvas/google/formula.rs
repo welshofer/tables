@@ -110,6 +110,7 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
                 ("SPARK", _) => return None,
                 // Sheets takes no cumulative argument for NORM.S.DIST.
                 ("NORM.S.DIST", _) => return None,
+                ("ASEC" | "ASECH" | "ACSC" | "ACSCH" | "SEC" | "CSC" | "COT", _) => return None,
                 // Address and formula text use canvas table names, not tab names.
                 ("ADDRESS" | "FORMULATEXT", _) => return None,
                 ("INDIRECT", _) => return None,
@@ -376,6 +377,13 @@ mod tests {
             "=ADDRESS(2,2)",
             "=FORMULATEXT(A1)",
             "=INDIRECT(\"A1\")",
+            "=ASEC(2)",
+            "=ASECH(0.5)",
+            "=ACSC(2)",
+            "=ACSCH(2)",
+            "=SEC(0)",
+            "=CSC(1)",
+            "=COT(1)",
             "=A1+",
             "=#REF!",
             &format!("=A{}", MAX_TABLE_ROWS + 1),

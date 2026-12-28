@@ -77,13 +77,15 @@ pub(super) fn sheet_names(tables: &[Table]) -> Vec<String> {
 }
 fn function(name: &str) -> Option<String> {
     let name = match functions::find(name)?.name {
-        "COUNTUNIQUE" | "JOIN" | "SPARK" | "COLUMN" | "FORMULATEXT" => return None,
+        "COUNTUNIQUE" | "JOIN" | "SPARK" | "COLUMN" | "FORMULATEXT" | "ASEC" | "ASECH" | "ACSC"
+        | "ACSCH" => return None,
         "CHAR" => "UNICHAR",
         "CODE" => "UNICODE",
         "CONCATENATE" => "CONCAT",
         name => name,
     };
     let newer = name.contains('.')
+        || matches!(name, "ACOT" | "ACOTH" | "COMBINA" | "COT" | "COTH" | "CSC" | "CSCH" | "PERMUTATIONA" | "SEC" | "SECH" | "SEQUENCE")
         || "ARABIC|BASE|BITAND|BITLSHIFT|BITOR|BITRSHIFT|BITXOR|CONCAT|DAYS|DECIMAL|FORMULATEXT|GAMMA|IFNA|IFS|ISOWEEKNUM|LET|MAXIFS|MINIFS|SWITCH|TEXTJOIN|UNICHAR|UNICODE|XLOOKUP|XMATCH|XOR".split('|').any(|n| n == name);
     Some(format!("{}{name}", if newer { "_xlfn." } else { "" }))
 }
@@ -100,6 +102,8 @@ fn takes_range(n: &str, i: usize) -> bool {
         "TEXTJOIN" => i > 1,
         "NPV" => i > 0,
         "NETWORKDAYS" | "WORKDAY" => i == 2,
+        "SERIESSUM" => i == 3,
+        "MULTINOMIAL" => true,
         _ => {
             all.split('|').any(|s| s == n)
                 || i == 0 && first.split('|').any(|s| s == n)
@@ -167,6 +171,7 @@ fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
                     env.filled(r).any(|(_, v)| functions::different_criterion(v, &value(i))))
             };
             let valid = match &**n {
+                "SEC" | "CSC" | "COT" => value(0).as_num().is_ok_and(|x| !crate::engine::everyday::pole(n,x)),
                 "COUNT" | "AND" | "OR" | "XOR" => a.iter().all(|e| {
                     !matches!(env.arg(e), Arg::Val(Value::Text(_) | Value::Bool(_)) if n == "COUNT")
                         && !matches!(env.arg(e), Arg::Val(Value::Text(_)))

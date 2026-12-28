@@ -1580,6 +1580,12 @@ fn library_recovery_keeps_good_entries_when_coordinates_or_values_are_bad() {
         let mut chart = p["charts"][0].clone();
         chart["table"] = bad.clone();
         p["charts"].as_array_mut().unwrap().push(chart);
+        if !unreadable {
+            p["stacking"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"chart": 1}));
+        }
         let t = &mut p["tables"][0];
         let cells = t["sheet"]["cells"].as_array_mut().unwrap();
         cells.push(json!([bad, 1, "Bad", {}]));

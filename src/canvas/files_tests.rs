@@ -437,6 +437,45 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
 }
 
 #[test]
+fn everyday_math_exports_compatible_functions_and_caches_unsupported_inverses() {
+    let mut t = Table::new("Math", Sheet::default());
+    t.sheet.enter(Pos::new(0, 0), "=ASEC(2)");
+    t.sheet.enter(B2, "=COMBINA(5,3)");
+    let p = Project::new("Math".into(), vec![t]);
+    let sheets = xlsx::sheet_names(&p.tables);
+    for (formula, expected) in [
+        ("=COMBINA(5,3)", "_xlfn.COMBINA(5,3)"),
+        ("=PERMUTATIONA(3,2)", "_xlfn.PERMUTATIONA(3,2)"),
+        ("=SEC(0)", "_xlfn.SEC(0)"),
+        ("=ACOT(1)", "_xlfn.ACOT(1)"),
+        ("=FACTDOUBLE(5)", "FACTDOUBLE(5)"),
+        (
+            "=SERIESSUM(2,0,1,SEQUENCE(3))",
+            "SERIESSUM(2,0,1,_xlfn.SEQUENCE(3))",
+        ),
+    ] {
+        assert_eq!(
+            xlsx::formula(formula, &p, 0, &sheets).as_deref(),
+            Some(expected)
+        );
+    }
+    for name in ["ASEC", "ASECH", "ACSC", "ACSCH"] {
+        assert_eq!(xlsx::formula(&format!("={name}(2)"), &p, 0, &sheets), None);
+    }
+    assert_eq!(xlsx::formula("=SEC(RADIANS(90))", &p, 0, &sheets), None);
+    assert_eq!(
+        xlsx::formula("=SERIESSUM(10,0,1,A1:A3)", &p, 0, &sheets).as_deref(),
+        Some("SERIESSUM(10,0,1,A1:A3)")
+    );
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    let parts = excel_parts(&bytes);
+    let cells = &parts["xl/worksheets/sheet1.xml"];
+    assert!(!excel_cell(cells, 'A', 1).contains("<f>"));
+    assert!(excel_cell(cells, 'B', 2).contains("<f>_xlfn.COMBINA(5,3)</f>"));
+    assert!(notice.contains("Some formulas were exported as values"));
+}
+
+#[test]
 fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
     let titles = "Revenue|Q1 / Sales|revenue|'[ ]:*?/\\'||A very long sheet name that must be shortened|A VERY LONG SHEET NAME THAT MUST BE SHORTENED|Bob's Q1|😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
     let new = |n| Table::new(n, Sheet::default());

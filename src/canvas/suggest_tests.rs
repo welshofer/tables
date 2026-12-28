@@ -59,6 +59,26 @@ fn distributions_chi_f_complete_dotted_names_with_accessible_examples() {
 }
 
 #[test]
+fn everyday_math_is_completed_with_an_accessible_example() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.keys("=COMBINA");
+    assert!(w.listed());
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label().is_some_and(|s| s.contains("five flavors")))
+    );
+    w.press(Key::Tab);
+    w.keys("5,3\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, D5),
+        crate::engine::Value::Num(35.0)
+    );
+}
+
+#[test]
 fn a_function_is_finished_from_the_list_and_then_shows_its_arguments() {
     let mut w = Window::open();
     w.rt.click("table-1-B2");

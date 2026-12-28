@@ -29,7 +29,7 @@ fn gcd(mut a: f64, mut b: f64) -> f64 {
 }
 
 /// How many ways there are to take `k` of `n`, in order or not.
-fn choices(n: f64, k: f64, ordered: bool) -> Res<f64> {
+pub(super) fn choices(n: f64, k: f64, ordered: bool) -> Res<f64> {
     if n < 0.0 || k < 0.0 || k > n {
         return Err(ErrorKind::Num);
     }

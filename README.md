@@ -365,6 +365,10 @@ Functions for statistics cover correlation and regression, covariance, percentil
 
 **FLOOR**, **CEILING**, **ROUNDDOWN**, **ROUNDUP**, **INT**, **MOD** and **QUOTIENT** count in decimals, as on paper: `=MOD(0.3, 0.1)` is 0 and `=FLOOR(5226323.1, 75.4)` is exactly 5226275.6.
 
+**SUMX2MY2**, **SUMX2PY2** and **SUMXMY2** compare paired measurements, and **SERIESSUM** adds a power series. **MULTINOMIAL**, **COMBINA**, **PERMUTATIONA** and **FACTDOUBLE** count arrangements; **SEC**, **CSC**, **COT**, their hyperbolic forms and their inverses work with angles and ratios.
+
+Excel receives calculated values for unsupported inverse names and undefined reciprocal angles. SEC, CSC, COT and the unsupported inverse names stay local when sending changes to Google Sheets.
+
 **CONVERT** changes a number from one unit to another, as in `=CONVERT(5, "mi", "km")`: lengths, areas, volumes, weights, times, speeds, temperatures, pressure, force, energy, power and data, with prefixes such as k and Mi. **BASE**, **DEC2HEX** and their relatives, **BITAND** and the other bitwise functions, **ROMAN** and **ARABIC** work with other number systems.
 
 Unit names include `day`, `bushel`, `Pica2` and `Pica3` (also with `^`), and `u` uses the CODATA 2022 atomic mass. Bit shifts require a whole-number shift from −53 to 53.

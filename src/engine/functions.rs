@@ -39,9 +39,15 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ABS" "number" "Size of a number without its sign";
     "ACOS" "number" "Angle in radians with this cosine";
     "ACOSH" "number" "Inverse hyperbolic cosine";
+    "ACOT" "number" "Angle in radians with this cotangent. For example, recover an angle from a slope.";
+    "ACOTH" "number" "Inverse hyperbolic cotangent. For example, reverse a hyperbolic ratio.";
+    "ACSC" "number" "Angle in radians with this cosecant. For example, recover an angle from a reciprocal sine.";
+    "ACSCH" "number" "Inverse hyperbolic cosecant. For example, reverse a hyperbolic reciprocal.";
     "ADDRESS" "row, column, [absolute], [a1], [table]" "Makes a cell address. ADDRESS(2, 2) gives “$B$2”.";
     "AND" "condition, …" "True when every condition is true";
     "ARABIC" "text" "Turns a Roman numeral into a number";
+    "ASEC" "number" "Angle in radians with this secant. For example, recover an angle from a reciprocal cosine.";
+    "ASECH" "number" "Inverse hyperbolic secant. For example, reverse a hyperbolic reciprocal.";
     "ASIN" "number" "Angle in radians with this sine";
     "ASINH" "number" "Inverse hyperbolic sine";
     "ATAN" "number" "Angle in radians with this tangent";
@@ -87,6 +93,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COLUMN" "[cell]" "Column number of a cell";
     "COLUMNS" "range" "Number of columns in a range";
     "COMBIN" "number, chosen" "Ways to choose some of a number of things";
+    "COMBINA" "number, chosen" "Choices with repetition. For example, choose three scoops from five flavors.";
     "CONCAT" "text, …" "Joins text together";
     "CONCATENATE" "text, …" "Joins text together";
     "CONFIDENCE" "alpha, standard_deviation, size" "Half the width of a normal confidence interval";
@@ -96,6 +103,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "CORREL" "y_range, x_range" "How closely two sets of numbers follow each other";
     "COS" "angle" "Cosine of an angle in radians";
     "COSH" "number" "Hyperbolic cosine";
+    "COT" "angle" "Cotangent of an angle in radians. For example, find the reciprocal of a slope.";
+    "COTH" "number" "Hyperbolic cotangent. For example, find a hyperbolic ratio.";
     "COUNT" "range, …" "How many cells hold numbers";
     "COUNTA" "range, …" "How many cells aren’t empty";
     "COUNTBLANK" "range" "How many cells are empty";
@@ -105,6 +114,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "COVAR" "range1, range2" "How two sets of numbers vary together";
     "COVARIANCE.P" "range1, range2" "How two complete sets of numbers vary together";
     "COVARIANCE.S" "range1, range2" "How two samples vary together";
+    "CSC" "angle" "Reciprocal sine of an angle in radians. For example, use a cosecant in a triangle.";
+    "CSCH" "number" "Hyperbolic cosecant. For example, find a reciprocal hyperbolic sine.";
     "CUMIPMT" "rate, periods, present_value, first, last, [at_start]" "Interest paid over several periods";
     "CUMPRINC" "rate, periods, present_value, first, last, [at_start]" "What is paid back over several periods";
     "DATE" "year, month, day" "Makes a date";
@@ -137,6 +148,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "F.INV.RT" "probability, degrees1, degrees2" "F value for a right-tail chance. For example, find a variance test cutoff.";
     "F.TEST" "sample1, sample2" "Compares two samples’ variation. For example, compare delivery times from two suppliers.";
     "FACT" "number" "Factorial of a number";
+    "FACTDOUBLE" "number" "Multiplies every other whole number. For example, FACTDOUBLE(5) is 15.";
     "FDIST" "number, degrees1, degrees2" "Chance above an F value. For example, find a variance test’s right-tail probability.";
     "FILTER" "range, include, [if_empty]" "Keeps rows or columns that meet a condition";
     "FIND" "search, text, [start]" "Position of text, matching case";
@@ -219,6 +231,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "MODE" "range, …" "Most common number";
     "MONTH" "date" "Month number";
     "MROUND" "number, multiple" "Rounds to the nearest multiple";
+    "MULTINOMIAL" "number, …" "Arrangements of grouped items. For example, arrange one red, two blue and three green items.";
     "N" "value" "A number, or 0 for text";
     "NA" "" "The error #N/A";
     "NEGBINOM.DIST" "failures, successes, probability, cumulative" "Negative binomial probability. For example, count misses before three successes.";
@@ -249,6 +262,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "PERCENTRANK.EXC" "range, number, [significance]" "Position as a share, excluding the ends";
     "PERCENTRANK.INC" "range, number, [significance]" "Position as a share of the data";
     "PERMUT" "number, chosen" "Ways to choose some of a number of things in order";
+    "PERMUTATIONA" "number, chosen" "Ordered choices with repetition. For example, make two-letter codes from three letters.";
     "PI" "" "3.14159…";
     "PMT" "rate, periods, present_value, [future_value], [at_start]" "Payment on a loan";
     "POISSON" "count, mean, cumulative" "Poisson probability. For example, model calls arriving in an hour.";
@@ -280,8 +294,11 @@ pub const FUNCTIONS: &[Function] = functions! {
     "RSQ" "y_range, x_range" "Share of variation explained by a straight line";
     "SCAN" "initial, array, lambda" "Keeps each step while combining cells";
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
+    "SEC" "angle" "Reciprocal cosine of an angle in radians. For example, use a secant in a triangle.";
+    "SECH" "number" "Hyperbolic secant. For example, find a reciprocal hyperbolic cosine.";
     "SECOND" "time" "Second of a time";
     "SEQUENCE" "rows, [columns], [start], [step]" "Makes rows and columns of consecutive numbers";
+    "SERIESSUM" "number, first_power, step, coefficients" "Adds a power series. For example, use coefficients to estimate a curve.";
     "SIGN" "number" "1, 0 or −1";
     "SIN" "angle" "Sine of an angle in radians";
     "SINH" "number" "Hyperbolic sine";
@@ -305,6 +322,9 @@ pub const FUNCTIONS: &[Function] = functions! {
     "SUMIFS" "sum_range, range, criterion, …" "Adds the cells that match every criterion";
     "SUMPRODUCT" "range1, range2, …" "Multiplies ranges together, then adds";
     "SUMSQ" "range, …" "Adds the squares of the numbers";
+    "SUMX2MY2" "range1, range2" "Adds differences of squares. For example, compare squared measurements.";
+    "SUMX2PY2" "range1, range2" "Adds both sets of squares. For example, combine squared coordinates.";
+    "SUMXMY2" "range1, range2" "Adds squared differences. For example, measure the error between forecasts and actual values.";
     "SWITCH" "value, case, result, …, [default]" "Matches a value against cases";
     "SYD" "cost, salvage, life, period" "Loss of value that slows down each year";
     "T" "value" "Text, or nothing for a number";
@@ -1742,6 +1762,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         // Known by name but called with the wrong number of arguments.
         "COUNTIF" | "SUMIF" | "AVERAGEIF" => Err(BAD),
         _ => maths::call(&a, name)
+            .or_else(|| super::everyday::call(&a, name))
             .or_else(|| engineering::call(&a, name))
             .or_else(|| statistics::call(&a, name))
             .or_else(|| super::distributions::call(&a, name))

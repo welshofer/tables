@@ -371,6 +371,53 @@ fn array_functions_work_inside_formulas_and_lazy_branches() {
 }
 
 #[test]
+fn lambda_callbacks_name_values_preserve_grids_and_stop_bad_calls() {
+    check(&[
+        ("=LAMBDA(x,x*2)(5)", "10"),
+        (
+            "=LET(offset,10,f,LAMBDA(x,x+offset),LET(offset,20,f(2)))",
+            "12",
+        ),
+        ("=SUM(MAP(SEQUENCE(3),SEQUENCE(3),LAMBDA(x,y,x*y)))", "14"),
+        ("=REDUCE(0,SEQUENCE(3),LAMBDA(a,v,a+v))", "6"),
+        ("=SUM(REDUCE(0,SEQUENCE(2),LAMBDA(a,v,VSTACK(a,v))))", "3"),
+        (
+            "=TEXTJOIN(\",\",FALSE,SCAN(0,SEQUENCE(3),LAMBDA(a,v,a+v)))",
+            "1,3,6",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,BYROW(SEQUENCE(2,2),LAMBDA(r,SUM(r))))",
+            "3,7",
+        ),
+        (
+            "=TEXTJOIN(\",\",FALSE,BYCOL(SEQUENCE(2,2),LAMBDA(c,SUM(c))))",
+            "4,6",
+        ),
+        ("=SUM(MAKEARRAY(2,3,LAMBDA(r,c,r*c)))", "18"),
+        ("=SUM(IFERROR(MAP(SEQUENCE(2),LAMBDA(x,1/0)),7))", "14"),
+        ("=MAP(SEQUENCE(3),LAMBDA(x,y,x+y))", "#VALUE!"),
+        ("=MAP(SEQUENCE(3),LAMBDA(x,SEQUENCE(2)))", "#VALUE!"),
+        ("=LAMBDA(x,x,x)(1)", "#VALUE!"),
+        ("=LAMBDA(f,f(f))(LAMBDA(f,f(f)))", "#NUM!"),
+        ("=ROWS(MAKEARRAY(100001,1,LAMBDA(r,c,r)))", "#NUM!"),
+        (
+            "=REDUCE(\"\",SEQUENCE(40),LAMBDA(a,v,a&\",\"&a))",
+            "#VALUE!",
+        ),
+        ("=LET(f,LAMBDA(r,SUMIF(r,\">0\",B3)),f(A3:A4))", "#VALUE!"),
+        ("=LAMBDA(v,SUMIF(A3:A4,\">0\",v))(B3)", "#VALUE!"),
+    ]);
+    let s = sheet(&[
+        ("A3", "1"),
+        ("A4", "2"),
+        ("B3", "10"),
+        ("B4", "=A4*10"),
+        ("B2", "=LAMBDA(rule,SUMIF(A3:A4,rule,B3))(\">0\")"),
+    ]);
+    assert_eq!(shown(&s, "B2"), "30");
+}
+
+#[test]
 fn array_ranges_select_stack_sort_and_return_index_rows() {
     check(&[
         ("=SUM(TAKE(SEQUENCE(3,4),-2,-1))", "20"),

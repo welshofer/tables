@@ -61,6 +61,7 @@ pub enum Expr {
     Percent(Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
+    Apply(Box<Expr>, Vec<Expr>),
 }
 
 impl Expr {
@@ -77,6 +78,10 @@ impl Expr {
                 args.iter().for_each(|a| a.each_address(f));
             }
             Expr::Call(_, args) => args.iter().for_each(|a| a.each_ref(f)),
+            Expr::Apply(callee, args) => {
+                callee.each_ref(f);
+                args.iter().for_each(|a| a.each_ref(f));
+            }
             _ => {}
         }
     }
@@ -381,6 +386,29 @@ impl Parser<'_> {
             while self.eat(&Tok::Percent) {
                 e = Expr::Percent(Box::new(e));
             }
+            let mut calls = 0;
+            while self.eat(&Tok::Open) {
+                calls += 1;
+                if calls > MAX_DEPTH {
+                    return Err(ErrorKind::Parse);
+                }
+                let mut args = vec![];
+                if !self.eat(&Tok::Close) {
+                    loop {
+                        args.push(match self.peek() {
+                            Some(Tok::Comma | Tok::Close) => Expr::Missing,
+                            _ => self.binary(0)?,
+                        });
+                        if self.eat(&Tok::Close) {
+                            break;
+                        }
+                        if !self.eat(&Tok::Comma) {
+                            return Err(ErrorKind::Parse);
+                        }
+                    }
+                }
+                e = Expr::Apply(Box::new(e), args);
+            }
             e
         };
         self.depth -= 1;
@@ -450,11 +478,18 @@ pub fn given(src: &str) -> Vec<&str> {
     let (tokens, _) = tokenize(src);
     let mut out = Vec::new();
     // For each open parenthesis whether it is one of LET, and how many commas it has had.
-    let mut open: Vec<(bool, usize)> = Vec::new();
+    let mut open: Vec<(u8, usize)> = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         let before = i.checked_sub(1).map(|i| &tokens[i].tok);
         match &token.tok {
-            Tok::Open => open.push((matches!(before, Some(Tok::Name(name)) if name == "LET"), 0)),
+            Tok::Open => open.push((
+                match before {
+                    Some(Tok::Name(n)) if n == "LET" => 1,
+                    Some(Tok::Name(n)) if n == "LAMBDA" => 2,
+                    _ => 0,
+                },
+                0,
+            )),
             Tok::Close => _ = open.pop(),
             Tok::Comma => {
                 if let Some((_, commas)) = open.last_mut() {
@@ -464,7 +499,12 @@ pub fn given(src: &str) -> Vec<&str> {
             Tok::Name(_) => {
                 let first = matches!(before, Some(Tok::Open | Tok::Comma));
                 let alone = tokens.get(i + 1).is_some_and(|next| next.tok == Tok::Comma);
-                if first && alone && open.last().is_some_and(|(own, n)| *own && n % 2 == 0) {
+                if first
+                    && alone
+                    && open
+                        .last()
+                        .is_some_and(|(own, n)| *own == 2 || *own == 1 && n % 2 == 0)
+                {
                     out.push(&src[token.span.clone()]);
                 }
             }

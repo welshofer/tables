@@ -12,6 +12,7 @@ mod engineering;
 pub mod eval;
 pub mod functions;
 mod indirection;
+pub(crate) mod lambda;
 mod maths;
 mod money;
 pub mod numeral;

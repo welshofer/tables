@@ -92,6 +92,22 @@ fn names_given_with_let_are_offered_and_keep_their_looks() {
 }
 
 #[test]
+fn lambda_parameter_names_complete_inside_a_real_formula() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("=SUM(MAP(SEQUENCE(2),LAMBDA(amount,amo");
+    assert!(w.listed());
+    w.press(Key::Tab);
+    assert!(w.formula().ends_with("amount"));
+    w.keys("*2)))\n");
+    assert_eq!(
+        w.rt.state.project().results.value(0, B2),
+        crate::engine::Value::Num(6.0)
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+#[test]
 fn escape_puts_the_list_away_before_it_cancels_the_edit() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

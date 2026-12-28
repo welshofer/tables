@@ -37,6 +37,7 @@ pub struct Env<'a> {
     pub link: &'a RefCell<Option<Rc<str>>>,
 }
 
+#[derive(Debug)]
 pub struct Named {
     name: String,
     /// A range stays one, so `LET(r, A1:A9, SUM(r))` works.
@@ -49,6 +50,7 @@ pub struct Named {
 /// spreadsheets do.
 #[derive(Clone, Debug)]
 pub enum Arg {
+    Func(Rc<super::lambda::Lambda>),
     Val(Value),
     One(Computed),
     Range(Rect),
@@ -59,6 +61,21 @@ pub enum Arg {
 pub type Res<T> = Result<T, ErrorKind>;
 
 impl Env<'_> {
+    pub(super) fn bound(&self, name: String, arg: Arg) -> Self {
+        let format = match &arg {
+            Arg::One(c) => c.format,
+            Arg::Grid(g) => g.at(0, 0).format,
+            _ => Format::Auto,
+        };
+        let mut env = self.clone();
+        env.names = Some(Rc::new(Named {
+            name,
+            arg,
+            format,
+            rest: self.names.clone(),
+        }));
+        env
+    }
     pub fn grid(&self, a: &Arg) -> Res<Grid> {
         match a {
             Arg::Grid(g) => Ok(g.clone()),
@@ -157,6 +174,19 @@ impl Env<'_> {
 
     pub fn arg(&self, e: &Expr) -> Arg {
         match e {
+            Expr::Apply(f, args) => super::lambda::apply(self, self.arg(f), args)
+                .unwrap_or_else(|e| Arg::Val(Value::Err(e))),
+            Expr::Call(name, args) if super::lambda::known(name) => {
+                super::lambda::call(self, name, args).unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+            }
+            Expr::Call(name, args)
+                if self
+                    .named(name)
+                    .is_some_and(|n| matches!(n.arg, Arg::Func(_))) =>
+            {
+                super::lambda::apply(self, self.named(name).unwrap().arg.clone(), args)
+                    .unwrap_or_else(|e| Arg::Val(Value::Err(e)))
+            }
             Expr::Cached(a, _) => a.clone(),
             Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Err(_) | Expr::Missing => {
                 Arg::Val(self.try_eval(e).unwrap_or_else(Value::Err))
@@ -302,6 +332,7 @@ impl Env<'_> {
 
     pub fn scalar(&self, a: &Arg) -> Value {
         match a {
+            Arg::Func(_) => Value::Err(ErrorKind::Value),
             Arg::Val(v) => v.clone(),
             Arg::One(c) => c.value.clone(),
             Arg::Missing => Value::Empty,
@@ -324,6 +355,7 @@ impl Env<'_> {
             Expr::Plus(a) => self.eval(a),
             Expr::Percent(a) => Value::num(self.eval(a).as_num()? / 100.0),
             Expr::Binary(op, a, b) => self.binary(*op, &self.eval(a), &self.eval(b))?,
+            Expr::Apply(_, _) => self.scalar(&self.arg(e)),
             Expr::Call(name, _) if name == "LET" => self.scalar(&self.arg(e)),
             Expr::Call(name, args) => functions::call(self, name, args)?,
         })
@@ -348,7 +380,11 @@ impl Env<'_> {
                 Value::num(a.as_num()? / d)
             }
             Op::Pow => Value::num(a.as_num()?.powf(b.as_num()?)),
-            Op::Concat => Value::text(format!("{}{}", a.as_text()?, b.as_text()?)),
+            Op::Concat => {
+                let (a, b) = (a.as_text()?, b.as_text()?);
+                functions::check_len(a.len().saturating_add(b.len()))?;
+                Value::text(format!("{a}{b}"))
+            }
             Op::Eq => Value::Bool(a.compare(b).is_eq()),
             Op::Ne => Value::Bool(a.compare(b).is_ne()),
             Op::Lt => Value::Bool(a.compare(b).is_lt()),

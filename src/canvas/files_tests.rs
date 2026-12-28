@@ -315,7 +315,7 @@ fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
         let result = xlsx::formula(input, &p, 1, &sheets);
         assert_eq!(result.as_deref(), Some(expected), "{input}");
     }
-    for input in r#"=Unknown(A1)|=Missing::A1|=COUNTUNIQUE(A1:A3)|=SUM(A1,tax)|=A1+|=SEARCH("?",A2)|=COUNT(TRUE,"1")|=A2:A3+1|=SQRT(A2:A3)|=ROUND()|=ROUND(1,2,3)|=IFS(TRUE,1,FALSE)|=INDEX(A1:B3,0,1)|=XMATCH(1,A1:A3,0,2)"#.split('|') {
+    for input in r#"=Unknown(A1)|=Missing::A1|=COUNTUNIQUE(A1:A3)|=SUM(A1,tax)|=A1+|=SEARCH("?",A2)|=COUNT(TRUE,"1")|=A2:A3+1|=SQRT(A2:A3)|=ROUND()|=ROUND(1,2,3)|=IFS(TRUE,1,FALSE)|=INDEX(A1:B3,0,1)|=XMATCH(1,A1:A3,0,2)|=LAMBDA(x,x*2)(5)|=SUM(MAP(A1:A3,LAMBDA(x,x*2)))"#.split('|') {
         assert_eq!(xlsx::formula(input, &p, 1, &sheets), None, "{input}");
     }
     let formula = |input: &str| xlsx::formula(input, &p, 1, &sheets);

@@ -60,6 +60,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "BITOR" "number1, number2" "Keeps the bits set in either number";
     "BITRSHIFT" "number, shift" "Moves a number’s bits to the right";
     "BITXOR" "number1, number2" "Keeps the bits set in just one number";
+    "BYCOL" "array, lambda" "Calculates one value for each column";
+    "BYROW" "array, lambda" "Calculates one value for each row";
     "CEILING" "number, [multiple]" "Rounds up to a multiple";
     "CEILING.MATH" "number, [multiple], [mode]" "Rounds up to a multiple, or negative numbers away from zero";
     "CHAR" "code" "The character with a number";
@@ -171,6 +173,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ISTEXT" "value" "True for text";
     "JOIN" "separator, text, …" "Joins text with a separator, empty cells too";
     "KURT" "range, …" "How heavy a sample’s tails are";
+    "LAMBDA" "name, …, result" "Names a calculation to call with values";
     "LARGE" "range, n" "The nth largest number";
     "LCM" "number, …" "Smallest number they all divide";
     "LEFT" "text, [count]" "The first characters";
@@ -181,6 +184,8 @@ pub const FUNCTIONS: &[Function] = functions! {
     "LOG10" "number" "Base 10 logarithm";
     "LOOKUP" "value, lookup_range, [result_range]" "Finds a value in sorted cells";
     "LOWER" "text" "Makes text lowercase";
+    "MAKEARRAY" "rows, columns, lambda" "Calculates each cell from its row and column";
+    "MAP" "array, …, lambda" "Calculates a value for each cell of matching arrays";
     "MATCH" "value, range, [type]" "Position of a value in a range";
     "MAX" "range, …" "Largest number";
     "MAXIFS" "max_range, range, criterion, …" "Largest number that matches";
@@ -237,6 +242,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "RANK" "number, range, [ascending]" "Position when sorted";
     "RANK.AVG" "number, range, [ascending]" "Position when sorted, averaging tied positions";
     "RATE" "periods, payment, present_value, [future_value], [at_start], [guess]" "Interest rate per period";
+    "REDUCE" "initial, array, lambda" "Combines cells into one result";
     "REPLACE" "text, start, count, replacement" "Replaces characters by position";
     "REPT" "text, times" "Repeats text";
     "RIGHT" "text, [count]" "The last characters";
@@ -247,6 +253,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "ROW" "[cell]" "Row number of a cell";
     "ROWS" "range" "Number of rows in a range";
     "RSQ" "y_range, x_range" "Share of variation explained by a straight line";
+    "SCAN" "initial, array, lambda" "Keeps each step while combining cells";
     "SEARCH" "search, text, [start]" "Position of text, ignoring case";
     "SECOND" "time" "Second of a time";
     "SEQUENCE" "rows, [columns], [start], [step]" "Makes rows and columns of consecutive numbers";
@@ -435,6 +442,7 @@ impl Args<'_, '_> {
         let mut out = Vec::new();
         for e in self.args.iter().skip(from) {
             match self.env.arg(e) {
+                Arg::Func(_) => return Err(BAD),
                 Arg::Missing => out.push(0.0),
                 Arg::Val(v) => out.push(v.as_num()?),
                 Arg::One(c) => out.push(c.value.as_num()?),
@@ -509,6 +517,7 @@ impl Args<'_, '_> {
         let mut out = Vec::new();
         for e in self.args.iter().skip(from) {
             match self.env.arg(e) {
+                Arg::Func(_) => out.push(Value::Err(BAD)),
                 Arg::Missing => out.push(Value::Empty),
                 Arg::Val(v) => out.push(v),
                 Arg::One(c) => out.push(c.value),
@@ -614,6 +623,7 @@ impl Args<'_, '_> {
         };
         for e in self.args.iter().skip(from) {
             match self.env.arg(e) {
+                Arg::Func(_) => return Err(BAD),
                 Arg::Missing => add(&Value::Empty)?,
                 Arg::Val(v) => add(&v)?,
                 Arg::One(c) => add(&c.value)?,

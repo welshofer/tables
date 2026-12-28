@@ -13,6 +13,10 @@ use std::{
 
 pub(super) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut Vec<Rect>) {
     match expr {
+        Expr::Apply(callee, args) => {
+            targets(callee, names, reads);
+            args.iter().for_each(|arg| targets(arg, names, reads));
+        }
         Expr::Call(name, args) if name == "LET" => {
             if let Some((result, pairs)) = args.split_last() {
                 let mut names = names.clone();

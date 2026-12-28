@@ -51,7 +51,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 32 there were no canvas shapes.
 // Before 33 there were no plots of math functions.
 // Before 35 chart series used only automatic colors.
-pub(super) const VERSION: u32 = 35;
+// Before 36 charts with axes always placed their legends at the top.
+pub(super) const VERSION: u32 = 36;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -137,6 +138,8 @@ struct SavedChart {
     stacked: bool,
     #[serde(default = "shown")]
     legend: bool,
+    #[serde(default)]
+    legend_position: charts::legend::Position,
     #[serde(default = "shown")]
     grid_lines: bool,
     #[serde(default)]
@@ -343,6 +346,7 @@ impl SavedProject {
                     style: c.style,
                     stacked: c.stacked,
                     legend: c.legend,
+                    legend_position: c.legend_position,
                     grid_lines: c.grid_lines,
                     steps: c.steps,
                     bounds: c.bounds,
@@ -519,6 +523,7 @@ impl SavedProject {
             chart.title = c.title.filter(|title| !title.trim().is_empty());
             chart.style = c.style;
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
+            chart.legend_position = c.legend_position;
             chart.grid_lines = c.grid_lines;
             chart.steps = c.steps;
             chart.bounds = c.bounds;

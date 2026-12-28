@@ -133,12 +133,9 @@ impl Plot<'_> {
     pub(super) fn draw_scatter(&self, card: El, t: &Theme, i: usize, chart: &Chart) -> El {
         let x = self.x.unwrap();
         let [w, h] = chart.size;
-        let (legend, end) = if chart.legend {
-            self.legend(t, i, 12.0)
-        } else {
-            (el(), 34.0)
-        };
-        let mut card = card.child(legend);
+        let legend = super::legend::layout(self, t, i, 12.0);
+        let end = legend.top;
+        let mut card = card.child(legend.element);
         let label_left = if chart.axis_titles[1].is_some() {
             28.0
         } else {
@@ -146,9 +143,10 @@ impl Plot<'_> {
         };
         let (left, right, top, bottom) = (
             60.0 + label_left,
-            w - 39.0,
+            w - 39.0 - legend.right,
             end + 16.0,
             h - 38.0
+                - legend.bottom
                 - if chart.axis_titles[0].is_some() {
                     22.0
                 } else {
@@ -184,10 +182,10 @@ impl Plot<'_> {
             })
             .reduce(super::temporal::common)
             .unwrap();
-        let xsteps = ((width + label_left - 4.0) / 112.0)
+        let xsteps = ((width + label_left - 4.0 + legend.right) / 112.0)
             .floor()
             .clamp(1.0, 16.0) as usize;
-        let original = height
+        let original = height + legend.bottom - (legend.automatic_top - end)
             + if chart.axis_titles[0].is_some() {
                 22.0
             } else {
@@ -347,7 +345,7 @@ impl Plot<'_> {
                 );
             }
         }
-        card = super::titles::draw(card, chart, t, i, [left, top, width, height]);
+        card = super::titles::draw(card, chart, t, i, [left, top, width, height], legend.bottom);
         if bounded {
             card.child(super::bounds::clip(
                 points,

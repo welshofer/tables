@@ -5,6 +5,7 @@ pub(super) mod bounds;
 mod cartesian;
 mod colors;
 pub(super) mod curves;
+pub(super) mod legend;
 mod menu;
 mod picker;
 mod radial;
@@ -89,6 +90,7 @@ pub(super) struct Chart {
     /// The series stand on top of each other.
     pub(super) stacked: bool,
     pub(super) legend: bool,
+    pub(super) legend_position: legend::Position,
     pub(super) grid_lines: bool,
     pub(super) steps: Option<u8>,
     pub(super) bounds: [Option<f64>; 2],
@@ -118,6 +120,7 @@ impl Chart {
             style: Style::default(),
             stacked: false,
             legend: true,
+            legend_position: legend::Position::Top,
             grid_lines: true,
             steps: None,
             bounds: [None; 2],
@@ -158,6 +161,7 @@ impl Chart {
             style,
             stacked,
             legend,
+            legend_position,
             grid_lines,
             steps,
             bounds,
@@ -182,6 +186,7 @@ impl Chart {
             && *bounds == other.bounds
             && *axis_titles == other.axis_titles
             && *colors == other.colors
+            && *legend_position == other.legend_position
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -1129,7 +1134,12 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::series(&plot, chart, s.chart_data.is_some(), t))
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
-            .child(picker::options(chart, plot.series.len(), t));
+            .child(picker::options(
+                chart,
+                plot.series.len(),
+                s.chart_data.is_some(),
+                t,
+            ));
     }
     if s.chart_data.is_none() {
         section = section

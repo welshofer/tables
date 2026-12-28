@@ -67,7 +67,7 @@ impl Plot<'_> {
 
     // Long series names share the available width. A second row is worth
     // the space only on taller cards. Reserve room for the overflow count.
-    pub(super) fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32) {
+    pub(super) fn legend(&self, t: &Theme, i: usize, font_size: f32) -> (El, f32, f32) {
         let [w, h] = self.p.charts[i].size;
         let chart = &self.p.charts[i];
         let gap = (w * 0.03).clamp(10.0, 18.0);
@@ -119,18 +119,20 @@ impl Plot<'_> {
             }
             legend = legend.child(line);
         }
-        (legend, 41.0 + (line_height + 5.0) * lines as f32 - 5.0)
+        (
+            legend,
+            41.0 + (line_height + 5.0) * lines as f32 - 5.0,
+            (line_height.max(24.0) + 5.0) * lines as f32 - 5.0,
+        )
     }
 
     pub(super) fn draw_cartesian(&self, card: El, t: &Theme, i: usize, chart: &Chart) -> El {
         let kind = chart.kind;
         let [w, h] = self.p.charts[i].size;
         let zoom = (w / SIZE[0]).min(h / SIZE[1]).sqrt().clamp(1.0, 1.2);
-        let (legend, legend_end) = match chart.legend {
-            true => self.legend(t, i, 12.0 * zoom),
-            false => (el(), 34.0),
-        };
-        let mut card = card.child(legend);
+        let legend = super::legend::layout(self, t, i, 12.0 * zoom);
+        let legend_end = legend.top;
+        let mut card = card.child(legend.element);
         let horizontal = kind == ChartKind::Bar;
         let area = kind == ChartKind::Area;
         let line = kind == ChartKind::Line || area;
@@ -168,15 +170,16 @@ impl Plot<'_> {
             62.0 * zoom
         }) + label_left
             - 4.0;
-        let right = if horizontal {
+        let right = (if horizontal {
             // The longest bar has its value behind it as well.
             let room = if chart.values && !stacked { 24.0 } else { 0.0 };
             (32.0 + room) * zoom
         } else {
             (w * 0.038).clamp(14.0, 32.0)
-        };
+        }) + legend.right;
         let top = legend_end + (h * 0.065).clamp(12.0, 26.0);
         let bottom = h
+            - legend.bottom
             - (h * 0.154).clamp(35.0, 56.0)
             - if chart.axis_titles[0].is_some() {
                 22.0
@@ -226,11 +229,11 @@ impl Plot<'_> {
         };
         let original = axis
             + if horizontal {
-                label_left - 4.0
+                label_left - 4.0 + legend.right
             } else if chart.axis_titles[0].is_some() {
-                22.0
+                22.0 + legend.bottom - (legend.automatic_top - legend_end)
             } else {
-                0.0
+                legend.bottom - (legend.automatic_top - legend_end)
             };
         let steps = chart.steps.map_or_else(
             || (original / (interval * zoom)).round().clamp(2.0, 16.0) as usize,
@@ -467,7 +470,7 @@ impl Plot<'_> {
                     let clear = |&&(x, y, _): &&(f32, f32, Color)| {
                         let (x, y) = (x - long / 2.0, y - high / 2.0);
                         let others = taken.iter().filter(|(mark, _)| *mark != at);
-                        (x >= left - 2.0 && x + long <= w - 3.0)
+                        (x >= left - 2.0 && x + long <= w - legend.right - 3.0)
                             && (y >= legend_end - 3.0 && y + high <= bottom + 6.0)
                             && others
                                 .map(|(_, taken)| taken)
@@ -497,7 +500,7 @@ impl Plot<'_> {
                 marks.push(mark.label(label.clone()).help(label));
             }
         }
-        card = super::titles::draw(card, chart, t, i, [left, top, width, height]);
+        card = super::titles::draw(card, chart, t, i, [left, top, width, height], legend.bottom);
         let lines = line.then(|| {
             canvas(lines)
                 .key(format!("chart-{i}-lines"))

@@ -9,6 +9,7 @@ pub(super) fn draw(
     t: &Theme,
     i: usize,
     [left, top, width, height]: [f32; 4],
+    bottom: f32,
 ) -> El {
     let title = |name: &str, y| {
         text(name.to_owned())
@@ -24,7 +25,7 @@ pub(super) fn draw(
     if let Some(name) = &chart.axis_titles[0] {
         card = card.child(
             title(name, false)
-                .absolute(left, chart.size[1] - 24.0)
+                .absolute(left, chart.size[1] - 24.0 - bottom)
                 .size(width, 18.0),
         );
     }

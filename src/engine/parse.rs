@@ -518,6 +518,21 @@ pub fn shift_input(input: &str, dcol: i64, drow: i64) -> String {
     rewrite(input, |r| r.shifted(dcol, drow))
 }
 
+pub fn reordered(
+    input: &str,
+    area: super::Rect,
+    rows: &std::collections::BTreeMap<u32, u32>,
+) -> Option<String> {
+    let mut out = input.to_owned();
+    for (reference, span) in references(input).into_iter().rev() {
+        let next = reference.reordered(area, rows)?;
+        if next != reference {
+            out.replace_range(span, &next.to_string());
+        }
+    }
+    Some(out)
+}
+
 /// The input after rows or columns are inserted or deleted.
 pub fn splice_input(input: &str, edit: Splice) -> String {
     rewrite(input, |r| r.spliced(edit))

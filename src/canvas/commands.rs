@@ -512,7 +512,12 @@ impl Canvas {
             _ if id.starts_with("filter-more:") => {
                 return self.show_filter(id["filter-more:".len()..].parse().ok(), tx);
             }
-            _ => self.structure(id),
+            _ => {
+                self.structure(id);
+                if let Some(message) = self.notice {
+                    tx.announce(message, rune::LiveRegion::Assertive);
+                }
+            }
         }
         self.changed();
         tx.instant();

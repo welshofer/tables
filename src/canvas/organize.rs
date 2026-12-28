@@ -101,6 +101,9 @@ impl Canvas {
     fn sort_now(&mut self, tx: &mut Tx) {
         self.finish(true, tx);
         self.notice = self.project_mut().sort_table().err();
+        if let Some(message) = self.notice {
+            tx.announce(message, rune::LiveRegion::Assertive);
+        }
         self.changed();
         tx.instant();
     }

@@ -784,46 +784,25 @@ impl Table {
 
     /// The footer, or a last row of nothing but totals and numbers that only depend on them. When in
     /// doubt it is data, since a total among the groups can be seen, and a missing row can't.
-    pub(super) fn total_row(&self, results: &Results, i: usize) -> Option<u32> {
+    pub(super) fn total_row(&self, _results: &Results, _i: usize) -> Option<u32> {
+        self.closing_row()
+    }
+
+    pub(super) fn closing_row(&self) -> Option<u32> {
         if self.is_footer(self.rows - 1) {
             return Some(self.rows - 1);
         }
-        let cells = self.sheet.cells().iter();
-        let filled = cells.filter(|(at, cell)| at.row < self.rows && !cell.input.is_empty());
-        let last = filled.map(|(at, _)| at.row).max()?;
-        let first = u32::from(self.sheet.header);
-        let value = |col| results.value(i, Pos::new(col, last));
-        let number = |col: &u32| matches!(value(*col), Value::Num(_) | Value::Err(_));
-        let mut totals = false;
-        for at in (0..self.cols).filter(number).map(|col| Pos::new(col, last)) {
-            // An amount that someone typed is data, and so is one that goes on from the row above.
-            let formula = self.sheet.cell(at).filter(|cell| cell.is_formula())?;
-            let refs = names::references(&formula.input);
-            let all = Rect::new(Pos::new(at.col, first), Pos::new(at.col, last.max(1) - 1));
-            let (mut total, mut beside) = (false, !refs.is_empty());
-            for r in &refs {
-                let own = r.name.as_ref().is_none_or(|n| names::same(n, &self.name));
-                let (range, r) = (r.reference.end.is_some(), r.reference.rect());
-                total |= own && range && r == all;
-                // The other numbers of this row are checked just the same.
-                let mut cols = r.min.col..=r.max.col;
-                let sure = |col| number(&col) || value(col) == Value::Empty;
-                beside &= own && r.max.col < self.cols && (r.min.row, r.max.row) == (last, last);
-                beside = beside && cols.clone().any(|col| number(&col)) && cols.all(sure);
-            }
-            // An error in the data is one in its totals as well. A formula that can't work has none.
-            let error = [
-                ErrorKind::Ref,
-                ErrorKind::Name,
-                ErrorKind::Circular,
-                ErrorKind::Parse,
-            ];
-            if !total && (!beside || error.map(Value::Err).contains(&value(at.col))) {
-                return None;
-            }
-            totals |= total;
-        }
-        (totals && first < last).then_some(last)
+        let area = Rect::new(Pos::new(0, 0), Pos::new(self.cols - 1, self.rows - 1));
+        self.sheet
+            .closing_row(area, |input| names::local_expression(input, &self.name))
+    }
+
+    pub(super) fn sort_within(&self, range: Rect) -> Option<Rect> {
+        self.sheet.sort_without(range, self.closing_row())
+    }
+
+    pub(super) fn sort_region(&self, at: Pos) -> Option<Rect> {
+        self.sheet.region_without(at, self.closing_row())
     }
 }
 

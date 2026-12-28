@@ -3,7 +3,7 @@
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
 use crate::engine::{Pos, Rect, Splice, Value};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 impl Canvas {
     pub(super) fn structure(&mut self, id: &str) {
@@ -262,22 +262,30 @@ impl Project {
         let all = Rect::new(Pos::new(0, r.min.row), Pos::new(table.cols - 1, r.max.row));
         // A single column heading sorts complete rows, and so do row headings, with what is hidden
         // in them. A multi-column rectangle leaves its neighbours in place, as in the original grid.
-        let region = if rows && r.rows() > 1 {
-            sheet.sort_within(all)
+        let mut region = if rows && r.rows() > 1 {
+            table.sort_within(all)
         } else if r.rows() > 1 && r.cols() > 1 {
-            sheet.sort_within(r)
+            table.sort_within(r)
         } else if columns && table.rows > 1 {
-            sheet.sort_within(Rect::new(
+            table.sort_within(Rect::new(
                 Pos::new(0, 0),
                 Pos::new(table.cols - 1, table.rows - 1),
             ))
         } else {
             let row = active.row.max(u32::from(sheet.header));
-            sheet
+            table
                 .sort_region(Pos::new(col, row))
-                .and_then(|r| sheet.sort_within(r))
+                .and_then(|r| table.sort_within(r))
         }
         .ok_or("Select at least two rows of data to sort.")?;
+        let visible = columns
+            && table
+                .visible_cols()
+                .all(|c| (r.min.col..=r.max.col).contains(&c));
+        if rows || r.cols() == 1 || self.far.is_none() || visible {
+            region.min.col = 0;
+            region.max.col = table.cols - 1;
+        }
         match table.sortable(region).nth(1) {
             Some(_) => Ok(region),
             None => Err("Select at least two visible rows of data to sort."),
@@ -286,15 +294,16 @@ impl Project {
 
     fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
         let region = self.sorted_rows(col)?;
-        self.reorder(region, &[(col, descending)])?;
-        Ok(())
+        self.reorder(region, &[(col, descending)])
     }
 
     /// The cells below the header that a sort of the whole table puts in order.
     pub(super) fn all_rows(&self) -> Option<Rect> {
         let table = &self.tables[self.active.0];
         let last = Pos::new(table.cols - 1, table.rows - 1);
-        let region = table.sheet.sort_within(Rect::new(Pos::new(0, 0), last))?;
+        let mut region = table.sort_within(Rect::new(Pos::new(0, 0), last))?;
+        region.min.col = 0;
+        region.max.col = table.cols - 1;
         table.sortable(region).nth(1).map(|_| region)
     }
 
@@ -306,8 +315,7 @@ impl Project {
             .collect();
         let region = self.all_rows();
         let region = region.ok_or("There are no two rows of data to sort.")?;
-        self.reorder(region, &by)?;
-        Ok(())
+        self.reorder(region, &by)
     }
 
     /// Puts the visible rows of a region in order by its columns, the first one first.
@@ -344,6 +352,24 @@ impl Project {
             });
             each.fold(Ordering::Equal, Ordering::then)
         });
+        let mapping: BTreeMap<_, _> = visible
+            .iter()
+            .zip(&order)
+            .map(|(to, (from, _))| (*from, *to))
+            .collect();
+        let changes: Option<Vec<_>> = self
+            .tables
+            .iter()
+            .enumerate()
+            .map(|(j, other)| {
+                other.sheet.rewritten_formulas(|input| {
+                    names::reordered(input, &table.name, j == i, table.cols, region, &mapping)
+                })
+            })
+            .collect();
+        let changes = changes.ok_or(
+            "Sorting could separate a formula’s ranges. Select a different range to sort.",
+        )?;
         let before = sheet.clone();
         // Nothing of these rows stays behind.
         let rows = Rect::new(
@@ -352,7 +378,7 @@ impl Project {
         );
         let whole = sheet.filled(rows).iter().all(|at| region.contains(*at));
         let heights = table.heights.clone();
-        let table = &mut self.tables[i];
+        let mut next = table.clone();
         for (to, (from, _)) in visible.into_iter().zip(order) {
             if from == to {
                 continue;
@@ -360,17 +386,35 @@ impl Project {
             // A row that moves as a whole keeps its height.
             if whole {
                 match heights.get(&from) {
-                    Some(height) => table.heights.insert(to, *height),
-                    None => table.heights.remove(&to),
+                    Some(height) => next.heights.insert(to, *height),
+                    None => next.heights.remove(&to),
                 };
             }
             for c in region.min.col..=region.max.col {
                 let mut cell = before.cell(Pos::new(c, from)).cloned().unwrap_or_default();
-                if cell.is_formula() {
-                    cell.input =
-                        names::shifted(&cell.input, 0, i64::from(to) - i64::from(from)).into();
+                if let Some(input) = changes[i].get(&Pos::new(c, from)) {
+                    cell.input = input.clone().into();
                 }
-                table.sheet.put(Pos::new(c, to), cell);
+                next.sheet.put(Pos::new(c, to), cell);
+            }
+        }
+        for (at, input) in &changes[i] {
+            if !region.contains(*at) || mapping.get(&at.row).is_none_or(|to| *to == at.row) {
+                let mut cell = next.sheet.cell(*at).cloned().unwrap_or_default();
+                cell.input = input.clone().into();
+                next.sheet.put(*at, cell);
+            }
+        }
+        if table.closing_row() != next.closing_row() {
+            return Err("Sorting would change which rows count as data. Choose a different order.");
+        }
+        self.tables[i] = next;
+        for (j, changes) in changes.into_iter().enumerate().filter(|(j, _)| *j != i) {
+            for (at, input) in changes {
+                let sheet = &mut self.tables[j].sheet;
+                let mut cell = sheet.cell(at).cloned().unwrap_or_default();
+                cell.input = input.into();
+                sheet.put(at, cell);
             }
         }
         self.recalculate();
@@ -434,6 +478,7 @@ mod tests {
     #[test]
     fn sort_keeps_header_total_and_neighbouring_columns_in_place() {
         let mut p = pair();
+        p.tables[0].sheet.enter(B2, "7");
         let sheet = &mut p.tables[1].sheet;
         for (row, key) in ["Key", "3", "1", "2", "=SUM(B2:B4)"]
             .into_iter()
@@ -451,7 +496,8 @@ mod tests {
         assert_eq!(sheet.input(Pos::new(1, 0)), "Key");
         assert_eq!(sheet.input(Pos::new(0, 1)), "fixed");
         assert_eq!(sheet.input(B2), "1");
-        assert_eq!(sheet.input(Pos::new(2, 3)), "=B4+'Bob''s sales'::$B4");
+        assert_eq!(sheet.input(Pos::new(2, 3)), "=B4+'Bob''s sales'::$B2");
+        assert_eq!(p.results.value(1, Pos::new(2, 3)), Value::Num(10.0));
         assert_eq!(sheet.input(Pos::new(1, 4)), "=SUM(B2:B4)");
         p.active = (1, B2);
         p.far = None;

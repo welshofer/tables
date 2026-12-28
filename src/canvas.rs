@@ -596,6 +596,8 @@ struct Canvas {
     number_inputs: [TextEdit; 3],
     wording: Option<charts::words::Draft>,
     ranging: Option<pivot::options::Draft>,
+    field_drag: Option<pivot::options::drag::Carry>,
+    field_geometry: pivot::options::drag::Geometry,
     /// What Copy Style took.
     look: Option<painter::Look>,
     /// What VoiceOver was told is selected.
@@ -734,6 +736,8 @@ impl Canvas {
             number_inputs: [0, 1, 2].map(|_| TextEdit::new("")),
             wording: None,
             ranging: None,
+            field_drag: None,
+            field_geometry: Default::default(),
             look: None,
             heard: None,
             elsewhere: false,
@@ -1227,6 +1231,7 @@ impl Canvas {
             || self.shortcuts.is_some()
             || !self.drag_origins.is_empty()
             || self.drilling.is_some()
+            || self.field_drag.is_some()
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

@@ -226,7 +226,7 @@ Tables picks what is most likely wanted: rows for the first column that repeats 
 
 - **Add Field** beside **Rows** or **Columns** groups by another column of the source. Several of them group within each other.
 - **Add Field** beside **Values** sums up a column. Click the field to count instead, also only different values, or for the average, median, minimum, maximum, product, standard deviation or variance. The same column can be there more than once.
-- Click a field to move it up or down, or from rows to columns. The × takes it out.
+- Drag fields between **Rows**, **Columns**, **Values** and **Filter**, or within a list; the insertion line shows where they will land. Click a field for the same moves in its menu, including with the keyboard or VoiceOver. The × takes it out.
 
 In a value’s menu, **Show As** shows a share of the grand, row, column or parent total, a running total, a difference or percent difference from the previous group, or a rank (largest is first). Comparisons follow the innermost row groups, starting again inside each parent, or columns if there are no rows; a zero denominator leaves a blank. Add a value twice to see its amount and its share together. Agents use the same `show_as` choices in `summarize_table`.
 

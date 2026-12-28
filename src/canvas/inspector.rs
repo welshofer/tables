@@ -240,6 +240,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
+                .on_scroll_offset_state(Canvas::field_scrolled)
+                .on_layout_tx(|s: &mut Canvas, rect, tx| {
+                    s.field_geometry.viewport = rect;
+                    tx.live_only();
+                })
                 .scroll_bar(&ui::kit(t)),
         )
 }

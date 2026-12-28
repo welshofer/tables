@@ -172,6 +172,8 @@ If a saved entry is damaged, Tables Canvas keeps the rest of your library, repai
 
 After a repair, automatic sending to Google Sheets is off. Review your changes before sending them or turning it back on.
 
+Saving checks the captured library before replacing the old file. Smaller tables keep their remaining highlighting and valid remembered settings, so reopening them doesn’t report a repair.
+
 ### Canvases and tables
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.

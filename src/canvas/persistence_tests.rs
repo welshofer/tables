@@ -234,6 +234,31 @@ fn sp3_busy_save_keeps_newer_edits_undo_and_quit() {
 
 #[test]
 #[cfg(unix)]
+fn snapshot_checks_write_after_immediate_identity_repair() {
+    use std::os::unix::fs::MetadataExt;
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut data: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    data["projects"][0]["charts"][0]["id"] = Uuid::nil().to_string().into();
+    let original = serde_json::to_vec(&data).unwrap();
+    fs::write(file.path(), &original).unwrap();
+    let mut w = file.open();
+    let message = &w.rt.state.said.as_ref().unwrap().message;
+    let (_, backup) = message.rsplit_once(" is in ").unwrap();
+    assert_eq!(fs::read(backup.trim_end_matches('.')).unwrap(), original);
+    let inode = fs::metadata(file.path()).unwrap().ino();
+    w.rt.frame(1.0);
+    w.wait_save();
+    assert_ne!(fs::metadata(file.path()).unwrap().ino(), inode);
+    drop(w);
+    assert!(file.open().rt.state.said.is_none());
+}
+
+#[test]
+#[cfg(unix)]
 fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
     use std::os::unix::fs::MetadataExt;
     let file = Workspace::new();
@@ -1072,6 +1097,24 @@ fn library_recovery_keeps_good_entries_when_coordinates_or_values_are_bad() {
 }
 
 #[test]
+fn snapshot_checks_reject_outside_cells_without_replacing_the_library() {
+    let file = Workspace::new();
+    assert_eq!(file.open().rt.request_close(), rune::CloseResponse::Close);
+    let mut w = file.open();
+    let before = fs::read(file.path()).unwrap();
+    w.rt.state.project_mut().tables[0]
+        .sheet
+        .enter(Pos::new(99, 99), "Bad");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.rt.request_close()));
+    assert_eq!(result.is_err(), cfg!(debug_assertions));
+    w.rt.state.project_mut().tables[0]
+        .sheet
+        .put(Pos::new(99, 99), crate::engine::Cell::default());
+    drop(w);
+    assert_eq!(fs::read(file.path()).unwrap(), before);
+}
+
+#[test]
 fn library_recovery_keeps_a_chart_preview_on_its_source_after_a_table_is_removed() {
     let file = Workspace::new();
     let mut w = file.open();
@@ -1095,6 +1138,41 @@ fn library_recovery_keeps_a_chart_preview_on_its_source_after_a_table_is_removed
         Some((0, Rect::new(B2, Pos::new(2, 4))))
     );
     assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn snapshot_checks_preserve_smaller_table_highlighting_and_metadata() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    let t = &mut w.rt.state.project_mut().tables[2];
+    t.sheet.enter(B2, "42");
+    t.sheet.set_width(3, 150.0);
+    t.heights.insert(5, 40.0);
+    t.sort = vec![(3, true)];
+    t.rules.push(
+        serde_json::from_value(json!({"area":[1,3,1,5],
+        "test":"Filled", "fill":Tint::Red}))
+        .unwrap(),
+    );
+    let (dx, dy) = (t.x(2) - t.x(4), t.y(3) - t.y(6));
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-2-resize");
+    w.drag((x, y), (x + dx, y + dy));
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!((t.cols, t.rows), (2, 3));
+    assert_eq!(t.sheet.input(B2), "42");
+    assert_eq!(t.rules[0].area, [1, 1, 1, 2]);
+    assert!(t.sheet.widths().is_empty() && t.heights.is_empty() && t.sort.is_empty());
+    assert!(w.rt.state.said.is_none());
+    drop(w);
+    let mut data: Value = serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
+    data["projects"][0]["tables"][2]["rules"][0]["area"] = json!([1, 3, 1, 5]);
+    let w = repaired(&file, data, "highlighting rules");
+    assert_eq!(w.rt.state.project().tables[2].rules[0].area, [1, 1, 1, 2]);
 }
 
 #[test]

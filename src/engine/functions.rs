@@ -403,6 +403,20 @@ pub fn find(name: &str) -> Option<&'static Function> {
     FUNCTIONS.iter().find(|f| f.name == name)
 }
 
+pub(crate) fn proper(s: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in s.chars() {
+        if start {
+            out.extend(c.to_uppercase());
+        } else {
+            out.extend(c.to_lowercase());
+        }
+        start = !c.is_alphabetic();
+    }
+    out
+}
+
 const BAD: ErrorKind = ErrorKind::Value;
 
 /// Most text one formula may build, so `REPT` can't exhaust memory.
@@ -1680,19 +1694,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         "LEN" => count(a.text(0)?.chars().count()),
         "UPPER" => text(a.text(0)?.to_uppercase()),
         "LOWER" => text(a.text(0)?.to_lowercase()),
-        "PROPER" => {
-            let mut out = String::new();
-            let mut start = true;
-            for c in a.text(0)?.chars() {
-                if start {
-                    out.extend(c.to_uppercase());
-                } else {
-                    out.extend(c.to_lowercase());
-                }
-                start = !c.is_alphabetic();
-            }
-            text(out)
-        }
+        "PROPER" => text(proper(&a.text(0)?)),
         "TRIM" => text(a.text(0)?.split_whitespace().collect::<Vec<_>>().join(" ")),
         "REPT" => {
             let (s, n) = (a.text(0)?, usize::try_from(a.int(1)?).map_err(|_| BAD)?);

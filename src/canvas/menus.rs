@@ -150,6 +150,15 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Duplicate Rows…", "delete-duplicates", ""),
             Do("Split Column…", "split-column", ""),
             More(
+                "Clean Up Text",
+                &[
+                    Do("Trim Spaces", "trim-text", ""),
+                    Do("Uppercase", "upper-text", ""),
+                    Do("Lowercase", "lower-text", ""),
+                    Do("Title Case", "title-text", ""),
+                ],
+            ),
+            More(
                 "Join Columns",
                 &[
                     Do("With Space", "join-space", ""),
@@ -966,6 +975,9 @@ impl Canvas {
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" | "script-run" | "script-stop" => false,
+            "trim-text" | "upper-text" | "lower-text" | "title-text" => {
+                cells && !self.is_typing() && self.renaming.is_none()
+            }
             "join-space" | "join-comma" | "join-none" => {
                 cells
                     && !self.is_typing()
@@ -1139,6 +1151,7 @@ impl Canvas {
             "autocomplete" => self.toggle_completion(tx),
             "delete-duplicates" => self.show_duplicates(tx),
             "split-column" => self.show_split(tx),
+            "trim-text" | "upper-text" | "lower-text" | "title-text" => self.clean_text(id, tx),
             "join-space" | "join-comma" | "join-none" => self.join_columns(id, tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),

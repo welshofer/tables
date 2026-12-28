@@ -4,6 +4,239 @@ use crate::engine::Value;
 const A2: Pos = Pos::new(0, 1);
 
 #[test]
+fn clean_text_trim_keeps_formulas_styles_notes_headers_and_a_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["  Header  ", "Amount"],
+            ["  Ada   Lovelace  ", "=UPPER(\"keep\")"],
+            ["  Hidden   Row  ", 11],
+            ["  Grace  Hopper  ", 12],
+            ["  Footer  ", "=SUM(B3:B4)"]
+        ]),
+        true,
+    );
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.hidden_rows.insert(2);
+        t.sheet.set_note(A2, Some("Keep this note."));
+        t.sheet.restyle(Rect::cell(A2), |style| style.bold = true);
+    });
+    w.drag(w.at("table-2-A1"), w.at("table-2-B5"));
+    w.run("trim-text");
+    let t = &w.rt.state.project().tables[2];
+    assert_eq!(t.sheet.input(A2), "Ada Lovelace");
+    assert_eq!(t.sheet.input(Pos::new(0, 3)), "Grace Hopper");
+    assert_eq!(t.sheet.input(Pos::new(0, 2)), "  Hidden   Row  ");
+    assert_eq!(t.sheet.input(Pos::new(0, 0)), "  Header  ");
+    assert_eq!(t.sheet.input(Pos::new(0, 4)), "  Footer  ");
+    assert_eq!(t.sheet.input(B2), "=UPPER(\"keep\")");
+    assert!(t.sheet.style(A2).bold && t.sheet.note(A2) == Some("Keep this note."));
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("2 text cells changed. 1 formula cell skipped")
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(A2),
+        "  Ada   Lovelace  "
+    );
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[2].sheet.input(A2),
+        "Ada Lovelace"
+    );
+}
+
+#[test]
+fn clean_text_case_keeps_codes_unicode_formula_like_text_and_noop_undo() {
+    for (command, original, name, literal) in [
+        (
+            "upper-text",
+            "éMILE o’BRIEN-ßMITH",
+            "ÉMILE O’BRIEN-SSMITH",
+            "=\"LITERAL\"",
+        ),
+        (
+            "lower-text",
+            "éMILE o’BRIEN-ßMITH",
+            "émile o’brien-ßmith",
+            "=\"literal\"",
+        ),
+        (
+            "title-text",
+            "éMILE o’BRIEN-sMITH",
+            "Émile O’Brien-Smith",
+            "=\"Literal\"",
+        ),
+    ] {
+        let mut w = Window::open();
+        duplicate_table(
+            &mut w,
+            serde_json::json!([
+                ["Text", "Other"],
+                [original, "=LOWER(\"KEPT\")"],
+                ["' 00501  ", true],
+                ["Unused", 12]
+            ]),
+            false,
+        );
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            let at = Pos::new(0, 3);
+            p.tables[2]
+                .sheet
+                .restyle(Rect::cell(at), |style| style.format = Format::Text);
+            p.tables[2].sheet.enter(at, "=\"LiTeRaL\"");
+            p.recalculate();
+        });
+        w.drag(w.at("table-2-A2"), w.at("table-2-B4"));
+        w.run(command);
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(2, A2), Value::text(name));
+        assert_eq!(p.results.value(2, Pos::new(0, 2)), Value::text(" 00501  "));
+        assert_eq!(p.results.value(2, Pos::new(0, 3)), Value::text(literal));
+        assert_eq!(p.tables[2].sheet.input(B2), "=LOWER(\"KEPT\")");
+        w.run(command);
+        assert!(
+            w.rt.state
+                .said
+                .as_ref()
+                .unwrap()
+                .message
+                .starts_with("0 text cells changed")
+        );
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[2].sheet.input(A2), original);
+    }
+}
+
+#[test]
+fn clean_text_trim_keeps_line_breaks_tabs_and_header_columns() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["ID", "Body"],
+            ["  ID  ", "  first   line\n second   line  "],
+            ["  ID2  ", "  a\t\tb  "]
+        ]),
+        false,
+    );
+    w.run("header-col");
+    w.drag(w.at("table-2-A2"), w.at("table-2-B3"));
+    w.run("trim-text");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[2].sheet.input(A2), "  ID  ");
+    assert_eq!(
+        p.results.value(2, B2),
+        Value::text("first line\n second line")
+    );
+    assert_eq!(p.results.value(2, Pos::new(1, 2)), Value::text("a\t\tb"));
+}
+
+#[test]
+fn clean_text_keeps_a_wrapped_selection_in_view_after_trimming() {
+    let mut w = Window::open();
+    let before = "alpha                 beta                 gamma                 delta";
+    let mut rows = vec![serde_json::json!(["Text"])];
+    rows.extend((0..80).map(|_| serde_json::json!([before])));
+    duplicate_table(&mut w, serde_json::json!(rows), false);
+    let last = Pos::new(0, 80);
+    w.rt.update(|s, tx| {
+        let p = s.project_mut();
+        p.tables[2]
+            .sheet
+            .restyle(Rect::new(A2, last), |style| style.wrap = true);
+        p.active = (2, last);
+        p.far = Some(A2);
+        p.recalculate();
+        s.keep_in_view(2, last);
+        tx.instant();
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("table-2-A81").is_some());
+    w.run("trim-text");
+    assert_eq!(
+        w.rt.state.project().results.value(2, last),
+        Value::text("alpha beta gamma delta")
+    );
+    assert!(w.rt.find("table-2-A81").is_some());
+}
+
+#[test]
+fn clean_text_keeps_stepper_controls_in_a_mixed_selection() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["Quantity", "Name"], ["TBD", "aDA"], ["=1+2", "gRACE"]]),
+        false,
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (2, A2);
+        p.far = None;
+        p.selected.clear();
+    });
+    w.run("stepper");
+    assert!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(A2)
+            .control
+            .is_some()
+    );
+    w.drag(w.at("table-2-A2"), w.at("table-2-B3"));
+    w.run("title-text");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[2].sheet.input(A2), "TBD");
+    assert!(p.tables[2].sheet.style(A2).control.is_some());
+    assert_eq!(p.results.value(2, B2), Value::text("Ada"));
+    assert_eq!(p.results.value(2, Pos::new(1, 2)), Value::text("Grace"));
+    assert_eq!(p.tables[2].sheet.input(Pos::new(0, 2)), "=1+2");
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("2 text cells changed. 1 formula cell skipped")
+    );
+}
+
+#[test]
+fn clean_text_waiting_cuts_and_pivots_are_refused() {
+    let mut w = Window::open();
+    duplicate_table(&mut w, serde_json::json!([["Text"], [" Mixed "]]), false);
+    w.shortcut('x');
+    w.run("upper-text");
+    assert!(w.rt.state.clip.is_some());
+    assert!(
+        w.rt.state
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains("Finish the cut-and-paste")
+    );
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(A2), " Mixed ");
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("upper-text"));
+    w.run("upper-text");
+    assert!(w.rt.state.notice.is_some());
+}
+
+#[test]
 fn join_columns_keeps_sources_notes_hidden_rows_footer_and_a_saved_undo() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

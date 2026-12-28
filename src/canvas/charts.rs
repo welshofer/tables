@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const SIZE: [f32; 2] = [424.0, 260.0];
 pub(super) const MIN_SIZE: [f32; 2] = [300.0, 210.0];
 pub(super) const MAX_SIZE: [f32; 2] = [8192.0; 2];
+const NONE_POSITIVE: &str = "A logarithmic axis needs values above zero";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,6 +98,8 @@ pub(super) struct Chart {
     pub(super) grid_lines: bool,
     pub(super) steps: Option<u8>,
     pub(super) bounds: [Option<f64>; 2],
+    /// Whether equal ratios take equal room along x, only for scatter charts, and along the values.
+    pub(super) logarithmic: [bool; 2],
     pub(super) axis_titles: [Option<String>; 2],
     pub(super) colors: BTreeMap<u32, Tint>,
     pub(super) line_series: BTreeSet<u32>,
@@ -130,6 +133,7 @@ impl Chart {
             grid_lines: true,
             steps: None,
             bounds: [None; 2],
+            logarithmic: [false; 2],
             axis_titles: [None, None],
             colors: BTreeMap::new(),
             line_series: BTreeSet::new(),
@@ -175,6 +179,7 @@ impl Chart {
             grid_lines,
             steps,
             bounds,
+            logarithmic,
             axis_titles,
             colors,
             line_series,
@@ -196,12 +201,30 @@ impl Chart {
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
             && *grid_lines == other.grid_lines
             && *steps == other.steps
-            && *bounds == other.bounds
+            && (*bounds, *logarithmic) == (other.bounds, other.logarithmic)
             && *axis_titles == other.axis_titles
             && *colors == other.colors
             && *line_series == other.line_series
             && *legend_position == other.legend_position
             && (*trend, *trend_details) == (other.trend, other.trend_details)
+    }
+
+    /// Which axes are logarithmic. Values that stand on each other can't be read on one.
+    pub(super) fn logs(&self) -> [bool; 2] {
+        let scatter = self.kind == ChartKind::Scatter;
+        let stacked = self.stacked && self.kind.stacks();
+        [
+            self.logarithmic[0] && scatter,
+            self.logarithmic[1] && bounds::supported(self.kind) && !stacked,
+        ]
+    }
+
+    pub(super) fn set_logarithmic(&mut self, axis: usize, on: bool) {
+        self.logarithmic[axis] = on;
+        if axis == 1 && on {
+            self.stacked = false;
+            self.bounds = self.bounds.map(|n| n.filter(|n| *n > 0.0));
+        }
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -618,6 +641,8 @@ struct Plot<'a> {
     min: f64,
     max: f64,
     unit: Format,
+    /// Whether only values above zero count, along x and along the values.
+    positive: [bool; 2],
     x: Option<u32>,
     dates: bool,
     date_labels: bool,
@@ -713,6 +738,7 @@ impl<'a> Plot<'a> {
             dates: true,
             date_labels: false,
             kind,
+            positive: [false; 2],
         };
         let mut unit = None;
         if (t.pivot.is_some() && t.header_col) || labels.is_some() {
@@ -848,10 +874,21 @@ impl<'a> Plot<'a> {
         {
             return None;
         }
+        let positive = self.positive[usize::from(self.x != Some(at.col))];
         match self.p.results.value(self.table, at) {
-            Value::Num(n) if n.is_finite() => Some(n),
+            Value::Num(n) if n.is_finite() && (n > 0.0 || !positive) => Some(n),
             _ => None,
         }
+    }
+
+    /// Whether a logarithmic axis leaves out some of the values.
+    fn omits(&self, chart: &Chart) -> bool {
+        let logs = chart.logs();
+        let low = |col: u32| {
+            let at = |&row: &u32| self.number(Pos::new(col, row)).is_some_and(|n| n <= 0.0);
+            self.rows.iter().any(at)
+        };
+        logs[1] && self.series.iter().any(|&col| low(col)) || logs[0] && self.x.is_some_and(low)
     }
 
     fn name(&self, c: u32) -> String {
@@ -891,30 +928,7 @@ impl<'a> Plot<'a> {
     }
 
     fn tick(&self, n: f64) -> String {
-        self.tick_with(n, 3)
-    }
-
-    /// With enough digits to tell it from the next one.
-    fn tick_with(&self, n: f64, places: usize) -> String {
-        if self.unit.kind() == Format::Percent && (n * 100.0).is_finite() {
-            return format!("{}%", value::general(n * 100.0, places));
-        }
-
-        let (before, after) = match self.unit {
-            Format::Currency => ("$".into(), String::new()),
-            Format::Custom(own) if own.kind() == Format::Currency => own.around(),
-            _ => Default::default(),
-        };
-        if n.abs() >= 999_500_000_000.0 {
-            return format!("{before}{}{after}", value::scientific(n, 3));
-        }
-        let (digits, suffix) = match n.abs() {
-            x if x >= 999_500_000.0 => (n / 1e9, "B"),
-            x if x >= 999_500.0 => (n / 1e6, "M"),
-            x if x >= 999.5 => (n / 1e3, "K"),
-            _ => (n, ""),
-        };
-        format!("{before}{}{suffix}{after}", value::general(digits, places))
+        tick(self.unit, n, 3)
     }
 
     fn radial_column(&self, chart: &Chart) -> Option<u32> {
@@ -939,8 +953,10 @@ impl<'a> Plot<'a> {
             .or_else(|| self.series.first().copied())
     }
 
-    fn draw(&self, card: El, t: &Theme, i: usize) -> El {
-        let chart = &self.p.charts[i];
+    fn draw(mut self, card: El, t: &Theme, i: usize) -> El {
+        let p = self.p;
+        let chart = &p.charts[i];
+        self.positive = chart.logs();
         if self.series.is_empty() {
             if chart.kind == ChartKind::Scatter {
                 return message(
@@ -961,6 +977,29 @@ impl<'a> Plot<'a> {
             self.draw_cartesian(card, t, i, chart)
         }
     }
+}
+
+/// A number on an axis, with enough digits to tell it from the next one.
+fn tick(unit: Format, n: f64, places: usize) -> String {
+    if unit.kind() == Format::Percent && (n * 100.0).is_finite() {
+        return format!("{}%", value::general(n * 100.0, places));
+    }
+
+    let (before, after) = match unit {
+        Format::Currency => ("$".into(), String::new()),
+        Format::Custom(own) if own.kind() == Format::Currency => own.around(),
+        _ => Default::default(),
+    };
+    if n.abs() >= 999_500_000_000.0 {
+        return format!("{before}{}{after}", value::scientific(n, 3));
+    }
+    let (digits, suffix) = match n.abs() {
+        x if x >= 999_500_000.0 => (n / 1e9, "B"),
+        x if x >= 999_500.0 => (n / 1e6, "M"),
+        x if x >= 999.5 => (n / 1e3, "K"),
+        _ => (n, ""),
+    };
+    format!("{before}{}{suffix}{after}", value::general(digits, places))
 }
 
 fn swatch(ink: Color) -> El {
@@ -1223,6 +1262,16 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 s.chart_data.is_some(),
                 t,
             ));
+        if plot.omits(chart) {
+            section = section.child(
+                text("Zero and negative values aren’t shown on a logarithmic axis.")
+                    .key("chart-logarithmic-note")
+                    .w_full()
+                    .wrap()
+                    .font(font(12.0, 450.0))
+                    .color(t.muted),
+            );
+        }
     }
     if s.chart_data.is_none() {
         section = section

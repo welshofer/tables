@@ -1757,6 +1757,130 @@ fn chart_axes_have_round_labels_that_fit_what_they_measure() {
 }
 
 #[test]
+fn chart_logarithmic_axes_space_equal_ratios_equally() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Year", "Users", "", ""],
+            ["1", "3", "", ""],
+            ["10", "0", "", ""],
+            ["100", "300", "", ""],
+            ["1000", "30000", "", ""],
+        ],
+    );
+    let rect = |w: &Window, key: &str| {
+        let mut all = w.rt.elements().into_iter();
+        all.find(|e| e.key.as_deref() == Some(key)).unwrap().rect
+    };
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    for kind in ["column", "bar", "line", "area"] {
+        w.rt.click(&format!("chart-type-{kind}"));
+        if kind == "column" {
+            w.rt.click("chart-value-steps");
+            w.pick("log-y");
+        }
+        w.rt.frame(FRAME);
+        // The names of the years aren't values, and 0 has no place on the axis.
+        w.rt.update(|s, _| s.project_mut().charts[0].range.min.col = 1);
+        w.rt.frame(FRAME);
+        let labels = scatter_ticks(&w, "chart-0-tick-");
+        assert_eq!(
+            labels.first().map(|s| &**s),
+            Some("1"),
+            "{kind}: {labels:?}"
+        );
+        assert_eq!(
+            labels.last().map(|s| &**s),
+            Some("100K"),
+            "{kind}: {labels:?}"
+        );
+        assert!(w.rt.find("chart-logarithmic-note").is_some(), "{kind}");
+        let mark = if matches!(kind, "column" | "bar") {
+            "bar"
+        } else {
+            "point"
+        };
+        assert!(w.rt.find(&format!("chart-0-{mark}-B3")).is_none(), "{kind}");
+        let end = |cell: &str| {
+            let r = rect(&w, &format!("chart-0-{mark}-{cell}"));
+            match kind {
+                "column" => r[1],
+                "bar" => r[0] + r[2],
+                _ => r[1] + r[3] / 2.0,
+            }
+        };
+        let (a, b) = (end("B2") - end("B4"), end("B4") - end("B5"));
+        assert!((a - b).abs() < 0.1 && a.abs() > 20.0, "{kind}: {a} {b}");
+    }
+    // Stacking and a logarithmic axis replace each other.
+    w.rt.update(|s, _| {
+        let chart = &mut s.project_mut().charts[0];
+        assert_eq!(chart.logs(), [false, true]);
+        chart.stacked = true;
+        assert_eq!(chart.logs(), [false, false]);
+        chart.set_logarithmic(1, true);
+        assert!(!chart.stacked);
+    });
+}
+
+#[test]
+fn chart_logarithmic_scatter_axes_undo_refuse_zero_limits_and_reopen() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Mass", "Energy", "", ""],
+            ["0.5", "20", "", ""],
+            ["50", "2000", "", ""],
+            ["5000", "200000", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.rt.update(|s, tx| s.act("add-chart-scatter", tx));
+    w.rt.frame(FRAME);
+    for axis in ["log-x", "log-y"] {
+        w.rt.click("chart-value-steps");
+        w.pick(axis);
+    }
+    w.rt.frame(FRAME);
+    let center = |w: &Window, cell: &str| {
+        let (x, y) = w.rt.find(&format!("chart-0-point-{cell}")).unwrap();
+        [x, y]
+    };
+    // A power law is a straight line, and its trend line isn't one.
+    let [a, b, c] = ["B2", "B3", "B4"].map(|cell| center(&w, cell));
+    for axis in 0..2 {
+        assert!(((b[axis] - a[axis]) - (c[axis] - b[axis])).abs() < 0.1);
+    }
+    let labels = scatter_ticks(&w, "chart-0-x-tick-");
+    assert!(
+        labels.contains(&"10".into()) && labels.contains(&"10K".into()),
+        "{labels:?}"
+    );
+    w.rt.click("chart-value-steps");
+    w.pick("minimum");
+    w.keys("0\n");
+    assert_eq!(w.rt.state.project().charts[0].bounds, [None; 2]);
+    assert!(w.rt.state.renaming.is_some());
+    w.press(Key::Escape);
+    chart_bound(&mut w, "minimum", "15");
+    assert_eq!(scatter_ticks(&w, "chart-0-tick-")[0], "15");
+    w.shortcut('z');
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].logs(), [true, false]);
+    w.act("redo");
+    assert_eq!(w.rt.state.project().charts[0].logs(), [true, true]);
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].logarithmic, [true, true]);
+}
+
+#[test]
 fn chart_value_steps_space_the_grid_without_moving_marks() {
     for kind in ["column", "bar", "line", "area", "scatter"] {
         let mut w = Window::open();

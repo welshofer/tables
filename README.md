@@ -388,6 +388,8 @@ Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where sp
 
 Value axes are labeled in round steps, such as $3,000, $6,000 and $9,000, in whole numbers for things that are counted, and in minutes or hours for durations. Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly spaced intervals, or **Automatic** to fit the chart’s size. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The choice is copied, saved and undone, and marks stop at the plot’s edge; scatter charts keep their X axis unchanged.
 
+When values differ by factors of ten or more, choose **Logarithmic Value Axis** from **Axis**: every power of ten takes the same room, so small values stay visible beside large ones. Scatter charts offer it for X and Y separately. Zero and negative values have no place on such an axis; they aren’t shown, and the inspector says so. A logarithmic axis and stacking replace each other.
+
 Choose **X Axis Title** or **Y Axis Title** from **Axis** to name what each axis measures. Press Return to finish or Escape to cancel; an empty title removes it. Titles are copied, saved and undone with the chart.
 
 Click a series in a column, bar, line, area or scatter chart’s legend or **Data Series** list to choose its palette color, or **Automatic**. Tab and Return or VoiceOver reach the same menu; colors are copied, saved and undone, and follow their columns when columns are inserted, moved or deleted.

@@ -85,6 +85,7 @@ pub(super) fn currency(
                     Some(cents) => value::grouped(n, cents),
                     None => short(n),
                 };
+                let suffix = if n == 0.0 { "" } else { suffix };
                 match number.strip_prefix('-') {
                     Some(number) => format!("-{before}{number}{suffix}{after}"),
                     None => format!("{before}{number}{suffix}{after}"),

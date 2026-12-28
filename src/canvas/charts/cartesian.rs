@@ -165,10 +165,17 @@ impl Plot<'_> {
         };
         let scale = self.largest(bounds);
         let spans = self.spans(&rows, kind, stacked, scale);
+        let log = self.positive[1];
         let ends = spans.iter().flatten().flatten().map(|(_, end)| *end);
-        let (least, most) = ends.fold((0.0_f64, 0.0_f64), |(least, most), n| {
-            (least.min(n), most.max(n))
-        });
+        let first = if log {
+            (f64::INFINITY, 0.0)
+        } else {
+            (0.0_f64, 0.0_f64)
+        };
+        let (least, most) = ends.fold(first, |(least, most), n| (least.min(n), most.max(n)));
+        if log && most == 0.0 {
+            return super::message(card, t, chart.size, super::NONE_POSITIVE);
+        }
         let label_left = if chart.axis_titles[1].is_some() {
             28.0
         } else {
@@ -217,22 +224,28 @@ impl Plot<'_> {
             usize::from,
         );
         // Keep an axis when all the values are zero.
-        let (low, high) = super::bounds::range(least, most, bounds.map(|n| n.map(|n| n / scale)));
+        let (low, high) = if log {
+            super::axis::positive(least, most, bounds.map(|n| n.map(|n| n / scale)))
+        } else {
+            super::bounds::range(least, most, bounds.map(|n| n.map(|n| n / scale)))
+        };
         let whole = spans
             .iter()
             .flatten()
             .flatten()
             .all(|(_, n)| (n * scale).fract() == 0.0);
-        let lines = Axis::new(
-            low * scale,
-            high * scale,
-            bounds.map(|n| n.is_some()),
-            match chart.steps {
+        let typed = bounds.map(|n| n.is_some_and(|n| n > 0.0 || !log));
+        let lines = if log {
+            // Whatever isn't a line stands on the axis and needs some height.
+            let room = area || (0..self.series.len()).any(|j| !as_line(j));
+            Axis::logarithmic(low * scale, high * scale, typed, steps, room)
+        } else {
+            let count = match chart.steps {
                 Some(_) => Count::Exactly(steps),
                 None => Count::About(steps),
-            },
-            self.measure(whole),
-        );
+            };
+            Axis::new(low * scale, high * scale, typed, count, self.measure(whole))
+        };
         let (low, high, lines) = lines.map_or_else(
             || {
                 let line = |step| {
@@ -247,7 +260,12 @@ impl Plot<'_> {
             },
         );
         let position = |n: f64| {
-            let fraction = ((n - low) / (high - low)).clamp(-4096.0, 4096.0) as f32;
+            let part = if log {
+                super::axis::part(n, low, high)
+            } else {
+                (n - low) / (high - low)
+            };
+            let fraction = part.clamp(-4096.0, 4096.0) as f32;
             if horizontal {
                 left + fraction * width
             } else {
@@ -287,19 +305,21 @@ impl Plot<'_> {
         } else {
             left - label_left - 8.0
         };
-        let axis_labels =
-            super::ticks::currency(&values, self.unit, room, 11.0 * zoom).or_else(|| {
-                let precise = bounds.iter().any(Option::is_some);
-                (precise || self.unit.kind() == Format::Date).then(|| {
-                    let label = |&n: &f64| match self.unit.kind() {
-                        Format::Date => value::display(&Value::Num(n), self.unit, None),
-                        _ => super::ticks::precise(n, self.unit),
-                    };
-                    let labels: Vec<_> = values.iter().map(label).collect();
-                    let size = super::ticks::fit(&labels, room, 11.0 * zoom);
-                    (labels, size)
-                })
-            });
+        let date = self.unit.kind() == Format::Date;
+        let precise = bounds.iter().any(Option::is_some) && !log;
+        // Each power of ten has a unit of its own: $100, $1K.
+        let money = || super::ticks::currency(&values, self.unit, room, 11.0 * zoom);
+        let axis_labels = if log { None } else { money() }.or_else(|| {
+            (precise || date).then(|| {
+                let label = |&n: &f64| match date {
+                    true => value::display(&Value::Num(n), self.unit, None),
+                    false => super::ticks::precise(n, self.unit),
+                };
+                let labels: Vec<_> = values.iter().map(label).collect();
+                let size = super::ticks::fit(&labels, room, 11.0 * zoom);
+                (labels, size)
+            })
+        });
         let value_font = axis_labels.as_ref().map_or(11.0 * zoom, |(_, size)| *size);
         let tick = |at, label| {
             if horizontal {
@@ -314,7 +334,11 @@ impl Plot<'_> {
                 )
             }
         };
-        let places = super::ticks::places(&values);
+        let places = if log {
+            3
+        } else {
+            super::ticks::places(&values)
+        };
         for (step, &n) in lines.iter().enumerate() {
             let at = position(n);
             let distance = if chart.steps.is_none() {
@@ -329,7 +353,7 @@ impl Plot<'_> {
             // A stack can be higher than the largest number there is.
             let n = Some(n * scale).filter(|n| n.is_finite());
             let shown = axis_labels.as_ref().map_or_else(
-                || n.map_or_else(String::new, |n| self.tick_with(n, places)),
+                || n.map_or_else(String::new, |n| super::tick(self.unit, n, places)),
                 |(labels, _)| labels[step].clone(),
             );
             let (label, rule) = tick(at, shown);
@@ -345,10 +369,11 @@ impl Plot<'_> {
             |(labels, _)| labels.last().unwrap().clone(),
         );
         let (zero, rule) = tick(baseline, zero);
-        if low <= 0.0 && high >= 0.0 {
+        let crossed = low <= 0.0 && high >= 0.0;
+        if crossed || log {
             card = card
                 .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
-                .child(zero);
+                .children(crossed.then_some(zero));
         }
 
         let (start, span, spacing) = if horizontal {
@@ -586,7 +611,7 @@ impl Plot<'_> {
             i,
             chart,
             &rows,
-            |x, y| [mid(x as usize - 1), position(y / scale)],
+            |x, y| [start + (x as f32 - 0.5) * group, position(y / scale)],
             [left, top, width, height],
         ))
     }

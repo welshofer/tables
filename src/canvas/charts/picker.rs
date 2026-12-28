@@ -134,7 +134,10 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
     };
     let mut list = col().w_full().gap(6.0).child(edit_title(t).mb(4.0));
     if chart.kind.stacks() && series > 1 {
-        let set: fn(&mut Chart, bool) = |chart, on| chart.stacked = on;
+        let set: fn(&mut Chart, bool) = |chart, on| {
+            chart.stacked = on;
+            chart.logarithmic[1] &= !on;
+        };
         list = list.child(
             toggle("chart-stacked", "Stack Series", chart.stacked, set)
                 .disabled(chart.kind == ChartKind::Column && !chart.line_series.is_empty())

@@ -56,7 +56,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 40 charts could not show linear trend lines.
 // Before 41 function plots had no chosen axis ranges.
 // Before 42 column charts could not combine columns and lines.
-pub(super) const VERSION: u32 = 42;
+// Before 43 charts had no logarithmic axes.
+pub(super) const VERSION: u32 = 43;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -150,6 +151,8 @@ struct SavedChart {
     steps: Option<u8>,
     #[serde(default)]
     bounds: [Option<f64>; 2],
+    #[serde(default)]
+    logarithmic: [bool; 2],
     #[serde(default)]
     axis_titles: [Option<String>; 2],
     #[serde(default)]
@@ -360,6 +363,7 @@ impl SavedProject {
                     grid_lines: c.grid_lines,
                     steps: c.steps,
                     bounds: c.bounds,
+                    logarithmic: c.logarithmic,
                     axis_titles: c.axis_titles.clone(),
                     colors: c.colors.clone(),
                     line_series: c.line_series.clone(),
@@ -541,6 +545,7 @@ impl SavedProject {
             chart.grid_lines = c.grid_lines;
             chart.steps = c.steps;
             chart.bounds = c.bounds;
+            chart.logarithmic = c.logarithmic;
             chart.axis_titles = c
                 .axis_titles
                 .map(|name| name.filter(|name| !name.trim().is_empty()));

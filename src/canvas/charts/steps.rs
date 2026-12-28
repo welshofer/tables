@@ -1,4 +1,4 @@
-use super::{Canvas, Chart, Rename, bounds, button};
+use super::{Canvas, Chart, ChartKind, Rename, bounds, button};
 use crate::theme::{Theme, font};
 use rune::{El, Key, PopupItem, PopupMenu, Tx, text};
 
@@ -12,6 +12,8 @@ impl Canvas {
             return;
         };
         let (project, id, current) = (p.id, chart.id, chart.steps);
+        let logs = chart.logs();
+        let scatter = chart.kind == ChartKind::Scatter;
         let mut menu = PopupMenu::new();
         if bounds::supported(chart.kind) {
             for (side, key) in [
@@ -26,6 +28,17 @@ impl Canvas {
                 .item(PopupItem::new("x-title", "X Axis Title…"))
                 .item(PopupItem::new("y-title", "Y Axis Title…"));
             menu = menu.separator();
+            if scatter {
+                menu = menu.item(PopupItem::new("log-x", "Logarithmic X Axis").checked(logs[0]));
+            }
+            let title = if scatter {
+                "Logarithmic Y Axis"
+            } else {
+                "Logarithmic Value Axis"
+            };
+            menu = menu
+                .item(PopupItem::new("log-y", title).checked(logs[1]))
+                .separator();
         }
         let menu = (2..=16).fold(
             menu.item(PopupItem::new("auto", "Automatic Steps").checked(current.is_none())),
@@ -50,10 +63,19 @@ impl Canvas {
                 let p = s.project();
                 let chart = p.chart.and_then(|i| p.charts.get(i));
                 if p.id != project
-                    || chart.is_none_or(|c| c.id != id || c.steps != current || c.kind.radial())
+                    || chart.is_none_or(|c| {
+                        c.id != id || c.steps != current || c.logs() != logs || c.kind.radial()
+                    })
                 {
                     s.notice = Some("This chart changed. Open its menu again.");
                     tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                    return;
+                }
+                if let Some(axis) = ["log-x", "log-y"].iter().position(|id| *id == picked) {
+                    let i = p.chart.unwrap();
+                    s.project_mut().charts[i].set_logarithmic(axis, !logs[axis]);
+                    s.changed();
+                    tx.instant();
                     return;
                 }
                 if matches!(picked, "x-title" | "y-title") {
@@ -114,7 +136,8 @@ pub(super) fn control(s: &Canvas, chart: &Chart, t: &Theme) -> El {
         .steps
         .map_or_else(|| "Automatic".into(), |n| n.to_string());
     let fixed = bounds::supported(chart.kind) && chart.bounds.iter().any(Option::is_some);
-    let value = if fixed || chart.axis_titles.iter().any(Option::is_some) {
+    let log = chart.logs().contains(&true);
+    let value = if fixed || log || chart.axis_titles.iter().any(Option::is_some) {
         "Custom".to_owned()
     } else {
         steps.clone()
@@ -125,11 +148,11 @@ pub(super) fn control(s: &Canvas, chart: &Chart, t: &Theme) -> El {
         "Steps"
     };
     button(t, "chart-value-steps", title, t.text)
-        .label(if fixed {
-            format!("Value Axis Settings: Fixed Limits; {steps} Steps")
-        } else {
-            format!("Value Axis Settings: {steps} Steps")
-        })
+        .label(format!(
+            "Value Axis Settings: {}{}{steps} Steps",
+            if log { "Logarithmic; " } else { "" },
+            if fixed { "Fixed Limits; " } else { "" }
+        ))
         .help("Value Axis Settings")
         .grow(1.0)
         .min_w(0.0)

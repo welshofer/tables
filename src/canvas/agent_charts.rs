@@ -11,10 +11,11 @@ pub(super) fn tools() -> Vec<Json> {
         "values": {"type": "boolean", "description": "Values beside marks on Column, Bar, Line and Area only. Default: false."},
         "legend": {"type": "boolean", "description": "Column, Bar, Line and Area only. Default: true."},
         "series": {"type": "string", "description": "Numeric column by heading or letter, for pie and donut. Use column:B if a heading conflicts with a letter; reported identifiers can be passed back unchanged. Default: the first visible numeric column."},
+        "logarithmic": {"type": "boolean", "description": "Column, Bar, Line and Area only. Equal ratios take equal room on the value axis; values of zero and below aren't shown. Turns stacking off. Default: false."},
         "title": {"type": "string", "description": "Own title; empty uses the table’s name again."}
     });
-    [("create_chart", "Add a linked chart in the nearest free place without moving your view or selection.", "table", "table range kind stacked values legend series title"),
-     ("change_chart", "Change a chart by id. Omitted fields stay as they are. A chart without a source needs table to get data again.", "chart", "chart table range kind stacked values legend series title")]
+    [("create_chart", "Add a linked chart in the nearest free place without moving your view or selection.", "table", "table range kind stacked logarithmic values legend series title"),
+     ("change_chart", "Change a chart by id. Omitted fields stay as they are. A chart without a source needs table to get data again.", "chart", "chart table range kind stacked logarithmic values legend series title")]
         .into_iter().map(|(name, description, required, keys)| {
             let properties = keys.split_whitespace().map(|key| (key.into(), fields[key].clone())).collect::<Map<_, _>>();
             mcp::tool(name, description, false, &[required], Json::Object(properties))
@@ -32,6 +33,7 @@ pub(super) struct Args {
     #[serde(default, deserialize_with = "text")]
     kind: Option<String>,
     stacked: Option<bool>,
+    logarithmic: Option<bool>,
     values: Option<bool>,
     legend: Option<bool>,
     #[serde(default, deserialize_with = "text")]
@@ -64,6 +66,9 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         if !radial {
             if c.kind != ChartKind::Line {
                 out["stacked"] = json!(c.stacked);
+            }
+            if c.logs() != [false; 2] {
+                out["logarithmic"] = json!(c.logs()[1]);
             }
             out["values"] = json!(c.values);
             out["legend"] = json!(c.legend);
@@ -198,10 +203,20 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         return Err("Use Insert → Function Plot to add a function plot.".into());
     }
     if matches!(c.kind, ChartKind::Pie | ChartKind::Donut)
-        && (a.stacked.is_some() || a.values.is_some() || a.legend.is_some())
+        && (a.stacked.is_some()
+            || a.logarithmic.is_some()
+            || a.values.is_some()
+            || a.legend.is_some())
     {
         return Err(
-            "Pie and Donut charts do not support stacked, values or legend settings.".into(),
+            "Pie and Donut charts do not support stacked, logarithmic, values or legend settings."
+                .into(),
+        );
+    }
+    if a.stacked == Some(true) && a.logarithmic == Some(true) {
+        return Err(
+            "Choose stacked or logarithmic. Stacked values can’t be read on a logarithmic axis."
+                .into(),
         );
     }
     if c.kind == ChartKind::Line && a.stacked.is_some() {
@@ -209,6 +224,10 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     }
     if let Some(on) = a.stacked {
         c.stacked = on;
+        c.logarithmic[1] &= !on;
+    }
+    if let Some(on) = a.logarithmic {
+        c.set_logarithmic(1, on);
     }
     if let Some(on) = a.values {
         c.values = on;

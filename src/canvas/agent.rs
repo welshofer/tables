@@ -6,6 +6,8 @@
 mod chart_tools;
 #[path = "agent_formats.rs"]
 mod formatting;
+#[path = "agent_inspect.rs"]
+mod inspect;
 #[path = "agent_organize.rs"]
 mod organize;
 #[path = "agent_structure.rs"]
@@ -221,6 +223,7 @@ fn tools() -> Vec<Json> {
     tools.extend(organize::tools());
     #[cfg(target_os = "macos")]
     tools.extend(script_tools::tools());
+    tools.extend(inspect::tools());
     tools
 }
 
@@ -300,6 +303,9 @@ pub(super) fn call(
         "edit_rows" | "edit_columns" => structural::call(s, tool, from(args)?, &who, tx),
         "sort_table" => organize::sort(s, from(args)?, &who, tx),
         "filter_table" => organize::filter(s, from(args)?, &who, tx),
+        "check_formula" => inspect::check(s, from(args)?),
+        "find_cells" => inspect::search(s, from(args)?),
+        "describe_functions" => inspect::describe(from(args)?),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -1012,7 +1018,14 @@ fn put(
     said: impl FnOnce(&str) -> String,
     tx: &mut Tx,
 ) -> Json {
-    let project = &mut s.projects[p];
+    let formulas = enter_block(&mut s.projects[p], i, wrote, rows, exact);
+    let said = said(&s.projects[p].tables[i].name);
+    s.projects[p].recalculate();
+    done(s, said, before, tx);
+    report(s, p, i, Some(wrote), &formulas)
+}
+
+fn enter_block(project: &mut Project, i: usize, wrote: Rect, rows: &Rows, exact: bool) -> Vec<Pos> {
     // A single row closes nothing, and neither does what now goes below it.
     let t = &mut project.tables[i];
     t.footer = t.is_footer(t.rows - 1);
@@ -1058,10 +1071,7 @@ fn put(
         value.is_some_and(|value| !value.is_null())
     };
     formulas.extend(t.after_entry(blank, written));
-    let said = said(&t.name);
-    project.recalculate();
-    done(s, said, before, tx);
-    report(s, p, i, Some(wrote), &formulas)
+    formulas
 }
 
 #[derive(Deserialize)]

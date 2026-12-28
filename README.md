@@ -320,6 +320,8 @@ Canvas supports up to 100 columns and 2,000 rows per table, with a combined limi
 
 ### Agents
 
+An agent can use `check_formula` to preview a formula in a cell without writing it, and `find_cells` to find displayed text, numbers or formulas, including hidden cells. `describe_functions` explains a catalogue of common functions by name or topic, with arguments and working examples. Formula previews use the current calculation time and list direct referenced ranges, not an execution trace.
+
 Ask an agent to sort by several column letters with `sort_table`, or combine displayed values and the app’s text, number and date rules with `filter_table`. Each call is one Command-Z. Empty `by` clears the saved sort without restoring an older order; empty `filters` clears filtering, without removing manual hides or changing cell addresses. Sort linked tables in Google Sheets so every cell moves together.
 
 Ask an agent to insert, delete, hide or show rows such as `3:5` or columns such as `B:C` with `edit_rows` and `edit_columns`. References follow the same edits as the menus, each call is one Command-Z, and deletions report what was removed. Deleting a header or footer requires its name, `header` or `footer`; showing a range removes only its manual hides. Moving rows and columns is not yet offered.

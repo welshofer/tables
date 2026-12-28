@@ -314,6 +314,19 @@ impl Step {
             return format!("Moved “{}” to Recently Deleted.", page.content.name);
         }
         let verb = if redo { "Redid" } else { "Undid" };
+        if from
+            .pages
+            .iter()
+            .map(|p| p.id)
+            .ne(to.pages.iter().map(|p| p.id))
+            && from.pages.len() == to.pages.len()
+            && from.pages.iter().all(|p| {
+                to.page(p.id)
+                    .is_some_and(|q| Rc::ptr_eq(&p.content, &q.content))
+            })
+        {
+            return format!("{verb} a canvas-list move.");
+        }
         let (from, to) = match (from.page(self.at), to.page(self.at)) {
             (Some(from), Some(to)) => (&from.content, &to.content),
             (None, Some(to)) => return format!("Brought back “{}”.", to.content.name),
@@ -486,7 +499,7 @@ impl Canvas {
         }
         let at = after.changed(&before);
         if !keep {
-            self.go_to(&before, at, false);
+            self.go_to(&before, at, false, tx);
             tx.announce(format!("Undid Script “{name}”."), LiveRegion::Polite);
         } else {
             self.history.undo.push_back(Step {
@@ -596,6 +609,7 @@ impl Canvas {
             if redo { &step.after } else { &step.before },
             step.at,
             step.reorder,
+            tx,
         );
         let mut said = step.describe(redo);
         if let Some(link) = self.project_mut().google.as_mut().filter(|_| step.merge) {
@@ -624,7 +638,20 @@ impl Canvas {
         tx.instant();
     }
 
-    fn go_to(&mut self, to: &State, at: Uuid, reorder: bool) {
+    fn go_to(&mut self, to: &State, at: Uuid, reorder: bool, tx: &mut Tx) {
+        let current = self.project().id;
+        let focused = tx
+            .focused()
+            .and_then(|key| key.strip_prefix("canvas-open-"))
+            .and_then(|id| Uuid::parse_str(id).ok());
+        let order_only = !reorder
+            && to.pages.len() == self.projects.len()
+            && to.pages.iter().all(|page| {
+                self.projects
+                    .iter()
+                    .find(|p| p.id == page.id)
+                    .is_some_and(|p| page.content.matches(p))
+            });
         // Move canvases whole, so one that returns keeps its link and its place on screen.
         for i in (0..self.projects.len()).rev() {
             let id = self.projects[i].id;
@@ -650,6 +677,10 @@ impl Canvas {
                 };
                 self.projects.insert(i.min(self.projects.len()), project);
             }
+            if let Some(from) = self.projects.iter().position(|p| p.id == page.id) {
+                let project = self.projects.remove(from);
+                self.projects.insert(i.min(self.projects.len()), project);
+            }
             if let Some(p) = self.projects.iter_mut().find(|p| p.id == page.id)
                 && (!page.content.matches(p) || reorder && page.id == at)
             {
@@ -657,7 +688,7 @@ impl Canvas {
             }
         }
         let find = |id: Uuid| self.projects.iter().position(|p| p.id == id);
-        self.current = find(at)
+        self.current = (if order_only { find(current) } else { find(at) })
             .or_else(|| find(to.current))
             .unwrap_or(self.current)
             .min(self.projects.len() - 1);
@@ -676,6 +707,9 @@ impl Canvas {
         let p = self.project();
         if p.cells_selected() && p.zoom >= GRID_ZOOM {
             self.reveal_cell(p.active.0, p.active.1);
+        }
+        if order_only && let Some(id) = focused {
+            self.restore_canvas_focus(id, tx);
         }
     }
 }

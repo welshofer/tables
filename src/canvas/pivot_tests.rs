@@ -1334,6 +1334,31 @@ fn sidebar_object_clicks_do_not_commit_an_unconfirmed_pivot_range() {
 }
 
 #[test]
+fn canvas_order_click_cancels_group_range_and_drag_preserves_it() {
+    let mut w = Window::open();
+    w.with_table("Numbers", &[["A", "B"], ["1", "2"], ["2", "3"]]);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.menu("project-0", "duplicate");
+    let source = w.rt.state.project().id;
+    let before = w.pivoted();
+    w.choose_group("pivot-rows-0", "Group Numbers by Range");
+    let from = w.at(&format!("canvas-open-{source}"));
+    let to = w.at("project-0");
+    w.rt.pointer_down(from.0, from.1);
+    w.rt.pointer_move(to.0, to.1 - 18.0);
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.rt.pointer_up(to.0, to.1 - 18.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.ranging.is_some());
+    w.rt.click("project-0");
+    assert!(w.rt.state.ranging.is_none());
+    w.rt.click(&format!("canvas-open-{source}"));
+    assert_eq!(w.pivoted(), before);
+}
+
+#[test]
 fn grouping_times_and_durations_are_not_calendar_dates() {
     let mut w = Window::open();
     let source = w.with_table("Clock", &[["Time"], ["09:00"], ["17:00"]]);

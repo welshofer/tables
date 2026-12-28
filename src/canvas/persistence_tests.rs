@@ -635,6 +635,43 @@ fn sp3_autosave_waits_for_drafts_and_preserves_notes_on_quit() {
 }
 
 #[test]
+fn canvas_order_reopens_and_remaps_a_pending_cut_to_its_canvas() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.menu("project-0", "duplicate");
+    let original = w.rt.state.projects[0].id;
+    w.rt.click(&format!("canvas-open-{original}"));
+    w.rt.click("table-0-D2");
+    w.shortcut('x');
+    w.menu("project-0", "move-down");
+    w.shortcut('z');
+    w.act("redo");
+    w.rt.click("table-0-D3");
+    w.shortcut('v');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(3, 1)),
+        ""
+    );
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(3, 2)),
+        "=B2-C2"
+    );
+    assert_eq!(
+        w.rt.state.projects[0].tables[0].sheet.input(Pos::new(3, 1)),
+        "=B2-C2"
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.projects[1].id, original);
+    assert_eq!(w.rt.state.project().id, original);
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(3, 1)),
+        ""
+    );
+}
+
+#[test]
 fn chart_object_locks_reopen_copy_and_leave_older_objects_unlocked() {
     let file = Workspace::new();
     let mut w = file.open();

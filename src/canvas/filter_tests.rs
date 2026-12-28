@@ -1,6 +1,192 @@
 use super::*;
 use crate::engine::Value;
 
+const A2: Pos = Pos::new(0, 1);
+
+fn split_message(w: &mut Window, message: &str) {
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some(message))
+    );
+}
+
+#[test]
+fn split_column_keeps_neighbours_hidden_rows_notes_and_a_saved_undo() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([
+            ["Name", "Amount"],
+            ["Ada,Lovelace", 1],
+            ["Hidden,Name", 2],
+            ["Grace,Hopper", 3],
+            ["Total", "=SUM(B2:B4)"]
+        ]),
+        true,
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].hidden_rows.insert(2);
+        p.tables[2].sheet.set_note(A2, Some("Name note."));
+        p.tables[2]
+            .sheet
+            .restyle(Rect::cell(A2), |style| style.bold = true);
+        p.tables[0].sheet.enter(A2, "=Duplicates::B2");
+        p.recalculate();
+    });
+    w.run("split-column");
+    split_message(&mut w, "2 rows will split into 2 columns.");
+    w.press(Key::Enter);
+    let p = w.rt.state.project();
+    let t = &p.tables[2];
+    assert_eq!((t.cols, t.rows, t.footer), (3, 5, true));
+    assert_eq!(p.results.value(2, A2), Value::text("Ada"));
+    assert_eq!(p.results.value(2, B2), Value::text("Lovelace"));
+    assert_eq!(t.sheet.note(A2), Some("Name note."));
+    assert!(t.sheet.style(B2).bold && t.sheet.note(B2).is_none());
+    assert_eq!(t.sheet.input(Pos::new(0, 2)), "Hidden,Name");
+    assert_eq!(p.results.value(2, Pos::new(1, 2)), Value::Empty);
+    assert_eq!(p.results.value(2, Pos::new(2, 4)), Value::Num(6.0));
+    assert_eq!(t.sheet.input(Pos::new(0, 0)), "Name");
+    assert_eq!(t.sheet.input(Pos::new(2, 0)), "Amount");
+    assert_eq!(p.tables[0].sheet.input(A2), "=Duplicates::C2");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[2].cols, 2);
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(A2),
+        "Ada,Lovelace"
+    );
+    w.run("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().rt.state.project().tables[2].cols, 3);
+}
+
+#[test]
+fn split_column_literal_separators_keep_empty_parts_text_types_and_formulas() {
+    for separator in [",", " ", "::", "—"] {
+        let mut w = Window::open();
+        duplicate_table(
+            &mut w,
+            serde_json::json!([
+                ["Raw"],
+                [format!("00501{separator}=literal{separator}")],
+                ["=\"Do,Not\""],
+                [17]
+            ]),
+            false,
+        );
+        if separator == "::" {
+            w.rt.update(|s, _| {
+                s.project_mut().tables[2]
+                    .sheet
+                    .restyle(Rect::cell(A2), |style| style.format = Format::Text);
+                s.project_mut().tables[2]
+                    .sheet
+                    .restyle(Rect::cell(Pos::new(0, 0)), |style| {
+                        style.format = Format::Text
+                    });
+                s.project_mut().tables[2]
+                    .sheet
+                    .enter(Pos::new(0, 0), "=Code");
+                s.project_mut().recalculate();
+            });
+        }
+        w.run("split-column");
+        if separator == " " {
+            w.rt.click("split-space");
+        } else if separator != "," {
+            w.shortcut('a');
+            w.keys(separator);
+        }
+        w.rt.click("split-apply");
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[2].cols, 3, "{separator}");
+        assert_eq!(p.results.value(2, A2), Value::text("00501"));
+        assert_eq!(p.results.value(2, B2), Value::text("=literal"));
+        assert_eq!(p.results.value(2, Pos::new(2, 1)), Value::Empty);
+        assert_eq!(p.tables[2].sheet.input(Pos::new(0, 2)), "=\"Do,Not\"");
+        assert_eq!(p.results.value(2, Pos::new(0, 3)), Value::Num(17.0));
+        if separator == "::" {
+            assert_eq!(p.results.value(2, Pos::new(1, 0)), Value::text("=Code 2"));
+        }
+    }
+}
+
+#[test]
+fn split_column_cancel_empty_separator_and_stale_preview_keep_data() {
+    let mut w = Window::open();
+    duplicate_table(&mut w, serde_json::json!([["Raw"], ["A,B"], ["C"]]), false);
+    w.run("split-column");
+    w.press(Key::Escape);
+    assert!(w.rt.state.splitting.is_none());
+    w.run("split-column");
+    w.shortcut('a');
+    w.press(Key::Backspace);
+    split_message(&mut w, "Enter a separator.");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().tables[2].cols, 1);
+    w.rt.click("split-comma");
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].sheet.enter(A2, "Changed");
+        s.project_mut().recalculate();
+    });
+    w.rt.click("split-apply");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.splitting.is_none());
+    assert_eq!(w.rt.state.project().tables[2].sheet.input(A2), "Changed");
+    assert_eq!(w.rt.state.project().tables[2].cols, 1);
+    w.run("split-column");
+    split_message(&mut w, "No text contains this separator.");
+    w.press(Key::Escape);
+}
+
+#[test]
+fn split_column_keeps_a_header_column_unchanged() {
+    let mut w = Window::open();
+    duplicate_table(
+        &mut w,
+        serde_json::json!([["Name"], ["Alice Smith"]]),
+        false,
+    );
+    w.run("header-col");
+    assert!(!w.rt.state.available("split-column"));
+    w.run("split-column");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.splitting.is_none());
+    assert_eq!(
+        w.rt.state.project().tables[2].sheet.input(A2),
+        "Alice Smith"
+    );
+}
+
+#[test]
+fn split_column_refuses_size_limits_waiting_cuts_and_pivots() {
+    let mut w = Window::open();
+    duplicate_table(&mut w, serde_json::json!([["Raw"], ["A,B"]]), false);
+    w.rt.update(|s, _| s.project_mut().tables[2].cols = layout::MAX_TABLE_COLS);
+    w.run("split-column");
+    split_message(
+        &mut w,
+        "This table or canvas has no room for that many new columns.",
+    );
+    w.rt.click("split-apply");
+    assert_eq!(w.rt.state.project().tables[2].cols, layout::MAX_TABLE_COLS);
+    w.press(Key::Escape);
+    w.shortcut('x');
+    w.run("split-column");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.splitting.is_none());
+    assert!(w.rt.state.clip.is_some());
+    let mut w = Window::open();
+    w.run("add-pivot");
+    w.rt.update(|s, tx| s.jump_table(2, tx));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("split-column"));
+    w.run("split-column");
+    assert!(w.rt.state.notice.is_some() && w.rt.state.splitting.is_none());
+}
+
 fn duplicate_table(w: &mut Window, rows: serde_json::Value, footer: bool) {
     w.agent(
         "create_table",

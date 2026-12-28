@@ -141,6 +141,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Delete Rows", "delete-rows", ""),
             Do("Delete Columns", "delete-cols", ""),
             Do("Delete Duplicate Rows…", "delete-duplicates", ""),
+            Do("Split Column…", "split-column", ""),
             Do("Fit Selected Columns", "fit-columns", ""),
             Do("Fit Selected Rows", "fit-rows", ""),
             Do("Distribute Columns Evenly", "even-cols", ""),
@@ -853,6 +854,13 @@ impl Canvas {
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" | "script-run" | "script-stop" => false,
+            "split-column" => {
+                cells
+                    && p.range().cols() == 1
+                    && !self.is_typing()
+                    && self.renaming.is_none()
+                    && !(p.tables[p.active.0].header_col && p.range().min.col == 0)
+            }
             "paste-transposed" | "paste-formats" => {
                 cells
                     && !self.is_typing()
@@ -981,6 +989,7 @@ impl Canvas {
             "script-stop" => self.stop_script(tx),
             "autocomplete" => self.toggle_completion(tx),
             "delete-duplicates" => self.show_duplicates(tx),
+            "split-column" => self.show_split(tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),
             "paste-formats" => self.paste_special(super::clipboard::Paste::Formats, tx),

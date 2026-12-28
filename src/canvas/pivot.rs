@@ -1733,6 +1733,9 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     date text checkbox rating choices fraction numerals custom-format more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
+    if id == "split-column" {
+        return true;
+    }
     if id == "delete-duplicates" {
         return true;
     }

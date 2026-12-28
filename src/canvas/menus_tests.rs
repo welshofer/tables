@@ -3,6 +3,48 @@ use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 #[test]
+fn numeral_system_formats_copy_undo_and_reopen_without_changing_values() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("255\n");
+    w.rt.click("table-0-B2");
+    w.choose("numerals");
+    w.rt.click("inspector-toggle");
+    w.rt.click("numeral-base");
+    w.pick("radix:base:16");
+    w.rt.click("numeral-places");
+    w.pick("radix:places:4");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "00FF");
+    w.rt.click("table-0-B2");
+    w.keys("-10\n");
+    w.rt.click("table-0-B2");
+    w.rt.click("numeral-negative");
+    w.pick("radix:negative:twos");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "FFF6");
+    assert!(!w.enabled("more-decimals"));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(0, B2), "-000A");
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    w.shortcut('c');
+    w.rt.click("table-0-D2");
+    w.shortcut('v');
+    w.rt.click("table-0-C2");
+    w.choose("auto");
+    w.keys("=B2*2\n");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, B2), Value::Num(-10.0));
+    assert_eq!(p.results.display(0, B2), "FFF6");
+    assert_eq!(p.results.display(0, Pos::new(3, 1)), "FFF6");
+    assert_eq!(p.results.value(0, Pos::new(2, 1)), Value::Num(-20.0));
+    assert_eq!(p.results.display(0, Pos::new(2, 1)), "FFEC");
+}
+
+#[test]
 fn fixed_fraction_styles_keep_halfway_rounding_after_subtraction() {
     let mut s = Canvas::new();
     let tx = &mut Tx::default();

@@ -11,6 +11,7 @@ pub mod functions;
 mod indirection;
 mod maths;
 mod money;
+pub mod numeral;
 pub mod parse;
 pub mod pattern;
 pub mod refs;

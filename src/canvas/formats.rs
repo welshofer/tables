@@ -12,8 +12,7 @@ pub(super) type DecimalCache = ((usize, Pos), Option<Pos>, Option<Pos>);
 impl Project {
     pub(super) fn decimal_cell(&self) -> Option<Pos> {
         let (i, active) = self.active;
-        let eligible =
-            |pos| self.tables[i].visible(pos) && !fractional(self.results.format(i, pos));
+        let eligible = |pos| self.tables[i].visible(pos) && decimal(self.results.format(i, pos));
         let numeric = |pos| {
             eligible(pos)
                 && matches!(self.results.value(i, pos), Value::Num(_))
@@ -115,6 +114,10 @@ pub(super) fn fractional(format: Format) -> bool {
     matches!(format, Format::Custom(own) if own.fraction())
 }
 
+pub(super) fn decimal(format: Format) -> bool {
+    !fractional(format) && crate::engine::numeral::Numeral::of(format).is_none()
+}
+
 pub(super) fn scientific(format: Format) -> bool {
     matches!(format, Format::Custom(own) if own.scientific())
 }
@@ -145,6 +148,9 @@ pub(super) fn menu(s: &Canvas) -> PopupMenu {
 
 /// The varieties of a format, if it has any.
 fn varieties(format: Format) -> Option<&'static [Row]> {
+    if crate::engine::numeral::Numeral::of(format).is_some() {
+        return None;
+    }
     if fractional(format) {
         return Some(FRACTIONS);
     }

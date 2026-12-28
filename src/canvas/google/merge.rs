@@ -155,6 +155,9 @@ pub(super) fn words(text: &str) -> bool {
 /// The number format as Google holds it. There a format always has a number of decimals, where
 /// here it can be left to each value.
 pub(super) fn number(content: &Content) -> (Format, Option<u8>) {
+    if crate::engine::numeral::Numeral::of(content.1.format).is_some() {
+        return (Format::Auto, None);
+    }
     // Google has no apostrophe for text like '007. It comes back with the Text format, which
     // makes no difference to words.
     let format = match (content.1.format, content.0.strip_prefix('\'')) {
@@ -210,10 +213,12 @@ pub(super) fn control(content: &Content) -> Option<Format> {
 
 /// Whether Google would hold the same cell for both.
 pub(super) fn alike(a: &Content, b: &Content) -> bool {
-    let stars = [a, b].iter().any(|c| c.1.format == Format::Rating);
+    let local = [a, b].iter().any(|c| {
+        c.1.format == Format::Rating || crate::engine::numeral::Numeral::of(c.1.format).is_some()
+    });
     let format = match (control(a), control(b)) {
-        // Stars are only here, and leave the format there alone. An empty cell shows none.
-        (None, None) => stars || (a.0.is_empty() && b.0.is_empty()) || number(a) == number(b),
+        // Local-only formats leave the format there alone. An empty cell shows none.
+        (None, None) => local || (a.0.is_empty() && b.0.is_empty()) || number(a) == number(b),
         (a, b) => a == b,
     };
     a == b || (meaning(a) == meaning(b) && format && changed(&a.1, &b.1).next().is_none())
@@ -260,10 +265,11 @@ fn merge(
         }
         let take = theirs && !mine;
         let mut clash = mine && theirs && !same(h, g);
-        // Stars are only here. A value brings along how it is shown, unless that was changed here.
-        let stars = h.1.format == Format::Rating;
+        // Local-only formats stay unless Google brings a different kind of value.
+        let local = h.1.format == Format::Rating
+            || crate::engine::numeral::Numeral::of(h.1.format).is_some();
         let (format, decimals) = raw(match take {
-            _ if stars => {
+            _ if local => {
                 // They stay as long as Google holds a number to rate, and nothing to click.
                 let stay = control(g).is_none() && (!take || rates(g));
                 if stay { h } else { g }

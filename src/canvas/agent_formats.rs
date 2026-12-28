@@ -19,7 +19,10 @@ pub(super) fn tool() -> Json {
     let mut fields = json!({
         "table": {"type": "string", "description": "Table id or name from list_canvases."},
         "range": {"type": ["string", "array"], "items": {"type": "string"}, "description": "A range such as B2:D5 or B:B, or several ranges as one undo step. Hidden cells are left alone."},
-        "format": {"oneOf": [{"enum": ["Auto", "Automatic", "Number", "Currency", "Percent", "Date", "Time", "Duration", "Text", "Plain Text"]}, {"type": "object", "properties": {"Custom": {"type": "string"}}, "required": ["Custom"], "additionalProperties": false}], "description": "A number or text Style format from read_table, or a friendly format name. Checkbox, Star Rating and Pop-Up Menu cannot be set; existing controls keep their format."},
+        "format": {"oneOf": [{"enum": ["Auto", "Automatic", "Number", "Currency", "Percent", "Date", "Time", "Duration", "Text", "Plain Text", "Numeral System"]}, {"type": "object", "properties": {"Custom": {"type": "string"}}, "required": ["Custom"], "additionalProperties": false}], "description": "A number or text Style format from read_table, or a friendly format name. Checkbox, Star Rating and Pop-Up Menu cannot be set; existing controls keep their format."},
+        "base": {"type": "integer", "minimum": 2, "maximum": 36, "description": "Base for Numeral System. Default: 2."},
+        "places": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Minimum places for Numeral System. Default: 0."},
+        "negative": {"enum": ["Minus Sign", "Two’s Complement"], "description": "Negative numbers in Numeral System. Two’s Complement requires base 2, 8 or 16."},
         "currency": {"enum": CURRENCIES, "description": "Code when format is Currency. Default: USD."},
         "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10, "description": "Null uses the format’s decimals."},
         "size": {"type": ["integer", "null"], "minimum": 6, "maximum": 96, "description": "Text size in points; null uses the usual size."},
@@ -54,6 +57,12 @@ struct Look {
     #[serde(default, deserialize_with = "given")]
     format: Option<Json>,
     currency: Option<String>,
+    #[serde(default, deserialize_with = "given")]
+    base: Option<u8>,
+    #[serde(default, deserialize_with = "given")]
+    places: Option<u8>,
+    #[serde(default, deserialize_with = "given")]
+    negative: Option<String>,
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
@@ -128,6 +137,18 @@ fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
 
 impl Look {
     fn prepare(self) -> Result<impl Fn(&mut Style), String> {
+        let numeral = self.format.as_ref().and_then(Json::as_str) == Some("Numeral System");
+        if !numeral && (self.base.is_some() || self.places.is_some() || self.negative.is_some()) {
+            return Err("Use Numeral System with a base, places or negative number style.".into());
+        }
+        if numeral && self.decimals.is_some() {
+            return Err("Use places instead of decimals with Numeral System.".into());
+        }
+        let negative = match self.negative.as_deref() {
+            None | Some("Minus Sign") => false,
+            Some("Two’s Complement") => true,
+            _ => return Err("Choose Minus Sign or Two’s Complement.".into()),
+        };
         if self.currency.is_some()
             && self.format.as_ref().and_then(Json::as_str) != Some("Currency")
         {
@@ -135,8 +156,25 @@ impl Look {
         }
         let format = self
             .format
-            .map(|f| format(f, self.currency.as_deref()))
+            .map(|f| {
+                if numeral {
+                    crate::engine::numeral::Numeral::new(
+                        self.base.unwrap_or(2),
+                        self.places.unwrap_or(0),
+                        negative,
+                    )
+                    .map(|n| n.format())
+                    .map_err(str::to_owned)
+                } else {
+                    format(f, self.currency.as_deref())
+                }
+            })
             .transpose()?;
+        if format.is_some_and(|f| crate::engine::numeral::Numeral::of(f).is_some())
+            && self.decimals.is_some_and(|d| d.is_some())
+        {
+            return Err("Use places instead of decimals with Numeral System.".into());
+        }
         Ok(move |st: &mut Style| {
             let previous = st.format;
             if self.clear {
@@ -147,6 +185,9 @@ impl Look {
             }
             if let Some(f) = format {
                 st.format = f;
+                if crate::engine::numeral::Numeral::of(f).is_some() {
+                    st.decimals = None;
+                }
             }
             st.bold = self.bold.unwrap_or(st.bold);
             st.italic = self.italic.unwrap_or(st.italic);
@@ -194,6 +235,17 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
         }
         let mut after = cell.style;
         change(&mut after);
+        let effective = if changing_format {
+            after.format
+        } else {
+            s.projects[p].results.format(i, at)
+        };
+        if crate::engine::numeral::Numeral::of(effective).is_some()
+            && after.decimals.is_some()
+            && after.decimals != cell.style.decimals
+        {
+            return Err("Use places instead of decimals with Numeral System.".into());
+        }
         if after.format == Format::Text
             && cell.style.format != Format::Text
             && (cell.is_formula()

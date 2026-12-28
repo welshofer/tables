@@ -1,5 +1,38 @@
 use super::*;
 
+#[test]
+fn numeral_system_formats_support_tab_and_space_with_keyboard_navigation_off() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    let active = w.rt.state.project().active;
+    w.run("numerals");
+    w.press(Key::Function(6));
+    let mut visited = Vec::new();
+    for _ in 0..45 {
+        w.press(Key::Tab);
+        let Some(key) = focused(&w) else { break };
+        let choice = match key.as_str() {
+            "numeral-base" => "radix:base:16",
+            "numeral-places" => "radix:places:4",
+            "numeral-negative" => "radix:negative:twos",
+            _ => continue,
+        };
+        visited.push(key);
+        w.keys(" ");
+        w.pick(choice);
+        if visited.len() == 3 {
+            break;
+        }
+    }
+    assert_eq!(
+        visited,
+        ["numeral-base", "numeral-places", "numeral-negative"]
+    );
+    assert_eq!(w.rt.state.project().active, active);
+    assert_eq!(w.rt.state.project().results.display(0, B2), "12C0");
+}
+
 impl Window {
     fn arrow(&mut self, key: Key, cmd: bool, shift: bool) {
         let mut ev: rune::KeyEvent = key.into();

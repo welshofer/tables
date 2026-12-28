@@ -77,7 +77,7 @@ fn radix(name: &str) -> Option<u32> {
     }
 }
 
-fn base(mut n: u64, radix: u32, places: usize) -> String {
+pub(super) fn base(mut n: u64, radix: u32, places: usize) -> String {
     let mut digits = vec![];
     loop {
         digits.push(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(n % radix as u64) as usize]);

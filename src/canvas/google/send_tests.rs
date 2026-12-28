@@ -7,6 +7,48 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[test]
+fn numeral_system_formats_stay_local_while_google_values_and_looks_update() {
+    let mut source = tab(0, "Sales", &[&["255", "-10", "=A1"]]);
+    source["data"][0]["rowData"][0]["values"][0]["userEnteredFormat"]["numberFormat"] =
+        json!({"type":"NUMBER","pattern":"0000"});
+    let (mut s, mut google) = Canvas::linked(&[source]);
+    let format = crate::engine::numeral::Numeral::new(16, 4, true)
+        .unwrap()
+        .format();
+    s.project_mut().tables[0]
+        .sheet
+        .restyle(Rect::new(Pos::new(0, 0), Pos::new(1, 0)), |st| {
+            st.format = format
+        });
+    s.project_mut().recalculate();
+    s.project_mut().active = (0, Pos::new(0, 0));
+    s.format("bold", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(1, 0));
+    assert_eq!(
+        google.cell(0, 0, 0)["userEnteredFormat"]["numberFormat"]["pattern"],
+        "0000"
+    );
+    google.types(0, 0, 0, 256.0);
+    google.cell(0, 1, 0)["userEnteredFormat"]["textFormat"]["bold"] = true.into();
+    s.google_merge(
+        &book(google.version, &google.sheets),
+        None,
+        &mut Tx::default(),
+    )
+    .unwrap();
+    let p = s.project();
+    assert_eq!(
+        p.results.value(0, Pos::new(0, 0)),
+        crate::engine::Value::Num(256.0)
+    );
+    assert_eq!(p.results.display(0, Pos::new(0, 0)), "0100");
+    assert_eq!(p.results.display(0, Pos::new(1, 0)), "FFF6");
+    assert_eq!(p.results.display(0, Pos::new(2, 0)), "0100");
+    assert!(p.tables[0].sheet.style(Pos::new(1, 0)).bold);
+    assert_eq!(s.sends(&mut google), done(0, 0));
+}
+
+#[test]
 fn fixed_fraction_styles_send_the_same_denominator_and_value() {
     let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["16.15", "1.75"]])]);
     for (col, pattern, shown) in [(0, "# ?/10", "16 2/10"), (1, "# ?/16", "1 12/16")] {

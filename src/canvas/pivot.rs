@@ -1440,7 +1440,7 @@ const CHANGES: &str = "paste-values delete clear cut paste function note delete-
     row-below col-left col-right delete-rows delete-cols hide-rows hide-cols fill-down fill-right \
     filter-more header header-col footer highlight paste-style clear-style bold italic underline \
     strike bigger smaller left center right top middle bottom wrap auto number currency percent \
-    date text checkbox rating choices fraction more-decimals fewer-decimals";
+    date text checkbox rating choices fraction numerals more-decimals fewer-decimals";
 
 pub(super) fn changes_cells(id: &str) -> bool {
     if id == "transpose-table" {
@@ -1450,9 +1450,16 @@ pub(super) fn changes_cells(id: &str) -> bool {
         return true;
     }
     CHANGES.split(' ').any(|change| change == id)
-        || ["size:", "pattern:", "filter:", "filter-more:", "sort-"]
-            .iter()
-            .any(|group| id.starts_with(group))
+        || [
+            "size:",
+            "pattern:",
+            "radix:",
+            "filter:",
+            "filter-more:",
+            "sort-",
+        ]
+        .iter()
+        .any(|group| id.starts_with(group))
 }
 
 impl Canvas {

@@ -1,5 +1,5 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
-use super::{Canvas, charts, controls, formats, organize, pivot, table_controls, view};
+use super::{Canvas, charts, controls, formats, numerals, organize, pivot, table_controls, view};
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -255,6 +255,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("checkbox", "Checkbox", Format::Checkbox),
         ("rating", "Rating", Format::Rating),
         ("fraction", "Fraction", Format::Number),
+        ("numerals", "Numeral", Format::Number),
     ];
     let menu = match style.format {
         Format::Menu(own) => Some(own),
@@ -263,7 +264,12 @@ fn cells(s: &Canvas, t: &Theme) -> El {
     let options = formats.iter().map(|&(id, name, f)| {
         let on = match id {
             "fraction" => formats::fractional(current),
-            _ => f == current.kind() && !formats::fractional(current),
+            "numerals" => crate::engine::numeral::Numeral::of(current).is_some(),
+            _ => {
+                f == current.kind()
+                    && !formats::fractional(current)
+                    && crate::engine::numeral::Numeral::of(current).is_none()
+            }
         };
         (id, name, menu.is_none() && on)
     });
@@ -306,6 +312,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(section("Data format"))
         .children(options)
         .children(formats::style(current, t))
+        .children(numerals::panel(current, t))
         .children(menu.map(|own| controls::list(s, own, t)))
         .child(
             row()

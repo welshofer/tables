@@ -363,6 +363,49 @@ fn mcp_mc1_hides_shows_only_requested_ranges_and_waits_for_drags() {
 }
 
 #[test]
+fn numeral_system_formats_validate_agent_options_and_keep_numeric_replies() {
+    let mut w = Window::open();
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[35]]}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table":"Revenue","range":"B2","format":"Numeral System","base":36,"places":3}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "00Z");
+    let before = w.rt.state.project().tables[0].sheet.style(B2);
+    for fields in [
+        json!({"format":"Number","base":16}),
+        json!({"format":"Numeral System","base":1}),
+        json!({"format":"Numeral System","places":65}),
+        json!({"format":"Numeral System","base":3,"negative":"Two’s Complement"}),
+        json!({"format":"Numeral System","decimals":2}),
+        json!({"format":{"Custom":"[base:16:4:minus]0"},"decimals":2}),
+        json!({"decimals":2}),
+        json!({"format":"Numeral System","base":null}),
+        json!({"format":"Numeral System","places":null}),
+    ] {
+        let mut args = json!({"table":"Revenue","range":"B2"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(w.agent("format_cells", args).is_err());
+        assert_eq!(w.rt.state.project().tables[0].sheet.style(B2), before);
+    }
+    let read = w
+        .agent(
+            "read_table",
+            json!({"table":"Revenue","range":"B2","plain":true,"styles":true}),
+        )
+        .unwrap();
+    assert_eq!(read["rows"], json!([[35]]));
+    assert!(read.to_string().contains("[base:36:3:minus]0"));
+}
+
+#[test]
 fn mcp_f1_controls_are_not_offered_and_existing_controls_keep_their_format() {
     let mut w = Window::open();
     let before = w.rt.state.project().tables[0].clone();

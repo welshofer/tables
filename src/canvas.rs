@@ -32,6 +32,7 @@ mod menus;
 mod moving;
 mod names;
 mod notes;
+mod numerals;
 mod object_keys;
 mod objects;
 mod organize;

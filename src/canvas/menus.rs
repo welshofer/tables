@@ -182,6 +182,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Automatic Format", "auto", ""),
             More("Number", formats::NUMBERS),
             More("Fraction", formats::FRACTIONS),
+            Do("Numeral System", "numerals", ""),
             More("Currency", formats::MONEY),
             Do("Percent", "percent", ""),
             More("Date and Time", formats::DATES),
@@ -638,6 +639,9 @@ impl Canvas {
             "checkbox" => format(Format::Checkbox),
             "rating" => format(Format::Rating),
             "fraction" => Some(cells && formats::is(p.results.format(i, pos), id)),
+            "numerals" => Some(
+                cells && crate::engine::numeral::Numeral::of(p.results.format(i, pos)).is_some(),
+            ),
             "choices" => Some(cells && menu),
             #[cfg(target_os = "macos")]
             _ if live(id).is_some() => {
@@ -933,6 +937,8 @@ impl Canvas {
             "zoom-reset" => self.zoom(Zoom::Actual, tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
+            "numerals" => self.numeral(id, tx),
+            _ if id.starts_with("radix:") => self.numeral(id, tx),
             "wrap" | "top" | "middle" | "bottom" | "rating" | "fraction" => self.format(id, tx),
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),

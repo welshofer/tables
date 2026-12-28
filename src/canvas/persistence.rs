@@ -459,6 +459,17 @@ impl SavedProject {
     }
 }
 
+impl SavedProject {
+    /// As canvases were drawn before 21: tables in their order, then charts, the chosen one last.
+    fn usual_stacking(&self) -> Vec<SavedLayer> {
+        let charts = (0..self.charts.len())
+            .filter(|&i| self.chart != Some(i))
+            .chain(self.chart);
+        let tables = self.order.iter().copied().map(SavedLayer::Table);
+        tables.chain(charts.map(SavedLayer::Chart)).collect()
+    }
+}
+
 impl Workspace {
     // IDs were absent through v3. Never regenerate an ID lost from a v4 file,
     // or infer a connection from a canvas or tab title.
@@ -487,18 +498,9 @@ impl Workspace {
             }
         }
         for p in self.projects.iter_mut().chain(&mut self.deleted) {
-            p.stacking = p
-                .order
-                .iter()
-                .copied()
-                .map(SavedLayer::Table)
-                .chain(
-                    (0..p.charts.len())
-                        .filter(|&i| p.chart != Some(i))
-                        .chain(p.chart)
-                        .map(SavedLayer::Chart),
-                )
-                .collect();
+            if p.stacking.is_empty() {
+                p.stacking = p.usual_stacking();
+            }
             if self.version < 6 {
                 p.move_to_corner();
             }

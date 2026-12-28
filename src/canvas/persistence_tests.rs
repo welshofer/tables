@@ -300,6 +300,11 @@ fn object_layers_reopen_duplicate_and_migrate_older_order() {
     let mut json: serde_json::Value =
         serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap();
     json["version"] = (persistence::VERSION - 1).into();
+    fs::write(file.path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.layer_order().last(), Some(&Layer::Table(p.tables[0].id)));
+    drop(w);
     for p in json["projects"].as_array_mut().unwrap() {
         p.as_object_mut().unwrap().remove("stacking");
     }
@@ -858,6 +863,7 @@ fn previous_workspace_format_loads_and_invalid_chart_sources_are_rejected() {
     let project = json["projects"][0].as_object_mut().unwrap();
     project.remove("charts");
     project.remove("chart");
+    project.remove("stacking");
     for table in project["tables"].as_array_mut().unwrap() {
         let obj = table.as_object_mut().unwrap();
         obj.remove("filter");

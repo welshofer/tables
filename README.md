@@ -332,7 +332,7 @@ Equal samples have exactly zero variance and standard deviation, including decim
 
 Double-click the Revenue title or click its pencil. Rename it to **Net sales** and press Return. Summary B2 updates to `=SUM('Net sales'::B2:B5)` and keeps the same value. Table names are unique within a canvas, ignoring case. Formulas refer to tables on the same canvas.
 
-Canvas supports up to 100 columns and 2,000 rows per table, with a combined limit of 702 columns. Imports trim trailing unused rows and columns and reject grid responses over 32 MiB. The internal workbook container reader checks stored and compressed ZIP entries in memory, including checksums and limits on file counts, expansion and total size; it never extracts files. `COLUMN()` is unavailable because the temporary calculation sheet uses different column numbers. Run `cargo test --locked canvas` for the interaction and calculation tests.
+Canvas supports up to 100 columns and 2,000 rows per table, with a combined limit of 702 columns. Imports trim trailing unused rows and columns and reject grid responses over 32 MiB. The internal workbook container reader checks stored and compressed ZIP entries in memory, including checksums and limits on file counts, expansion and total size; it never extracts files. Its XML reader preserves text and checks document size, depth and attributes without reading external entities. `COLUMN()` is unavailable because the temporary calculation sheet uses different column numbers. Run `cargo test --locked canvas` for the interaction and calculation tests.
 
 ### Agents
 

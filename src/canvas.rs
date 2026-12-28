@@ -64,6 +64,8 @@ mod transpose;
 mod view;
 mod xlsx;
 #[cfg(test)]
+mod xml;
+#[cfg(test)]
 mod zipped;
 
 #[cfg(unix)]

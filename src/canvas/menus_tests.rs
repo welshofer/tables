@@ -3,6 +3,131 @@ use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 #[test]
+fn compact_cell_inspector_chooses_formats_and_only_their_settings() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.click("inspector-toggle");
+    w.rt.click("data-format");
+    assert!(w.popup().find("currency").unwrap().is_checked());
+    w.pick("currency");
+    w.rt.click("thousands-separator");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "$4800.00");
+    w.rt.click("table-0-C2");
+    w.keys("1900 €\n");
+    w.rt.click("table-0-C2");
+    w.rt.click("table-0-D2");
+    w.keys("123\n");
+    w.rt.click("table-0-D2");
+    w.choose("custom-format");
+    w.keys("\"INV\"00000\n");
+    w.drag(w.at("table-0-B2"), w.at("table-0-D2"));
+    w.rt.click("thousands-separator");
+    assert_eq!(
+        w.rt.state.project().results.display(0, Pos::new(3, 1)),
+        "INV00123"
+    );
+    w.rt.click("thousands-separator");
+    assert_eq!(
+        w.rt.state.project().results.display(0, Pos::new(2, 1)),
+        "1900.00 €"
+    );
+    w.rt.click("table-0-C2");
+    w.rt.click("data-format");
+    assert!(w.popup().find("currency").unwrap().is_checked());
+    w.dismiss_popup();
+    w.rt.click("table-0-B2");
+    w.rt.click("data-format");
+    w.pick("number");
+    w.rt.click("thousands-separator");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "4800");
+    for (id, settings, absent) in [
+        ("fraction", "format-style", "more-decimals"),
+        ("numerals", "numeral-base", "format-style"),
+        ("date", "format-style", "numeral-base"),
+        ("pattern:0.00E+00", "more-decimals", "format-style"),
+    ] {
+        w.rt.click("data-format");
+        w.pick(id);
+        assert!(w.rt.find(settings).is_some(), "{id}");
+        assert!(w.rt.find(absent).is_none(), "{id}");
+        w.rt.click("data-format");
+        assert!(w.popup().find(id).unwrap().is_checked());
+        w.dismiss_popup();
+    }
+    w.choose("percent");
+    w.choose("more-decimals");
+    w.rt.click("thousands-separator");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "480000.0%");
+    w.keys("Open\n");
+    w.rt.click("table-0-B2");
+    w.rt.click("data-format");
+    w.pick("choices");
+    assert!(w.rt.find("more-decimals").is_none());
+    w.rt.click("data-format");
+    assert!(w.popup().find("choices").unwrap().is_checked());
+    let before = w.rt.state.project().style();
+    w.rt.update(|s, _| s.project_mut().tables[0].id = uuid::Uuid::new_v4());
+    w.pick("currency");
+    assert_eq!(w.rt.state.project().style(), before);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The selection changed. Choose the format again.")
+    );
+}
+
+#[test]
+fn compact_cell_inspector_keeps_swatches_keyboard_and_alignment_in_both_themes() {
+    for dark in [false, true] {
+        let mut w = Window {
+            rt: build().headless_runtime((1100.0, 700.0), Env::new(dark, 1.0)),
+        };
+        w.rt.frame(FRAME);
+        w.rt.click("table-0-B2");
+        w.rt.click("inspector-toggle");
+        w.rt.click("text-default");
+        w.rt.click("fill-default");
+        let tree = w.rt.accessibility_tree();
+        for label in ["Data Format: Currency", "Align Top", "Wrap Text"] {
+            assert!(
+                tree.nodes.iter().any(|(_, n)| n.label() == Some(label)),
+                "{label}"
+            );
+        }
+        w.rt.set_full_keyboard_access(false);
+        w.rt.click("table-0-B2");
+        w.press(Key::Function(6));
+        for _ in 0..50 {
+            w.press(Key::Tab);
+            if w.rt
+                .elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == Some("data-format"))
+            {
+                break;
+            }
+        }
+        w.keys(" ");
+        w.pick("number");
+        w.rt.click("cell-center");
+        w.rt.click("top");
+        w.rt.click("wrap");
+        let style = w.rt.state.project().style();
+        assert_eq!(style.align, Some(crate::engine::HAlign::Center));
+        assert_eq!(style.valign, Some(crate::engine::VAlign::Top));
+        assert!(style.wrap);
+        w.shortcut('z');
+        assert!(!w.rt.state.project().style().wrap);
+        w.rt.update(|_, tx| tx.focus("wrap", true));
+        w.keys(" ");
+        assert!(w.rt.state.project().style().wrap);
+        assert_eq!(
+            w.rt.state.project().results.value(0, B2),
+            Value::Num(4800.0)
+        );
+    }
+}
+
+#[test]
 fn custom_number_formats_leave_untouched_text_and_keep_automatic_precision() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");
@@ -1149,7 +1274,8 @@ fn scientific_and_fraction_formats_work_from_the_menu_and_inspector() {
     w.choose("fewer-decimals");
     assert_eq!(w.rt.state.project().results.display(0, B2), "1.2E+04");
     w.rt.click("inspector-toggle");
-    w.rt.click("fraction");
+    w.rt.click("data-format");
+    w.pick("fraction");
     assert_eq!(w.rt.state.project().results.display(0, B2), "12345");
     assert!(!w.enabled("more-decimals"));
     assert!(!w.item("fewer-decimals").is_enabled());

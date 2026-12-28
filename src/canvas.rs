@@ -19,6 +19,7 @@ mod completion_match;
 mod continued;
 mod controls;
 mod custom_formats;
+mod data_formats;
 mod dimensions;
 mod duplicates;
 mod files;

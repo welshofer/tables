@@ -130,6 +130,50 @@ impl Pattern {
         }
         Self::new(&out)
     }
+
+    pub fn with_grouping(self, on: bool) -> Self {
+        let mut out = String::new();
+        let (mut quoted, mut waits) = (false, true);
+        let mut chars = self.0.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    quoted = !quoted;
+                    out.push(c);
+                }
+                '\\' | '_' | '*' if !quoted => {
+                    out.push(c);
+                    out.extend(chars.next());
+                }
+                '[' if !quoted => {
+                    out.push(c);
+                    out.extend(chars.by_ref().take_while(|c| *c != ']').chain([']']));
+                }
+                ';' if !quoted => {
+                    waits = true;
+                    out.push(c);
+                }
+                '0' | '#' | '?' if !quoted && waits => {
+                    let mut whole = c.to_string();
+                    while let Some(c) = chars.next_if(|c| "0#?,".contains(*c)) {
+                        whole.push(c);
+                    }
+                    let commas = whole.chars().rev().take_while(|c| *c == ',').count();
+                    whole.truncate(whole.len() - commas);
+                    let whole = whole.replace(',', "");
+                    let whole = whole.trim_start_matches('#');
+                    if on {
+                        out.push_str("#,##");
+                    }
+                    out.push_str(if whole.is_empty() { "#" } else { whole });
+                    out.extend(std::iter::repeat_n(',', commas));
+                    waits = false;
+                }
+                _ => out.push(c),
+            }
+        }
+        Self::new(&out)
+    }
 }
 
 impl Serialize for Pattern {
@@ -493,6 +537,9 @@ fn number(n: f64, signs: &[Sign]) -> String {
         .trim_end_matches('0')
         .len()
         .max(asked.map_or(0, |(i, _)| i + 1));
+    let hide_point = kept == 0
+        && frac.iter().any(|s| *s == ('#', false))
+        && !frac.iter().any(|s| *s == ('?', false));
     let mut at = 0;
     for (i, sign) in frac.iter().enumerate() {
         if place(sign) {
@@ -502,7 +549,7 @@ fn number(n: f64, signs: &[Sign]) -> String {
                 None => {}
             }
             at += 1;
-        } else if !hidden(frac, i) {
+        } else if !hidden(frac, i) && !(hide_point && *sign == ('.', false)) {
             out.push(sign.0);
         }
     }

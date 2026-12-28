@@ -95,6 +95,7 @@ impl Canvas {
             self.restyle_selection(
                 |style, _| {
                     style.format = format;
+                    style.control = None;
                     style.decimals = None;
                 },
                 tx,

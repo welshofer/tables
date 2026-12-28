@@ -1313,7 +1313,8 @@ fn a_blank_resized_table_keeps_its_dimensions_and_styling() {
     w.drag((x, y), (x + 104.0, y + view::CELL_H));
     w.rt.click("table-2-E7");
     w.rt.click("inspector-toggle");
-    w.rt.click("currency");
+    w.rt.click("data-format");
+    w.pick("currency");
     w.rt.click("text-Red");
     w.reveal_control("fill-Blue");
     w.rt.click("fill-Blue");

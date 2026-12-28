@@ -8,7 +8,7 @@ use super::layout::{Arrange, Zoom};
 use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
 use crate::engine::{Format, HAlign, Pos, VAlign};
 use crate::quick::Action;
-use rune::{AppHandle, LiveRegion, MenuItem, PopupItem, PopupMenu, Tx};
+use rune::{AppHandle, MenuItem, PopupItem, PopupMenu, Tx};
 use uuid::Uuid;
 
 #[derive(PartialEq)]
@@ -278,7 +278,13 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Stop", "script-stop", ""),
         ],
     ),
-    ("Help", &[Do("Tables Canvas Help", "help", "")]),
+    (
+        "Help",
+        &[
+            Do("Tables Canvas Help", "help", ""),
+            Do("Recent Notices…", "notices", ""),
+        ],
+    ),
 ];
 const HELP: &str = "https://github.com/welshofer/tables#using-canvas";
 
@@ -407,9 +413,7 @@ impl Canvas {
         if *target == self.command_target() {
             return true;
         }
-        let message = "The selection changed. Choose the command again.";
-        self.notice = Some(message);
-        tx.announce(message, LiveRegion::Assertive);
+        self.refuse("The selection changed. Choose the command again.", tx);
         false
     }
 
@@ -785,6 +789,9 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
+        if self.notices.panel.is_some() {
+            return false;
+        }
         if id.starts_with("script-") && (self.pressing || self.panning) {
             return false;
         }
@@ -826,6 +833,7 @@ impl Canvas {
             return false;
         }
         match id {
+            "notices" => !self.notices.recent.is_empty(),
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" | "script-run" | "script-stop" => false,
@@ -908,8 +916,7 @@ impl Canvas {
             let reason = self.project().restructuring(id).err();
             let message =
                 reason.unwrap_or("This action isn’t available for the current selection.");
-            self.notice = Some(message);
-            tx.announce(message, LiveRegion::Assertive);
+            self.refuse(message, tx);
             return false;
         }
         true
@@ -1037,6 +1044,7 @@ impl Canvas {
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
             "numerals" => self.numeral(id, tx),
             _ if id.starts_with("radix:") => self.numeral(id, tx),
+            "notices" => self.recent_notices(tx),
             "wrap" | "top" | "middle" | "bottom" | "rating" | "fraction" => self.format(id, tx),
             "checkbox" => self.add_checkboxes(tx),
             "choices" => self.add_choices(tx),

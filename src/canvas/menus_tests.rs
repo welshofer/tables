@@ -706,6 +706,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "script-stop"
                             | "paste-transposed"
                             | "paste-formats"
+                            | "notices"
                     )
             })
             .cloned()
@@ -719,6 +720,9 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
             } else {
                 &mut w
             };
+            if id == "notices" && w.enabled("copy-style") {
+                w.choose("copy-style");
+            }
             if matches!(
                 id.as_str(),
                 "script-edit" | "script-copy" | "script-run" | "script-stop"

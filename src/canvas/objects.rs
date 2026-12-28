@@ -437,8 +437,7 @@ impl Canvas {
                 .filter_map(|id| s.projects[p].tables.iter().position(|t| t.id == *id))
                 .collect();
             if tables.len() != selected.len() {
-                s.notice = Some("A selected table isn’t there any more.");
-                tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                s.refuse("A selected table isn’t there any more.", tx);
                 return;
             }
             if p != s.current {

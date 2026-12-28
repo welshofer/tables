@@ -868,12 +868,13 @@ impl Canvas {
         let _ = self.ranging.take_if(|d| d.at(p).is_none());
         let made_way = self.record();
         let moved = self.say_selection(tx);
+        let noticed = self.observe_notice(tx);
         self.refresh_menus();
         #[cfg(target_os = "macos")]
         self.live_start();
         let hushed = self.hush(clock, tx);
         let released = self.release_sidebar(clock, tx);
-        self.autosave(clock, tx) || hushed || moved || made_way || released || scripted
+        self.autosave(clock, tx) || hushed || moved || made_way || released || scripted || noticed
     }
 
     fn autosave(&mut self, clock: f64, tx: &mut Tx) -> bool {

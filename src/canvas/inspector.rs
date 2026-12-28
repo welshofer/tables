@@ -87,8 +87,7 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool
                 if let Some(id) = id {
                     let p = s.project();
                     if target != (p.id, p.tables[p.active.0].id, p.range()) {
-                        s.notice = Some("The selection changed. Choose the format again.");
-                        tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);
+                        s.refuse("The selection changed. Choose the format again.", tx);
                         return;
                     }
                     s.act(id, tx);

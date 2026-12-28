@@ -274,6 +274,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(find::bar(s, &t));
     root = root.children(super::duplicates::panel(s, &t, w, h));
     root = root.children(super::scripts::panel(s, &t, w, h));
+    root = root.children(super::notices::panel(s, &t, w, h));
     #[cfg(target_os = "macos")]
     {
         root = root.children(super::google::panel::dialog(s, &t));
@@ -378,6 +379,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         .items_center()
         .gap(12.0)
         .child(leading.grow(1.0).min_w(0.0).clip_soft(0.0))
+        .children((error.is_some() || said.is_some()).then(|| super::notices::detail_button(t)))
         .children(p.chart.map(|i| {
             let [w, h] = p.charts[i].size;
             text(format!("{w:.0} × {h:.0}"))

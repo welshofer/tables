@@ -10,7 +10,7 @@ use crate::engine::functions::{digits, median, variance};
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{ErrorKind, literal_text};
 use crate::engine::{Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Value, col_name, date};
-use rune::{LiveRegion, Tx};
+use rune::Tx;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -1449,8 +1449,7 @@ impl Canvas {
     pub(super) fn is_fixed(&mut self, tx: &mut Tx) -> bool {
         let fixed = self.project().in_pivot();
         if fixed {
-            self.notice = Some(FIXED);
-            tx.announce(FIXED, LiveRegion::Assertive);
+            self.refuse(FIXED, tx);
         }
         fixed
     }

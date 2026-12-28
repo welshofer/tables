@@ -678,8 +678,7 @@ impl Canvas {
             || self.pull.is_some()
             || !self.drag_origins.is_empty()
         {
-            self.notice = Some("Finish dragging before selecting another object.");
-            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+            self.refuse("Finish dragging before selecting another object.", tx);
             return None;
         }
         let found = self
@@ -696,8 +695,7 @@ impl Canvas {
                 j.map(|j| (i, j))
             });
         if found.is_none() {
-            self.notice = Some("This object isn’t there any more.");
-            tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+            self.refuse("This object isn’t there any more.", tx);
         }
         found
     }

@@ -4,7 +4,7 @@ use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::write_over;
 use super::{Canvas, Table, rows};
 use crate::engine::{Pos, Sheet, delimited};
-use rune::{FileDialogOptions, LiveRegion, Tx};
+use rune::{FileDialogOptions, Tx};
 use std::path::{Path, PathBuf};
 
 /// The files that can become tables, by their extension.
@@ -81,7 +81,7 @@ impl Canvas {
 
     pub(super) fn refuse(&mut self, message: &'static str, tx: &mut Tx) {
         self.notice = Some(message);
-        tx.announce(message, LiveRegion::Assertive);
+        self.observe_notice(tx);
     }
 
     pub(super) fn choose_files(&mut self, tx: &mut Tx) {

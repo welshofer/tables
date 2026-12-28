@@ -286,8 +286,7 @@ impl Canvas {
         let Some(i) = p.chart else { return };
         if let Some((table, range)) = self.chart_data {
             if !p.has_cells((table, range)) {
-                self.notice = Some("This data range isn’t there any more.");
-                tx.announce(self.notice.unwrap(), rune::LiveRegion::Assertive);
+                self.refuse("This data range isn’t there any more.", tx);
                 return;
             }
             self.reveal_cell(table, range.min);

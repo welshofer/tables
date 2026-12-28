@@ -85,7 +85,7 @@ pub(super) struct Chart {
     pub(super) position: Live<[f32; 2]>,
     pub(super) size: [f32; 2],
     pub(super) unlinked: bool,
-    /// Its own title. Without one it has the name of its table. The words of a text box.
+    /// Its own title, or the table or canvas name. The words of a text box.
     pub(super) title: Option<String>,
     /// How the words of a text box look.
     pub(super) style: Style,
@@ -295,9 +295,20 @@ impl Project {
         let named = || match (&chart.plot, chart.shape) {
             (Some(plot), _) => plot.title(),
             (None, Some(shape)) => shape.kind.title().into(),
-            (None, None) => table.map_or(chart.kind.title(), |table| &table.name).into(),
+            (None, None) => table
+                .map_or(chart.kind.title(), |_| self.chart_table_name(chart.table))
+                .into(),
         };
         chart.title.clone().unwrap_or_else(named)
+    }
+
+    fn chart_table_name(&self, i: usize) -> &str {
+        let name = &self.tables[i].name;
+        if self.tables.len() == 1 && name == "Table1" {
+            &self.name
+        } else {
+            name
+        }
     }
 
     pub(super) fn splice_charts(&mut self, target: usize, edit: Splice) {
@@ -549,7 +560,7 @@ pub(super) fn title(s: &Canvas, i: usize) -> &str {
     let chart = &p.charts[i];
     chart.title.as_deref().unwrap_or_else(|| {
         chart.shape.map_or_else(
-            || source(s, i).map_or(chart.kind.title(), |(table, _)| &p.tables[table].name),
+            || source(s, i).map_or(chart.kind.title(), |(table, _)| p.chart_table_name(table)),
             |s| s.kind.title(),
         )
     })
@@ -997,7 +1008,7 @@ pub(super) fn views_matching(
             let [w, h] = chart.size;
             let plot = s.curves_now(i);
             let functions = plot.as_ref().map(curves::Curves::title);
-            let named = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
+            let named = source.map_or(chart.kind.title(), |(table, _)| p.chart_table_name(table));
             let named = functions.as_deref().unwrap_or(named);
             let title = chart.title.as_deref().unwrap_or(named);
             let selected =

@@ -81,6 +81,7 @@ mod scripts;
 mod selection_table;
 mod settings;
 mod shapes;
+mod sharing;
 mod shortcuts;
 mod sidebar;
 mod sliders;
@@ -1446,6 +1447,10 @@ impl Canvas {
             self.act("settings", tx);
             return true;
         }
+        if ev.key == Key::Command('e') && ev.mods == (Mods::CMD | Mods::SHIFT) {
+            self.act("share", tx);
+            return true;
+        }
         if self.editing.is_some() || tx.text_focused() {
             return false;
         }
@@ -1534,7 +1539,11 @@ impl Canvas {
                 'c' | 'x' if !self.project().selected.is_empty() => self.copy_tables(c == 'x', tx),
                 'd' if !self.project().cells_selected() => self.duplicate_objects(tx),
                 'v' if ev.mods.shift && self.project().cells_selected() => self.paste_values(tx),
-                'v' if !ev.mods.shift => tx.request_paste(),
+                'v' if !ev.mods.shift => {
+                    if !self.paste_copied_blank(tx) {
+                        tx.request_paste();
+                    }
+                }
                 'b' if styled => self.format("bold", tx),
                 'i' if styled => self.format("italic", tx),
                 'u' if styled => self.format("underline", tx),

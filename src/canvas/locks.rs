@@ -12,6 +12,7 @@ fn reading(id: &str) -> bool {
     matches!(
         id,
         "new"
+            | "share"
             | "duplicate-canvas"
             | "rename-canvas"
             | "import"
@@ -40,6 +41,8 @@ fn reading(id: &str) -> bool {
             | "fit"
             | "export"
             | "export-excel"
+            | "export-canvas"
+            | "export-pdf"
             | "find-next"
             | "find-previous"
             | "find-replace"

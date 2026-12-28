@@ -69,6 +69,8 @@ fn moved_ref(mut r: crate::engine::refs::Reference, rect: Rect) -> String {
 
 pub(super) struct Clipboard {
     text: String,
+    // Empty text alone cannot identify an internal copy.
+    blank_copy: Option<Uuid>,
     project: usize,
     table: usize,
     source: (Uuid, Uuid),
@@ -451,6 +453,7 @@ impl Canvas {
             .collect();
         Clipboard {
             text: project.table_text(table, '\t'),
+            blank_copy: None,
             project: self.current,
             table,
             source: (project.id, t.id),
@@ -608,6 +611,7 @@ impl Canvas {
         }
         Some(Clipboard {
             text,
+            blank_copy: None,
             project: self.current,
             table,
             source: (project.id, project.tables[table].id),
@@ -693,13 +697,20 @@ impl Canvas {
         }
         // What was added before now has nothing to do with these cells.
         self.check_cut();
-        let Some(clip) = self.selection_clip(cut) else {
+        let Some(mut clip) = self.selection_clip(cut) else {
             return;
         };
         if system {
-            let html = self
+            let mut html = self
                 .project()
                 .table_html(clip.table, &clip.cols, &clip.rows);
+            clip.blank_copy = clip.text.is_empty().then(Uuid::new_v4);
+            if let Some(id) = clip.blank_copy {
+                html = Some(format!(
+                    "<div data-tables-copy=\"{id}\">{}</div>",
+                    html.unwrap_or_default()
+                ));
+            }
             tx.copy_text_or_html(clip.text.clone(), html);
         }
         self.clip = Some(clip);
@@ -758,6 +769,27 @@ impl Canvas {
         self.paste_special(Paste::Values, tx);
     }
 
+    pub(super) fn paste_copied_blank(&mut self, tx: &mut Tx) -> bool {
+        if !self.project().cells_selected()
+            || !self.clip.as_ref().is_some_and(|c| c.text.is_empty())
+        {
+            return false;
+        }
+        self.paste_special(Paste::Cells, tx);
+        true
+    }
+
+    fn copied_blank(&self, content: &rune::clipboard::ClipboardContent) -> bool {
+        self.clip
+            .as_ref()
+            .and_then(|c| c.blank_copy)
+            .is_some_and(|id| {
+                content
+                    .html()
+                    .is_some_and(|html| html.contains(&format!("data-tables-copy=\"{id}\"")))
+            })
+    }
+
     pub(super) fn paste_special(&mut self, kind: Paste, tx: &mut Tx) {
         if !self.cell_clipboard_active(tx) {
             return;
@@ -776,12 +808,8 @@ impl Canvas {
                 || (kind != Paste::Values && (s.pressing || s.panning))
             {
                 "The selection changed, so nothing was pasted."
-            } else if content.text().is_empty()
-                && !(kind == Paste::Formats
-                    && s.clip
-                        .as_ref()
-                        .is_some_and(|c| same_text(&c.text, content.text())))
-            {
+            } else if content.text().is_empty() && !s.copied_blank(content) {
+                s.clip = None;
                 "There’s no text to paste."
             } else {
                 return s.paste_block(content.text(), kind, tx);
@@ -791,6 +819,9 @@ impl Canvas {
     }
 
     pub(super) fn paste(&mut self, text: &str, tx: &mut Tx) {
+        if text.is_empty() && self.paste_copied_blank(tx) {
+            return;
+        }
         if self.paste_tables(text, tx) || !self.cell_clipboard_active(tx) {
             return;
         }
@@ -832,6 +863,10 @@ impl Canvas {
         }
         if formats_only && clip.is_none() {
             self.refuse("Copy cells in Tables to paste only their formats.", tx);
+            return;
+        }
+        if text.is_empty() && clip.is_none() {
+            self.refuse("There’s no text to paste.", tx);
             return;
         }
         if kind == Paste::Transposed

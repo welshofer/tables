@@ -1,5 +1,292 @@
 use super::*;
 
+const POLISH_BUDGET: &str = "Category\tBudget\tActual\tDifference\nRent\t$1200\t$1250\t=B2-C2\nFood\t$450\t$480\t=B3-C3\nTransport\t$100\t$90\t=B4-C4\nTotal\t=SUM(B2:B4)\t=SUM(C2:C4)\t=B5-C5";
+
+fn polish_budget() -> Window {
+    let mut w = Window::open();
+    w.run("new");
+    w.run("rename-canvas");
+    w.keys("Monthly Budget\n");
+    w.rt.click("table-0-A1");
+    w.rt.update(|_, tx| tx.copy(POLISH_BUDGET));
+    w.shortcut('v');
+    w.rt.click("table-0-C2");
+    w.keys("$1300\n");
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w
+}
+
+#[test]
+fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
+    let folder = Folder::new();
+    let mut w = polish_budget();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.display(0, Pos::new(2, 4)), "$1,870.00");
+    assert_eq!(p.results.display(0, Pos::new(3, 4)), "-$120.00");
+    assert_eq!(p.charts[0].range.max.row, 3);
+    w.rt.click("share");
+    let menu =
+        w.rt.popup_menu()
+            .cloned()
+            .or_else(|| w.rt.state.menu.as_ref().map(|m| m.menu().clone()))
+            .unwrap();
+    assert_eq!(
+        menu.find("export-excel").unwrap().title(),
+        "Excel Workbook (Tables Only)…"
+    );
+    w.pick("export-canvas");
+    let canvas = folder.0.join("Budget.tablescanvas");
+    w.rt.resolve_file_dialog(Some(canvas.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let copy = persistence::document::read(&std::fs::read(canvas).unwrap()).unwrap();
+    assert_eq!(copy.name, "Monthly Budget");
+    assert_eq!(copy.charts.len(), 1);
+    assert_eq!(copy.chart_title(0), "Monthly Budget");
+    assert_eq!(copy.tables[0].sheet.input(Pos::new(2, 1)), "$1300");
+    w.rt.click("share");
+    w.pick("export-excel");
+    let excel = folder.0.join("Budget.xlsx");
+    w.rt.resolve_file_dialog(Some(excel.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(said(&w).contains("Charts and text boxes aren’t included."));
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![excel])).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(2, 4)),
+        Value::Num(1870.0)
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(3, 4)),
+        Value::Num(-120.0)
+    );
+}
+
+#[test]
+fn polish_first_minutes_share_is_searchable_and_keeps_a_cancelled_cell_draft() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("5100");
+    w.rt.click("share");
+    assert!(w.rt.state.editing.is_some());
+    assert_eq!(w.rt.state.input.text, "5100");
+    w.dismiss_popup();
+    w.keys("0\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "51000");
+    w.shortcut('k');
+    w.keys("share a copy\n");
+    assert!(w.rt.popup_menu().is_some() || w.rt.state.menu.is_some());
+    w.dismiss_popup();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    w.keys("7200");
+    w.rt.key(rune::KeyEvent {
+        key: Key::Command('e'),
+        mods: Mods::CMD | Mods::SHIFT,
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.popup_menu().is_some() || w.rt.state.menu.is_some());
+    assert_eq!(w.rt.state.input.text, "7200");
+    assert!(w.rt.state.editing.is_some());
+    w.dismiss_popup();
+    w.keys("1\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "72001");
+    w.rt.update(|_, tx| tx.focus("arrange", true));
+    w.press(Key::Right);
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("share")));
+    assert_eq!(
+        w.rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("share"))
+            .unwrap()
+            .accessible_name
+            .as_deref(),
+        Some("Share a Copy")
+    );
+    w.press(Key::Enter);
+    assert!(w.rt.popup_menu().is_some() || w.rt.state.menu.is_some());
+    w.dismiss_popup();
+}
+
+#[test]
+fn polish_first_minutes_keyboard_share_cancellation_returns_to_a_cell_draft() {
+    for mounted in [false, true] {
+        let mut w = if mounted {
+            Window::headings()
+        } else {
+            Window::open()
+        };
+        w.rt.set_full_keyboard_access(false);
+        w.rt.click("table-0-B2");
+        w.keys("130");
+        w.rt.key(rune::KeyEvent {
+            key: Key::Function(5),
+            mods: Mods::CTRL,
+        });
+        w.rt.frame(FRAME);
+        for _ in 0..20 {
+            if w.rt
+                .elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("share") && e.focused)
+            {
+                break;
+            }
+            w.press(Key::Right);
+        }
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("share")));
+        w.press(Key::Enter);
+        assert!(w.rt.state.editing.is_some());
+        w.dismiss_popup();
+        w.keys("0\n");
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "1300");
+    }
+}
+
+#[test]
+fn polish_first_minutes_share_explains_an_unfinished_chart_name() {
+    let mut w = polish_budget();
+    w.rt.click("chart-title-edit");
+    w.keys("April Budget");
+    w.rt.click("share");
+    assert_eq!(
+        w.rt.state.notice,
+        Some("Finish renaming with Return or Escape before sharing a copy.")
+    );
+    assert!(w.rt.state.renaming.is_some());
+    assert!(w.rt.popup_menu().is_none() && w.rt.state.menu.is_none());
+    w.keys("\n");
+    assert_eq!(w.rt.state.project().chart_title(0), "April Budget");
+    w.rt.click("share");
+    assert!(w.rt.popup_menu().is_some() || w.rt.state.menu.is_some());
+    w.dismiss_popup();
+}
+
+#[test]
+fn polish_first_minutes_share_checks_current_canvas_and_chart_preview() {
+    let mut w = polish_budget();
+    w.rt.click("share");
+    w.rt.update(|s, _| s.current = 0);
+    w.pick("export-excel");
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The canvas or table changed. Open Share again.")
+    );
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+    w.rt.update(|s, _| s.current = 1);
+    w.rt.click("share");
+    w.rt.update(|s, _| {
+        s.chart_data = Some((0, s.project().charts[0].range));
+    });
+    w.pick("export-excel");
+    assert!(
+        w.rt.state
+            .notice
+            .unwrap()
+            .contains("Finish editing chart data")
+    );
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+
+    let mut w = polish_budget();
+    w.rt.click("chart-edit");
+    let before = w.rt.state.chart_data;
+    w.rt.click("share");
+    assert!(
+        w.rt.state
+            .notice
+            .unwrap()
+            .contains("Finish editing chart data")
+    );
+    assert_eq!(w.rt.state.chart_data, before);
+    assert!(w.rt.popup_menu().is_none() && w.rt.state.menu.is_none());
+    w.press(Key::Escape);
+
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.rt.click("share");
+    w.rt.update(|s, _| s.project_mut().selected = vec![1]);
+    w.pick("export");
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The canvas or table changed. Open Share again.")
+    );
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+}
+
+#[test]
+fn polish_first_minutes_unnamed_table_charts_use_the_canvas_name() {
+    let mut w = polish_budget();
+    let shown = |w: &Window| {
+        w.rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-title"))
+            .unwrap()
+            .text
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(shown(&w), "Monthly Budget");
+    assert_eq!(w.rt.state.project().chart_title(0), "Monthly Budget");
+    assert_eq!(charts::title(&w.rt.state, 0), "Monthly Budget");
+    w.rt.update(|s, _| s.project_mut().rename_table(0, "Expenses".into()));
+    w.rt.frame(FRAME);
+    assert_eq!(charts::title(&w.rt.state, 0), "Expenses");
+    assert_eq!(shown(&w), "Expenses");
+    w.rt.update(|s, _| s.project_mut().charts[0].title = Some("April".into()));
+    w.rt.update(|s, _| s.project_mut().name = "Another Budget".into());
+    w.rt.frame(FRAME);
+    assert_eq!(charts::title(&w.rt.state, 0), "April");
+    assert_eq!(shown(&w), "April");
+}
+
+#[test]
+fn polish_first_minutes_empty_external_paste_preserves_budget_but_blank_copy_works() {
+    for mode in 0..3 {
+        let paste = |w: &mut Window| {
+            match mode {
+                0 => w.shortcut('v'),
+                1 => w.menu("table-0-B2", "paste"),
+                _ => w.rt.update(|s, tx| s.paste("", tx)),
+            }
+            w.rt.frame(FRAME);
+        };
+        let mut w = Window::open();
+        w.rt.set_system_screen_reader(true);
+        w.rt.click("table-0-B2");
+        w.rt.update(|_, tx| tx.copy(""));
+        w.rt.take_announcements();
+        paste(&mut w);
+        assert_eq!(w.rt.state.notice, Some("There’s no text to paste."));
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+        assert_eq!(
+            w.rt.take_announcements()
+                .iter()
+                .filter(|a| a.0 == "There’s no text to paste.")
+                .count(),
+            1
+        );
+        w.rt.click("table-1-D6");
+        w.press(Key::Backspace);
+        w.shortcut('c');
+        w.rt.click("table-0-B2");
+        paste(&mut w);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "");
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+        w.rt.click("table-1-D6");
+        w.shortcut('c');
+        w.rt.click("table-0-B2");
+        w.rt.update(|_, tx| tx.copy(""));
+        paste(&mut w);
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+        assert_eq!(w.rt.state.notice, Some("There’s no text to paste."));
+        w.rt.update(|_, tx| tx.copy("$4900"));
+        w.shortcut('v');
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4900");
+    }
+}
+
 #[test]
 fn polish_mac_panels_settings_align_and_default_done_keeps_a_draft() {
     let mut w = Window::open();

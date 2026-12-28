@@ -201,24 +201,40 @@ impl Table {
 pub(super) struct Draft {
     test: Test,
     values: [TextEdit; 2],
+    before: (Test, [String; 2]),
+    origin: Option<uuid::Uuid>,
 }
 
 impl Default for Draft {
     fn default() -> Self {
-        Self {
-            test: Test::default(),
-            values: ["", ""].map(TextEdit::new),
-        }
+        Self::of(Test::default(), &[])
     }
 }
 
 impl Draft {
     pub(super) fn of(test: Test, values: &[String]) -> Self {
-        let value = |i: usize| TextEdit::new(values.get(i).cloned().unwrap_or_default());
+        let before = [0, 1].map(|i| values.get(i).cloned().unwrap_or_default());
         Self {
             test,
-            values: [0, 1].map(value),
+            values: before.clone().map(TextEdit::new),
+            before: (test, before),
+            origin: None,
         }
+    }
+
+    pub(super) fn edited(&self, canvas: uuid::Uuid) -> bool {
+        self.origin == Some(canvas)
+            && (self.test != self.before.0
+                || self
+                    .values
+                    .iter()
+                    .take(self.test.values())
+                    .zip(&self.before.1)
+                    .any(|(a, b)| &a.text != b))
+    }
+
+    pub(super) fn applied(&mut self) {
+        self.before = (self.test, [0, 1].map(|i| self.values[i].text.clone()));
     }
 
     /// The test and its values, or what is missing.
@@ -274,7 +290,10 @@ impl Draft {
                     move |s: &mut Canvas, id, tx| {
                         let chosen = Test::ALL.iter().find(|(_, title)| Some(*title) == id);
                         if let Some((test, _)) = chosen {
-                            of(s).test = *test;
+                            let canvas = s.project().id;
+                            let draft = of(s);
+                            draft.origin = Some(canvas);
+                            draft.test = *test;
                             tx.focus(format!("{name}-value-0"), false);
                             tx.instant();
                         }
@@ -297,6 +316,10 @@ impl Draft {
                 .fill(t.field)
                 .color(t.text)
                 .on_edit(move |s: &mut Canvas| &mut of(s).values[n])
+                .on_input_change(move |s: &mut Canvas, _| {
+                    let canvas = s.project().id;
+                    of(s).origin = Some(canvas);
+                })
                 .on_input_key(move |s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx| {
                     if ev.key == Key::Enter {
                         done(s, tx);

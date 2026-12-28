@@ -405,6 +405,7 @@ pub(super) struct Bar {
     shown: Vec<Look>,
     undo: [String; 2],
     text_focused: bool,
+    scripts: Vec<(Action, bool)>,
 }
 
 fn each(rows: &'static [Row], visit: &mut impl FnMut(&'static str)) {
@@ -476,7 +477,7 @@ fn build(rows: &'static [Row], looks: &mut impl Iterator<Item = Look>) -> Vec<Me
         .collect()
 }
 
-fn items(looks: Vec<Look>, native: bool) -> Vec<MenuItem<Canvas>> {
+fn items(looks: Vec<Look>, native: bool, scripts: Vec<(Action, bool)>) -> Vec<MenuItem<Canvas>> {
     let mut looks = looks.into_iter();
     let mut out = Vec::new();
     for &(menu, rows) in BAR {
@@ -496,12 +497,13 @@ fn items(looks: Vec<Look>, native: bool) -> Vec<MenuItem<Canvas>> {
             });
         }
     }
+    out.extend(super::script_menu::items(scripts));
     out
 }
 
 /// The menu bar before a workspace is open.
 pub(super) fn initial() -> Vec<MenuItem<Canvas>> {
-    items(Canvas::new().looks(), !rune::is_headless())
+    items(Canvas::new().looks(), !rune::is_headless(), Vec::new())
 }
 
 impl Canvas {
@@ -689,7 +691,7 @@ impl Canvas {
 
     #[cfg(test)]
     pub(super) fn menu_items(&self) -> Vec<MenuItem<Self>> {
-        items(self.looks(), false)
+        items(self.looks(), false, self.script_actions())
     }
 
     /// Runs after every handled event, and only touches the menu bar when it would differ.
@@ -710,12 +712,14 @@ impl Canvas {
             });
         }
         let looks = self.looks();
-        if looks != self.menus.shown
+        let scripts = self.script_actions();
+        if (looks != self.menus.shown || scripts != self.menus.scripts)
             && handle
-                .set_menu(items(looks.clone(), !rune::is_headless()))
+                .set_menu(items(looks.clone(), !rune::is_headless(), scripts.clone()))
                 .is_ok()
         {
             self.menus.shown = looks;
+            self.menus.scripts = scripts;
         }
     }
 
@@ -901,6 +905,12 @@ impl Canvas {
                 }
             }
         }
+        out.extend(
+            self.script_actions()
+                .into_iter()
+                .filter(|(_, enabled)| *enabled)
+                .map(|(action, _)| action),
+        );
         let p = self.project();
         for table in &p.tables {
             let title = format!("Go to {}", table.name).into();
@@ -987,6 +997,16 @@ impl Canvas {
         let p = self.project();
         if matches!(id, "lock" | "unlock") {
             return self.can_lock(id == "lock");
+        }
+        if id.starts_with("script:") {
+            return cfg!(target_os = "macos")
+                && self.script_target(id).is_some()
+                && !self.menus.text_focused
+                && !self.sift.edited(p.id)
+                && !self.is_typing()
+                && self.renaming.is_none()
+                && !self.scripts.choice
+                && !self.history.grouped();
         }
         let cells = p.cells_selected() && p.active_visible();
         let mut tables = self.styled_tables().iter();
@@ -1114,6 +1134,9 @@ impl Canvas {
     }
 
     fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
+        if id.starts_with("script:") {
+            self.menus.text_focused = tx.text_focused() && !tx.blur;
+        }
         if id.starts_with("total-") && (self.is_typing() || (tx.text_focused() && !tx.blur)) {
             return false;
         }
@@ -1165,6 +1188,12 @@ impl Canvas {
             }
         }
         self.notice = None;
+        if let Some(script) = self.script_target(id) {
+            self.edit_script(script, tx);
+            #[cfg(target_os = "macos")]
+            self.run_script(tx);
+            return;
+        }
         match id {
             "lock" | "unlock" => self.lock(id == "lock", tx),
             "show-references" => {

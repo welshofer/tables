@@ -201,7 +201,7 @@ impl Canvas {
     pub(super) fn quick_action(&mut self, id: Option<&str>, tx: &mut Tx) {
         self.quick = None;
         let Some(id) = id else { return };
-        if id.starts_with("total-") {
+        if id.starts_with("total-") || id.starts_with("script:") {
             tx.blur();
         }
         match id.split_once(':') {

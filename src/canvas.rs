@@ -63,6 +63,7 @@ mod printing;
 mod references;
 mod rows;
 mod rules;
+mod script_menu;
 #[cfg(target_os = "macos")]
 mod script_run;
 mod scripts;
@@ -1248,6 +1249,9 @@ impl Canvas {
         }
         if self.scripts.editor.is_some() {
             return self.script_key(ev, tx);
+        }
+        if self.script_shortcut(ev, tx) {
+            return true;
         }
         #[cfg(target_os = "macos")]
         if self.google.open {

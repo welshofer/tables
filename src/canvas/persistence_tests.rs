@@ -50,6 +50,164 @@ fn saved(file: &Workspace) -> serde_json::Value {
     serde_json::from_slice(&fs::read(file.path()).unwrap()).unwrap()
 }
 
+fn deferred_library() -> Workspace {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, tx| {
+        let mut data = Table::new("Data", Sheet::default());
+        data.sheet.enter(Pos::new(0, 0), "7");
+        data.sheet.enter(Pos::new(1, 0), "=A1*2");
+        let mut linked = Table::new("Linked", Sheet::default());
+        linked.position.set([500.0, 0.0]);
+        linked.sheet.enter(Pos::new(0, 0), "=Data::B1+1");
+        s.projects
+            .push(Project::new("Later".into(), vec![data, linked]));
+        s.changed();
+        tx.request_poll();
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    file
+}
+
+#[test]
+fn sp5_closed_canvases_calculate_on_visit_and_keep_saved_inputs() {
+    let file = deferred_library();
+    let mut w = file.open();
+    assert!(w.rt.state.projects[0].results.ready());
+    assert!(!w.rt.state.projects[1].results.ready());
+    assert_eq!(
+        w.rt.state.projects[1].tables[0].sheet.input(Pos::new(1, 0)),
+        "=A1*2"
+    );
+    w.rt.click("project-1");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().results.ready());
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 0)),
+        crate::engine::Value::Num(15.0)
+    );
+    w.rt.click("table-0-A1");
+    w.keys("8\n");
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 0)),
+        crate::engine::Value::Num(17.0)
+    );
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.current, 1);
+    assert!(!w.rt.state.projects[0].results.ready());
+    assert_eq!(
+        w.rt.state.project().results.value(1, Pos::new(0, 0)),
+        crate::engine::Value::Num(17.0)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sp5_agents_read_closed_canvas_results_without_switching() {
+    let file = deferred_library();
+    let mut w = file.open();
+    let id = w.rt.state.projects[1].tables[1].id;
+    assert!(!w.rt.state.projects[1].results.ready());
+    let read = w
+        .agent(
+            "read_table",
+            serde_json::json!({"table":id.to_string(),"range":"A1","plain":true}),
+        )
+        .unwrap();
+    assert_eq!(read["rows"][0][0].as_f64(), Some(15.0));
+    assert_eq!(w.rt.state.current, 0);
+    assert!(w.rt.state.projects[1].results.ready());
+}
+
+#[cfg(unix)]
+#[test]
+fn sp5_listing_closed_pie_charts_is_a_safe_first_request() {
+    let file = deferred_library();
+    let mut w = file.open();
+    w.rt.update(|s, tx| {
+        let p = &mut s.projects[1];
+        for (at, text) in [
+            (Pos::new(0, 1), "Rent"),
+            (Pos::new(1, 1), "15"),
+            (Pos::new(0, 2), "Food"),
+            (Pos::new(1, 2), "10"),
+        ] {
+            p.tables[0].sheet.enter(at, text);
+        }
+        let mut chart =
+            charts::Chart::new(0, Rect::new(Pos::new(0, 1), Pos::new(1, 2)), [0.0, 300.0]);
+        chart.kind = charts::ChartKind::Pie;
+        p.charts.push(chart);
+        p.recalculate();
+        s.changed();
+        tx.request_poll();
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut w = file.open();
+    assert!(!w.rt.state.projects[1].results.ready());
+    let listed = w.agent("list_canvases", serde_json::json!({})).unwrap();
+    assert!(!listed.is_null());
+    assert!(w.rt.state.projects[1].results.ready());
+    assert_eq!(w.rt.state.current, 0);
+}
+
+#[test]
+fn sp5_damaged_closed_canvases_are_repaired_and_the_original_is_kept() {
+    let file = deferred_library();
+    let mut data = saved(&file);
+    data["projects"][1]["tables"][0]["sheet"]["cells"][0][0] = 20.into();
+    let count = data["projects"].as_array().unwrap().len();
+    let w = repaired(&file, data, "cells");
+    assert_eq!(w.rt.state.projects.len(), count);
+}
+
+#[test]
+#[ignore]
+fn sp5_timing_opening_a_formula_library() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, tx| {
+        s.projects = vec![Project::new(
+            "Open".into(),
+            vec![Table::new("Blank", Sheet::default())],
+        )];
+        s.current = 0;
+        for i in 0..12 {
+            let mut t = Table::new("Formulas", Sheet::default());
+            (t.cols, t.rows) = (20, 1_000);
+            for col in 0..20 {
+                for row in 0..1_000 {
+                    t.sheet
+                        .enter(Pos::new(col, row), &format!("=1+{row}+{col}"));
+                }
+            }
+            s.projects
+                .push(Project::new(format!("Closed {i}"), vec![t]));
+        }
+        s.changed();
+        tx.request_poll();
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let mut times = Vec::new();
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let w = file.open();
+        times.push(start.elapsed().as_secs_f64() * 1_000.0);
+        assert_eq!(w.rt.state.projects.len(), 13);
+        drop(w);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!("SP-5: open + first frame, 240,000 formulas in closed canvases: {times:?} ms");
+}
+
 #[test]
 fn sp3b_continuous_entries_save_each_five_second_batch() {
     let file = Workspace::new();

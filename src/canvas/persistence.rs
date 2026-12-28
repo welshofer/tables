@@ -338,7 +338,7 @@ impl SavedProject {
         }
     }
 
-    fn restore(self) -> io::Result<Project> {
+    fn restore(self, eager: bool) -> io::Result<Project> {
         let len = self.tables.len();
         let (i, col, row) = self.active;
         if self.name.trim().is_empty()
@@ -464,7 +464,17 @@ impl SavedProject {
                 SavedLayer::Chart(i) => super::layers::Layer::Chart(p.charts[i].id),
             })
             .collect();
-        p.recalculate();
+        for table in &mut p.tables {
+            table.keep_some();
+        }
+        if eager
+            || p.google.is_some()
+            || p.tables
+                .iter()
+                .any(|t| t.filter.is_some() || t.pivot.is_some())
+        {
+            p.recalculate();
+        }
         Ok(p)
     }
 }
@@ -675,14 +685,15 @@ impl Workspace {
         {
             return Err(invalid("Invalid workspace or window dimensions."));
         }
-        let restore = |projects: Vec<SavedProject>| {
+        let restore = |projects: Vec<SavedProject>, current: Option<usize>| {
             projects
                 .into_iter()
-                .map(SavedProject::restore)
+                .enumerate()
+                .map(|(i, p)| p.restore(current == Some(i)))
                 .collect::<io::Result<Vec<_>>>()
         };
-        let mut s = Canvas::with_projects(restore(self.projects)?);
-        s.deleted = restore(self.deleted)?;
+        let mut s = Canvas::with_projects(restore(self.projects, Some(self.current))?);
+        s.deleted = restore(self.deleted, None)?;
         s.current = self.current;
         // Cancel must still restore the original source after a relaunch.
         if let Some(source) = self.chart_preview {

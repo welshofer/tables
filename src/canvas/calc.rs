@@ -27,6 +27,10 @@ pub(super) struct Results {
 }
 
 impl Results {
+    pub(super) fn ready(&self) -> bool {
+        !self.bands.is_empty()
+    }
+
     pub(super) fn run(&mut self, tables: &[Table]) {
         self.shown.get_mut().clear();
         match self.prepare(tables) {

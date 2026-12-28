@@ -285,6 +285,13 @@ pub(super) fn call(
             ));
         }
     }
+    if tool != "evaluate_function" {
+        for p in &mut s.projects {
+            if tool != "list_canvases" || !p.charts.is_empty() {
+                p.ensure_calculated();
+            }
+        }
+    }
     let who = spoken(client);
     match tool {
         #[cfg(target_os = "macos")]

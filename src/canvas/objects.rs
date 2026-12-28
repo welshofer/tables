@@ -6,6 +6,10 @@ use super::{Canvas, Project, Rename, Table, clipboard, count, files, layout::hel
 use crate::engine::{Pos, delimited};
 use rune::{Live, PopupItem, PopupMenu, Tx};
 use std::collections::BTreeSet;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use uuid::Uuid;
 
 const OFFSET: f32 = 24.0;
@@ -25,9 +29,37 @@ pub(super) struct Tables {
     values: Option<clipboard::Clipboard>,
     charts: Vec<group::ChartCopy>,
     order: Vec<super::layers::Layer>,
+    // Table offers keep their existing text matching.
+    owned: Option<Arc<AtomicBool>>,
+    // A single object's source stays on its original canvas after paste.
+    pub(super) origin: Option<(Uuid, u64)>,
 }
 
 impl Tables {
+    pub(super) fn single_object(&self) -> bool {
+        self.tables.is_empty() && self.charts.len() == 1
+    }
+
+    pub(super) fn keep_single_source(&mut self, before: (Uuid, u64), after: &Project) {
+        if self.origin == Some(before) && after.id == before.0 {
+            self.origin = Some((after.id, after.reshaped));
+        }
+    }
+
+    fn source_current(&self, p: &Project) -> bool {
+        match self.origin {
+            Some(origin) => origin == (p.id, p.reshaped),
+            None => self.reshaped == p.reshaped,
+        }
+    }
+
+    fn owns(&self, text: &str) -> bool {
+        self.owned
+            .as_ref()
+            .is_none_or(|flag| flag.load(Ordering::Acquire))
+            && clipboard::same_text(&self.text, text)
+    }
+
     pub(super) fn values(&self, text: &str) -> Option<&clipboard::Clipboard> {
         clipboard::same_text(&self.text, text)
             .then(|| self.values.as_ref())
@@ -318,16 +350,15 @@ impl Canvas {
             values,
             charts: vec![],
             order: vec![],
+            owned: None,
+            origin: None,
         });
     }
 
     /// Pastes copied tables, or makes a table out of rows from another app. Returns false when
     /// the text belongs in cells instead.
     pub(super) fn paste_tables(&mut self, text: &str, tx: &mut Tx) -> bool {
-        let ours = self
-            .table_clip
-            .as_ref()
-            .is_some_and(|c| super::clipboard::same_text(&c.text, text));
+        let ours = self.table_clip.as_ref().is_some_and(|c| c.owns(text));
         if ours
             && self
                 .table_clip

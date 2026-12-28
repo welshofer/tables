@@ -2,6 +2,245 @@ use super::*;
 use crate::engine::{HAlign, Value};
 use std::{cell::RefCell, rc::Rc};
 
+fn object_key(w: &mut Window, command: char) {
+    let mut key = KeyEvent::from(Key::Command(command));
+    key.mods = Mods {
+        logo: true,
+        ..Mods::CMD
+    };
+    w.rt.key(key);
+    w.rt.frame(FRAME);
+    w.rt.frame(FRAME);
+}
+
+#[test]
+fn fc4a_single_objects_copy_cut_and_paste_here_and_on_another_canvas() {
+    let mut failed = Vec::new();
+    for command in ["add-chart", "add-text", "shape-oval", "add-plot"] {
+        for cut in [false, true] {
+            for other in [false, true] {
+                let mut w = Window::open();
+                let clip = rune::clipboard::memory();
+                w.rt.use_clipboard(&clip);
+                w.rt.click("table-0-B2");
+                w.choose(command);
+                if w.rt.state.wording.is_some() {
+                    w.press(Key::Escape);
+                }
+                let before = w.rt.state.project().charts[0].clone();
+                w.rt.update(|_, tx| tx.copy("Old clipboard"));
+                object_key(&mut w, if cut { 'x' } else { 'c' });
+                if clip.text().is_some_and(|t| t.as_str() == "Old clipboard")
+                    || w.rt.state.project().charts.len() != usize::from(!cut)
+                {
+                    failed.push((command, cut, other));
+                    continue;
+                }
+                if cut {
+                    w.shortcut('z');
+                    assert_eq!(w.rt.state.project().charts[0].id, before.id);
+                    w.choose("redo");
+                    assert!(w.rt.state.project().charts.is_empty());
+                }
+                if other {
+                    w.shortcut('n');
+                    w.keys("Destination\n");
+                }
+                object_key(&mut w, 'v');
+                let p = w.rt.state.project();
+                let pasted = p.charts.last().unwrap();
+                assert_eq!(p.charts.len(), if other || cut { 1 } else { 2 });
+                assert_ne!(pasted.id, before.id);
+                assert_eq!(
+                    (pasted.kind, &pasted.title, &pasted.shape),
+                    (before.kind, &before.title, &before.shape)
+                );
+                assert_eq!(
+                    pasted.plot.as_ref().map(|p| p.title()),
+                    before.plot.as_ref().map(|p| p.title())
+                );
+                if command == "add-chart" {
+                    assert_eq!(pasted.unlinked, other);
+                    if !other {
+                        assert_eq!(pasted.range, before.range);
+                        assert_eq!(pasted.table, before.table);
+                    }
+                }
+                w.shortcut('z');
+                assert_eq!(
+                    w.rt.state.project().charts.len(),
+                    if other || cut { 0 } else { 1 }
+                );
+                w.choose("redo");
+                assert_eq!(
+                    w.rt.state.project().charts.len(),
+                    if other || cut { 1 } else { 2 }
+                );
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn fc4a_copy_and_cut_wait_for_chart_data_to_be_kept_or_canceled() {
+    for cut in [false, true] {
+        let mut w = Window::open();
+        let clip = rune::clipboard::memory();
+        w.rt.use_clipboard(&clip);
+        w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+        w.choose("add-chart");
+        let before = w.rt.state.project().charts[0].clone();
+        w.rt.update(|_, tx| tx.copy("Keep this clipboard"));
+        w.rt.click("chart-edit");
+        w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+        let draft = w.rt.state.chart_data;
+        object_key(&mut w, if cut { 'x' } else { 'c' });
+        assert_eq!(clip.text().unwrap().as_str(), "Keep this clipboard");
+        assert_eq!(w.rt.state.chart_data, draft);
+        assert_eq!(w.rt.state.project().charts.len(), 1);
+        let c = &w.rt.state.project().charts[0];
+        assert_eq!(
+            (c.id, c.table, c.range),
+            (before.id, before.table, before.range)
+        );
+        assert!(w.rt.state.notice.unwrap().contains("Edit Data"));
+        w.rt.click("chart-apply");
+        object_key(&mut w, 'c');
+        assert!(w.rt.state.notice.is_none());
+        object_key(&mut w, 'v');
+        let p = w.rt.state.project();
+        assert_eq!(p.charts.len(), 2);
+        assert_eq!(p.charts[1].table, 1);
+        assert_eq!(p.charts[1].range.to_string(), "A1:B3");
+        assert!(!p.charts[1].unlinked);
+    }
+}
+
+#[test]
+fn fc4a_structural_undo_does_not_revalidate_a_chart_source() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.choose("add-chart");
+    object_key(&mut w, 'c');
+    w.rt.click("jump-table-0");
+    w.rt.click("table-0-B2");
+    w.choose("col-right");
+    w.shortcut('z');
+    object_key(&mut w, 'v');
+    assert!(w.rt.state.project().charts[1].unlinked);
+}
+
+#[test]
+fn fc4a_cross_canvas_undo_keeps_a_single_charts_original_source() {
+    for cut in [false, true] {
+        for earlier_structure in [false, true] {
+            let mut w = Window::open();
+            w.shortcut('n');
+            w.keys("Destination\n");
+            w.rt.click("project-0");
+            w.rt.click("table-0-B2");
+            if earlier_structure {
+                w.choose("col-right");
+                w.shortcut('z');
+            }
+            w.choose("add-chart");
+            let before = w.rt.state.project().charts[0].clone();
+            object_key(&mut w, if cut { 'x' } else { 'c' });
+            w.rt.click("project-1");
+            if !cut {
+                object_key(&mut w, 'v');
+            }
+            w.shortcut('z');
+            if cut {
+                w.rt.click("project-1");
+                w.choose("redo");
+            }
+            w.rt.click("project-0");
+            object_key(&mut w, 'v');
+            let p = w.rt.state.project();
+            let pasted = p.charts.last().unwrap();
+            assert!(!pasted.unlinked, "{cut} {earlier_structure}");
+            assert_eq!((pasted.table, pasted.range), (before.table, before.range));
+            assert_ne!(pasted.id, before.id);
+        }
+    }
+}
+
+#[test]
+fn fc4a_copying_selected_words_does_not_paste_the_cached_text_box() {
+    for (selected, cut) in [(true, false), (true, true), (false, false)] {
+        let mut w = Window::open();
+        w.choose("add-text");
+        w.keys("Heading");
+        w.press(Key::Escape);
+        object_key(&mut w, 'c');
+        object_key(&mut w, 'v');
+        w.press(Key::Enter);
+        if selected {
+            w.shortcut('a');
+        } else {
+            w.rt.update(|s, _| {
+                let text = &mut s.wording.as_mut().unwrap().text;
+                text.set_caret(text.text.len());
+            });
+        }
+        object_key(&mut w, if cut { 'x' } else { 'c' });
+        w.press(Key::Escape);
+        w.rt.click("jump-table-0");
+        w.rt.click("table-0-B2");
+        object_key(&mut w, 'v');
+        assert_eq!(
+            w.rt.state.project().charts.len(),
+            if selected { 2 } else { 3 }
+        );
+        if selected {
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "Heading");
+        }
+    }
+}
+
+#[test]
+fn fc4a_a_locked_text_box_copies_but_does_not_cut_and_its_paste_reopens() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let clip = rune::clipboard::memory();
+    w.rt.use_clipboard(&clip);
+    w.choose("add-text");
+    w.keys("Copied words");
+    w.press(Key::Escape);
+    w.choose("lock");
+    let old = w.rt.state.project().charts[0].id;
+    object_key(&mut w, 'c');
+    let text = clip.text().unwrap();
+    object_key(&mut w, 'x');
+    assert_eq!(w.rt.state.project().charts.len(), 1);
+    assert_eq!(clip.text().unwrap(), text);
+    w.shortcut('n');
+    w.keys("Destination\n");
+    object_key(&mut w, 'v');
+    assert_ne!(w.rt.state.project().charts[0].id, old);
+    drop(w);
+    let w = file.open();
+    assert_eq!(
+        w.rt.state.project().charts[0].title.as_deref(),
+        Some("Copied words")
+    );
+    assert!(w.rt.state.project().charts[0].locked);
+}
+
+#[test]
+fn fc4a_a_single_object_clipboard_does_not_block_empty_row_preview() {
+    let mut w = Window::open();
+    let i = w.with_table("Rows", &[["Name"], ["One"], [""]]);
+    w.choose("shape-oval");
+    object_key(&mut w, 'c');
+    w.rt.click(&format!("jump-table-{i}"));
+    w.rt.click(&format!("table-{i}-A2"));
+    w.choose("empty-rows");
+    assert!(w.rt.state.duplicates.is_some());
+}
+
 fn html_clipboard(w: &mut Window) -> rune::clipboard::ClipboardContent {
     let result = Rc::new(RefCell::new(None));
     let read = result.clone();

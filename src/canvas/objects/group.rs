@@ -1,4 +1,4 @@
-use super::{Canvas, OFFSET, Tables, count};
+use super::{Arc, AtomicBool, Canvas, OFFSET, Ordering, Tables, count};
 use crate::canvas::{
     charts::{self, Chart, ChartKind},
     layers::Layer,
@@ -71,6 +71,8 @@ impl Canvas {
             sources: vec![],
             reshaped: p.reshaped,
             values: None,
+            owned: None,
+            origin: None,
         }
     }
 
@@ -85,7 +87,19 @@ impl Canvas {
             self.refuse("Select a pivot table by itself to copy or cut it.", tx);
             return;
         }
-        tx.copy(clip.text.clone());
+        if clip.single_object() {
+            clip.origin = Some((clip.project, clip.reshaped));
+            let owned = Arc::new(AtomicBool::new(true));
+            let lost = owned.clone();
+            tx.copy_formats(
+                rune::clipboard::ClipboardOffer::new()
+                    .text(clip.text.clone())
+                    .on_lost(move || lost.store(false, Ordering::Release)),
+            );
+            clip.owned = Some(owned);
+        } else {
+            tx.copy(clip.text.clone());
+        }
         if cut {
             self.delete_mixed(tx);
             self.history.name = Some("Cut".into());
@@ -187,7 +201,7 @@ impl Canvas {
                 })
                 .or_else(|| {
                     p.tables.iter().position(|t| {
-                        clip.reshaped == p.reshaped
+                        clip.source_current(p)
                             && t.id == copy.source
                             && [t.cols, t.rows] == copy.size
                             && (duplicate || !copy.pivot)

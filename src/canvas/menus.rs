@@ -5,7 +5,7 @@ use super::charts::{ChartKind, words::styles};
 #[cfg(target_os = "macos")]
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
-use super::{Canvas, INITIAL_COLS, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
+use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
 use crate::engine::{Format, HAlign, Pos, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, MenuItem, PopupItem, PopupMenu, Tx};
@@ -31,6 +31,7 @@ pub(super) enum Row {
 use Row::{Do, Line, More};
 
 const BAR: &[(&str, &[Row])] = &[
+    ("Tables Canvas", &[Do("Settings…", "settings", "cmd+,")]),
     (
         "File",
         &[
@@ -414,7 +415,7 @@ struct Look {
 
 #[derive(Default)]
 pub(super) struct Bar {
-    handle: Option<AppHandle<Canvas>>,
+    pub(super) handle: Option<AppHandle<Canvas>>,
     shown: Vec<Look>,
     undo: [String; 2],
     text_focused: bool,
@@ -684,6 +685,7 @@ impl Canvas {
     }
 
     pub(super) fn with_menus(mut self, handle: AppHandle<Self>) -> Self {
+        handle.set_color_scheme(self.settings.values.scheme());
         self.menus.handle = Some(handle);
         self
     }
@@ -839,7 +841,15 @@ impl Canvas {
             "bottom" => Some(cells && style.valign == Some(VAlign::Bottom)),
             "auto" => format(Format::Auto),
             "number" => format(Format::Number),
-            "currency" => format(Format::Currency),
+            "currency" => Some(
+                cells
+                    && !menu
+                    && formats::is(
+                        p.results.format(i, pos),
+                        &self.settings.values.currency_command(),
+                    ),
+            ),
+            "usd" => format(Format::Currency),
             "percent" => format(Format::Percent),
             "date" => format(Format::Date),
             "text" => format(Format::Text),
@@ -1067,7 +1077,7 @@ impl Canvas {
             "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
             | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
             | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "open" | "import" | "add-text" | "add-plot" | "shortcuts" => true,
+            | "open" | "import" | "add-text" | "settings" | "add-plot" | "shortcuts" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1120,7 +1130,7 @@ impl Canvas {
             "redo" => self.field_draft() || self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,
-            "add-table" => p.free_columns() >= INITIAL_COLS,
+            "add-table" => p.free_columns() >= self.settings.values.cols,
             "add-pivot" => self.pivotable().is_some(),
             "edit-caption" => {
                 let tables = self.styled_tables();
@@ -1200,6 +1210,7 @@ impl Canvas {
                 | "show-references"
                 | "spelling"
                 | "show-formulas"
+                | "settings"
         ) || (self.wording.is_some() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1349,6 +1360,7 @@ impl Canvas {
             "zoom-reset" => self.zoom(Zoom::Actual, tx),
             "fit" => self.zoom(Zoom::Fit, tx),
             "help" => self.notice = tx.open_url(HELP).err().map(|_| "Couldn’t open Help."),
+            "settings" => self.show_settings(tx),
             "numerals" => self.numeral(id, tx),
             "duration" => self.duration(id, tx),
             _ if id.starts_with("duration:") => self.duration(id, tx),
@@ -1361,8 +1373,8 @@ impl Canvas {
             "stepper" => self.add_stepper(tx),
             "slider" => self.add_slider(tx),
             "bold" | "italic" | "underline" | "strike" | "bigger" | "smaller" | "left"
-            | "center" | "right" | "auto" | "number" | "currency" | "percent" | "date" | "text"
-            | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),
+            | "center" | "right" | "auto" | "number" | "currency" | "usd" | "percent" | "date"
+            | "text" | "more-decimals" | "fewer-decimals" | "clear-style" => self.format(id, tx),
             "row-above" | "row-below" | "col-left" | "col-right" | "delete-rows"
             | "delete-cols" | "fit-columns" | "fit-rows" | "sort-up" | "sort-down"
             | "hide-rows" | "hide-cols" | "show-rows" | "show-cols" | "filter-clear"

@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::Pos;
+use crate::{canvas::Table, engine::Sheet};
 use rune::{Env, Key, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;

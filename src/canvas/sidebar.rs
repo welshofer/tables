@@ -1,5 +1,4 @@
-use super::{Canvas, Project, Rename, Table, charts::ChartKind, names, view};
-use crate::engine::Sheet;
+use super::{Canvas, Project, Rename, charts::ChartKind, names, view};
 use crate::theme::{Theme, font, icons};
 use crate::ui::{deleted_menu, icon_button, kit, selected_fill};
 use rune::{
@@ -913,10 +912,8 @@ pub(super) fn project_pick(s: &mut Canvas, i: usize, picked: Option<&str>, tx: &
             let message = format!("Moved “{}” to Recently Deleted.", s.projects[i].name);
             s.deleted.insert(0, s.projects.remove(i));
             if s.projects.is_empty() {
-                let blank = Project::new(
-                    "Canvas 1".into(),
-                    vec![Table::new("Table1", Sheet::default())],
-                );
+                let blank =
+                    Project::new("Canvas 1".into(), vec![s.settings.values.blank("Table1")]);
                 blank.arrange(s.viewport);
                 s.projects.push(blank);
             }

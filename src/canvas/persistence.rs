@@ -947,14 +947,18 @@ impl Canvas {
         let dirs = rune::dirs::AppDirs::new(CANVAS_ID)
             .ok_or_else(|| Error::other("Couldn’t locate your application data directory."))?;
         let path = dirs.data().join("canvases.json");
-        Self::open_for_launch(path.clone(), SystemTime::now(), super::behind(), |copy, when| {
+        let mut s = Self::open_for_launch(path.clone(), SystemTime::now(), super::behind(), |copy, when| {
             MessageDialog::new("Your library couldn’t be read.")
                 .detail(format!("You can open the last good copy from {when}. The damaged file will be kept beside your library.\n{}", copy.path.display()))
                 .button(MessageButton::cancel("Cancel"))
                 .button(MessageButton::new("Open Last Good Copy"))
                 .try_show().clicked() == Some(1)
         })
-            .map_err(|e| Error::new(e.kind(), format!("{}\n{}", path.display(), e)))
+            .map_err(|e| Error::new(e.kind(), format!("{}\n{}", path.display(), e)))?;
+        s.settings =
+            super::settings::State::load(rune::prefs::Prefs::open(CANVAS_ID), s.autocompleting);
+        s.autocompleting = s.settings.values.complete;
+        Ok(s)
     }
 
     #[cfg(test)]

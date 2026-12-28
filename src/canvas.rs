@@ -71,6 +71,7 @@ mod script_menu;
 #[cfg(target_os = "macos")]
 mod script_run;
 mod scripts;
+mod settings;
 mod shapes;
 mod shortcuts;
 mod sidebar;
@@ -567,6 +568,7 @@ struct Canvas {
     deleted: Vec<Project>,
     history: history::History,
     scripts: scripts::State,
+    settings: settings::State,
     /// Tells whether this is the app in use.
     in_front: fn() -> bool,
     clip: Option<clipboard::Clipboard>,
@@ -710,6 +712,7 @@ impl Canvas {
             deleted: vec![],
             history: Default::default(),
             scripts: Default::default(),
+            settings: Default::default(),
             #[cfg(target_os = "macos")]
             in_front: tables_macos_auth::in_front,
             #[cfg(not(target_os = "macos"))]
@@ -913,7 +916,7 @@ impl Canvas {
         self.search.clear();
         self.projects.push(Project::new(
             name,
-            vec![Table::new("Table1", Sheet::default())],
+            vec![self.settings.values.blank("Table1")],
         ));
         self.switch_project(self.projects.len() - 1, tx);
         self.reset_layout();
@@ -939,10 +942,10 @@ impl Canvas {
     fn add_table(&mut self, tx: &mut Tx) {
         self.end_rename(true);
         self.finish(true, tx);
-        if self.project().free_columns() < INITIAL_COLS {
+        if self.project().free_columns() < self.settings.values.cols {
             return;
         }
-        let mut table = Table::new(&self.new_table_name(), Sheet::default());
+        let mut table = self.settings.values.blank(&self.new_table_name());
         let i = self.project().tables.len();
         table.tint = Table::tint_for(i);
         self.deselect_chart();
@@ -1228,6 +1231,9 @@ impl Canvas {
 
     /// Whether someone is naming, dragging or choosing something.
     fn busy(&self) -> bool {
+        if self.settings.panel.is_some() {
+            return true;
+        }
         #[cfg(target_os = "macos")]
         if self.printing.is_some() {
             return true;
@@ -1372,6 +1378,10 @@ impl Canvas {
         #[cfg(target_os = "macos")]
         if ev.key == Key::Command('p') && !(ev.mods.shift || ev.mods.ctrl || ev.mods.alt) {
             self.act("print", tx);
+            return true;
+        }
+        if ev.key == Key::Command(',') && !(ev.mods.shift || ev.mods.ctrl || ev.mods.alt) {
+            self.act("settings", tx);
             return true;
         }
         if self.editing.is_some() || tx.text_focused() {

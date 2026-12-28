@@ -50,7 +50,7 @@ impl Project {
 }
 
 pub(super) const MONEY: &[Row] = &[
-    Do("US Dollar", "currency", ""),
+    Do("US Dollar", "usd", ""),
     Do("Euro", "pattern:\"€\"#,##0.00", ""),
     Do("British Pound", "pattern:\"£\"#,##0.00", ""),
     Do("Japanese Yen", "pattern:\"¥\"#,##0", ""),
@@ -61,6 +61,7 @@ pub(super) const MONEY: &[Row] = &[
     Do("Indian Rupee", "pattern:\"₹\"#,##0.00", ""),
     Do("Mexican Peso", "pattern:\"MX$\"#,##0.00", ""),
     Line,
+    Do("Default Currency", "currency", ""),
     Do(
         "$1,234 in Parentheses",
         "pattern:\"$\"#,##0.00_);(\"$\"#,##0.00)",
@@ -171,7 +172,7 @@ pub(super) fn is(format: Format, id: &str) -> bool {
         return matches!(format, Format::Custom(own) if own.text() == "# ?/?");
     }
     match format {
-        Format::Currency => id == "currency",
+        Format::Currency => matches!(id, "currency" | "usd"),
         Format::Date => id == "date",
         Format::Number => id == "number",
         Format::Custom(own) => {
@@ -188,7 +189,7 @@ pub(super) fn is(format: Format, id: &str) -> bool {
 pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
     let rows = varieties(format)?;
     let named = rows.iter().find_map(|row| match *row {
-        Do(title, id, _) if is(format, id) => Some(title),
+        Do(title, id, _) if id != "currency" && is(format, id) => Some(title),
         _ => None,
     });
     let label = named.unwrap_or("Custom");
@@ -219,7 +220,11 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
                 let target = (p.id, p.tables[p.active.0].id, p.range());
                 let menu = rows.iter().fold(PopupMenu::new(), |menu, row| match *row {
                     Do(title, id, _) => {
-                        menu.item(PopupItem::new(id, title).checked(is(format, id)))
+                        menu.item(PopupItem::new(id, title).checked(if id == "currency" {
+                            s.checked(id) == Some(true)
+                        } else {
+                            is(format, id)
+                        }))
                     }
                     _ => menu.separator(),
                 });

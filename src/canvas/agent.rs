@@ -24,7 +24,7 @@ mod text_tools;
 use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Layout, Measure, Order, Pivot, ShowAs, Source, Top};
-use super::{Canvas, INITIAL_COLS, INITIAL_ROWS, Project, Table, calc, count, names, persistence};
+use super::{Canvas, Project, Table, calc, count, names, persistence};
 use crate::engine::curve::Math;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::{editable, parse_literal};
@@ -240,7 +240,7 @@ fn all_tools() -> Vec<Json> {
                 "name": {"type": "string", "description": "Unlike the other tables of the canvas, as formulas use it."},
                 "canvas": {"type": "string", "description": "A canvas's id or name. Default: the open one."},
                 "rows": rows,
-                "header_row": {"type": "boolean", "description": "The first row names the columns. Default: true."},
+                "header_row": {"type": "boolean", "description": "The first row names the columns. Uses Settings when omitted."},
                 "header_column": {"type": "boolean", "description": "The first column names the rows. Default: false."},
                 "footer_row": {"type": "boolean", "description": "The last row holds totals. Default: false."},
             }),
@@ -1328,7 +1328,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
     let wide = a.rows.iter().map(Vec::len).max().filter(|cols| *cols > 0);
     let last = match wide {
         Some(cols) => Pos::new(cols as u32 - 1, a.rows.len() as u32 - 1),
-        None => Pos::new(INITIAL_COLS - 1, INITIAL_ROWS - 1),
+        None => Pos::new(s.settings.values.cols - 1, s.settings.values.rows - 1),
     };
     if last.col >= MAX_TABLE_COLS || last.row >= MAX_TABLE_ROWS {
         return Err(format!(
@@ -1347,7 +1347,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
     }
     let mut table = Table::new(name, Sheet::default());
     (table.cols, table.rows) = (last.col + 1, last.row + 1);
-    table.sheet.header = a.header_row.unwrap_or(true);
+    table.sheet.header = a.header_row.unwrap_or(s.settings.values.header);
     (table.header_col, table.footer) = (a.header_column, a.footer_row);
     let formulas = enter(&mut table.sheet, start, &a.rows, false);
     let before = s.project().active;

@@ -11,6 +11,35 @@ impl Window {
 }
 
 #[test]
+fn distributions_chi_f_complete_dotted_names_with_accessible_examples() {
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.keys("=CHISQ.D");
+    assert!(w.listed());
+    let tree = w.rt.accessibility_tree();
+    assert!(tree.nodes.iter().any(|(_, n)| {
+        n.label()
+            .is_some_and(|s| s.contains("CHISQ.DIST") && s.contains("For example"))
+    }));
+    w.press(Key::Tab);
+    assert_eq!(w.formula(), "=CHISQ.DIST(");
+    w.keys("2,2,TRUE\n");
+    let crate::engine::Value::Num(p) = w.rt.state.project().results.value(1, D5) else {
+        panic!("not a probability");
+    };
+    assert!((p - 0.6321205588285577).abs() < 1e-12);
+    let mut w = Window::open();
+    w.rt.click("table-1-D5");
+    w.keys("=F.D");
+    w.rt.click("functions");
+    w.keys("\n1,1,1,TRUE\n");
+    let crate::engine::Value::Num(p) = w.rt.state.project().results.value(1, D5) else {
+        panic!("not a probability");
+    };
+    assert!((p - 0.5).abs() < 1e-12);
+}
+
+#[test]
 fn a_function_is_finished_from_the_list_and_then_shows_its_arguments() {
     let mut w = Window::open();
     w.rt.click("table-1-B2");

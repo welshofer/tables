@@ -133,7 +133,7 @@ fn prefix(edit: &TextEdit) -> &str {
     }
     let head = &edit.text[..a];
     let word = head
-        .rsplit(|c: char| !c.is_ascii_alphanumeric())
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '.')
         .next()
         .unwrap_or("");
     let before = head[..head.len() - word.len()].trim_end();

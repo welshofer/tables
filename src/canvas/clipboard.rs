@@ -654,14 +654,14 @@ impl Canvas {
                 || target != destination(s)
                 || (kind != Paste::Values && (s.pressing || s.panning))
             {
-                "Paste cancelled: selection changed."
+                "The selection changed, so nothing was pasted."
             } else if content.text().is_empty()
                 && !(kind == Paste::Formats
                     && s.clip
                         .as_ref()
                         .is_some_and(|c| same_text(&c.text, content.text())))
             {
-                "No text to paste."
+                "There’s no text to paste."
             } else {
                 return s.paste_block(content.text(), kind, tx);
             };

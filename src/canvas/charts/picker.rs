@@ -78,9 +78,9 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
     col()
         .w_full()
         .role("radiogroup")
-        .label("Chart type")
+        .label("Chart Type")
         .gap(6.0)
-        .child(text("Chart type").font(font(12.0, 550.0)).color(t.muted))
+        .child(text("Chart Type").font(font(12.0, 550.0)).color(t.muted))
         .child(
             row()
                 .gap(6.0)
@@ -131,12 +131,7 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
     let mut list = col().w_full().gap(6.0).child(edit_title(t).mb(4.0));
     if chart.kind.stacks() && series > 1 {
         let set: fn(&mut Chart, bool) = |chart, on| chart.stacked = on;
-        list = list.child(toggle(
-            "chart-stacked",
-            "Stack the series",
-            chart.stacked,
-            set,
-        ));
+        list = list.child(toggle("chart-stacked", "Stack Series", chart.stacked, set));
     }
     if !chart.kind.radial() {
         let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
@@ -152,19 +147,14 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
         let set: fn(&mut Chart, bool) = |chart, on| chart.grid_lines = on;
         list = list.child(toggle(
             "chart-grid-lines",
-            "Grid Lines",
+            "Gridlines",
             chart.grid_lines,
             set,
         ));
     }
     if !chart.kind.radial() && chart.kind != ChartKind::Scatter {
         let set: fn(&mut Chart, bool) = |chart, on| chart.values = on;
-        list = list.child(toggle(
-            "chart-values",
-            "Values on the chart",
-            chart.values,
-            set,
-        ));
+        list = list.child(toggle("chart-values", "Value Labels", chart.values, set));
     }
     list
 }
@@ -215,7 +205,7 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
             if preview {
                 item = item
                     .disabled(true)
-                    .help("Finish editing the data range to change series");
+                    .help("Finish editing the data range to change series.");
             } else {
                 item = item
                     .focusable(true)

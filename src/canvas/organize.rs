@@ -153,7 +153,7 @@ pub(super) fn page(s: &Canvas, t: &Theme) -> El {
         .child(rule())
         .child(filter(s, t))
         .child(rule())
-        .child(section("Highlight cells"))
+        .child(section("Highlight Cells"))
         .child(rules::section(s, t))
 }
 
@@ -213,7 +213,7 @@ fn sort(s: &Canvas, t: &Theme) -> El {
         .key("sort-add")
         .role("button")
         .focusable(true)
-        .label("Add a column to sort by")
+        .label("Add Sort Column")
         .h(24.0)
         .center()
         .cursor(Cursor::Pointer)
@@ -237,7 +237,7 @@ fn sort(s: &Canvas, t: &Theme) -> El {
         true => now.on_press(Canvas::sort_now),
         false => now.disabled(true).opacity(0.45),
     };
-    let title = text("Sort rows").font(font(12.0, 550.0)).color(t.muted);
+    let title = text("Sort Rows").font(font(12.0, 550.0)).color(t.muted);
     col()
         .w_full()
         .gap(6.0)
@@ -288,7 +288,7 @@ fn filter(s: &Canvas, t: &Theme) -> El {
     let of: fn(&mut Canvas) -> &mut Draft = |s| &mut s.sift;
     let [choose, fields] = s
         .sift
-        .fields(t, "filter", "Show rows", of, Canvas::add_filter);
+        .fields(t, "filter", "Show Rows", of, Canvas::add_filter);
     let keep = filter.and_then(|f| f.on(column));
     let values = p.column_values(i, column);
     let every = values

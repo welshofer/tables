@@ -109,7 +109,7 @@ fn action(t: &Theme, key: &str, label: &str, primary: bool, action: Action) -> E
 fn sign_in(t: &Theme) -> El {
     el().key("google-sign-in")
         .role("button")
-        .label("Sign in with Google")
+        .label("Sign In with Google")
         .default_button()
         .focusable(true)
         .size(188.0, 44.0)
@@ -191,7 +191,7 @@ fn reset_cursor(s: &mut Canvas, tx: &mut Tx) {
 fn search(s: &Canvas, t: &Theme) -> El {
     let field = text_input(&s.google.search, font(13.0, 400.0))
         .key("google-search")
-        .label("Search spreadsheets")
+        .label("Search Spreadsheets")
         .autofocus()
         .placeholder("Search spreadsheets shared with Tables", t.muted)
         .single_line()
@@ -219,7 +219,7 @@ fn search(s: &Canvas, t: &Theme) -> El {
         .children((!s.google.search.text.is_empty()).then(|| {
             el().key("google-clear-search")
                 .role("button")
-                .label("Clear search")
+                .label("Clear Search")
                 .size(18.0, 18.0)
                 .center()
                 .radius(9.0)
@@ -341,7 +341,7 @@ fn browser(s: &Canvas, t: &Theme) -> El {
     let mut list = col()
         .key("google-list")
         .role("list")
-        .label("Spreadsheets shared with Tables")
+        .label("Spreadsheets Shared with Tables")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -427,7 +427,7 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
                 false,
                 Action::Disconnect,
             )
-            .help("Remove this account from Tables on this Mac"),
+            .help("Remove this account from Tables on this Mac."),
         );
     }
     let mut panel = col()
@@ -532,7 +532,7 @@ pub(in crate::canvas) fn dialog(s: &Canvas, t: &Theme) -> Option<El> {
                     false,
                     Action::Configure,
                 )
-                .help("Choose a different Google Desktop client JSON file"),
+                .help("Choose a different settings file for Google sign-in."),
             )
             .child(el().grow(1.0))
             .child(sign_in(t).autofocus());

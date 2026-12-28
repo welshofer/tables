@@ -381,7 +381,7 @@ impl Canvas {
         let mut table = match files::table(&self.new_table_name(), &rows) {
             Ok(table) => table,
             Err(_) if text.trim().is_empty() => {
-                self.notice = Some("No text to paste.");
+                self.notice = Some("There’s no text to paste.");
                 return;
             }
             Err(_) => {

@@ -80,7 +80,7 @@ fn voiceover_goes_to_what_is_selected_and_can_press_it() {
     assert_eq!(w.speak_press("chart-0"), "Column chart, Revenue");
     // Pressing the cell it is at edits it, and suggestions are where VoiceOver goes next.
     w.speak_press("table-0-A2");
-    assert_eq!(w.speak_press("table-0-A2"), "Edit cell");
+    assert_eq!(w.speak_press("table-0-A2"), "Edit Cell");
     w.press(Key::Escape);
     w.keys("=AVERAGEI");
     assert!(w.at_now().starts_with("AVERAGEIF. "));
@@ -90,7 +90,7 @@ fn voiceover_goes_to_what_is_selected_and_can_press_it() {
     w.press(Key::Escape);
     w.press(Key::Escape);
     w.keys("=1+");
-    assert_eq!(w.speak_press("table-1-C3"), "Edit cell");
+    assert_eq!(w.speak_press("table-1-C3"), "Edit Cell");
     assert_eq!(w.rt.state.input.text, "=1+Summary::C3");
     // Nobody listening, nothing said.
     w.press(Key::Escape);

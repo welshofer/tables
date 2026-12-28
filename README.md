@@ -26,7 +26,7 @@ open "dist/Tables Canvas.app"
 
 ## Google Sheets
 
-Click **Google Sheets** at the bottom of the Canvas sidebar, or choose **File → Google Sheets** if the sidebar is hidden. Choose **Sign in with Google** if prompted. No account is needed to work locally.
+Click **Google Sheets** at the bottom of the Canvas sidebar, or choose **File → Google Sheets** if the sidebar is hidden. Choose **Sign In with Google** if prompted. No account is needed to work locally.
 
 Search files you’ve already shared with the app, or choose a file from Drive. **Import** creates a canvas, marked with a cloud in the sidebar. **Open Canvas** returns to the existing local copy without overwriting edits. **Refresh** refreshes the file list, not the cells. A saved link identifies the spreadsheet and tabs; nothing is sent until you ask.
 
@@ -187,6 +187,7 @@ When a library opens without repairs, Tables keeps an independent last good copy
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.
 - After you delete, undo or redo something, the bottom of the window says what happened and which formulas and charts still used what you deleted. The message leaves when you select something else.
 - Click the **i** beside a notice to read the whole message in a scrollable panel, even in a narrow window. **Help → Recent Notices…** keeps the last ten for this app session. Long messages stay longer, and VoiceOver speaks a notice once while it remains on screen; Escape closes the panel.
+- When nothing matches a search, clear the search to see everything again. A message about an empty paste leaves your cells unchanged.
 - Click a canvas to switch projects, or a table name in the sidebar to jump to that table. Charts and text boxes appear below its tables in drawing order; click one to select and reveal it. Search and Command-K find them too. Right-click any object here for the same menu as on the canvas, including renaming, editing, duplicating and deleting. With an object selected, Shift-F10 opens its menu; VoiceOver offers **Menu for Chart** or **Menu for Text Box**.
 - Drag a canvas name onto the top or bottom half of another canvas name to put it before or after that canvas. Its menu has **Move Up** and **Move Down**, also through Shift-F10 or VoiceOver’s **Menu for Canvas**. Search moves between the visible matches. The open canvas stays open, the order is saved, and one Undo restores it.
 - Right-click a canvas to duplicate or delete it. Duplicates are independent of Google Sheets. Right-click an entry in **Recently Deleted** to recover it or delete it permanently.
@@ -342,11 +343,11 @@ Select Revenue A1 through D5 and choose **Insert → Chart → Column** to compa
 
 Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge** to change one dimension or a **corner** to change both. The opposite side stays fixed. The plot, labels and legend adapt while you drag, and the footer shows the size in points. Press Escape during the drag to undo it.
 
-Select a chart and choose **Chart type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Values on the chart** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+Select a chart and choose **Chart Type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Value Labels** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
 
 Automatic charts choose amounts rather than dates and times beside them. Dates and times still work as category names, scatter coordinates, an explicit **Values** choice for pie and donut, or the values of a range with no other numbers.
 
-Turn off **Grid Lines** in the chart inspector for a cleaner plot; axis labels, marks and the zero axis stay visible. The choice is copied, saved and undone with the chart.
+Turn off **Gridlines** in the chart inspector for a cleaner plot; axis labels, marks and the zero axis stay visible. The choice is copied, saved and undone with the chart.
 
 Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where space is tight, they use **$15K** or smaller text to keep nearby balances distinct, without moving the plot or changing its dates.
 

@@ -441,25 +441,25 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(
             row()
                 .gap(6.0)
-                .child(button("copy-style", "Copy style", 99.0, false).help("Copy Style (⌥⌘C)"))
+                .child(button("copy-style", "Copy Style", 99.0, false).help("Copy Style (⌥⌘C)"))
                 .child({
-                    let paste = button("paste-style", "Paste style", 99.0, false);
+                    let paste = button("paste-style", "Paste Style", 99.0, false);
                     match s.can_paste_style() {
                         true => paste.help("Paste Style (⌥⌘V)"),
                         false => paste
                             .disabled(true)
                             .opacity(0.45)
-                            .help("Copy a style first"),
+                            .help("Copy a style first."),
                     }
                 }),
         )
-        .child(button("clear-style", "Clear formatting", 204.0, false))
+        .child(button("clear-style", "Clear Formatting", 204.0, false))
         .child(rule())
         .child(
             row()
                 .items_center()
                 .gap(6.0)
-                .child(section("Text size").grow(1.0))
+                .child(section("Text Size").grow(1.0))
                 .child(button("smaller", "−", 34.0, false).help("Smaller"))
                 .child(
                     text(style.points().to_string())

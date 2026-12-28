@@ -378,7 +378,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         row()
             .key("selection-totals")
             .role("group")
-            .label("Selection totals")
+            .label("Selection Totals")
             .items_center()
             .gap(2.0)
             .children(ui::summary_pairs(p.summary(), t, true, Canvas::command))
@@ -415,7 +415,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
             let [w, h] = p.charts[i].size;
             text(format!("{w:.0} × {h:.0}"))
                 .key("chart-dimensions")
-                .help("Chart width and height in points")
+                .help("Chart dimensions are shown in points.")
                 .font(font(12.0, 500.0))
                 .color(t.muted)
         }))
@@ -523,7 +523,7 @@ fn editor(s: &Canvas, t: &Theme, place: Place, links: &formulas::Links<'_>) -> E
     }
     let field = text_input(&s.input, font)
         .key(place.key())
-        .label("Edit cell")
+        .label("Edit Cell")
         .active_descendant(s.suggested())
         .color(t.text)
         .caret(t.accent, t.accent.alpha(0.25))
@@ -621,7 +621,7 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
                     .truncate_fade(),
             )
             .child(
-                text("Select all tables")
+                text("Select All Tables")
                     .key("select-tables")
                     .role("button")
                     .h(24.0)
@@ -634,7 +634,7 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
     }
     if !p.active_visible() {
         return base.child(
-            text("No visible rows. Clear the filter to edit this table.")
+            text("No rows are visible. Clear the filter to edit this table.")
                 .font(font(13.0, 450.0))
                 .color(t.muted),
         );
@@ -676,7 +676,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
     let mut bar = row()
         .key("toolbar")
         .role("toolbar")
-        .label("Canvas tools")
+        .label("Canvas Tools")
         .on_focus_within_change(|s: &mut Canvas, _, tx| s.refresh_menus(tx))
         .on_key(Canvas::toolbar_key)
         .w_full()
@@ -846,7 +846,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
             el().key(format!("table-{i}-title"))
                 .role("button")
                 .label(format!("Table {name}, {} × {}", table.cols, table.rows))
-                .help("Select or drag the table")
+                .help("Select this table, or drag it to move it.")
                 .absolute(-9.0, -10.0)
                 .size(24.0, 24.0)
                 .radius(12.0)
@@ -881,10 +881,10 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
     let mut title = s.reachable(title, At::Table(i));
     if width >= 220.0 && table.filter.is_some() {
         title = title.child(
-            text("Clear filter")
+            text("Clear Filter")
                 .key(format!("table-{i}-clear-filter"))
                 .role("button")
-                .label("Clear filter")
+                .label("Clear Filter")
                 .font(font(12.0, 550.0))
                 .color(t.accent)
                 .cursor(Cursor::Pointer)
@@ -907,7 +907,7 @@ fn title(s: &Canvas, i: usize, t: &Theme, width: f32) -> El {
     title.child(
         el().key(format!("table-{i}-rename"))
             .label(format!("Rename {name}"))
-            .help("Rename table")
+            .help("Rename this table.")
             .size(26.0, 26.0)
             .radius(5.0)
             .center()
@@ -1407,7 +1407,7 @@ fn table(
                 body = body.child(
                     el().key(format!("table-{i}-resize-row-{r}"))
                         .label(format!("Resize row {}", r + 1))
-                        .help("Drag to resize or double-click to fit")
+                        .help("Drag to resize, or double-click to fit.")
                         .absolute(0.0, (y + h - 4.0).min(height - 7.0))
                         .size(GUTTER, 7.0)
                         .center()
@@ -1432,7 +1432,7 @@ fn table(
                 body = body.child(
                     el().key(format!("table-{i}-resize-col-{c}"))
                         .label(format!("Resize column {}", col_name(c)))
-                        .help("Drag to resize or double-click to fit")
+                        .help("Drag to resize, or double-click to fit.")
                         .absolute((right - 5.0).min(width - 9.0), title_height)
                         .size(9.0, HEAD)
                         .center()
@@ -1601,11 +1601,12 @@ fn table(
     }
     if rows.is_empty() && table.visible_rows().next().is_none() {
         body = body.child(
-            text("No matches")
+            text("No rows match.")
                 .key(format!("table-{i}-empty-filter"))
                 .absolute(0.0, top)
                 .size(width, CELL_H)
                 .font(font(12.0, 400.0))
+                .wrap()
                 .color(t.muted)
                 .align(Align::Center)
                 .align_y(Align::Center)
@@ -1648,7 +1649,7 @@ fn table(
         },
     )
     .label(format!("Resize {}", table.name))
-    .help("Drag to resize rows and columns")
+    .help("Drag to resize the table’s rows and columns.")
     .absolute(width - 12.0, height - 12.0)
     .cursor(Cursor::ResizeNwse)
     .on_drag(move |s: &mut Canvas, d, tx| s.resize(i, None, d, tx));

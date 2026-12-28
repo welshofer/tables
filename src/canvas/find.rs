@@ -288,7 +288,7 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
     let status = known.map(|(_, hits)| {
         let here = hits.binary_search_by_key(&place(&s.project().active), place);
         let label = match (hits.len(), here) {
-            (0, _) => "No matches".into(),
+            (0, _) => "No matches found.".into(),
             (n, Ok(i)) => format!("{} of {n}", i + 1),
             (n, Err(_)) => format!("{n} found"),
         };
@@ -337,7 +337,7 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
         ui::panel(t)
             .key("find-bar")
             .role("search")
-            .label("Find on this canvas")
+            .label("Find on This Canvas")
             .w(520.0)
             .anchored("toolbar", Side::Bottom, Align::Center, 5.0)
             .modal_tx(true, Canvas::hide_find)

@@ -102,7 +102,7 @@ pub(super) fn detail_button(t: &Theme) -> El {
     el().key("notice-details")
         .role("button")
         .label("Read Full Notice")
-        .help("Read the full notice")
+        .help("Read the full notice.")
         .focusable(true)
         .size(24.0, 24.0)
         .radius(12.0)

@@ -10,8 +10,10 @@ use rune::{
     Align, Cursor, Drag, El, Key, KeyEvent, Phase, PopupItem, PopupMenu, TextEdit, Tx, col, el,
     icon, row, text, text_input,
 };
+use std::collections::HashSet;
 
 const STARS: u8 = 5;
+const MAX_CHOICES: usize = 100;
 
 /// The choices of a menu, one a line.
 fn choices(own: Pattern) -> impl Iterator<Item = &'static str> {
@@ -236,7 +238,32 @@ impl Canvas {
         let table = &p.tables[i];
         let cells: Vec<_> = p.range().iter().filter(|&at| table.visible(at)).collect();
         let mut found: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut menus = HashSet::new();
         for &at in &cells {
+            if table.sheet.header && at.row == 0 {
+                continue;
+            }
+            if let Format::Menu(own) = table.sheet.style(at).format
+                && menus.insert(own.text())
+            {
+                for choice in choices(own) {
+                    if seen.insert(choice.to_owned()) {
+                        found.push(choice.to_owned());
+                    }
+                    if found.len() == MAX_CHOICES {
+                        break;
+                    }
+                }
+            }
+            if found.len() == MAX_CHOICES {
+                break;
+            }
+        }
+        for &at in &cells {
+            if found.len() == MAX_CHOICES {
+                break;
+            }
             // As it looks without a format of its own.
             let shown = match table.sheet.cell(at) {
                 Some(cell) if cell.style.format != Format::Text && !cell.is_formula() => {
@@ -246,14 +273,13 @@ impl Canvas {
                 _ => p.results.display(i, at),
             };
             let header = table.sheet.header && at.row == 0;
-            if !header && !shown.is_empty() && !shown.contains('\n') && !found.contains(&shown) {
+            if !header && !shown.is_empty() && !shown.contains('\n') && seen.insert(shown.clone()) {
                 found.push(shown);
             }
         }
         if found.is_empty() {
             found = ["Item 1", "Item 2", "Item 3"].map(String::from).into();
         }
-        found.truncate(100);
         // Values stay what they are: 007 is still text without the format that said so.
         let sheet = &mut self.project_mut().tables[i].sheet;
         for at in cells {

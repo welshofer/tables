@@ -429,6 +429,158 @@ fn tb4b_clicking_another_cell_commits_the_setting_and_undo_cancels_only_a_draft(
 }
 
 #[test]
+fn fx11_reapplying_a_menu_keeps_unused_choices_without_an_undo_step() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    for (at, input) in [("A2", "Open"), ("A3", "Done")] {
+        w.rt.click(&format!("table-2-{at}"));
+        w.keys(&format!("{input}\n"));
+    }
+    w.act_on("A2", "A4", "choices");
+    w.act("inspector");
+    w.rt.click("choice-new");
+    w.keys("Waiting\n");
+    w.rt.click("table-2-A3");
+    w.keys("Open\n");
+    let format = Format::Menu(Pattern::new("Open\nDone\nWaiting"));
+    w.act_on("A2", "A4", "choices");
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 3))
+            .format,
+        format
+    );
+    w.shortcut('z');
+    assert_eq!(w.holds("A3:A3"), ["Done"]);
+    w.run("redo");
+    assert_eq!(w.holds("A3:A3"), ["Open"]);
+    w.rt.click("table-2-A2");
+    w.press(Key::Text(" ".into()));
+    w.pick("Waiting");
+    assert_eq!(w.holds("A2:A2"), ["Waiting"]);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.holds("A2:A2"), ["Waiting"]);
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 3))
+            .format,
+        format
+    );
+}
+
+#[test]
+fn fx11_menu_choices_merge_in_order_and_leave_hidden_cells_and_values_alone() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[2];
+        t.sheet.header = true;
+        t.rows = 7;
+        for (row, input) in [
+            (0, "Status"),
+            (1, "Active"),
+            (2, "Done"),
+            (3, "Secret"),
+            (4, "Line\nBreak"),
+            (5, "007"),
+            (6, "=\"Review\""),
+        ] {
+            if row == 5 {
+                t.sheet.restyle(Rect::cell(Pos::new(0, row)), |style| {
+                    style.format = Format::Text
+                });
+            }
+            t.sheet.enter(Pos::new(0, row), input);
+        }
+        for (row, list) in [(1, "Open\nDone"), (2, "Done\nWaiting"), (3, "Secret")] {
+            t.sheet.restyle(Rect::cell(Pos::new(0, row)), |style| {
+                style.format = Format::Menu(Pattern::new(list));
+            });
+        }
+        t.hidden_rows.insert(3);
+        p.recalculate();
+        (p.active, p.far) = ((2, Pos::new(0, 0)), Some(Pos::new(0, 6)));
+        s.record();
+    });
+    w.act("choices");
+    let t = &w.rt.state.project().tables[2];
+    let format = Format::Menu(Pattern::new("Open\nDone\nWaiting\nActive\n007\nReview"));
+    assert_eq!(t.sheet.style(Pos::new(0, 1)).format, format);
+    assert_eq!(t.sheet.style(Pos::new(0, 6)).format, format);
+    assert_eq!(
+        t.sheet.style(Pos::new(0, 3)).format,
+        Format::Menu(Pattern::new("Secret"))
+    );
+    assert_eq!(
+        w.holds("A1:A7"),
+        [
+            "Status",
+            "Active",
+            "Done",
+            "Secret",
+            "Line\nBreak",
+            "'007",
+            "=\"Review\""
+        ]
+    );
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(0, 5)),
+        Value::text("007")
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(Pos::new(0, 5))
+            .format,
+        Format::Text
+    );
+    assert_eq!(w.holds("A6:A6"), ["007"]);
+}
+
+#[test]
+fn fx11_large_menu_collection_stops_displaying_values_at_one_hundred() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[2];
+        t.sheet.header = false;
+        t.rows = 2000;
+        for row in 0..2000 {
+            t.sheet.enter(Pos::new(0, row), "=\"Item \"&ROW()");
+        }
+        p.recalculate();
+        (p.active, p.far) = ((2, Pos::new(0, 0)), Some(Pos::new(0, 1999)));
+        p.results.displays.set(0);
+    });
+    w.act("choices");
+    let p = w.rt.state.project();
+    let expected = (1..=100)
+        .map(|n| format!("Item {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let format = Format::Menu(Pattern::new(&expected));
+    assert_eq!(p.tables[2].sheet.style(Pos::new(0, 0)).format, format);
+    assert_eq!(p.tables[2].sheet.style(Pos::new(0, 1999)).format, format);
+    assert_eq!(
+        p.tables[2].sheet.input(Pos::new(0, 1999)),
+        "=\"Item \"&ROW()"
+    );
+    assert!(
+        p.results.displays.get() < 500,
+        "{} values displayed during collection and redraw",
+        p.results.displays.get()
+    );
+}
+
+#[test]
 fn tb4a_stepper_mouse_keyboard_limits_formulas_and_undo() {
     let mut w = Window::open();
     w.rt.click("add-table");

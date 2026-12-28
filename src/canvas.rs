@@ -144,6 +144,7 @@ struct Table {
     /// Where the groups are in its cells.
     grouped: Option<[[u32; 3]; 2]>,
     basis: Option<pivot::drill::Basis>,
+    data: Option<std::rc::Rc<pivot::data::Data>>,
 }
 
 impl Table {
@@ -191,6 +192,7 @@ impl Table {
             failed: false,
             grouped: None,
             basis: None,
+            data: None,
         }
     }
 
@@ -240,6 +242,7 @@ impl Table {
             failed: _,
             grouped: _,
             basis: _,
+            data: _,
         } = self;
         *id == other.id
             && *name == other.name
@@ -296,6 +299,7 @@ impl Clone for Table {
             failed: self.failed,
             grouped: self.grouped,
             basis: self.basis.clone(),
+            data: self.data.clone(),
         }
     }
 }

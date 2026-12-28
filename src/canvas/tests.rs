@@ -45,6 +45,8 @@ mod objects_tests;
 mod persistence_tests;
 #[path = "pivot_chart_tests.rs"]
 mod pivot_chart_tests;
+#[path = "pivot_data_tests.rs"]
+mod pivot_data_tests;
 #[path = "pivot_drill_tests.rs"]
 mod pivot_drill_tests;
 #[cfg(unix)]

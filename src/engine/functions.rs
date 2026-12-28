@@ -169,6 +169,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "GAMMALN" "number" "Natural logarithm of the gamma function";
     "GCD" "number, …" "Largest number that divides them all";
     "GEOMEAN" "range, …" "Geometric mean";
+    "GETPIVOTDATA" "value, pivot_cell, [field, item, …]" "Reads a pivot result by its group names";
     "HARMEAN" "range, …" "Harmonic mean";
     "HEX2BIN" "number, [places]" "Turns a hexadecimal number into binary";
     "HEX2DEC" "number" "Turns a hexadecimal number into decimal";
@@ -1290,6 +1291,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
     };
     match name {
         "ADDRESS" | "FORMULATEXT" => super::indirection::call(env, name, args),
+        "GETPIVOTDATA" => super::pivot::get(env, args).map(|c| c.value),
         // Totals
         "SUM" => num(a.nums(0)?.iter().sum()),
         "PRODUCT" => {

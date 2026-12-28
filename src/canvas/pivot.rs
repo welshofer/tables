@@ -1,6 +1,7 @@
 //! Pivot tables group the rows of another table and summarize them. A pivot table is a table whose
 //! cells are worked out again with every change to the canvas, so nobody types over them.
 
+pub(super) mod data;
 pub(super) mod drill;
 mod layout;
 pub(super) mod options;
@@ -18,6 +19,7 @@ use rune::Tx;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
 use uuid::Uuid;
 
 const TOTAL: &str = "Grand Total";
@@ -341,7 +343,7 @@ impl PartialEq for Key {
 impl Eq for Key {}
 
 /// The values of one group, for all ways to summarize them.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug, PartialEq)]
 struct Tally {
     all: u32,
     numbers: u32,
@@ -371,6 +373,49 @@ fn add_sum(sum: f64, lost: f64, n: f64) -> [f64; 2] {
 }
 
 impl Tally {
+    fn merge(&mut self, other: &Self) {
+        self.cached.take();
+        self.all += other.all;
+        if other.numbers > 0 {
+            self.least = if self.numbers == 0 {
+                other.least
+            } else {
+                self.least.min(other.least)
+            };
+            self.most = if self.numbers == 0 {
+                other.most
+            } else {
+                self.most.max(other.most)
+            };
+        }
+        self.numbers += other.numbers;
+        [self.sum, self.lost] = add_sum(self.sum, self.lost, other.sum);
+        [self.sum, self.lost] = add_sum(self.sum, self.lost, other.lost);
+        if let Some((b, y)) = other.decimal {
+            let (a, x) = self.decimal.unwrap_or((0, y));
+            let p = x.min(y);
+            let scale =
+                |n: i128, power: i32| n.checked_mul(10i128.checked_pow((power - p) as u32)?);
+            if let Some(n) = scale(a, x).and_then(|a| a.checked_add(scale(b, y)?)) {
+                self.decimal = Some((n, p));
+            } else {
+                self.mixed = true;
+                self.other = add_sum(
+                    self.other[0],
+                    self.other[1],
+                    format!("{b}e{y}").parse().unwrap_or(0.0),
+                );
+            }
+        }
+        self.mixed |= other.mixed;
+        for n in other.other {
+            self.other = add_sum(self.other[0], self.other[1], n);
+        }
+        self.error = self.error.or(other.error);
+        self.list.extend(&other.list);
+        self.unique.extend(other.unique.iter().cloned());
+    }
+
     fn add(&mut self, value: &Value, how: How) {
         self.cached.take();
         match value {
@@ -692,6 +737,7 @@ pub(super) struct Made {
     footer: bool,
     grouped: [[u32; 3]; 2],
     basis: Option<drill::Basis>,
+    data: Option<Rc<data::Data>>,
 }
 
 impl Made {
@@ -716,6 +762,7 @@ impl Made {
             footer: t.footer,
             grouped: t.groups(),
             basis: t.basis.clone(),
+            data: None,
         }
     }
 }
@@ -1135,7 +1182,7 @@ impl Pivot {
 
     /// Works out all cells, or says why there can't be any. `room` is how many columns there are for
     /// them.
-    pub(super) fn make(&self, source: &Source, room: u32) -> Result<Made, String> {
+    pub(super) fn make(&self, source: &Source, room: u32, capture: bool) -> Result<Made, String> {
         if self
             .fields()
             .filter(|col| *col >= MAX_TABLE_COLS)
@@ -1332,6 +1379,7 @@ impl Pivot {
             .collect();
         let mut before: Option<&Vec<Key>> = None;
         let mut refused = false;
+        let mut displayed = BTreeMap::new();
         let mut prepared = vec![vec![]; values.len() * stacks.len()];
         let all = lines.iter().map(Some).chain(summary.then_some(None));
         for (n, key) in all.enumerate() {
@@ -1387,6 +1435,21 @@ impl Pivot {
                             value
                         };
                     put(left + n * each + m, line, &value, style);
+                    if capture && v.show_as != ShowAs::Values {
+                        let all = displayed.entry(place.clone()).or_insert_with(|| {
+                            vec![
+                                crate::engine::eval::Computed {
+                                    value: Value::Empty,
+                                    format: Format::Auto,
+                                };
+                                values.len()
+                            ]
+                        });
+                        all[m] = crate::engine::eval::Computed {
+                            value,
+                            format: style.format,
+                        };
+                    }
                 }
             }
         }
@@ -1396,6 +1459,17 @@ impl Pivot {
         let (cols, rows) = (wide as u32, high as u32);
         let header_col = !down.is_empty();
         Ok(Made {
+            data: capture.then(|| {
+                Rc::new(data::Data::new(
+                    source,
+                    [&down, &across],
+                    &values,
+                    &titles,
+                    &looks,
+                    tallies,
+                    displayed,
+                ))
+            }),
             cells,
             cols,
             rows,
@@ -1491,6 +1565,7 @@ impl Table {
     /// others weren't shown.
     fn detach(&mut self) {
         self.basis = None;
+        self.data = None;
         self.footer &= self.pivot.is_none() || self.header_col;
         (self.pivot, self.grouped) = (None, None);
         if std::mem::take(&mut self.failed) {
@@ -1509,6 +1584,10 @@ impl Table {
 
     /// Takes on new cells and says whether anything is different.
     fn refill(&mut self, mut made: Made) -> bool {
+        let changed = self.data != made.data;
+        if changed {
+            self.data = made.data;
+        }
         self.basis = made.basis;
         self.grouped = Some(made.grouped);
         made.cells
@@ -1526,7 +1605,7 @@ impl Table {
             && (self.header_col, self.footer) == flags
             && self.sheet.same(&sheet)
         {
-            return false;
+            return changed;
         }
         self.sheet = sheet;
         (self.cols, self.rows) = (made.cols, made.rows);
@@ -1661,6 +1740,13 @@ impl Project {
     /// Brings all pivot tables up to date after everything was calculated. They can read each
     /// other, and formulas read them, so it goes on until nothing changes any more.
     pub(super) fn refresh_pivots(&mut self) {
+        let capture = self
+            .tables
+            .iter()
+            .flat_map(|t| t.sheet.cells().values())
+            .any(|cell| {
+                cell.is_formula() && cell.input.to_ascii_uppercase().contains("GETPIVOTDATA")
+            });
         for i in 0..self.tables.len() {
             if let Some(source) = self.pivot_source(i)
                 && self.tables[source].pivot.is_some()
@@ -1697,7 +1783,7 @@ impl Project {
                 let room = self.free_columns() + self.tables[i].cols;
                 let made = match circular.contains(&i) {
                     true => Err("This can’t be worked out, since its source reads it.".into()),
-                    false => self.summary_of(source, i, room),
+                    false => self.summary_of(source, i, room, capture),
                 };
                 self.tables[i].failed = made.is_err();
                 let made = made.unwrap_or_else(|why| {
@@ -1730,7 +1816,13 @@ impl Project {
     }
 
     /// The new cells of a pivot table, or why there are none.
-    fn summary_of(&self, source: usize, i: usize, room: u32) -> Result<Made, String> {
+    fn summary_of(
+        &self,
+        source: usize,
+        i: usize,
+        room: u32,
+        capture: bool,
+    ) -> Result<Made, String> {
         let pivot = self.tables[i].pivot.as_ref().expect("a pivot table");
         let (t, results) = (&self.tables[source], &self.results);
         if t.failed {
@@ -1743,7 +1835,7 @@ impl Project {
             results,
             cols,
         };
-        pivot.make(&source, room)
+        pivot.make(&source, room, capture)
     }
 
     /// Lets what points at the cells of a pivot table follow them. That waits for the end, since it

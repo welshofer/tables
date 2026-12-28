@@ -21,6 +21,7 @@ pub mod numeral;
 mod numeric;
 pub mod parse;
 pub mod pattern;
+pub(crate) mod pivot;
 mod probability;
 mod ranges;
 mod reference_ranges;

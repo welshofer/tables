@@ -918,6 +918,7 @@ pub struct Calc {
     began: (u64, f64),
     /// Where the tables begin that share this sheet.
     pub(crate) bands: Vec<u32>,
+    pub(crate) pivots: Vec<super::pivot::Pivot>,
     pub(crate) references: super::indirection::References,
     formulas: BTreeMap<Pos, Rc<Formula>>,
     dependencies: incremental::Dependencies,
@@ -1198,6 +1199,7 @@ impl Calc {
             seed: &self.seed,
             names: None,
             link: &link,
+            pivots: &self.pivots,
         };
         self.seed.set(scattered(self.began.0 ^ self.place(p)));
         #[cfg(test)]

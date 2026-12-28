@@ -172,6 +172,7 @@ fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
             };
             let valid = match &**n {
                 "SEC" | "CSC" | "COT" => value(0).as_num().is_ok_and(|x| !crate::engine::everyday::pole(n,x)),
+                "GETPIVOTDATA" => false,
                 "COUNT" | "AND" | "OR" | "XOR" => a.iter().all(|e| {
                     !matches!(env.arg(e), Arg::Val(Value::Text(_) | Value::Bool(_)) if n == "COUNT")
                         && !matches!(env.arg(e), Arg::Val(Value::Text(_)))

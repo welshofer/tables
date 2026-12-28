@@ -444,6 +444,7 @@ impl SavedProject {
                 failed: false,
                 grouped,
                 basis: None,
+                data: None,
             });
         }
         // Everything was saved for pivot tables as they were then. They may have fewer rows today,

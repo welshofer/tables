@@ -86,6 +86,9 @@ pub(super) fn dynamic(e: &Expr) -> bool {
             if name == "INDIRECT" {
                 return true;
             }
+            if name == "GETPIVOTDATA" {
+                return true;
+            }
             let shape = match name.as_str() {
                 "SUMIF" | "AVERAGEIF" => Some(0),
                 "LOOKUP" => Some(1),

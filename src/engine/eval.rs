@@ -36,6 +36,7 @@ pub struct Env<'a> {
     /// What names mean here, the latest first.
     pub names: Option<Rc<Named>>,
     pub link: &'a RefCell<Option<Rc<str>>>,
+    pub(crate) pivots: &'a [super::pivot::Pivot],
 }
 
 #[derive(Debug)]
@@ -540,6 +541,7 @@ impl Env<'_> {
                         .unwrap_or(Auto)
                 };
                 match name.as_str() {
+                    "GETPIVOTDATA" => super::pivot::get(self, args).map_or(Auto, |c| c.format),
                     "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "MODE" | "IFERROR" | "IFNA" => {
                         first(0, args.len())
                     }

@@ -475,6 +475,7 @@ impl Canvas {
             .or_else(|| find(to.current))
             .unwrap_or(self.current)
             .min(self.projects.len() - 1);
+        self.projects[self.current].ensure_calculated();
 
         // Copied cells can be pasted again, unless the table numbers they hold have moved.
         if self.table_ids() != tables {

@@ -454,6 +454,12 @@ impl Project {
         self.refresh();
     }
 
+    fn ensure_calculated(&mut self) {
+        if !self.results.ready() {
+            self.recalculate();
+        }
+    }
+
     /// After a change that no formula sees, such as which rows are headings.
     fn refresh(&mut self) {
         self.refresh_pivots();
@@ -792,6 +798,7 @@ impl Canvas {
         self.chart_data = None;
         self.tab_run = None;
         self.current = index;
+        self.projects[index].ensure_calculated();
         self.changed();
         self.notice = None;
         self.said.take_if(|said| !said.waits);

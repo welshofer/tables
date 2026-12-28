@@ -162,6 +162,11 @@ pub fn moment(text: &str) -> Option<(f64, f64)> {
     if let Some(time) = time(text) {
         return Some((0.0, time));
     }
+    timestamp(text)
+}
+
+pub(crate) fn timestamp(text: &str) -> Option<(f64, f64)> {
+    let text = text.trim();
     // The time begins at the last space before its first colon.
     let (day, clock) = text.split_at(text[..text.find(':')?].rfind(' ')?);
     Some((parse(day.trim())?, time(clock)?))
@@ -205,7 +210,7 @@ pub fn clock(text: &str) -> Option<(f64, &'static str)> {
 
 /// Whether a pattern is about hours, minutes or seconds and not about a day.
 pub fn hours_only(pat: &str) -> bool {
-    let parts = parts(pat);
+    let parts = parts(super::pattern::meaningful_section(pat));
     let has = |codes: &str| {
         let code = |p: &Part| match p {
             Part::Code(c, _) | Part::Whole(c, _) => codes.contains(*c),
@@ -218,16 +223,18 @@ pub fn hours_only(pat: &str) -> bool {
 
 /// Whether a pattern shows a length of time, such as `[h]:mm`.
 pub fn elapsed(pat: &str) -> bool {
-    parts(pat).iter().any(|p| matches!(p, Part::Whole(..)))
+    parts(super::pattern::meaningful_section(pat))
+        .iter()
+        .any(|p| matches!(p, Part::Whole(..)))
 }
 
 /// What to type for a serial that is shown with a pattern: `Jan 5, 2026`, `7:08 PM` or both.
 pub fn typed(serial: f64, pat: &str) -> Option<String> {
-    let parts = parts(pat);
+    let parts = parts(super::pattern::meaningful_section(pat));
     let has = |want: fn(&Part) -> bool| parts.iter().any(want);
     let (time, whole) = (seconds(serial), elapsed(pat));
     let hours = has(|p| matches!(p, Part::Code('h', _)));
-    let day = if serial < 1.0 || whole {
+    let day = if whole || (serial < 1.0 && hours_only(pat)) {
         ""
     } else {
         "mmm d, yyyy"
@@ -247,7 +254,7 @@ pub fn typed(serial: f64, pat: &str) -> Option<String> {
             format!("{hour}:mm{seconds}{half}")
         }
     };
-    (serial >= 0.0).then(|| pattern(serial, format!("{day} {clock}").trim()))?
+    (serial >= 0.0 || !day.is_empty()).then(|| pattern(serial, format!("{day} {clock}").trim()))?
 }
 
 /// The day, the seconds since midnight, and what is left of the next one in tenths, hundredths

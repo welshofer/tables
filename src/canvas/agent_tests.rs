@@ -3993,6 +3993,56 @@ fn an_agent_reads_what_shows_and_what_was_entered() {
 }
 
 #[test]
+fn fx7_agents_reject_empty_iso_times_and_read_historical_timestamps() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    let name = w.rt.state.project().tables[2].name.clone();
+    w.agent(
+        "write_cells",
+        json!({
+            "table": name, "start": "A1",
+            "rows": [["2026-03-01T", "1899-12-29T12:00", "1899-12-30T12:00", "12:00"]]
+        }),
+    )
+    .unwrap();
+    let p = w.rt.state.project();
+    assert_eq!(
+        p.results.value(2, Pos::new(0, 0)),
+        crate::engine::Value::text("2026-03-01T")
+    );
+    assert_eq!(
+        p.results.value(2, Pos::new(1, 0)),
+        crate::engine::Value::Num(-0.5)
+    );
+    let read = w
+        .agent(
+            "read_table",
+            json!({"table": name, "range": "A1:D1", "plain": true}),
+        )
+        .unwrap();
+    assert_eq!(
+        read["rows"],
+        json!([[
+            "2026-03-01T",
+            "1899-12-29T12:00:00",
+            "1899-12-30T12:00:00",
+            "12:00:00"
+        ]])
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn fx7_scripts_keep_an_iso_date_without_its_time_as_text() {
+    let mut w = Window::open();
+    let source = "const t=canvas.addTable('Historic',[['']],{header:false}); t.range('A1:D1').values=[['1899-12-29T12:00','2026-03-01T','1899-12-30T12:00','12:00']]; print(t.range('A1:D1').values);";
+    assert_eq!(
+        w.cli(&["run", "--eval", source], None).unwrap(),
+        "[[\"1899-12-29T12:00:00\",\"2026-03-01T\",\"1899-12-30T12:00:00\",\"12:00:00\"]]\n"
+    );
+}
+
+#[test]
 fn times_and_moments_are_read_as_programs_write_them() {
     let mut w = Window::open();
     w.rt.click("add-table");

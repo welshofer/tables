@@ -45,7 +45,7 @@ impl Pattern {
 
     /// The common format that this one is a variety of.
     pub fn kind(self) -> Format {
-        let first = signs(sections(self.0)[0]);
+        let first = signs(meaningful_section(self.0));
         let has = |signs: &str| first.iter().any(|&(c, plain)| !plain && signs.contains(c));
         // "CHF " or " kr".
         let named = |(before, after): &(String, String)| {
@@ -168,6 +168,14 @@ fn sections(pat: &str) -> Vec<&str> {
     }
     out.push(&pat[from..]);
     out
+}
+
+/// The section that supplies the format kind when an earlier section shows nothing.
+pub(crate) fn meaningful_section(pat: &str) -> &str {
+    sections(pat)
+        .into_iter()
+        .find(|section| !signs(section).is_empty())
+        .unwrap_or("")
 }
 
 /// One section without quotes, backslashes and brackets.

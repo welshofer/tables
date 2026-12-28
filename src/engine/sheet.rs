@@ -1077,9 +1077,7 @@ impl Calc {
         let (value, format) = match cell.style.format {
             Format::Text => (Value::text(cell.input.clone()), Format::Text),
             Format::Menu(_) => (value, typed),
-            Format::Auto if matches!(typed, Format::Custom(own) if own.kind() == Format::Date) => {
-                (value, typed)
-            }
+            Format::Auto if typed.kind() == Format::Date => (value, typed),
             chosen => (value, chosen),
         };
         Some(Computed { value, format })

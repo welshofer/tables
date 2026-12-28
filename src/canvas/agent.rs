@@ -608,7 +608,7 @@ fn iso(serial: f64, format: Format) -> Option<String> {
     }
     let (day, time) = (serial.floor(), "hh:mm:ss");
     match (day == 0.0, serial == day) {
-        (true, whole) if !whole || date::hours_only(shown) => date::pattern(serial, time),
+        (true, _) if date::hours_only(shown) => date::pattern(serial, time),
         (_, true) => date::pattern(serial, "yyyy-mm-dd"),
         _ => {
             let day = date::pattern(serial, "yyyy-mm-dd")?;
@@ -951,7 +951,7 @@ fn block(start: Pos, rows: &Rows) -> Result<Rect, String> {
 /// A time as programs write it, 2026-03-01T14:05, as someone types it: with a space.
 fn spaced(text: &str) -> Cow<'_, str> {
     let typed = text.replacen('T', " ", 1);
-    match text.get(10..11) == Some("T") && date::moment(&typed).is_some() {
+    match text.get(10..11) == Some("T") && date::timestamp(&typed).is_some() {
         true => typed.into(),
         false => text.into(),
     }

@@ -27,9 +27,9 @@ pub(super) const BAD_AXIS: &str =
 pub(in crate::canvas) struct Curves {
     pub(in crate::canvas) functions: Vec<Function>,
     #[serde(deserialize_with = "read_x")]
-    x: [f64; 2],
+    pub(in crate::canvas) x: [f64; 2],
     #[serde(deserialize_with = "read_ends")]
-    y: [Option<f64>; 2],
+    pub(in crate::canvas) y: [Option<f64>; 2],
 }
 
 fn read_ends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<f64>; 2], D::Error> {
@@ -214,7 +214,7 @@ impl Curves {
 }
 
 impl Chart {
-    fn curves(position: [f32; 2]) -> Self {
+    pub(in crate::canvas) fn curves(position: [f32; 2]) -> Self {
         let mut chart = Self::new(0, Rect::cell(Pos::new(0, 0)), position);
         chart.unlink();
         (chart.kind, chart.size) = (ChartKind::Function, SIZE);

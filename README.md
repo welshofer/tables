@@ -521,6 +521,8 @@ Ask “Make the header green” or “Rename this table and fit column C.” `fo
 
 Ask “Chart this revenue.” `create_chart` adds a linked chart and `change_chart` changes its title, type, data or supported options without moving your view or selection; omitted fields stay as they are. Use `column:B` for a series when a heading conflicts with a column letter; reported series identifiers can be reused. Pie and Donut charts do not offer stacking, value-label or legend settings. `list_canvases` keeps titles in `charts` and adds `objects` with permanent ids and details for charts and text boxes. Older files open with repaired ids saved immediately, and duplicates get new ids.
 
+Ask “Plot sin(x) and cos(x).” `create_plot` takes one to six `functions`, optional `x_range`, `y_range`, `canvas` and `title`; null y ends stay automatic. A mistake creates nothing, and `list_canvases` → `objects` reports the functions and ranges. Scripts use `canvas.addPlot(["sin(x)"], {xRange: [-5, 5], title: "Sine"})` and read current details from `canvas.objects`; `canvas.charts` stays a list of titles.
+
 Charts need visible numbers; Pie and Donut need positive values, and `series` applies only to those two types. Width requests name the hidden columns they left unchanged. `create_text` accepts `title` as well as `text`, but not both.
 
 Ask “Add a bold heading” or “Write an explanation beside these tables.” `create_text` makes a text box with its words, size and bold style; `change_text` changes one by its `text_box` id without moving your view, selection or inspector. Give either `text` or its `title` alias, not both; use `change_chart` for charts. Each change is one undo step and is saved with the canvas.

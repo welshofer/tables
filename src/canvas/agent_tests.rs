@@ -5,6 +5,186 @@ use serde_json::{Value as Json, json};
 
 #[test]
 #[cfg(target_os = "macos")]
+fn plot_tools_scripts_create_plots_validate_ranges_and_read_current_objects() {
+    let mut w = Window::open();
+    let script = w.saved_script(r#"
+        const c = canvas;
+        let refused = false;
+        try { c.addPlot(["sin(x)"], {yRange: [NaN, 2]}); } catch (e) { refused = true; }
+        if (!refused) throw new Error("A nonfinite limit must be refused.");
+        const accepted = [];
+        for (const y of [[0, Number("N/A")], [0, Infinity], [0, undefined], [0, new Date(NaN)], [0, ,]]) {
+            for (const batch of [false, true]) {
+                let refused = false;
+                try {
+                    const request = {functions: ["x"], y_range: y};
+                    if (batch) tool("edit", {calls: [
+                        {tool: "create_plot", arguments: {functions: ["x"]}},
+                        {tool: "create_plot", arguments: request}
+                    ]});
+                    else tool("create_plot", request);
+                } catch (e) { refused = true; }
+                if (!refused) accepted.push(batch ? "batch" : "direct");
+            }
+        }
+        if (accepted.length) throw new Error("Invalid plots accepted: " + accepted.join(", "));
+        const p = c.addPlot(["sin(x)", "cos(x)"], {xRange: [-5, 5], yRange: [-2, 2], title: "Waves"});
+        const found = c.objects.find(o => o.id === p.id);
+        if (!found || found.functions.length !== 2 || c.charts[0] !== "Waves")
+            throw new Error("Current objects and the existing title list must agree.");
+        print(p.title);
+        const automatic = tool("create_plot", {functions: ["x"], y_range: [0, null], title: "Automatic"});
+        if (automatic.y_range[1] !== null || c.objects.length !== 2)
+            throw new Error("An explicit null end must stay automatic.");
+    "#);
+    w.agent("run_script", json!({"script":script})).unwrap();
+    w.finish_script();
+    assert!(!w.rt.state.scripts.choice);
+    assert_eq!(w.rt.state.project().charts.len(), 2);
+    let info = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(
+        info["canvases"][0]["objects"][0]["functions"],
+        json!(["sin(x)", "cos(x)"])
+    );
+    assert_eq!(
+        info["canvases"][0]["objects"][0]["x_range"],
+        json!([-5.0, 5.0])
+    );
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
+fn plot_tools_create_inspect_draw_undo_and_reopen_without_changing_the_view() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    let p = w.rt.state.project();
+    let before = (
+        p.active,
+        p.selected.clone(),
+        p.chart,
+        p.pan.get(),
+        p.zoom,
+        w.rt.state.inspector,
+    );
+    let plot = w.agent("create_plot", json!({
+        "functions":["sin(x)", "cos(x)"], "x_range":[0, 6], "y_range":[-2, null], "title":"Waves"
+    })).unwrap();
+    assert_eq!(plot["functions"], json!(["sin(x)", "cos(x)"]));
+    assert_eq!(plot["x_range"], json!([0.0, 6.0]));
+    assert_eq!(plot["y_range"], json!([-2.0, null]));
+    assert_eq!(plot["title"], "Waves");
+    let p = w.rt.state.project();
+    assert_eq!(
+        (
+            p.active,
+            p.selected.clone(),
+            p.chart,
+            p.pan.get(),
+            p.zoom,
+            w.rt.state.inspector
+        ),
+        before
+    );
+    let listed = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(listed["canvases"][0]["objects"][0]["id"], plot["id"]);
+    assert_eq!(
+        listed["canvases"][0]["objects"][0]["y_range"],
+        plot["y_range"]
+    );
+    w.act("fit");
+    assert!(w.rt.find("chart-0-curves").is_some());
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+    w.act("redo");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    let listed = w.agent("list_canvases", json!({})).unwrap();
+    assert_eq!(listed["canvases"][0]["objects"][0], plot);
+}
+
+#[test]
+fn plot_tools_invalid_requests_are_atomic_and_other_canvases_keep_typing() {
+    let mut w = Window::open();
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    let cases = json!([
+        {"functions":[]}, {"functions":["sin("]}, {"functions":[1]},
+        {"functions":["x"],"x_range":[2,1]}, {"functions":["x"],"x_range":[1,1]},
+        {"functions":["x"],"x_range":[0,1e101]}, {"functions":["x"],"x_range":null},
+        {"functions":["x"],"y_range":[null,1e101]}, {"functions":["x"],"y_range":[2,1]},
+        {"functions":["x"],"y_range":["automatic",null]}, {"functions":["x"],"table":"Revenue"},
+        {"functions":["x"],"title":null}, {"functions":["x"],"canvas":"Missing"}
+    ]);
+    for args in cases.as_array().unwrap() {
+        assert!(w.agent("create_plot", args.clone()).is_err(), "{args}");
+        assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    }
+    assert!(
+        w.agent("create_plot", json!({"functions":vec!["x"; 7]}))
+            .is_err()
+    );
+    let old = w.rt.state.project().id;
+    w.agent("create_canvas", json!({"name":"Draft work"}))
+        .unwrap();
+    w.rt.click("table-0-B2");
+    w.keys("Draft");
+    assert!(w.agent("create_plot", json!({"functions":["x"]})).is_err());
+    w.agent(
+        "create_plot",
+        json!({"canvas":old,"functions":["x"],"y_range":[null,3]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().name, "Draft work");
+    assert!(w.rt.state.editing.is_some());
+    w.keys("\n");
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 1)),
+        "Draft"
+    );
+}
+
+#[test]
+fn plot_tools_batches_are_atomic_ordered_and_one_undo() {
+    let mut w = Window::open();
+    let before = w.agent("list_canvases", json!({})).unwrap();
+    assert!(
+        w.agent(
+            "edit",
+            json!({"calls":[
+                {"tool":"create_plot","arguments":{"functions":["sin(x)"]}},
+                {"tool":"create_plot","arguments":{"functions":[]}}
+            ]})
+        )
+        .is_err()
+    );
+    assert_eq!(w.agent("list_canvases", json!({})).unwrap(), before);
+    w.agent(
+        "edit",
+        json!({"calls":[
+            {"tool":"create_plot","arguments":{"functions":["sin(x)"]}},
+            {"tool":"create_plot","arguments":{"functions":["cos(x)"],"title":"Cosine"}}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().charts.len(), 2);
+    let p = w.rt.state.project();
+    assert!(p.charts.iter().all(|c| {
+        p.stacking
+            .contains(&crate::canvas::layers::Layer::Chart(c.id))
+    }));
+    let bytes = super::persistence::document::write(w.rt.state.project()).unwrap();
+    let reopened = super::persistence::document::read(&bytes).unwrap();
+    assert_eq!(reopened.charts.len(), 2);
+    w.act("fit");
+    assert!(w.rt.find("chart-0-curves").is_some() && w.rt.find("chart-1-curves").is_some());
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn mcp_mc12_inactive_chart_pictures_wait_for_a_different_canvas_data_preview() {
     let mut w = Window::open();
     let january = w

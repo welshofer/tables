@@ -1,11 +1,25 @@
 (function (host, scriptArgs) {
     "use strict";
     delete globalThis.__tablesCall;
+    function plotRanges(args) {
+        if (!args || typeof args !== "object" || Array.isArray(args)) return;
+        for (const [key, automatic] of [["x_range", false], ["y_range", true]]) {
+            const range = args[key];
+            if (range === undefined) continue;
+            if (!Array.isArray(range) || range.length !== 2
+                || ![range[0], range[1]].every(v => Number.isFinite(v) || automatic && v === null))
+                throw new Error("Give two finite limits for each axis; null keeps a y end automatic.");
+        }
+    }
     function tool(name, args = {}) {
         name = String(name);
         if (name.includes("\0")) throw new Error("A tool’s name can’t contain a null character.");
         if (!args || typeof args !== "object" || Array.isArray(args))
             throw new Error("The tool’s arguments must be a JSON object.");
+        if (name === "create_plot") plotRanges(args);
+        if (name === "edit" && Array.isArray(args.calls))
+            for (const call of args.calls)
+                if (call && call.tool === "create_plot") plotRanges(call.arguments);
         const json = JSON.stringify(args);
         if (json === undefined) throw new Error("The tool’s arguments must be a JSON object.");
         return JSON.parse(host(name, json));
@@ -180,11 +194,12 @@
     }
     class Canvas {
         constructor(data) {
-            const {tables, charts, ...about} = data;
+            const {tables, charts, objects, ...about} = data;
             Object.assign(this, about);
             Object.defineProperties(this, {
                 tables: {enumerable: true, get: () => this.current().tables.map(t => new Table(t))},
-                charts: {enumerable: true, get: () => this.current().charts}
+                charts: {enumerable: true, get: () => this.current().charts},
+                objects: {enumerable: true, get: () => this.current().objects || []}
             });
         }
         current() {
@@ -207,6 +222,19 @@
                 throw new Error("Table options are header and footer. Set each to true or false.");
             return new Table(tool("create_table", {canvas: this.id, name, rows: cells(rows),
                 header_row: options.header ?? true, footer_row: options.footer ?? false}));
+        }
+        addPlot(functions, options = {}) {
+            if (!Array.isArray(functions) || functions.length < 1 || functions.length > 6
+                || !functions.every(f => typeof f === "string"))
+                throw new Error("Give one to six functions as text.");
+            if (!options || typeof options !== "object" || Array.isArray(options)
+                || Object.keys(options).some(key => !["xRange", "yRange", "title"].includes(key)))
+                throw new Error("Plot options are xRange, yRange and title.");
+            plotRanges({x_range: options.xRange, y_range: options.yRange});
+            if (options.title !== undefined && typeof options.title !== "string")
+                throw new Error("Give a title as text.");
+            return tool("create_plot", {canvas: this.id, functions, x_range: options.xRange,
+                y_range: options.yRange, title: options.title});
         }
     }
     function listing() { return tool("list_canvases").canvases.map(c => new Canvas(c)); }

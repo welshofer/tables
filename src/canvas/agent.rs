@@ -6,6 +6,8 @@
 mod chart_tools;
 #[path = "agent_formats.rs"]
 mod formatting;
+#[path = "agent_organize.rs"]
+mod organize;
 #[path = "agent_structure.rs"]
 mod structural;
 #[path = "agent_table_format.rs"]
@@ -213,6 +215,7 @@ fn tools() -> Vec<Json> {
     tools.extend(chart_tools::tools());
     tools.extend(text_tools::tools());
     tools.extend(structural::tools());
+    tools.extend(organize::tools());
     tools
 }
 
@@ -286,6 +289,8 @@ pub(super) fn call(
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
         "create_text" | "change_text" => text_tools::call(s, tool, from(args)?, &who, tx),
         "edit_rows" | "edit_columns" => structural::call(s, tool, from(args)?, &who, tx),
+        "sort_table" => organize::sort(s, from(args)?, &who, tx),
+        "filter_table" => organize::filter(s, from(args)?, &who, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }

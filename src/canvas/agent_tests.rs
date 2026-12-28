@@ -3,6 +3,235 @@ use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
 #[test]
+fn mcp_mc2_replacing_and_clearing_filters_keeps_whole_columns_selected() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name": "Orders", "header_row": false, "rows": [["Closed", 1], ["Open", 2], ["Open", 3]]})).unwrap();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (2, Pos::new(0, 0));
+        p.far = Some(Pos::new(1, 2));
+    });
+    w.agent(
+        "filter_table",
+        json!({"table": "Orders", "filters": [{"column": "A", "values": ["Open"]}]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(0, 1)));
+    assert_eq!(w.rt.state.project().far, Some(Pos::new(1, 2)));
+    w.shortcut('c');
+    w.agent(
+        "filter_table",
+        json!({"table": "Orders", "filters": [{"column": "A", "values": ["Closed"]}]}),
+    )
+    .unwrap();
+    assert_eq!(w.rt.state.project().active, (2, Pos::new(0, 0)));
+    assert_eq!(w.rt.state.project().far, Some(Pos::new(1, 2)));
+    w.agent("filter_table", json!({"table": "Orders", "filters": []}))
+        .unwrap();
+    assert_eq!(
+        w.rt.state.project().range(),
+        Rect::new(Pos::new(0, 0), Pos::new(1, 2))
+    );
+    for reverse in [false, true] {
+        let mut w = Window::open();
+        w.agent("create_table", json!({"name": "Orders", "header_row": false, "rows": [["Closed", 200], ["Open", 150], ["Open", 50], ["Open", 120]]})).unwrap();
+        w.rt.update(|s, _| {
+            s.project_mut().active = (2, Pos::new(0, 0));
+            s.project_mut().far = Some(Pos::new(1, 3));
+        });
+        let mut filters = vec![
+            json!({"column": "A", "values": ["Open"]}),
+            json!({"column": "B", "test": "AtLeast", "values": ["100"]}),
+        ];
+        if reverse {
+            filters.reverse();
+        }
+        w.agent(
+            "filter_table",
+            json!({"table": "Orders", "filters": filters}),
+        )
+        .unwrap();
+        assert_eq!(w.rt.state.project().active, (2, Pos::new(0, 1)));
+        assert_eq!(w.rt.state.project().far, Some(Pos::new(1, 3)));
+        assert_eq!(
+            w.rt.state.project().tables[2]
+                .visible_rows()
+                .collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+    }
+}
+
+#[test]
+fn mcp_mc2_filters_do_not_reveal_manually_hidden_cells() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        json!({"name": "States", "header_row": false, "rows": [["Open"], ["Done"]]}),
+    )
+    .unwrap();
+    w.agent(
+        "edit_rows",
+        json!({"table": "States", "range": "1:1", "action": "hide"}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    assert!(
+        w.agent(
+            "filter_table",
+            json!({"table": "States", "filters": [{"column": "A", "values": ["Open"]}]})
+        )
+        .is_err()
+    );
+    assert!(before.same(&w.rt.state.project().tables[2]));
+    w.agent(
+        "filter_table",
+        json!({"table": "States", "filters": [{"column": "A", "values": ["Done"]}]}),
+    )
+    .unwrap();
+    assert!(w.rt.state.project().tables[2].hidden_rows.contains(&0));
+}
+
+#[test]
+fn mcp_mc2_multi_column_sort_is_stable_and_preserves_hidden_rows_and_footer() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        json!({"name": "Jobs", "footer_row": true, "rows": [
+            ["Team", "Score", "Name"], ["B", 2, "second"], ["A", 1, "first"],
+            ["A", 1, "tie"], ["", 0, "blank"], ["Total", "=SUM(B2:B5)", ""]
+        ]}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    let args =
+        json!({"table": "Jobs", "by": [{"column": "A"}, {"column": "B", "descending": true}]});
+    w.agent("sort_table", args.clone()).unwrap();
+    let names: Vec<_> = (1..5).map(|row| w.input(2, 2, row)).collect();
+    assert_eq!(names, ["first", "tie", "second", "blank"]);
+    assert_eq!(w.input(2, 0, 5), "Total");
+    let moment = w.rt.state.project().results.moment();
+    assert!(w.agent("sort_table", args.clone()).is_err());
+    assert_eq!(w.rt.state.project().results.moment(), moment);
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[2]));
+    w.rt.click("table-0-B2");
+    w.agent(
+        "edit_rows",
+        json!({"table": "Jobs", "range": "3:3", "action": "hide"}),
+    )
+    .unwrap();
+    w.agent("sort_table", args).unwrap();
+    assert_eq!(w.input(2, 2, 2), "first");
+    assert_eq!(w.input(2, 2, 1), "tie");
+    assert_eq!(w.input(2, 0, 5), "Total");
+    w.agent("sort_table", json!({"table": "Jobs", "by": []}))
+        .unwrap();
+    assert!(w.rt.state.project().tables[2].sort.is_empty());
+}
+
+#[test]
+fn mcp_mc2_filters_share_text_number_date_rules_and_save_and_undo() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.agent(
+        "create_table",
+        json!({"name": "Items", "rows": [
+            ["Kind", "Amount", "Date"], ["Rent", 5, "2026-03-01"],
+            ["Food", 10, "2026-03-02"], ["Rent", 20, "2026-04-01"]
+        ]}),
+    )
+    .unwrap();
+    let before = w.rt.state.project().tables[2].clone();
+    let args = json!({"table": "Items", "filters": [
+        {"column": "A", "values": ["Rent"]},
+        {"column": "B", "test": "AtLeast", "values": ["10"]},
+        {"column": "C", "test": "Less", "values": ["2026-05-01"]}
+    ]});
+    let out = w.agent("filter_table", args.clone()).unwrap();
+    assert_eq!(out["visible_rows"], json!([1, 4]));
+    let saved = w.rt.state.project().tables[2].clone();
+    assert!(before.sheet.same(&saved.sheet));
+    w.shortcut('z');
+    assert!(before.same(&w.rt.state.project().tables[2]));
+    w.rt.update(|s, tx| s.act("redo", tx));
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert!(saved.same(&w.rt.state.project().tables[2]));
+    w.agent("filter_table", json!({"table": "Items", "filters": []}))
+        .unwrap();
+    assert!(w.rt.state.project().tables[2].filter.is_none());
+    assert!(
+        w.agent("filter_table", json!({"table": "Items", "filters": []}))
+            .is_err()
+    );
+}
+
+#[test]
+fn mcp_mc2_bad_sort_and_filter_requests_are_atomic_and_wait_for_typing() {
+    let mut w = Window::open();
+    let before = w.rt.state.project().tables[0].clone();
+    let moment = w.rt.state.project().results.moment();
+    for (tool, fields) in [
+        (
+            "sort_table",
+            json!({"by": [{"column": "A"}, {"column": "a"}]}),
+        ),
+        ("sort_table", json!({"by": [{"column": "Z"}]})),
+        (
+            "sort_table",
+            json!({"by": [{"column": "B", "descending": null}]}),
+        ),
+        (
+            "filter_table",
+            json!({"filters": [{"column": "B", "test": "Between", "values": ["1"]}]}),
+        ),
+        (
+            "filter_table",
+            json!({"filters": [{"column": "B", "test": "More", "values": ["bad"]}]}),
+        ),
+        (
+            "filter_table",
+            json!({"filters": [{"column": "A", "values": ["Online"]}, {"column": "a", "values": []}]}),
+        ),
+        (
+            "filter_table",
+            json!({"filters": [{"column": "Z", "values": []}]}),
+        ),
+    ] {
+        let mut args = fields;
+        args["table"] = json!("Revenue");
+        assert!(w.agent(tool, args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[0]));
+        assert_eq!(w.rt.state.project().results.moment(), moment);
+    }
+    w.rt.click("table-0-rename");
+    w.keys("Draft");
+    assert!(
+        w.agent(
+            "sort_table",
+            json!({"table": "Revenue", "by": [{"column": "B"}]})
+        )
+        .is_err()
+    );
+    assert_eq!(w.rt.state.title.text, "Draft");
+    w.press(Key::Escape);
+    w.rt.state.project_mut().google = Some(serde_json::from_value(json!({
+        "spreadsheet_id": "test", "account_id": "test", "last_seen_version": null, "baseline": null
+    })).unwrap());
+    w.rt.state.project_mut().tables[0].sheet_id = Some(7);
+    assert!(
+        w.agent(
+            "sort_table",
+            json!({"table": "Revenue", "by": [{"column": "B"}]})
+        )
+        .unwrap_err()
+        .contains("Google Sheets")
+    );
+}
+
+#[test]
 fn mcp_mc1_source_edits_keep_filtered_selections_keyboard_accessible() {
     let mut w = Window::open();
     w.rt.update(|s, _| {

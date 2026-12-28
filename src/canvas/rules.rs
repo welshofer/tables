@@ -38,7 +38,7 @@ pub(super) enum Test {
 
 impl Test {
     /// With the words the inspector uses, in its order. A line goes before the text tests.
-    const ALL: [(Self, &'static str); 14] = [
+    pub(super) const ALL: [(Self, &'static str); 14] = [
         (Self::More, "Greater than"),
         (Self::AtLeast, "At least"),
         (Self::Less, "Less than"),

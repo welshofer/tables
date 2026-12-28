@@ -208,7 +208,7 @@ impl Project {
 
     // A column selection anchors on a visible cell for editing and copying,
     // but still includes every physical row for structural commands.
-    fn whole_columns(&self) -> bool {
+    pub(super) fn whole_columns(&self) -> bool {
         let t = &self.tables[self.active.0];
         let (first, last) = (t.first_row(), t.rows - 1);
         // If a footer is all there is to see, it could just as well be only that row.

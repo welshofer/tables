@@ -6,7 +6,7 @@ type Read<T> = Result<T, &'static str>;
 const BAD: &str = "The workbook has damaged XML.";
 const LIMIT: &str = "The workbook XML is too large or deeply nested.";
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub(super) struct Element {
     pub name: String,
     pub attrs: BTreeMap<String, String>,
@@ -15,6 +15,14 @@ pub(super) struct Element {
 }
 
 impl Element {
+    pub fn attrs_only(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            attrs: self.attrs.clone(),
+            ..Default::default()
+        }
+    }
+
     pub fn named(&self, name: &str) -> bool {
         self.name.rsplit(':').next() == Some(name)
     }

@@ -1,8 +1,7 @@
 //! Assemble checked workbook parts without changing the workspace.
 
 use super::xlsx_parts::{
-    BAD, Read, formats, input, integer, part, position, relationships, required, rich, text, value,
-    yes,
+    BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
 };
 use super::{Project, Table, layout, names, xml, zipped};
 use crate::engine::{Cell, Pos, Sheet, Style, Value, functions, parse::Expr};
@@ -260,8 +259,14 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             .find(|(k, _)| k.ends_with(kind))
             .map(|(_, p)| p)
     };
+    let theme = link("/theme")
+        .map(|p| part(&parts, p, "theme"))
+        .transpose()?;
     let styles = link("/styles")
-        .map(|p| part(&parts, p, "styleSheet").and_then(|e| formats(&e)))
+        .map(|p| {
+            part(&parts, p, "styleSheet")
+                .and_then(|e| super::xlsx_looks::styles(&e, theme.as_ref()))
+        })
         .transpose()?
         .unwrap_or_else(|| vec![Style::default()]);
     let strings = link("/sharedStrings")

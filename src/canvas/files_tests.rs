@@ -37,6 +37,44 @@ fn said(w: &Window) -> &str {
 }
 
 #[test]
+fn excel_looks_open_text_styles_theme_indexed_colors_and_alignment() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let mut parts = zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();
+    let old = String::from_utf8(parts.remove("xl/styles.xml").unwrap()).unwrap();
+    let styled = old.replace("<fonts count=\"1\">","<fonts count=\"2\">")
+        .replace("</fonts>","<font><b/><i/><u/><sz val=\"20\"/><color theme=\"1\"/></font></fonts>")
+        .replace("<fills count=\"2\">","<fills count=\"3\">")
+        .replace("</fills>","<fill><patternFill patternType=\"solid\"><fgColor indexed=\"9\"/></patternFill></fill></fills>")
+        .replace("<xf numFmtId=\"10\"/>","<xf numFmtId=\"10\" fontId=\"1\" fillId=\"2\"><alignment horizontal=\"center\" vertical=\"top\" wrapText=\"1\"/></xf>");
+    parts.insert("xl/styles.xml".into(), styled.into_bytes());
+    let bytes = xlsx::zip(
+        parts
+            .into_iter()
+            .map(|(p, v)| (p, String::from_utf8(v).unwrap()))
+            .collect(),
+    )
+    .unwrap();
+    let path = folder.0.join("Styled.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let style = p.tables[0].sheet.style(B2);
+    assert!(style.bold && style.italic && style.underline && style.wrap);
+    assert_eq!(
+        (style.size, style.color, style.fill),
+        (Some(20), Some(Tint::Black), Some(Tint::White))
+    );
+    assert_eq!(
+        (style.align, style.valign),
+        (Some(HAlign::Center), Some(crate::engine::VAlign::Top))
+    );
+    assert_eq!(p.results.value(0, B2), Value::num(0.125));
+    assert_eq!(style.format.kind(), Format::Percent);
+}
+
+#[test]
 fn excel_open_keyboard_adds_a_canvas_in_one_step_and_reopens_it() {
     let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
     let mut w = file.open();

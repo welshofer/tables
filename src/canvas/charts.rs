@@ -8,6 +8,7 @@ mod radial;
 mod resize;
 mod scatter;
 mod temporal;
+mod ticks;
 pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At};

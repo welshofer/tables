@@ -194,14 +194,27 @@ impl Plot<'_> {
             (height, 36.0, 18.0)
         };
         let steps = (axis / (interval * zoom)).round().clamp(2.0, 16.0) as usize;
+        let values: Vec<_> = (0..=steps)
+            .map(|step| {
+                let fraction = step as f64 / steps as f64;
+                (low * (1.0 - fraction) + high * fraction) * scale
+            })
+            .chain(std::iter::once(0.0))
+            .collect();
+        let room = if horizontal { 54.0 * zoom } else { left - 12.0 };
+        let currency = super::ticks::currency(&values, self.unit, room, 11.0 * zoom);
+        let value_font = currency.as_ref().map_or(11.0 * zoom, |(_, size)| *size);
         let tick = |at, label| {
             if horizontal {
                 (
-                    x_label(label, at, 54.0 * zoom),
+                    x_label(label, at, 54.0 * zoom).font(font(value_font, 450.0)),
                     el().absolute(at, top).size(1.0, height),
                 )
             } else {
-                (y_label(label, at), el().absolute(left, at).size(width, 1.0))
+                (
+                    y_label(label, at).font(font(value_font, 450.0)),
+                    el().absolute(left, at).size(width, 1.0),
+                )
             }
         };
         for step in 0..=steps {
@@ -213,13 +226,21 @@ impl Plot<'_> {
             }
             // A stack can be higher than the largest number there is.
             let n = Some(n * scale).filter(|n| n.is_finite());
-            let (label, rule) = tick(at, n.map_or_else(String::new, |n| self.tick(n)));
+            let shown = currency.as_ref().map_or_else(
+                || n.map_or_else(String::new, |n| self.tick(n)),
+                |(labels, _)| labels[step].clone(),
+            );
+            let (label, rule) = tick(at, shown);
             if chart.grid_lines {
                 card = card.child(rule.key(format!("chart-{i}-grid-{step}")).fill(t.line));
             }
             card = card.child(label.key(format!("chart-{i}-tick-{step}")));
         }
-        let (zero, rule) = tick(baseline, "0".to_owned());
+        let zero = currency.as_ref().map_or_else(
+            || "0".to_owned(),
+            |(labels, _)| labels.last().unwrap().clone(),
+        );
+        let (zero, rule) = tick(baseline, zero);
         card = card
             .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
             .child(zero);

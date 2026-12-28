@@ -151,6 +151,10 @@ impl Plot<'_> {
         let ylabels = super::temporal::Labels::new(self.unit, ylow, yhigh);
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
         let yaxis = Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps));
+        let xticks: Vec<_> = xaxis.ticks().collect();
+        let yticks: Vec<_> = yaxis.ticks().collect();
+        let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
+        let ymoney = super::ticks::currency(&yticks, self.unit, left - 12.0, 11.0);
         let label = |name: String| {
             text(name.clone())
                 .help(name)
@@ -158,7 +162,7 @@ impl Plot<'_> {
                 .font(font(11.0, 450.0))
                 .color(t.muted)
         };
-        for (k, n) in xaxis.ticks().enumerate() {
+        for (k, n) in xticks.into_iter().enumerate() {
             let at = left + xaxis.fraction(n) * width;
             if chart.grid_lines || n == 0.0 {
                 let key = if chart.grid_lines {
@@ -174,14 +178,19 @@ impl Plot<'_> {
                 );
             }
             card = card.child(
-                label(xaxis.label(n, &xlabels))
-                    .key(format!("chart-{i}-x-tick-{k}"))
-                    .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
-                    .size(70.0, 18.0)
-                    .align(Align::Center),
+                label(
+                    xmoney
+                        .as_ref()
+                        .map_or_else(|| xaxis.label(n, &xlabels), |(labels, _)| labels[k].clone()),
+                )
+                .font(font(xmoney.as_ref().map_or(11.0, |(_, size)| *size), 450.0))
+                .key(format!("chart-{i}-x-tick-{k}"))
+                .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
+                .size(70.0, 18.0)
+                .align(Align::Center),
             );
         }
-        for (k, n) in yaxis.ticks().enumerate() {
+        for (k, n) in yticks.into_iter().enumerate() {
             let at = bottom - yaxis.fraction(n) * height;
             if chart.grid_lines || n == 0.0 {
                 let key = if chart.grid_lines {
@@ -197,11 +206,16 @@ impl Plot<'_> {
                 );
             }
             card = card.child(
-                label(yaxis.label(n, &ylabels))
-                    .key(format!("chart-{i}-tick-{k}"))
-                    .absolute(4.0, at - 8.0)
-                    .size(left - 12.0, 16.0)
-                    .align(Align::End),
+                label(
+                    ymoney
+                        .as_ref()
+                        .map_or_else(|| yaxis.label(n, &ylabels), |(labels, _)| labels[k].clone()),
+                )
+                .font(font(ymoney.as_ref().map_or(11.0, |(_, size)| *size), 450.0))
+                .key(format!("chart-{i}-tick-{k}"))
+                .absolute(4.0, at - 8.0)
+                .size(left - 12.0, 16.0)
+                .align(Align::End),
             );
         }
         for &c in &self.series {

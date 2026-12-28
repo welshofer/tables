@@ -3,6 +3,193 @@ use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
+fn connections_window(file: &super::persistence_tests::Workspace) -> (Window, std::path::PathBuf) {
+    let home = file.path().with_file_name("assistant-home");
+    let apps = home.join("Applications");
+    std::fs::create_dir_all(apps.join("Claude.app/Contents")).unwrap();
+    std::fs::write(
+        apps.join("Claude.app/Contents/Info.plist"),
+        "com.anthropic.claudefordesktop",
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join("Library/Application Support/Claude")).unwrap();
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    let mut rt = build()
+        .with_state(Canvas::open(file.path()).unwrap())
+        .headless_runtime((740.0, 440.0), Env::new(false, 2.0));
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt.frame(FRAME);
+    let mut w = Window { rt };
+    w.rt.state.connections = Some(super::agent_connections::Connections::new(
+        home.clone(),
+        vec![apps],
+        "/Applications/Tables Canvas.app/Contents/MacOS/Tables".into(),
+    ));
+    w.rt.frame(FRAME);
+    (w, home)
+}
+
+#[test]
+fn mcp_mc8_connects_claude_with_backups_and_preserves_classic_and_redo() {
+    use std::os::unix::fs::PermissionsExt;
+    let file = super::persistence_tests::Workspace::new();
+    let (mut w, home) = connections_window(&file);
+    let path = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+    let original = r#"{"mcpServers":{"tables-local":{"command":"Tables","args":["mcp"]},"other":{"command":"node","env":{"TOKEN":"private"}}},"zoom":1.25}"#;
+    std::fs::write(&path, original).unwrap();
+    w.agent(
+        "write_cells",
+        json!({"table":"Revenue","start":"B2","rows":[[7]]}),
+    )
+    .unwrap();
+    w.shortcut('z');
+    w.script_menu("agents");
+    w.rt.click("agents-connect-claude");
+    let saved: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["mcpServers"]["tables-canvas"]["args"],
+        json!(["--canvas", "mcp"])
+    );
+    assert_eq!(saved["mcpServers"]["other"]["env"]["TOKEN"], "private");
+    assert_eq!(saved["mcpServers"]["tables-local"]["args"], json!(["mcp"]));
+    let backups: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|p| p.file_name().to_string_lossy().contains("tables-backup"))
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(backups[0].path()).unwrap(),
+        original
+    );
+    assert_eq!(
+        std::fs::metadata(backups[0].path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    w.rt.click("agents-connect-claude");
+    let back: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(back, serde_json::from_str::<Json>(original).unwrap());
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| s.act("redo", tx));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "7");
+}
+
+#[test]
+fn mcp_mc8_codex_preserves_comments_and_stale_disconnect_never_removes_another_server() {
+    let file = super::persistence_tests::Workspace::new();
+    let (mut w, home) = connections_window(&file);
+    let path = home.join(".codex/config.toml");
+    std::fs::write(
+        &path,
+        "# Mine\nmodel = 'o'\n[mcp_servers.tables-local]\ncommand = 'Tables'\nargs = ['mcp']\n",
+    )
+    .unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-connect-codex");
+    let on = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        on.contains("# Mine")
+            && on.contains("[mcp_servers.tables-local]")
+            && on.contains("--canvas")
+    );
+    let changed = format!("{on}\n[mcp_servers.tables-canvas.env]\nKEEP = 'private'\n");
+    std::fs::write(&path, &changed).unwrap();
+    w.rt.click("agents-connect-codex");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    w.press(Key::Escape);
+    w.script_menu("agents");
+    w.press(Key::Escape);
+    let foreign = "[mcp_servers.tables-canvas]\ncommand = '/bin/echo'\nargs = ['private']\n";
+    std::fs::write(&path, foreign).unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-connect-codex");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), foreign);
+    w.press(Key::Escape);
+    w.script_menu("agents");
+    w.rt.click("agents-connect-codex");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), foreign);
+}
+
+#[test]
+fn mcp_mc8_unreadable_or_remote_configs_stay_untouched_and_copy_command_is_quoted() {
+    let file = super::persistence_tests::Workspace::new();
+    let (mut w, home) = connections_window(&file);
+    let path = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    let active = w.rt.state.project().active;
+    for raw in [
+        "not json",
+        r#"{"mcpServers":{"tables-canvas":{"url":"https://example.invalid/mcp"}}}"#,
+        r#"{"mcpServers":{"tables-canvas":{"command":["node","server.js"]}}}"#,
+        r#"{"mcpServers":{"tables-canvas":{"command":"Tables","args":3}}}"#,
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        w.script_menu("agents");
+        w.rt.click("agents-connect-claude");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        w.rt.click("agents-copy-command");
+        assert_eq!(
+            clipboard.text().unwrap().as_str(),
+            "'/Applications/Tables Canvas.app/Contents/MacOS/Tables' --canvas mcp"
+        );
+        w.press(Key::Escape);
+        assert_eq!(w.rt.state.project().active, active);
+    }
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|p| p.file_name().to_string_lossy().contains("tables-backup"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn mcp_mc8_malformed_codex_server_fields_are_rejected_before_backup() {
+    let file = super::persistence_tests::Workspace::new();
+    let (mut w, home) = connections_window(&file);
+    let path = home.join(".codex/config.toml");
+    let raw = "[mcp_servers.tables-canvas]\ncommand = ['node', 'server.js']\n";
+    std::fs::write(&path, raw).unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-connect-codex");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+}
+
+#[test]
+fn mcp_mc8_dangling_settings_links_and_missing_codex_files_are_never_replaced() {
+    use std::os::unix::fs::symlink;
+    let file = super::persistence_tests::Workspace::new();
+    let (mut w, home) = connections_window(&file);
+    let path = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+    symlink(home.join("unavailable.json"), &path).unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-connect-claude");
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!home.join("unavailable.json").exists());
+    w.press(Key::Escape);
+    std::fs::create_dir_all(home.join("Applications/Codex.app/Contents")).unwrap();
+    std::fs::write(
+        home.join("Applications/Codex.app/Contents/Info.plist"),
+        "com.openai.codex",
+    )
+    .unwrap();
+    w.script_menu("agents");
+    w.rt.click("agents-connect-codex");
+    assert!(!home.join(".codex/config.toml").exists());
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 fn mcp_mc7_agent_run_scripts_record_once_on_completion_with_the_initiating_client() {

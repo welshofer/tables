@@ -4,6 +4,7 @@
 #[cfg(unix)]
 mod agent;
 mod agent_changes;
+mod agent_connections;
 mod agent_settings;
 mod calc;
 mod canvas_order;
@@ -560,6 +561,7 @@ fn count(n: usize, what: &str) -> String {
 struct Canvas {
     agent_staging: bool,
     agents: agent_settings::Settings,
+    connections: Option<agent_connections::Connections>,
     storage: Option<persistence::Autosave>,
     #[cfg(target_os = "macos")]
     google: google::State,
@@ -704,6 +706,7 @@ impl Canvas {
         Self {
             agent_staging: false,
             agents: Default::default(),
+            connections: None,
             storage: None,
             #[cfg(target_os = "macos")]
             google: google::State::default(),

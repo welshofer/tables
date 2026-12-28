@@ -14,7 +14,11 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 use crate::app::App;
 
 /// What Tables is called in their lists of servers.
-pub const NAME: &str = if crate::app::PERSONAL { "tables-local" } else { "tables" };
+pub const NAME: &str = if crate::app::PERSONAL {
+    "tables-local"
+} else {
+    "tables"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -39,14 +43,14 @@ impl Kind {
 
     /// An earlier ChatGPT app has the same name and no servers of its own, so the name alone
     /// doesn't tell.
-    fn bundle_id(self) -> &'static str {
+    pub(crate) fn bundle_id(self) -> &'static str {
         match self {
             Self::Claude => "com.anthropic.claudefordesktop",
             Self::ChatGpt => "com.openai.codex",
         }
     }
 
-    fn settings(self, home: &Path) -> PathBuf {
+    pub(crate) fn settings(self, home: &Path) -> PathBuf {
         home.join(match self {
             Self::Claude => "Library/Application Support/Claude/claude_desktop_config.json",
             Self::ChatGpt => ".codex/config.toml",
@@ -54,19 +58,31 @@ impl Kind {
     }
 
     fn is_connected(self, text: &str, exe: &str) -> Result<bool, String> {
+        self.connected_server(text, exe, NAME, &["mcp"])
+    }
+
+    pub(crate) fn connected_server(
+        self,
+        text: &str,
+        exe: &str,
+        name: &str,
+        arguments: &[&str],
+    ) -> Result<bool, String> {
         Ok(match self {
             Self::Claude => {
-                let server = &json_settings(text)?["mcpServers"][NAME];
-                server["command"] == exe && server["args"] == json!(["mcp"])
+                let server = &json_settings(text)?["mcpServers"][name];
+                server["command"] == exe && server["args"] == json!(arguments)
             }
             Self::ChatGpt => {
                 let doc = toml_settings(text)?;
-                let server = doc.get("mcp_servers").and_then(|s| s.get(NAME));
+                let server = doc.get("mcp_servers").and_then(|s| s.get(name));
                 let get = |key| server.and_then(|s| s.get(key));
                 let args = get("args").and_then(Item::as_array);
                 get("command").and_then(Item::as_str) == Some(exe)
-                    && args
-                        .is_some_and(|a| a.len() == 1 && a.get(0).unwrap().as_str() == Some("mcp"))
+                    && args.is_some_and(|a| {
+                        a.len() == arguments.len()
+                            && a.iter().zip(arguments).all(|(a, b)| a.as_str() == Some(*b))
+                    })
                     && get("enabled").and_then(Item::as_bool) != Some(false)
             }
         })
@@ -74,6 +90,31 @@ impl Kind {
 
     /// The settings with Tables at `exe` added, or taken out.
     fn edit(self, text: &str, exe: Option<&str>) -> Result<String, String> {
+        self.edit_server(text, exe, NAME, &["mcp"])
+    }
+
+    pub(crate) fn server_entry(self, text: &str, name: &str) -> Result<Json, String> {
+        Ok(match self {
+            Self::Claude => json_settings(text)?["mcpServers"][name].clone(),
+            Self::ChatGpt => toml_settings(text)?
+                .get("mcp_servers")
+                .and_then(|s| s.get(name))
+                .map(|server| {
+                    let mut entry = DocumentMut::new();
+                    entry["server"] = server.clone();
+                    json!(entry.to_string())
+                })
+                .unwrap_or(Json::Null),
+        })
+    }
+
+    pub(crate) fn edit_server(
+        self,
+        text: &str,
+        exe: Option<&str>,
+        name: &str,
+        arguments: &[&str],
+    ) -> Result<String, String> {
         let odd = || {
             format!(
                 "{}’s settings list servers in a way Tables can’t edit",
@@ -87,14 +128,26 @@ impl Kind {
                     .entry("mcpServers")
                     .or_insert_with(|| json!({}));
                 let servers = servers.as_object_mut().ok_or_else(odd)?;
+                let existed = servers.contains_key(name);
                 if let Some(exe) = exe {
-                    let server = servers.entry(NAME).or_insert_with(|| json!({}));
+                    let server = servers.entry(name).or_insert_with(|| json!({}));
                     let server = server.as_object_mut().ok_or_else(odd)?;
-                    self.check_ours(server.get("command").and_then(Json::as_str))?;
+                    if server.contains_key("url") {
+                        return Err(odd());
+                    }
+                    if existed && server.get("command").is_none_or(|c| !c.is_string())
+                        || server.get("args").is_some_and(|a| {
+                            a.as_array()
+                                .is_none_or(|a| a.iter().any(|v| !v.is_string()))
+                        })
+                    {
+                        return Err(odd());
+                    }
+                    self.check_ours(server.get("command").and_then(Json::as_str), name)?;
                     server.insert("command".into(), exe.into());
-                    server.insert("args".into(), json!(["mcp"]));
+                    server.insert("args".into(), json!(arguments));
                 } else {
-                    servers.shift_remove(NAME);
+                    servers.shift_remove(name);
                 }
                 serde_json::to_string_pretty(&all).map_err(|e| e.to_string())
             }
@@ -106,15 +159,27 @@ impl Kind {
                     Item::Table(table)
                 });
                 let servers = servers.as_table_like_mut().ok_or_else(odd)?;
+                let existed = servers.contains_key(name);
                 if let Some(exe) = exe {
-                    let server = servers.entry(NAME).or_insert_with(toml_edit::table);
+                    let server = servers.entry(name).or_insert_with(toml_edit::table);
                     let server = server.as_table_like_mut().ok_or_else(odd)?;
-                    self.check_ours(server.get("command").and_then(Item::as_str))?;
+                    if server.get("url").is_some() {
+                        return Err(odd());
+                    }
+                    if existed && server.get("command").is_none_or(|c| c.as_str().is_none())
+                        || server.get("args").is_some_and(|a| {
+                            a.as_array()
+                                .is_none_or(|a| a.iter().any(|v| v.as_str().is_none()))
+                        })
+                    {
+                        return Err(odd());
+                    }
+                    self.check_ours(server.get("command").and_then(Item::as_str), name)?;
                     server.insert("command", value(exe));
-                    server.insert("args", value(Array::from_iter(["mcp"])));
+                    server.insert("args", value(Array::from_iter(arguments.iter().copied())));
                     server.remove("enabled");
                 } else {
-                    servers.remove(NAME);
+                    servers.remove(name);
                 }
                 Ok(doc.to_string())
             }
@@ -122,7 +187,7 @@ impl Kind {
     }
 
     /// Refuses to replace somebody else's server that has the same name.
-    fn check_ours(self, command: Option<&str>) -> Result<(), String> {
+    fn check_ours(self, command: Option<&str>, name: &str) -> Result<(), String> {
         let ours = command.is_none_or(|c| {
             (Path::new(c).file_name()).is_some_and(|n| n.eq_ignore_ascii_case("tables"))
         });
@@ -130,7 +195,7 @@ impl Kind {
             Ok(())
         } else {
             Err(format!(
-                "{} already has another server named “{NAME}”",
+                "{} already has another server named “{name}”",
                 self.name()
             ))
         }
@@ -253,7 +318,7 @@ pub fn check_installed(path: &str) -> Result<(), String> {
 }
 
 /// A settings file's text. An app that has never been opened may not have one.
-fn read(path: &Path) -> Result<String, String> {
+pub(crate) fn read(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         text => text.map_err(|e| format!("Couldn’t read its settings: {e}")),
@@ -261,7 +326,7 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 /// Swaps in a finished file with the permissions the old one had, since these can hold keys.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
     // A link, as people who sync their settings have, stays one.
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some(dir) = path.parent() {
@@ -320,7 +385,9 @@ mod tests {
 
     #[test]
     fn a_moved_or_switched_off_tables_is_put_right() {
-        let old = format!("[mcp_servers.{NAME}]\ncommand = \"/old/Tables\"\nargs = [\"mcp\"]\nenabled = false\nstartup_timeout_sec = 9\n");
+        let old = format!(
+            "[mcp_servers.{NAME}]\ncommand = \"/old/Tables\"\nargs = [\"mcp\"]\nenabled = false\nstartup_timeout_sec = 9\n"
+        );
         let new = Kind::ChatGpt.edit(&old, Some(EXE)).unwrap();
         assert_eq!(Kind::ChatGpt.is_connected(&new, EXE), Ok(true));
         assert!(new.contains("startup_timeout_sec = 9"));
@@ -345,8 +412,13 @@ mod tests {
     fn personal_connections_leave_the_original_tables_registered() {
         let local = "/Applications/Tables Local.app/Contents/MacOS/Tables";
         let original = json!({"mcpServers":{"tables":{"command":EXE,"args":["mcp"]}}});
-        let both = Kind::Claude.edit(&original.to_string(), Some(local)).unwrap();
-        assert_eq!(json_settings(&both).unwrap()["mcpServers"]["tables-local"]["command"], local);
+        let both = Kind::Claude
+            .edit(&original.to_string(), Some(local))
+            .unwrap();
+        assert_eq!(
+            json_settings(&both).unwrap()["mcpServers"]["tables-local"]["command"],
+            local
+        );
         let back = Kind::Claude.edit(&both, None).unwrap();
         assert_eq!(json_settings(&back).unwrap(), original);
         let old = format!("[mcp_servers.tables]\ncommand = '{EXE}'\nargs = ['mcp']\n");

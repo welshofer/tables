@@ -53,6 +53,7 @@ mod rules;
 mod script_run;
 mod scripts;
 mod sidebar;
+mod split;
 mod spoken;
 mod structure;
 mod suggest;
@@ -539,6 +540,7 @@ struct Canvas {
     custom_format: Option<custom_formats::Draft>,
     noting: Option<notes::Draft>,
     duplicates: Option<duplicates::Draft>,
+    splitting: Option<split::Draft>,
     captioning: Option<captions::Draft>,
     sizing: Option<dimensions::Draft>,
     size_inputs: [TextEdit; 2],
@@ -663,6 +665,7 @@ impl Canvas {
             custom_format: None,
             noting: None,
             duplicates: None,
+            splitting: None,
             captioning: None,
             sizing: None,
             size_inputs: [0, 1].map(|_| TextEdit::new("")),
@@ -734,6 +737,7 @@ impl Canvas {
         self.name_error().is_some()
             || self.notice.is_some()
             || self.duplicates.is_some()
+            || self.splitting.is_some()
             || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
@@ -1078,7 +1082,8 @@ impl Canvas {
 
     /// Whether someone is naming, dragging or choosing something.
     fn busy(&self) -> bool {
-        self.scripts.editor.is_some()
+        self.splitting.is_some()
+            || self.scripts.editor.is_some()
             || self.renaming.is_some()
             || self.resizing.is_some()
             || self.pull.is_some()
@@ -1090,6 +1095,9 @@ impl Canvas {
     }
 
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.splitting.is_some() {
+            return false;
+        }
         if self.scripts.editor.is_some() {
             return self.script_key(ev, tx);
         }

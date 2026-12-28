@@ -273,6 +273,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     root = root.children(find::bar(s, &t));
     root = root.children(super::duplicates::panel(s, &t, w, h));
+    root = root.children(super::split::panel(s, &t, w, h));
     root = root.children(super::scripts::panel(s, &t, w, h));
     root = root.children(super::notices::panel(s, &t, w, h));
     #[cfg(target_os = "macos")]

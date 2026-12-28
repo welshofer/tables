@@ -3,6 +3,93 @@ use crate::engine::{Cell, Value};
 use rune::MenuItem;
 
 #[test]
+fn duration_number_formats_choose_styles_and_units_without_changing_values() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("=TIME(1,5,0)\n");
+    w.rt.click("table-0-B2");
+    let value = w.rt.state.project().results.value(0, B2);
+    w.choose("duration");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1:05");
+    for (id, display) in [
+        ("pattern:[h]:mm:ss", "1:05:00"),
+        ("duration:units", "1h 5m"),
+        ("duration:minutes", "65m"),
+    ] {
+        w.rt.click("format-style");
+        w.pick(id);
+        assert_eq!(w.rt.state.project().results.display(0, B2), display);
+        assert_eq!(w.rt.state.project().results.value(0, B2), value);
+    }
+    w.rt.click("duration-to");
+    w.pick("duration:to:2");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "65m 0s");
+    w.rt.click("duration-from");
+    w.pick("duration:from:2");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "3900s");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.display(0, B2), "65m 0s");
+    w.rt.click("duration-to");
+    w.pick("duration:to:0");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1h");
+    w.rt.click("data-format");
+    assert!(w.popup().find("pattern:[h]:mm").unwrap().is_checked());
+    w.dismiss_popup();
+    w.choose("custom-format");
+    assert!(w.rt.find("duration-to").is_none());
+    w.press(Key::Escape);
+    w.rt.click("format-style");
+    let before = w.rt.state.project().style();
+    w.rt.update(|s, _| s.project_mut().tables[0].id = uuid::Uuid::new_v4());
+    w.pick("duration:minutes");
+    assert_eq!(w.rt.state.project().style(), before);
+    assert_eq!(
+        w.rt.state.notice,
+        Some("The selection changed. Choose the duration again.")
+    );
+}
+
+#[test]
+fn duration_number_formats_keep_long_clocks_copy_and_reopen() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-B2");
+    w.keys("26:05\n");
+    w.rt.click("table-0-B2");
+    w.choose("duration");
+    w.rt.click("format-style");
+    w.pick("duration:minutes");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1565m");
+    w.shortcut('c');
+    w.rt.click("table-0-C2");
+    w.shortcut('v');
+    assert_eq!(
+        w.rt.state.project().results.display(0, Pos::new(2, 1)),
+        "1565m"
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1565m");
+    w.rt.click("table-0-B2");
+    w.keys("=DATE(2026,1,2)-DATE(2026,1,1)+TIME(1,5,0)\n");
+    w.rt.click("table-0-B2");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "1505m");
+    w.keys("=-TIME(0,0,5)\n");
+    w.rt.click("table-0-B2");
+    w.choose("duration");
+    w.rt.click("duration-from");
+    w.pick("duration:from:2");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "-5");
+    w.rt.click("format-style");
+    w.pick("duration:units");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "0h 0m");
+    w.keys("0\n");
+    w.rt.click("table-0-B2");
+    assert_eq!(w.rt.state.project().results.display(0, B2), "0h 0m");
+}
+
+#[test]
 fn compact_cell_inspector_chooses_formats_and_only_their_settings() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

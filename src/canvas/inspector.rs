@@ -287,12 +287,14 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .w_full()
         .gap(8.0)
         .children(
-            matches!(
-                kind,
-                "number" | "currency" | "date" | "fraction" | "pattern:[h]:mm"
-            )
-            .then(|| formats::style(current, t))
-            .flatten(),
+            matches!(kind, "number" | "currency" | "date" | "fraction")
+                .then(|| formats::style(current, t))
+                .flatten(),
+        )
+        .children(
+            (kind == "pattern:[h]:mm")
+                .then(|| super::durations::panel(current, t))
+                .flatten(),
         )
         .children(
             (kind == "numerals")

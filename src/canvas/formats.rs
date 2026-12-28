@@ -154,8 +154,8 @@ fn varieties(format: Format) -> Option<&'static [Row]> {
     if fractional(format) {
         return Some(FRACTIONS);
     }
-    if matches!(format, Format::Custom(p) if matches!(p.text(), "[h]:mm" | "[h]:mm:ss")) {
-        return Some(&DATES[DATES.len() - 2..]);
+    if super::durations::of(format).is_some() {
+        return None;
     }
     match format.kind() {
         Format::Currency => Some(MONEY),

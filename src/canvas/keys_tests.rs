@@ -154,6 +154,46 @@ fn fx8_retyping_plain_text_or_the_same_number_adds_no_undo_step() {
 }
 
 #[test]
+fn duration_number_formats_offer_keyboard_and_voiceover_unit_choices() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.click("table-0-B2");
+    w.keys("=TIME(1,5,0)\n");
+    w.rt.click("table-0-B2");
+    let active = w.rt.state.project().active;
+    w.run("duration");
+    let tree = w.rt.accessibility_tree();
+    for label in [
+        "Duration Style: Time",
+        "Largest Unit: Hours",
+        "Smallest Unit: Minutes",
+    ] {
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some(label)));
+    }
+    w.press(Key::Function(6));
+    let mut visited = Vec::new();
+    for _ in 0..45 {
+        w.press(Key::Tab);
+        let Some(key) = focused(&w) else { break };
+        let choice = match key.as_str() {
+            "format-style" => "duration:units",
+            "duration-from" => "duration:from:1",
+            "duration-to" => "duration:to:2",
+            _ => continue,
+        };
+        visited.push(key);
+        w.keys(" ");
+        w.pick(choice);
+        if visited.len() == 3 {
+            break;
+        }
+    }
+    assert_eq!(visited, ["format-style", "duration-from", "duration-to"]);
+    assert_eq!(w.rt.state.project().active, active);
+    assert_eq!(w.rt.state.project().results.display(0, B2), "65m 0s");
+}
+
+#[test]
 fn numeral_system_formats_support_tab_and_space_with_keyboard_navigation_off() {
     let mut w = Window::open();
     w.rt.set_full_keyboard_access(false);

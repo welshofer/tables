@@ -56,7 +56,7 @@ fn kind(f: Format) -> &'static str {
     if formats::scientific(f) {
         return "pattern:0.00E+00";
     }
-    if matches!(f, Format::Custom(p) if matches!(p.text(), "[h]:mm" | "[h]:mm:ss")) {
+    if super::durations::of(f).is_some() {
         return "pattern:[h]:mm";
     }
     if let Format::Custom(pat) = f

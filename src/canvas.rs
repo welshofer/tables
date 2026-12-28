@@ -23,6 +23,7 @@ mod custom_formats;
 mod data_formats;
 mod dimensions;
 mod duplicates;
+mod durations;
 mod errors;
 mod files;
 mod fill;

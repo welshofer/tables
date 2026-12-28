@@ -28,6 +28,7 @@ fn reading(id: &str) -> bool {
             | "paste"
             | "duplicate"
             | "add-table"
+            | "table-from-selection"
             | "add-pivot"
             | "add-text"
             | "quick"

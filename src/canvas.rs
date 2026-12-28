@@ -74,6 +74,7 @@ mod script_menu;
 #[cfg(target_os = "macos")]
 mod script_run;
 mod scripts;
+mod selection_table;
 mod settings;
 mod shapes;
 mod shortcuts;

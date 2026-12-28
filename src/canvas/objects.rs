@@ -97,7 +97,7 @@ impl Project {
         (formulas, charts)
     }
 
-    fn free_name(&self, wanted: &str) -> String {
+    pub(super) fn free_name(&self, wanted: &str) -> String {
         let taken = |name: &str| self.tables.iter().any(|t| names::same(&t.name, name));
         if !taken(wanted) {
             return wanted.to_owned();

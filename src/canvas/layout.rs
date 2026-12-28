@@ -130,7 +130,7 @@ impl Project {
         screen.map(|v| v / self.zoom)
     }
 
-    fn objects(&self) -> impl Iterator<Item = (&Live<[f32; 2]>, [f32; 2])> {
+    pub(super) fn objects(&self) -> impl Iterator<Item = (&Live<[f32; 2]>, [f32; 2])> {
         self.tables
             .iter()
             .map(|t| (&t.position, t.size()))

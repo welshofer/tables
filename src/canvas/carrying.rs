@@ -14,6 +14,8 @@ pub(super) struct Cells {
     pan: [f32; 2],
     grab: Pos,
     size: [usize; 2],
+    table_size: [f32; 2],
+    table_offset: [f32; 2],
     moved: bool,
 }
 
@@ -99,6 +101,31 @@ impl Canvas {
         Some((i, Rect::new(at, Pos::new(*cols.last()?, *rows.last()?))))
     }
 
+    pub(super) fn carried_table(&self) -> Option<([f32; 2], [f32; 2])> {
+        let c = self
+            .carrying
+            .as_ref()
+            .filter(|c| c.moved || c.pan != self.project().pan.get())?;
+        let canvas = self.canvas_point(c.pointer);
+        if !(0..2).all(|a| (0.0..self.viewport[a]).contains(&canvas[a])) {
+            return None;
+        }
+        let p = self.project();
+        let pan = p.pan.get();
+        let pointer = p.logical(canvas);
+        if p.objects().any(|(at, size)| {
+            let at = at.get();
+            (0..2).all(|a| (at[a]..at[a] + size[a]).contains(&(pointer[a] - pan[a])))
+        }) {
+            return None;
+        }
+        let corrected = [c.pointer[0] + c.offset[0], c.pointer[1] + c.offset[1]];
+        let point = p.logical(self.canvas_point(corrected));
+        let at = [0, 1].map(|a| (point[a] - pan[a] - c.table_offset[a]).max(0.0));
+        (p.free_columns() >= c.size[0] as u32 && p.table_space(at, c.table_size))
+            .then_some((at, c.table_size))
+    }
+
     fn carry_cells(&mut self, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
             if !self.can_carry() {
@@ -127,12 +154,40 @@ impl Canvas {
                 cols.iter().filter(|&&c| c < at.col).count() as u32,
                 rows.iter().filter(|&&r| r < at.row).count() as u32,
             );
+            let point = p.logical(self.canvas_point(corrected));
+            let pin = t.pinned(pan);
+            let cell = [
+                view::GUTTER + if at.col == 0 { pin[0] } else { t.x(at.col) },
+                t.title_height() + view::HEAD + if at.row == 0 { pin[1] } else { t.y(at.row) },
+            ];
+            let inset = [0, 1].map(|a| point[a] - position[a] - pan[a] - cell[a]);
+            let table_offset = [
+                view::GUTTER
+                    + cols[..grab.col as usize]
+                        .iter()
+                        .map(|&c| t.width(c))
+                        .sum::<f32>()
+                    + inset[0],
+                t.title_height()
+                    + view::HEAD
+                    + rows[..grab.row as usize]
+                        .iter()
+                        .map(|&r| t.height(r))
+                        .sum::<f32>()
+                    + inset[1],
+            ];
+            let table_size = [
+                view::GUTTER + cols.iter().map(|&c| t.width(c)).sum::<f32>(),
+                t.title_height() + view::HEAD + rows.iter().map(|&r| t.height(r)).sum::<f32>(),
+            ];
             self.carrying = Some(Cells {
                 pointer: d.window,
                 offset,
                 pan,
                 grab,
                 size: [cols.len(), rows.len()],
+                table_size,
+                table_offset,
                 moved: false,
             });
             self.pressing = true;
@@ -143,11 +198,14 @@ impl Canvas {
         }
         if d.phase == Phase::Up {
             let target = self.carried_to().filter(|_| !d.cancelled());
+            let table = self.carried_table().filter(|_| !d.cancelled());
             self.carrying = None;
             self.pressing = false;
             tx.set_cursor(None);
             if let Some((i, r)) = target {
                 self.transfer_cells((i, r.min), tx.mods().alt, tx);
+            } else if let Some((at, _)) = table {
+                self.table_from_selection(Some(at), tx);
             }
         } else {
             tx.set_cursor(Some(Cursor::Grabbing));
@@ -177,6 +235,16 @@ fn area(t: &Table, r: Rect, pan: [f32; 2]) -> [f32; 4] {
 }
 
 pub(super) fn landing(s: &Canvas, t: &Theme) -> Option<El> {
+    if let Some((at, size)) = s.carried_table() {
+        return Some(
+            el().key("selection-table-preview")
+                .absolute(at[0], at[1])
+                .size(size[0], size[1])
+                .border(2.5 / s.project().zoom, t.accent)
+                .fill(t.accent.alpha(if t.dark { 0.2 } else { 0.1 }))
+                .inert(),
+        );
+    }
     let (i, r) = s.carried_to()?;
     let p = s.project();
     let table = &p.tables[i];
@@ -218,7 +286,7 @@ pub(super) fn grips(s: &Canvas, i: usize, r: Rect) -> Vec<El> {
         let top = y.max(table.title_height() + view::HEAD);
         el().key(format!("table-{i}-move-cells-{side}"))
             .label("Move Selected Cells")
-            .help("Drag to move these cells. Hold Option when dropping to copy.")
+            .help("Drag to move these cells. Drop on empty canvas to make a new table. Hold Option to copy within a table.")
             .absolute(left, top)
             .size(x + w - left, y + h - top)
             .opacity(if shows { 1.0 } else { 0.0 })

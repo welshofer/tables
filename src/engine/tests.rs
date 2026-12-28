@@ -156,6 +156,125 @@ fn fx2_sumproduct_propagates_errors_opposite_blanks() {
 }
 
 #[test]
+fn fx20_generated_criteria_wait_for_their_unwritten_targets() {
+    let mut s = sheet(&[
+        ("A1", "=SUMIF(SEQUENCE(2),\">0\",B1)"),
+        ("B1", "2"),
+        ("B2", "=C1"),
+        ("C1", "=3"),
+        ("D1", "=IFERROR(A1,9)"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.value(pos("A1")), Value::Num(5.0));
+    assert_eq!(c.value(pos("D1")), Value::Num(5.0));
+    for input in ["4", "=3", "=A1"] {
+        s.enter(pos("C1"), input);
+        c.changed(&s, &[pos("C1")], c.moment());
+        let mut full = Calc::default();
+        full.again(&s, c.moment());
+        assert_eq!(c.values(), full.values(), "{input}");
+    }
+    for (formula, expected) in [
+        ("=AVERAGEIF(SEQUENCE(2),\">0\",B1)", 2.5),
+        ("=LOOKUP(2,SEQUENCE(2),B1)", 3.0),
+    ] {
+        let s = sheet(&[("A1", formula), ("B1", "2"), ("B2", "=C1"), ("C1", "=3")]);
+        assert_eq!(calc(&s).value(pos("A1")), Value::Num(expected), "{formula}");
+    }
+    let mut s = sheet(&[
+        (
+            "A1",
+            "=LET(amt,B1:B3,SUMIFS(amt,C1:C3,\"\",amt,\">0\")/SUMIF(amt,\">0\"))",
+        ),
+        ("B1", "10"),
+        ("B2", "20"),
+        ("B3", "30"),
+    ]);
+    let mut c = calc(&s);
+    assert_eq!(c.value(pos("A1")), Value::Num(1.0));
+    s.enter(pos("D1"), "unrelated");
+    c.changed(&s, &[pos("D1")], c.moment());
+    assert_eq!(c.value(pos("A1")), Value::Num(1.0));
+}
+
+#[test]
+fn fx20_generated_totals_keep_the_format_of_contributing_cells() {
+    for (criterion, value, shown) in [(">1", 10.0, "$10.00"), (">3", 0.0, "0")] {
+        let mut s = sheet(&[
+            ("A1", &format!("=SUMIF(SEQUENCE(2),\"{criterion}\",B1)")),
+            ("B1", "=5%"),
+            ("B2", "$10"),
+            ("C1", "=IFERROR(A1,9)"),
+        ]);
+        let mut c = calc(&s);
+        assert_eq!(c.value(pos("A1")), Value::Num(value));
+        assert_eq!(c.display(&s, pos("A1")), shown);
+        s.enter(pos("D1"), "unrelated");
+        c.changed(&s, &[pos("D1")], c.moment());
+        let mut full = Calc::default();
+        full.again(&s, c.moment());
+        assert_eq!(c.values(), full.values());
+        assert_eq!(c.display(&s, pos("C1")), shown);
+    }
+}
+
+#[test]
+fn fx20_circular_components_wait_for_external_pending_reads() {
+    let s = sheet(&[
+        ("A1", "1"),
+        ("A2", "=B2+C2"),
+        ("B2", "=IFERROR(SUMIF(SEQUENCE(1),\">0\",A2),7)"),
+        ("C2", "=IFERROR(SUMIF(SEQUENCE(D1),\">0\",A1),8)"),
+        ("D1", "=2"),
+        ("E1", "=IFERROR(C2,9)"),
+    ]);
+    let c = calc(&s);
+    for at in ["A2", "B2", "C2"] {
+        assert_eq!(
+            c.value(pos(at)),
+            Value::Err(value::ErrorKind::Circular),
+            "{at}"
+        );
+    }
+    assert_eq!(c.value(pos("E1")), Value::Num(9.0));
+}
+
+#[test]
+fn fx20_circular_formulas_discover_reads_after_the_first_missing_value() {
+    let s = sheet(&[
+        (
+            "A1",
+            "=SUMIF(SEQUENCE(1),\">0\",B1)+SUMIF(SEQUENCE(2),\">0\",C1)",
+        ),
+        ("B1", "=IFERROR(A1,7)"),
+        ("C1", "2"),
+        ("C2", "=IFERROR(A1,8)"),
+        ("D1", "=IFERROR(C2,9)"),
+    ]);
+    let c = calc(&s);
+    for at in ["A1", "B1", "C2"] {
+        assert_eq!(
+            c.value(pos(at)),
+            Value::Err(value::ErrorKind::Circular),
+            "{at}"
+        );
+    }
+    assert_eq!(c.value(pos("C1")), Value::Num(2.0));
+    assert_eq!(c.value(pos("D1")), Value::Num(9.0));
+}
+
+#[test]
+fn fx20_known_generated_targets_are_scheduled_as_one_batch() {
+    let mut s = sheet(&[("A1", "=SUMIF(SEQUENCE(10000),\">0\",B1)")]);
+    for row in 0..10_000 {
+        s.enter(Pos::new(1, row), "=1");
+    }
+    let c = calc(&s);
+    assert_eq!(c.value(pos("A1")), Value::Num(10_000.0));
+    assert!(c.evaluated <= 10_002, "{} evaluations", c.evaluated);
+}
+
+#[test]
 fn address_text_functions_cover_modes_limits_and_wrong_arguments() {
     check(&[
         ("=ADDRESS(2,3)", "$C$2"),

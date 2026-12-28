@@ -1,6 +1,6 @@
 //! Visit dependencies first, keeping every member of a circle together.
 
-use super::{Formula, Pos, reads_in};
+use super::{Formula, Pos, Rect, reads_in};
 use std::{collections::BTreeMap, collections::HashMap, rc::Rc};
 
 struct Visit {
@@ -9,11 +9,45 @@ struct Visit {
     open: bool,
 }
 
-pub(super) fn order(formulas: &BTreeMap<Pos, Rc<Formula>>, used: (u32, u32)) -> Vec<(Pos, bool)> {
+pub(super) fn order(
+    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    found: &BTreeMap<Pos, Vec<Rect>>,
+    used: (u32, u32),
+) -> Vec<(Pos, bool)> {
+    let mut ordered = Vec::with_capacity(formulas.len());
+    walk(formulas, found, used, |members, circular| {
+        ordered.extend(members.iter().map(|p| (*p, circular)));
+    });
+    ordered
+}
+
+pub(super) fn components(
+    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    found: &BTreeMap<Pos, Vec<Rect>>,
+    used: (u32, u32),
+) -> Vec<(Vec<Pos>, bool)> {
+    let mut ordered = Vec::new();
+    walk(formulas, found, used, |members, circular| {
+        ordered.push((members.to_vec(), circular));
+    });
+    ordered
+}
+
+fn walk(
+    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    found: &BTreeMap<Pos, Vec<Rect>>,
+    used: (u32, u32),
+    mut finish: impl FnMut(&[Pos], bool),
+) {
+    let read = |at: Pos| {
+        formulas[&at]
+            .reads
+            .as_deref()
+            .unwrap_or_else(|| found.get(&at).map_or(&[], |r| &r[..]))
+    };
     let mut visits: HashMap<Pos, Visit> = HashMap::with_capacity(formulas.len());
     let mut members = Vec::new();
     let mut stack = Vec::new();
-    let mut ordered = Vec::with_capacity(formulas.len());
     let enter = |at, visits: &mut HashMap<Pos, Visit>, members: &mut Vec<Pos>| {
         let index = visits.len();
         visits.insert(
@@ -25,8 +59,7 @@ pub(super) fn order(formulas: &BTreeMap<Pos, Rc<Formula>>, used: (u32, u32)) -> 
             },
         );
         members.push(at);
-        let reads: Vec<_> = formulas[&at]
-            .reads
+        let reads: Vec<_> = read(at)
             .iter()
             .flat_map(|r| reads_in(formulas, *r, used))
             .collect();
@@ -54,12 +87,12 @@ pub(super) fn order(formulas: &BTreeMap<Pos, Rc<Formula>>, used: (u32, u32)) -> 
             let low = visits[&at].low;
             if low == visits[&at].index {
                 let start = members.iter().rposition(|p| *p == at).unwrap();
-                let circular =
-                    members.len() - start > 1 || formulas[&at].reads.iter().any(|r| r.contains(at));
-                for member in members.drain(start..) {
-                    visits.get_mut(&member).unwrap().open = false;
-                    ordered.push((member, circular));
+                let circular = members.len() - start > 1 || read(at).iter().any(|r| r.contains(at));
+                for member in &members[start..] {
+                    visits.get_mut(member).unwrap().open = false;
                 }
+                finish(&members[start..], circular);
+                members.truncate(start);
             }
             stack.pop();
             if let Some((parent, _)) = stack.last() {
@@ -68,5 +101,4 @@ pub(super) fn order(formulas: &BTreeMap<Pos, Rc<Formula>>, used: (u32, u32)) -> 
             }
         }
     }
-    ordered
 }

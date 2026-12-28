@@ -198,6 +198,7 @@ impl Calc {
         }
         for &at in &dirty {
             self.forget(at);
+            self.references.reads.remove(&at);
             if let Some(computed) = sheet.cell(at).and_then(Self::literal) {
                 self.values.insert(at, computed);
             }

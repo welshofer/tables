@@ -14,6 +14,7 @@ use super::{
 pub(crate) struct References {
     pub inputs: BTreeMap<Pos, Rc<str>>,
     pub bands: Vec<Rect>,
+    pub reads: BTreeMap<Pos, Vec<Rect>>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {

@@ -20,6 +20,7 @@ mod numeric;
 pub mod parse;
 pub mod pattern;
 mod ranges;
+mod reference_ranges;
 pub mod refs;
 pub mod sheet;
 mod statistics;

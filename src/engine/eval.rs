@@ -25,6 +25,7 @@ pub struct Env<'a> {
     pub values: &'a Values,
     pub(crate) sheet: &'a super::Sheet,
     pub(crate) references: &'a super::indirection::References,
+    pub(crate) trace: Option<&'a super::reference_ranges::Trace>,
     /// One past the last row and column holding anything, bounding `A:A`.
     pub used: (u32, u32),
     /// The formula's own cell.
@@ -80,6 +81,7 @@ impl Env<'_> {
         match a {
             Arg::Grid(g) => Ok(g.clone()),
             Arg::Range(r) => {
+                self.read(*r);
                 let r = if r.rows() >= super::refs::MAX_ROWS || r.cols() >= super::refs::MAX_COLS {
                     self.clip(*r).unwrap_or(Rect::cell(r.min))
                 } else {
@@ -128,13 +130,60 @@ impl Env<'_> {
         }
     }
 
+    pub(super) fn read(&self, r: Rect) {
+        self.read_all(std::slice::from_ref(&r));
+    }
+
+    pub(super) fn read_all(&self, ranges: &[Rect]) {
+        let Some(trace) = self.trace else { return };
+        // Record the whole batch before the first missing value stops the formula.
+        let reading = ranges
+            .iter()
+            .map(|r| trace.read(*r))
+            .fold(false, |a, b| a | b);
+        if reading
+            && ranges.iter().any(|r| {
+                let last = r.max.col.min(self.used.0.max(1) - 1);
+                (r.min.col..=last).any(|col| {
+                    self.sheet
+                        .cells()
+                        .range(Pos::new(col, r.min.row)..=Pos::new(col, r.max.row))
+                        .any(|(p, cell)| cell.is_formula() && !self.values.contains_key(p))
+                })
+            })
+        {
+            trace.wait();
+        }
+    }
+
+    pub(super) fn control<T>(&self, f: impl FnOnce() -> Res<T>) -> Res<T> {
+        let result = f();
+        if self.trace.is_some_and(|t| t.pending.get() > 0) {
+            Err(ErrorKind::Value)
+        } else {
+            result
+        }
+    }
+
+    pub(super) fn meets(&self, p: Pos, accept: impl FnOnce(&Value) -> bool) -> bool {
+        let before = self.trace.map_or(0, |t| t.pending.get());
+        let value = self.get(p);
+        self.trace.is_none_or(|t| t.pending.get() == before) && accept(&value)
+    }
+
     pub fn get(&self, p: Pos) -> Value {
+        self.read(Rect::cell(p));
         self.values
             .get(&p)
             .map_or(Value::Empty, |c| c.value.clone())
     }
 
     pub(super) fn offset(&self, range: Rect, col: u32, row: u32) -> Value {
+        self.offset_pos(range, col, row)
+            .map_or(Value::Empty, |at| self.get(at))
+    }
+
+    pub(super) fn offset_pos(&self, range: Rect, col: u32, row: u32) -> Option<Pos> {
         let at = Pos::new(range.min.col + col, range.min.row + row);
         if self
             .references
@@ -142,9 +191,9 @@ impl Env<'_> {
             .iter()
             .any(|band| band.contains(range.min) && !band.contains(at))
         {
-            return Value::Empty;
+            return None;
         }
-        self.get(at)
+        Some(at)
     }
 
     /// The rect cut to the part of the sheet in use.
@@ -156,8 +205,26 @@ impl Env<'_> {
         })
     }
 
+    /// Candidate positions without reading values or suspending on a later criterion.
+    pub(super) fn occupied(&self, r: Rect) -> Vec<Pos> {
+        let mut positions = self.sheet.filled(r);
+        positions.retain(|p| self.sheet.cell(*p).is_some_and(|c| !c.input.is_empty()));
+        for col in r.min.col..=r.max.col.min(self.used.0.max(1) - 1) {
+            positions.extend(
+                self.values
+                    .range(Pos::new(col, r.min.row)..=Pos::new(col, r.max.row))
+                    .filter(|(_, c)| c.value != Value::Empty)
+                    .map(|(p, _)| *p),
+            );
+        }
+        positions.sort_unstable();
+        positions.dedup();
+        positions
+    }
+
     /// The non-empty cells in a rect, column by column.
     pub fn filled(&self, r: Rect) -> impl Iterator<Item = (Pos, &Value)> {
+        self.read(r);
         self.clip(r).into_iter().flat_map(move |r| {
             (r.min.col..=r.max.col).flat_map(move |c| {
                 self.values
@@ -396,6 +463,13 @@ impl Env<'_> {
 
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
+        match self.trace {
+            Some(trace) => trace.formatted(|| self.infer_format(e)),
+            None => self.infer_format(e),
+        }
+    }
+
+    fn infer_format(&self, e: &Expr) -> Format {
         use Format::{Auto, Currency, Date, Percent, Text};
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {

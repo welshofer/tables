@@ -107,6 +107,16 @@ const BAR: &[(&str, &[Row])] = &[
                 ],
             ),
             Do("Text Box", "add-text", ""),
+            More(
+                "Total",
+                &[
+                    Do("Sum", "total-sum", "cmd+shift+t"),
+                    Do("Average", "total-average", ""),
+                    Do("Minimum", "total-min", ""),
+                    Do("Maximum", "total-max", ""),
+                    Do("Count", "total-count", ""),
+                ],
+            ),
             Line,
             Do("Function…", "function", ""),
             Do("Note…", "note", "cmd+alt+m"),
@@ -527,6 +537,11 @@ impl Canvas {
                     return;
                 }
                 s.act(id, tx);
+                if id.starts_with("total-")
+                    && let Some(place) = s.editing
+                {
+                    tx.focus(place.key(), true);
+                }
                 s.go_on_typing(tx);
             } else if let Some(place) = s.editing {
                 tx.focus(place.key(), true);
@@ -898,6 +913,7 @@ impl Canvas {
             "duplicate" => !p.cells_selected(),
             "fill-down" | "fill-right" => self.can_fill_selection(id == "fill-right"),
             "function" => cells && p.style().format != Format::Text,
+            _ if id.starts_with("total-") => cells && !p.in_pivot(),
             "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
             "filter-more" => p.cells_selected(),
             _ if id.starts_with("filter:") || id.starts_with("filter-more:") => p.cells_selected(),
@@ -910,6 +926,9 @@ impl Canvas {
     }
 
     fn can_act(&mut self, id: &str, tx: &mut Tx) -> bool {
+        if id.starts_with("total-") && (self.is_typing() || (tx.text_focused() && !tx.blur)) {
+            return false;
+        }
         if !self.available(id) {
             if pivot::changes_cells(id) && self.is_fixed(tx) {
                 return false;
@@ -1012,6 +1031,7 @@ impl Canvas {
             "add-chart-pie" => self.add_chart_of(ChartKind::Pie, tx),
             "add-chart-donut" => self.add_chart_of(ChartKind::Donut, tx),
             "function" => self.browse_functions(tx),
+            _ if id.starts_with("total-") => self.insert_total(id, tx),
             "duplicate" => self.duplicate_objects(tx),
             "fill-down" | "fill-right" => self.fill_selection(id == "fill-right", tx),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {

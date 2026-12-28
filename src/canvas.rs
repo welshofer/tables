@@ -60,6 +60,7 @@ mod table_controls;
 mod table_styles;
 #[cfg(test)]
 mod tests;
+mod totals;
 mod transpose;
 mod view;
 mod xlsx;
@@ -1234,6 +1235,7 @@ impl Canvas {
             let styled = p.cells_selected() || p.words().is_some();
             match c {
                 'z' => self.undo(ev.mods.shift, tx),
+                't' if ev.mods.shift => self.act("total-sum", tx),
                 'a' => self.select_all(tx),
                 'x' if ev.mods.shift && self.project().cells_selected() => {
                     self.format("strike", tx)

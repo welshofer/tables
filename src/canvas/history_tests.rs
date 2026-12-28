@@ -237,7 +237,7 @@ impl Window {
         self.command('z', true);
     }
 
-    fn command(&mut self, c: char, shift: bool) {
+    pub(super) fn command(&mut self, c: char, shift: bool) {
         let mut ev = rune::KeyEvent::from(Key::Command(c));
         ev.mods.cmd = true;
         ev.mods.shift = shift;
@@ -245,7 +245,7 @@ impl Window {
         self.rt.frame(FRAME);
     }
 
-    fn table(&self, i: usize) -> &Table {
+    pub(super) fn table(&self, i: usize) -> &Table {
         &self.rt.state.project().tables[i]
     }
 

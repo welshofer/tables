@@ -1481,6 +1481,10 @@ fn totals_of_the_source_are_not_counted_again() {
         shown[5],
         ["Grand Total", "$12,000.00", "$5,200.00", "$6,800.00"]
     );
+    w.go(0, 1, 1);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C5"));
+    w.tool("total-sum");
+    assert_eq!(w.pivoted(), shown);
     // An error in one group is an error there and in the total.
     w.go(0, 1, 1);
     w.keys("=1/0\n");
@@ -1509,6 +1513,8 @@ fn nobody_changes_the_cells_of_a_pivot_table() {
     refused(&mut w, "typing");
     w.press(Key::Delete);
     refused(&mut w, "Delete");
+    w.command('t', true);
+    refused(&mut w, "Total");
     w.press(Key::Enter);
     refused(&mut w, "Return");
     w.shortcut('b');
@@ -1529,7 +1535,7 @@ fn nobody_changes_the_cells_of_a_pivot_table() {
         w.rt.update(|s, tx| s.command(id, tx));
         refused(&mut w, id);
     }
-    assert_eq!(tried, 14);
+    assert_eq!(tried, 15);
     assert!(w.rt.find(&format!("table-{i}-resize")).is_none());
     assert!(!w.rt.state.can_fill());
     // Its title, width and colors are one's own.

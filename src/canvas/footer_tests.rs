@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Value;
 
 const A2: Pos = Pos::new(0, 1);
 const A5: Pos = Pos::new(0, 4);
@@ -371,4 +372,438 @@ fn polish_footer_preview_dismisses_a_refused_paste_notice() {
     w.rt.pointer_up(x, y + 18.0);
     w.rt.frame(FRAME);
     assert_eq!(w.rt.state.project().tables[0].rows, 6);
+}
+
+#[test]
+fn inserted_column_totals_keep_formats_skip_occupied_cells_and_save_as_one_step() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .enter(Pos::new(1, 5), "$100");
+        s.project_mut().tables[0]
+            .sheet
+            .enter(Pos::new(2, 5), "$200");
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::new(Pos::new(2, 1), Pos::new(2, 4)), |style| {
+                style.decimals = Some(0)
+            })
+    });
+    w.drag(w.at("table-0-B2"), w.at("table-0-C5"));
+    w.tool("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].rows, 7);
+    assert_eq!(p.range().to_string(), "B7:C7");
+    assert_eq!(p.tables[0].sheet.input(Pos::new(1, 5)), "$100");
+    for (col, formula, shown) in [
+        (1, "=SUM(B2:B5)", "$12,000.00"),
+        (2, "=SUM(C2:C5)", "$5,200"),
+    ] {
+        assert_eq!(p.tables[0].sheet.input(Pos::new(col, 6)), formula);
+        assert_eq!(p.results.display(0, Pos::new(col, 6)), shown);
+    }
+    assert!(w.rt.state.editing.is_none());
+    let spoken = w.rt.take_announcements();
+    assert!(spoken.iter().any(|(text, _)| text.contains("B7:C7")));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    assert_eq!(w.table(0).sheet.input(Pos::new(1, 6)), "");
+    let mut redo = KeyEvent::from(Key::Command('z'));
+    redo.mods = Mods::CMD | Mods::SHIFT;
+    w.rt.key(redo);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[0].rows, 7);
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.range().to_string(), "B7:C7");
+    assert_eq!(p.results.display(0, Pos::new(1, 6)), "$12,000.00");
+}
+
+#[test]
+fn empty_selected_cells_infer_each_column_for_all_totals_and_the_sum_shortcut() {
+    for (id, function, value) in [
+        ("total-sum", "SUM", 60.0),
+        ("total-average", "AVERAGE", 20.0),
+        ("total-min", "MIN", 10.0),
+        ("total-max", "MAX", 30.0),
+        ("total-count", "COUNT", 3.0),
+    ] {
+        let mut w = Window::open();
+        w.rt.click("add-table");
+        w.rt.click("table-2-B2");
+        w.rt.update(|_, tx| tx.copy("$10\t2\n$20\t4\n$30\t6"));
+        w.shortcut('v');
+        w.rt.click("table-2-B1");
+        w.keys("999\n");
+        w.drag(w.at("table-2-B5"), w.at("table-2-C5"));
+        if id == "total-sum" {
+            let mut key = KeyEvent::from(Key::Command('t'));
+            key.mods = Mods::CMD | Mods::SHIFT;
+            w.rt.key(key);
+            w.rt.frame(FRAME);
+        } else {
+            w.choose(id);
+        }
+        let p = w.rt.state.project();
+        assert_eq!(
+            p.tables[2].sheet.input(Pos::new(1, 4)),
+            format!("={function}(B2:B4)")
+        );
+        assert_eq!(p.results.value(2, Pos::new(1, 4)), Value::Num(value));
+        assert_eq!(p.range().to_string(), "B5:C5");
+        assert!(w.rt.state.editing.is_none());
+        assert_eq!(p.tables[2].total_row(&p.results, 2), Some(4));
+        if id == "total-count" {
+            assert_eq!(p.results.display(2, Pos::new(1, 4)), "3");
+        }
+        w.shortcut('z');
+        w.rt.click("table-2-B3");
+        w.press(Key::Backspace);
+        w.rt.click("table-2-B5");
+        w.shortcut('k');
+        w.keys("total: sum\n");
+        assert_eq!(w.table(2).sheet.input(Pos::new(1, 4)), "=SUM(B4)");
+    }
+}
+
+#[test]
+fn row_totals_grow_to_the_right_and_single_empty_cells_find_the_left_run() {
+    for empty in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("add-table");
+        w.rt.click("table-2-B2");
+        w.rt.update(|_, tx| tx.copy("1\t2\t3"));
+        w.shortcut('v');
+        if empty {
+            w.rt.click("table-2-add-column");
+            w.rt.click("table-2-E1");
+            w.keys("900\n");
+            w.rt.click("table-2-E2");
+        } else {
+            w.rt.click("table-2-A2");
+            w.drag(w.at("table-2-B2"), w.at("table-2-D2"));
+        }
+        assert_eq!(
+            w.rt.state.project().range().to_string(),
+            if empty { "E2" } else { "B2:D2" }
+        );
+        w.tool("total-sum");
+        let p = w.rt.state.project();
+        assert_eq!((p.tables[2].cols, p.tables[2].rows), (5, 6));
+        assert_eq!(p.tables[2].sheet.input(Pos::new(4, 1)), "=SUM(B2:D2)");
+        assert_eq!(p.results.value(2, Pos::new(4, 1)), Value::Num(6.0));
+        assert_eq!(p.range().to_string(), "E2");
+        assert!(w.rt.state.editing.is_none());
+        w.rt.click("table-2-add-column");
+        w.rt.update(|s, _| {
+            s.project_mut().tables[2].hidden_cols.insert(5);
+        });
+        w.drag(w.at("table-2-B2"), w.at("table-2-D2"));
+        w.tool("total-sum");
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[2].sheet.input(Pos::new(4, 1)), "=SUM(B2:D2)");
+        assert_eq!(p.tables[2].sheet.input(Pos::new(6, 1)), "=SUM(B2:D2)");
+        assert_eq!(p.range().to_string(), "G2");
+    }
+}
+
+#[test]
+fn totals_use_empty_footers_and_refuse_full_footers_and_table_limits() {
+    let mut w = Window::open();
+    w.rt.click("table-0-A1");
+    w.choose("total-sum");
+    assert!(w.rt.state.notice.unwrap().contains("Select numbers"));
+    w.rt.click("table-0-B2");
+    w.choose("footer");
+    w.rt.click("table-0-B6");
+    w.press(Key::Backspace);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C5"));
+    w.tool("total-average");
+    assert!(w.rt.state.notice.unwrap().contains("row already"));
+    assert_eq!(w.table(0).sheet.input(Pos::new(1, 5)), "");
+    w.rt.click("table-0-C6");
+    w.press(Key::Backspace);
+    w.drag(w.at("table-0-B2"), w.at("table-0-C6"));
+    w.tool("total-average");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].rows, 6);
+    assert_eq!(p.range().to_string(), "B6:C6");
+    assert_eq!(p.tables[0].sheet.input(Pos::new(1, 5)), "=AVERAGE(B2:B5)");
+    w.shortcut('z');
+    assert_eq!(w.table(0).sheet.input(Pos::new(1, 5)), "");
+    for columns in [false, true] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            if columns {
+                p.tables[0].cols = layout::MAX_TABLE_COLS;
+                p.far = Some(Pos::new(layout::MAX_TABLE_COLS - 1, 1));
+            } else {
+                p.tables[0].rows = layout::MAX_TABLE_ROWS;
+                p.tables[0]
+                    .sheet
+                    .enter(Pos::new(1, layout::MAX_TABLE_ROWS - 1), "1");
+                p.far = Some(Pos::new(1, layout::MAX_TABLE_ROWS - 1));
+            }
+            p.active = (0, B2);
+            p.recalculate();
+        });
+        w.rt.frame(FRAME);
+        w.choose("total-sum");
+        assert!(w.rt.state.notice.unwrap().contains("no room"));
+        assert_eq!(w.table(0).sheet.input(B2), "$4800");
+    }
+}
+
+#[test]
+fn totals_reuse_closing_cells_and_preserve_edits_and_safe_selections() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("=1+2");
+    w.command('t', true);
+    for id in "total-sum total-average total-min total-max total-count".split_whitespace() {
+        w.choose(id);
+    }
+    assert_eq!(w.rt.state.input.text, "=1+2");
+    assert!(w.rt.state.editing.is_some());
+    w.press(Key::Escape);
+    w.rt.click("table-0-col-1");
+    w.command('t', true);
+    let p = w.rt.state.project();
+    assert_eq!(p.range().to_string(), "B6");
+    assert_eq!(p.results.value(0, Pos::new(1, 5)), Value::Num(12000.0));
+    w.rt.click("table-0-add-row");
+    w.rt.click("table-0-B7");
+    w.choose("total-sum");
+    assert_eq!(w.rt.state.project().range().to_string(), "B6");
+    let message = &w.rt.state.said.as_ref().unwrap().message;
+    assert!(message.contains("same totals"));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].rows, 6);
+    w.with_table(
+        "N",
+        &[
+            ["K", "A", "Gap", "B"],
+            ["x", "1", "x", "2"],
+            ["x", "3", "x", "4"],
+            ["", "", "9", ""],
+        ],
+    );
+    w.choose("footer");
+    w.go(2, 0, 0);
+    w.drag(w.at("table-2-B2"), w.at("table-2-D3"));
+    w.tool("total-sum");
+    w.press(Key::Backspace);
+    assert_eq!(w.table(2).sheet.input(Pos::new(2, 3)), "9");
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[2];
+        t.sheet.enter(Pos::new(2, 3), "");
+        t.sheet.set_note(Pos::new(2, 3), Some("Keep this note"));
+    });
+    w.drag(w.at("table-2-B2"), w.at("table-2-D3"));
+    w.tool("total-sum");
+    w.press(Key::Backspace);
+    assert_eq!(
+        w.table(2).sheet.note(Pos::new(2, 3)),
+        Some("Keep this note")
+    );
+}
+#[test]
+fn totals_find_runs_across_hidden_rows_columns_and_filters() {
+    for mode in 0..3 {
+        let mut w = Window::open();
+        w.with_table(
+            "N",
+            &[
+                ["K", "N", "N", ""],
+                ["10", "10", "30", ""],
+                ["no", "20", "", ""],
+                ["10", "30", "", ""],
+                ["", "", "", ""],
+            ],
+        );
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            match mode {
+                0 => p.tables[2].hidden_rows.extend([0, 2]),
+                1 => {
+                    p.tables[2].filter = Some(
+                        serde_json::from_str(r#"{"columns":[[0,{"Without":["no"]}]]}"#).unwrap(),
+                    )
+                }
+                _ => p.tables[2].hidden_cols.extend([1]),
+            }
+            p.recalculate();
+        });
+        let (col, row) = if mode == 2 { (3, 1) } else { (1, 4) };
+        w.go(2, col, row);
+        w.choose("total-average");
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(2, p.active.1), Value::Num(20.0));
+        if mode < 2 {
+            assert_eq!(p.tables[2].total_row(&p.results, 2), Some(4));
+        }
+    }
+}
+#[test]
+fn a_single_vertical_footer_total_stretches_and_hidden_footers_are_not_full() {
+    let mut w = Window::open();
+    w.with_table("N", &[["K", "N"], ["x", "10"], ["", ""]]);
+    w.choose("footer");
+    w.go(2, 1, 2);
+    w.choose("total-sum");
+    w.choose("row-below");
+    w.go(2, 1, 2);
+    w.keys("20\n");
+    assert_eq!(w.table(2).sheet.input(Pos::new(1, 3)), "=SUM(B2:B3)");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].sheet.enter(Pos::new(1, 3), "");
+        p.tables[2].hidden_rows.insert(3);
+        p.recalculate();
+    });
+    w.drag(w.at("table-2-B2"), w.at("table-2-B3"));
+    w.choose("total-average");
+    assert!(w.rt.state.notice.unwrap().contains("Show the closing row"));
+}
+#[test]
+fn totals_of_control_cells_use_a_plain_number_format() {
+    for id in ["rating", "checkbox"] {
+        let mut w = Window::open();
+        w.rt.click("add-table");
+        w.go(2, 0, 1);
+        w.choose(id);
+        w.keys(if id == "checkbox" { "TRUE\n" } else { "3\n" });
+        w.choose("total-sum");
+        if id == "checkbox" {
+            assert!(w.rt.state.notice.unwrap().contains("Select numbers"));
+            assert_eq!(w.table(2).sheet.input(Pos::new(0, 2)), "");
+            continue;
+        }
+        let style = w.table(2).sheet.style(Pos::new(0, 2));
+        assert_eq!(style.format, Format::Number);
+    }
+}
+
+#[test]
+fn totals_leave_hidden_rows_out() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].hidden_rows.insert(2);
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+    w.tool("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(Pos::new(1, 6)), "");
+    assert!(w.rt.state.notice.unwrap().contains("already"));
+}
+
+#[test]
+fn totals_below_runs_are_put_below_all_data_not_into_a_gap() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Amounts",
+        &[
+            ["Kind", "Amount"],
+            ["Tea", "10"],
+            ["Coffee", "20"],
+            ["", ""],
+            ["Milk", "30"],
+        ],
+    );
+    w.go(i, 1, 3);
+    w.choose("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 3)), "");
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 5)), "=SUM(B2:B3)");
+}
+
+#[test]
+fn totals_ignore_hidden_filled_cells_when_finding_empty_selected_targets() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Amounts",
+        &[
+            ["Kind", "Amount", "Hidden", "Other"],
+            ["Tea", "10", "99", "1"],
+            ["Coffee", "20", "99", "2"],
+            ["", "", "99", ""],
+        ],
+    );
+    w.rt.update(|s, _| _ = s.project_mut().tables[i].hidden_cols.insert(2));
+    w.go(i, 1, 3);
+    w.drag(
+        w.at(&format!("table-{i}-B4")),
+        w.at(&format!("table-{i}-D4")),
+    );
+    w.choose("total-sum");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[i].sheet.input(Pos::new(1, 4)), "=SUM(B2:B3)");
+    assert_eq!(p.tables[i].sheet.input(Pos::new(3, 4)), "=SUM(D2:D3)");
+}
+
+#[test]
+fn totals_refuse_results_that_a_filter_would_hide() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Amounts",
+        &[
+            ["Kind", "Amount"],
+            ["Tea", "10"],
+            ["Coffee", "10"],
+            ["", ""],
+        ],
+    );
+    let keep = filters::Keep::Values(["10".into(), "".into()].into());
+    w.rt.update(|s, _| s.project_mut().keep_rows(i, 1, Some(keep)));
+    w.go(i, 1, 3);
+    w.choose("total-sum");
+    assert!(w.rt.state.notice.unwrap().contains("filter"));
+    assert_eq!(w.table(i).sheet.input(Pos::new(1, 3)), "");
+}
+
+#[test]
+fn totals_of_whole_columns_stay_above_the_result_and_work_with_nonblank_filters() {
+    for filtered in [false, true] {
+        let mut w = Window::open();
+        let data = [
+            ["Kind", "Amount"],
+            ["Tea", "10"],
+            ["Coffee", "20"],
+            ["", ""],
+        ];
+        let i = w.with_table("Amounts", &data[..if filtered { 3 } else { 4 }]);
+        if filtered {
+            let keep = filters::Keep::Rule(rules::Test::Filled, vec![]);
+            w.rt.update(|s, _| s.project_mut().keep_rows(i, 1, Some(keep)));
+        }
+        w.go(i, 1, 1);
+        w.shortcut('a');
+        w.command('t', true);
+        let p = w.rt.state.project();
+        assert_eq!(p.tables[i].sheet.input(Pos::new(1, 3)), "=SUM(B2:B3)");
+        assert_eq!(p.results.value(i, Pos::new(1, 3)), Value::Num(30.0));
+        assert!(p.tables[i].row_visible(3));
+        assert_eq!(p.tables[i].rows, 4);
+    }
+}
+
+#[test]
+fn totals_from_the_toolbar_leave_a_cell_draft_and_its_focus_untouched() {
+    let mut w = Window::open();
+    w.go(0, 1, 1);
+    w.keys("12");
+    w.tool("total-sum");
+    assert_eq!(w.rt.state.input.text, "12");
+    assert!(w.rt.state.editing.is_some());
+    w.keys("3\n");
+    assert_eq!(w.table(0).sheet.input(B2), "123");
 }

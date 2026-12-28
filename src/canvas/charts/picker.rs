@@ -105,6 +105,9 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
         Checkbox::new(on)
             .label(label)
             .on_toggle(move |s: &mut Canvas| {
+                if s.command_blocked() || s.pressing || s.panning {
+                    return;
+                }
                 if let Some(i) = s.project().chart {
                     set(&mut s.project_mut().charts[i], !on);
                     s.changed();
@@ -137,6 +140,13 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
     if !chart.kind.radial() {
         let set: fn(&mut Chart, bool) = |chart, on| chart.legend = on;
         list = list.child(toggle("chart-legend", "Legend", chart.legend, set));
+        let set: fn(&mut Chart, bool) = |chart, on| chart.grid_lines = on;
+        list = list.child(toggle(
+            "chart-grid-lines",
+            "Grid Lines",
+            chart.grid_lines,
+            set,
+        ));
     }
     if !chart.kind.radial() && chart.kind != ChartKind::Scatter {
         let set: fn(&mut Chart, bool) = |chart, on| chart.values = on;

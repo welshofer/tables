@@ -214,9 +214,10 @@ impl Plot<'_> {
             // A stack can be higher than the largest number there is.
             let n = Some(n * scale).filter(|n| n.is_finite());
             let (label, rule) = tick(at, n.map_or_else(String::new, |n| self.tick(n)));
-            card = card
-                .child(rule.fill(t.line))
-                .child(label.key(format!("chart-{i}-tick-{step}")));
+            if chart.grid_lines {
+                card = card.child(rule.key(format!("chart-{i}-grid-{step}")).fill(t.line));
+            }
+            card = card.child(label.key(format!("chart-{i}-tick-{step}")));
         }
         let (zero, rule) = tick(baseline, "0".to_owned());
         card = card

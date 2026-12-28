@@ -75,6 +75,7 @@ pub(super) struct Chart {
     /// The series stand on top of each other.
     pub(super) stacked: bool,
     pub(super) legend: bool,
+    pub(super) grid_lines: bool,
     /// Every mark has its value beside it.
     pub(super) values: bool,
 }
@@ -95,6 +96,7 @@ impl Chart {
             style: Style::default(),
             stacked: false,
             legend: true,
+            grid_lines: true,
             values: false,
         }
     }
@@ -124,6 +126,7 @@ impl Chart {
             style,
             stacked,
             legend,
+            grid_lines,
             values,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
@@ -134,6 +137,7 @@ impl Chart {
             && *title == other.title
             && *style == other.style
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
+            && *grid_lines == other.grid_lines
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {
@@ -619,6 +623,7 @@ impl<'a> Plot<'a> {
         if self.unit.kind() == Format::Percent && (n * 100.0).is_finite() {
             return format!("{}%", value::general(n * 100.0, 3));
         }
+
         let (before, after) = match self.unit {
             Format::Currency => ("$".into(), String::new()),
             Format::Custom(own) if own.kind() == Format::Currency => own.around(),

@@ -160,32 +160,49 @@ impl Plot<'_> {
         };
         for (k, n) in xaxis.ticks().enumerate() {
             let at = left + xaxis.fraction(n) * width;
-            card = card
-                .child(
-                    el().key(format!("chart-{i}-x-grid-{k}"))
+            if chart.grid_lines || n == 0.0 {
+                let key = if chart.grid_lines {
+                    format!("chart-{i}-x-grid-{k}")
+                } else {
+                    format!("chart-{i}-x-baseline")
+                };
+                card = card.child(
+                    el().key(key)
                         .absolute(at, top)
                         .size(1.0, height)
-                        .fill(t.line),
-                )
-                .child(
-                    label(xaxis.label(n, &xlabels))
-                        .key(format!("chart-{i}-x-tick-{k}"))
-                        .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
-                        .size(70.0, 18.0)
-                        .align(Align::Center),
+                        .fill(if n == 0.0 { t.faint } else { t.line }),
                 );
+            }
+            card = card.child(
+                label(xaxis.label(n, &xlabels))
+                    .key(format!("chart-{i}-x-tick-{k}"))
+                    .absolute((at - 35.0).clamp(4.0, w - 74.0), bottom + 7.0)
+                    .size(70.0, 18.0)
+                    .align(Align::Center),
+            );
         }
         for (k, n) in yaxis.ticks().enumerate() {
             let at = bottom - yaxis.fraction(n) * height;
-            card = card
-                .child(el().absolute(left, at).size(width, 1.0).fill(t.line))
-                .child(
-                    label(yaxis.label(n, &ylabels))
-                        .key(format!("chart-{i}-tick-{k}"))
-                        .absolute(4.0, at - 8.0)
-                        .size(left - 12.0, 16.0)
-                        .align(Align::End),
+            if chart.grid_lines || n == 0.0 {
+                let key = if chart.grid_lines {
+                    format!("chart-{i}-grid-{k}")
+                } else {
+                    format!("chart-{i}-baseline")
+                };
+                card = card.child(
+                    el().key(key)
+                        .absolute(left, at)
+                        .size(width, 1.0)
+                        .fill(if n == 0.0 { t.faint } else { t.line }),
                 );
+            }
+            card = card.child(
+                label(yaxis.label(n, &ylabels))
+                    .key(format!("chart-{i}-tick-{k}"))
+                    .absolute(4.0, at - 8.0)
+                    .size(left - 12.0, 16.0)
+                    .align(Align::End),
+            );
         }
         for &c in &self.series {
             for &r in &self.rows {

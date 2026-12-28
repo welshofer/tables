@@ -30,7 +30,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 12 there were no scatter charts, and before 13 charts and text boxes had no persistent ids.
 // Before 14 tables had no captions and always showed their titles, and before 15 no scripts were kept.
 // Before 17 values of pivot tables couldn't be shown as shares or comparisons.
-pub(super) const VERSION: u32 = 17;
+// Before 18 chart grid lines could not be hidden.
+pub(super) const VERSION: u32 = 18;
 const SAVE_AFTER: f64 = 0.4;
 const RETRY_AFTER: f64 = 3.0;
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -98,6 +99,8 @@ struct SavedChart {
     stacked: bool,
     #[serde(default = "shown")]
     legend: bool,
+    #[serde(default = "shown")]
+    grid_lines: bool,
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -265,6 +268,7 @@ impl From<&Project> for SavedProject {
                     style: c.style,
                     stacked: c.stacked,
                     legend: c.legend,
+                    grid_lines: c.grid_lines,
                     values: c.values,
                     whole: c.whole,
                 })
@@ -407,6 +411,7 @@ impl SavedProject {
             chart.title = c.title.filter(|title| !title.trim().is_empty());
             chart.style = c.style;
             (chart.stacked, chart.legend, chart.values) = (c.stacked, c.legend, c.values);
+            chart.grid_lines = c.grid_lines;
             chart.whole = c.whole;
             chart.fit();
             p.charts.push(chart);

@@ -40,6 +40,8 @@ struct Page {
     moment: (u64, f64),
 }
 
+pub(super) struct Gesture(Page);
+
 #[derive(Clone)]
 struct State {
     pages: Vec<Page>,
@@ -349,6 +351,17 @@ impl Step {
 }
 
 impl Canvas {
+    pub(super) fn gesture(&self) -> Gesture {
+        Gesture(self.state().page(self.project().id).unwrap().clone())
+    }
+
+    pub(super) fn cancel_gesture(&mut self, gesture: Gesture) {
+        if let Some(p) = self.projects.iter_mut().find(|p| p.id == gesture.0.id) {
+            gesture.0.restore(p);
+        }
+        self.changed();
+    }
+
     fn state(&self) -> State {
         let last = self.history.now.as_ref();
         State {
@@ -391,6 +404,7 @@ impl Canvas {
             && self.resizing.is_none()
             && self.moving.is_none()
             && self.drag_origins.is_empty()
+            && self.slider_drag.is_none()
     }
 
     fn record_step(&mut self, merge: bool) -> bool {

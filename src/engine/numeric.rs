@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NumericKind {
     Stepper,
+    Slider,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +74,33 @@ impl NumericControl {
             .get_mut(field)
             .ok_or("Choose Minimum, Maximum or Step.")? = value;
         Self::new(self.kind, values)
+    }
+    pub fn position(self, fraction: f64) -> f64 {
+        if fraction <= 0.0 {
+            return self.min;
+        }
+        if fraction >= 1.0 {
+            return self.max;
+        }
+        let target = self.min + (self.max - self.min) * fraction;
+        let units = (target - self.min) / self.step;
+        let n = if units.is_finite() {
+            self.min + units.round() * self.step
+        } else {
+            target
+        };
+        let places = |n: f64| {
+            n.to_string()
+                .split_once('.')
+                .map_or(0, |(_, s)| s.len() as i32)
+        };
+        let scale = 10f64.powi(places(self.min).max(places(self.step)));
+        let n = if scale.is_finite() && (n * scale).abs() < 2f64.powi(53) {
+            (n * scale).round() / scale
+        } else {
+            n
+        };
+        n.clamp(self.min, self.max)
     }
     pub fn next(self, value: f64, by: i8) -> f64 {
         let places = |n: f64| {

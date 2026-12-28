@@ -134,6 +134,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     world = world.children(cell_editor(s, &t, &links));
     world = world.children(notes::card(s, &t));
+    world = world.children(super::sliders::view(s, &t, viewport));
     world = world.children(guides::views(s, &t));
     let name = match s.renaming {
         Some(target @ Rename::Table(i)) => p

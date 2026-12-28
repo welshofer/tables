@@ -46,10 +46,10 @@ impl Project {
         } else {
             ""
         };
-        let control = if sheet.style(p).control.is_some() {
-            ", stepper"
-        } else {
-            ""
+        let control = match sheet.style(p).control.map(|c| c.kind()) {
+            Some(crate::engine::NumericKind::Stepper) => ", stepper",
+            Some(crate::engine::NumericKind::Slider) => ", slider",
+            None => "",
         };
         format!("{p}, {shown}{formula}{link}{note}{control}")
     }

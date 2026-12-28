@@ -1,13 +1,21 @@
 //! A selected stepper changes a number, not its formula or its formatting.
 
 use super::{Canvas, controls};
-use crate::engine::{Format, NumericControl, Pos, Value, value};
+use crate::engine::{Format, NumericControl, NumericKind, Pos, Value, value};
 use crate::theme::{Theme, font};
 use rune::{El, Key, KeyEvent, Tx, col, el, text};
 use uuid::Uuid;
 
 impl Canvas {
     pub(super) fn add_stepper(&mut self, tx: &mut Tx) {
+        self.add_number_control(NumericKind::Stepper, tx);
+    }
+
+    pub(super) fn add_slider(&mut self, tx: &mut Tx) {
+        self.add_number_control(NumericKind::Slider, tx);
+    }
+
+    fn add_number_control(&mut self, kind: NumericKind, tx: &mut Tx) {
         if self.command_blocked() || !self.project().cells_selected() || self.is_fixed(tx) {
             return;
         }
@@ -25,13 +33,14 @@ impl Canvas {
         self.restyle(
             |s| {
                 s.format = Format::Number;
-                s.control = Some(NumericControl::default());
+                let values = s.control.unwrap_or_default().values();
+                s.control = Some(NumericControl::new(kind, values).unwrap());
             },
             tx,
         );
     }
 
-    fn number_step(&mut self, id: Uuid, at: Pos, by: i8, tx: &mut Tx) {
+    pub(super) fn number_step(&mut self, id: Uuid, at: Pos, by: i8, tx: &mut Tx) {
         if self.command_blocked() {
             return;
         }
@@ -110,6 +119,10 @@ impl Canvas {
             return false;
         }
         let open = self.number_open == Some((p.id, id, at)) && p.far.is_none();
+        let slider = p
+            .style()
+            .control
+            .is_some_and(|c| c.kind() == NumericKind::Slider);
         match ev.key {
             Key::Enter | Key::Text(_)
                 if ev.key == Key::Enter || matches!(&ev.key, Key::Text(v) if v == " ") =>
@@ -127,6 +140,9 @@ impl Canvas {
             Key::Up | Key::Down if open => {
                 self.number_step(id, at, if ev.key == Key::Up { 1 } else { -1 }, tx)
             }
+            Key::Left | Key::Right if open && slider => {
+                self.number_step(id, at, if ev.key == Key::Right { 1 } else { -1 }, tx)
+            }
             _ => return false,
         }
         tx.instant();
@@ -141,6 +157,9 @@ pub(super) fn buttons(s: &Canvas, i: usize, at: Pos, [w, h]: [f32; 2], t: &Theme
     }
     let table = &p.tables[i];
     let control = table.sheet.style(at).control?;
+    if control.kind() != NumericKind::Stepper {
+        return None;
+    }
     let n = match p.results.value(i, at) {
         Value::Num(n) => n,
         Value::Empty => 0.0,

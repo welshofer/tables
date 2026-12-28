@@ -59,6 +59,7 @@ mod script_run;
 mod scripts;
 mod shortcuts;
 mod sidebar;
+mod sliders;
 mod split;
 mod spoken;
 mod structure;
@@ -564,6 +565,7 @@ struct Canvas {
     sizing: Option<dimensions::Draft>,
     size_inputs: [TextEdit; 2],
     number_open: Option<(Uuid, Uuid, Pos)>,
+    slider_drag: Option<sliders::Held>,
     number_draft: Option<number_options::Draft>,
     number_inputs: [TextEdit; 3],
     wording: Option<charts::words::Draft>,
@@ -693,6 +695,7 @@ impl Canvas {
             sizing: None,
             size_inputs: [0, 1].map(|_| TextEdit::new("")),
             number_open: None,
+            slider_drag: None,
             number_draft: None,
             number_inputs: [0, 1, 2].map(|_| TextEdit::new("")),
             wording: None,
@@ -767,6 +770,7 @@ impl Canvas {
             || self.resizing.is_some()
             || self.pull.is_some()
             || self.moving.is_some()
+            || self.slider_drag.is_some()
             || self.editing.is_some()
             || self.captioning.is_some()
             || self.sizing.is_some()
@@ -1147,6 +1151,7 @@ impl Canvas {
             || self.moving.is_some()
             || self.menu.is_some()
             || self.functions.is_some()
+            || self.slider_drag.is_some()
             || self.quick.is_some()
             || self.shortcuts.is_some()
             || !self.drag_origins.is_empty()

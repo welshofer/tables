@@ -264,6 +264,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         ("numerals", "Numeral", Format::Number),
         ("stepper", "Stepper", Format::Number),
         ("custom-format", "Custom", Format::Number),
+        ("slider", "Slider", Format::Number),
     ];
     let menu = match style.format {
         Format::Menu(own) => Some(own),
@@ -276,7 +277,12 @@ fn cells(s: &Canvas, t: &Theme) -> El {
             "numerals" => {
                 crate::engine::numeral::Numeral::of(current).is_some() && s.custom_format.is_none()
             }
-            "stepper" => style.control.is_some(),
+            "stepper" => style
+                .control
+                .is_some_and(|c| c.kind() == crate::engine::NumericKind::Stepper),
+            "slider" => style
+                .control
+                .is_some_and(|c| c.kind() == crate::engine::NumericKind::Slider),
             _ => {
                 f == current.kind()
                     && !formats::fractional(current)
@@ -288,7 +294,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         (
             id,
             name,
-            menu.is_none() && on && (id == "stepper" || style.control.is_none()),
+            menu.is_none() && on && (matches!(id, "stepper" | "slider") || style.control.is_none()),
         )
     });
     let options: Vec<_> = options

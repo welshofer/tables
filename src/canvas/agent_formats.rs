@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::{controls, formats, menus};
 use crate::engine::{HAlign, Tint, VAlign, value::literal_text};
 
-const CONTROLS: &str = "Checkbox, Star Rating, Pop-Up Menu and Stepper cannot be set with format_cells. For cells that already use them, change only their look.";
+const CONTROLS: &str = "Checkbox, Star Rating, Pop-Up Menu, Stepper and Slider cannot be set with format_cells. For cells that already use them, change only their look.";
 
 const CURRENCIES: [&str; 10] = [
     "USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "INR", "MXN",
@@ -95,7 +95,7 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
     if matches!(
         value.as_str(),
-        Some("Checkbox" | "Rating" | "Star Rating" | "Pop-Up Menu" | "Menu" | "Stepper")
+        Some("Checkbox" | "Rating" | "Star Rating" | "Pop-Up Menu" | "Menu" | "Stepper" | "Slider")
     ) || value.get("Menu").is_some()
     {
         return Err(CONTROLS.into());

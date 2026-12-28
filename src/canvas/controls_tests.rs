@@ -2,6 +2,210 @@ use super::*;
 use crate::engine::pattern::Pattern;
 use crate::engine::{Format, Value};
 
+#[test]
+fn tb4c_slider_updates_formulas_live_and_the_drag_is_one_undo() {
+    let mut w = Window::open();
+    let formula = |w: &Window| w.rt.state.project().results.value(2, Pos::new(0, 2));
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("20\n=A2*2\n");
+    w.act_on("A2", "A2", "slider");
+    let r = w.rt.presented("slider-control").unwrap().0;
+    let y = r[1] + r[3] / 2.0;
+    let x = |f| r[0] + 7.0 + (r[2] - 14.0) * f;
+    w.rt.pointer_down(x(0.2), y);
+    w.rt.pointer_move(x(0.6), y);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.slider_drag.is_some());
+    assert_eq!(w.holds("A2:A2"), ["60"]);
+    assert_eq!(formula(&w), Value::Num(120.0));
+    w.rt.pointer_move(x(0.8), y);
+    w.rt.pointer_up(x(0.8), y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["80"]);
+    assert!(w.rt.state.slider_drag.is_none());
+    w.shortcut('z');
+    assert_eq!(w.holds("A2:A2"), ["20"]);
+    assert_eq!(formula(&w), Value::Num(40.0));
+}
+
+#[test]
+fn tb4c_slider_escape_restores_inherited_cells_and_no_intermediate_save() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("1\n2\n");
+    w.rt.click("table-2-B2");
+    w.keys("=A2*2\n=A3*2\n");
+    w.act_on("A4", "A4", "slider");
+    w.rt.update(|s, tx| s.leave(tx));
+    let before = w.rt.state.project().tables[2].sheet.clone();
+    let bytes = std::fs::read(file.path()).unwrap();
+    let r = w.rt.presented("slider-control").unwrap().0;
+    let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] / 2.0);
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 8.0, y);
+    w.rt.frame(1.0);
+    assert_eq!(w.holds("B4:B4"), ["=A4*2"]);
+    assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 8.0, y);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().tables[2].sheet.same(&before));
+    assert!(w.rt.state.slider_drag.is_none());
+    let r = w.rt.presented("slider-control").unwrap().0;
+    let (x, y) = (r[0] + r[2] * 0.5, r[1] + r[3] / 2.0);
+    w.rt.pointer_down(x, y);
+    w.rt.update(|s, tx| s.new_project(tx));
+    w.rt.frame(FRAME);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.slider_drag.is_none());
+    assert!(w.rt.state.projects[0].tables[2].sheet.same(&before));
+}
+
+#[test]
+fn tb4c_slider_keyboard_voiceover_and_formula_controls_are_safe() {
+    use rune::a11y::{Action, ActionData};
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("0.2\n=4\n");
+    w.act_on("A2", "A3", "stepper");
+    w.rt.click("table-2-A2");
+    w.rt.click("inspector-toggle");
+    w.number_field(1, "1\n");
+    w.number_field(2, "0.1\n");
+    w.act("slider");
+    w.press(Key::Enter);
+    w.press(Key::Right);
+    assert_eq!(w.holds("A2:A2"), ["0.3"]);
+    w.press(Key::Left);
+    assert_eq!(w.holds("A2:A2"), ["0.2"]);
+    let tree = w.rt.accessibility_tree();
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some("slider-control"))
+        .unwrap()
+        .1;
+    let action = node
+        .custom_actions()
+        .iter()
+        .find(|a| a.description == "Increase Value")
+        .unwrap()
+        .id;
+    assert!(w.rt.accessibility_action(
+        "slider-control",
+        Action::CustomAction,
+        Some(ActionData::CustomAction(action))
+    ));
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["0.3"]);
+    w.press(Key::Escape);
+    w.rt.click("table-2-A3");
+    w.act("slider");
+    w.press(Key::Enter);
+    w.press(Key::Up);
+    assert_eq!(w.holds("A3:A3"), ["=4"]);
+}
+
+#[test]
+fn tb4c_slider_fits_the_view_at_both_zooms_and_copies_and_reopens() {
+    use crate::engine::NumericKind;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("7\n");
+    w.act_on("A2", "A2", "slider");
+    w.rt.set_viewport((2300.0, 1500.0), 2.0);
+    for zoom in [0.5, 2.0] {
+        w.rt.update(|s, tx| s.zoom_at(zoom, [layout::EDGE; 2], tx));
+        w.rt.frame(FRAME);
+        let p = w.rt.presented("slider-panel").unwrap().0;
+        let v = w.rt.presented("canvas").unwrap().0;
+        assert!((0..2).all(|a| p[a] >= v[a] && p[a] + p[a + 2] <= v[a] + v[a + 2]));
+    }
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].position.set([0.0; 2]);
+        p.tables[2].freeze_row = true;
+        p.pan_to([0.0, -100.0]);
+    });
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("slider-panel").is_none());
+    w.press(Key::Enter);
+    assert!(w.rt.find("slider-panel").is_some());
+    w.shortcut('c');
+    w.rt.click("table-2-B2");
+    w.shortcut('v');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.find("slider-panel").is_some());
+    assert_eq!(
+        w.rt.state.project().tables[2]
+            .sheet
+            .style(B2)
+            .control
+            .unwrap()
+            .kind(),
+        NumericKind::Slider
+    );
+    assert_eq!(w.rt.state.project().results.value(2, B2), Value::Num(7.0));
+}
+
+#[test]
+fn tb4c_clicking_a_thumb_does_not_change_its_value() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-A2");
+    w.keys("0\n");
+    w.act_on("A2", "A2", "slider");
+    let r = w.rt.presented("slider-control").unwrap().0;
+    let (x, y) = (r[0] + 7.0, r[1] + r[3] / 2.0);
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.holds("A2:A2"), ["0"]);
+    let start = r[0] + 11.0;
+    let end = start + (r[2] - 14.0) / 2.0;
+    w.drag((start, y), (end, y));
+    assert_eq!(w.holds("A2:A2"), ["50"]);
+    w.shortcut('z');
+    assert_eq!(w.holds("A2:A2"), ["0"]);
+}
+
+#[test]
+fn tb4c_a_slider_that_reappears_after_filtering_is_selected_on_release() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.click("table-2-B2");
+    w.keys("50\n40\n");
+    w.act_on("B2", "B2", "slider");
+    w.rt.update(|s, _| {
+        s.project_mut().keep_rows(
+            2,
+            1,
+            Some(filters::Keep::Rule(rules::Test::More, vec!["10".into()])),
+        )
+    });
+    w.rt.frame(FRAME);
+    let r = w.rt.presented("slider-control").unwrap().0;
+    let y = r[1] + r[3] / 2.0;
+    let x = |f| r[0] + 7.0 + (r[2] - 14.0) * f;
+    w.rt.pointer_down(x(0.5), y);
+    w.rt.pointer_move(x(0.05), y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x(0.6), y);
+    w.rt.pointer_up(x(0.6), y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().active, (2, B2));
+    assert_eq!(w.holds("B2:B2"), ["60"]);
+}
+
 impl Window {
     fn number_field(&mut self, field: usize, input: &str) {
         let key = format!("number-field-{field}");

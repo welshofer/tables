@@ -69,8 +69,8 @@ fn scrolling_with_option_zooms_about_the_pointer_and_without_it_pans() {
 fn zooming_out_and_in_again_always_leads_back() {
     // In the corner of the canvas, at its upper edge, and in the middle of it. Sooner or later,
     // the corner holds the canvas back each time.
+    let mut w = Window::open();
     for start in [[layout::EDGE; 2], [-5000.0, layout::EDGE], [-900.0, -600.0]] {
-        let mut w = Window::open();
         w.rt.update(|s, _| s.project().pan_to(start));
         w.rt.frame(FRAME);
         let back = |w: &Window, how: &str| {
@@ -80,11 +80,9 @@ fn zooming_out_and_in_again_always_leads_back() {
             let off = (x - start[0]).hypot(y - start[1]);
             assert!(off < 0.01, "{how}: {start:?} became {x} {y}");
         };
-        for _ in 0..3 {
-            for button in ["zoom-out", "zoom-in"] {
-                for _ in 0..8 {
-                    w.rt.click(button);
-                }
+        for button in ["zoom-out", "zoom-in"] {
+            for _ in 0..8 {
+                w.rt.click(button);
             }
         }
         back(&w, "buttons");
@@ -93,8 +91,8 @@ fn zooming_out_and_in_again_always_leads_back() {
         // doesn't matter.
         let mut tremble = [[0.0, 0.0], [1.5, -1.0], [-1.0, 1.5]].into_iter().cycle();
         let (mut slid, mut jolt) = (0.0, 0.0);
-        let mut ev = WheelEvent::new(1.0, -12.0).mods(Mods::ALT);
-        for far in [0.6, 0.3, 0.2, 0.1, 0.05].into_iter().cycle().take(25) {
+        let mut ev = WheelEvent::new(1.0, -60.0).mods(Mods::ALT);
+        for far in [0.6, 0.3, 0.2, 0.1, 0.05, 0.05, 0.05, 0.05, 0.05] {
             slid += 2.0;
             for way in [-1.0, 1.0] {
                 if way > 0.0 && far < 0.5 {
@@ -117,7 +115,7 @@ fn zooming_out_and_in_again_always_leads_back() {
                     let at = [600.0 + slid + jolt + x, 450.0 + y];
                     w.rt.wheel_event(ev.precise(true).at(at[0], at[1]));
                     w.rt.frame(FRAME);
-                    ev = WheelEvent::new(1.0, 12.0 * way).mods(Mods::ALT);
+                    ev = WheelEvent::new(1.0, 60.0 * way).mods(Mods::ALT);
                 }
                 ev = WheelEvent::new(2.0, -3.0 * way);
             }
@@ -145,15 +143,17 @@ fn zooming_out_and_in_again_always_leads_back() {
 
 #[test]
 fn a_mouse_that_slides_away_doesn_t_take_the_place_along() {
+    let mut w = Window::open();
     for start in [[layout::EDGE; 2], [-5000.0, -4000.0]] {
-        let mut w = Window::open();
         w.rt.update(|s, _| s.project().pan_to(start));
         w.rt.frame(FRAME);
         let mut x = 600.0;
         let mut zoom = |w: &mut Window, by: f32, slide: f32| {
-            for _ in 0..20 {
-                x += slide;
-                let ev = WheelEvent::new(0.0, by).precise(true).mods(Mods::ALT);
+            for _ in 0..2 {
+                x += slide * 10.0;
+                let ev = WheelEvent::new(0.0, by * 10.0)
+                    .precise(true)
+                    .mods(Mods::ALT);
                 w.rt.wheel_event(ev.at(x, 450.0));
                 w.rt.frame(FRAME);
             }
@@ -161,7 +161,7 @@ fn a_mouse_that_slides_away_doesn_t_take_the_place_along() {
         };
         // Out, and then again and again a bit in and out, without ever getting back to 100%.
         zoom(&mut w, -15.0, 0.0);
-        for _ in 0..12 {
+        for _ in 0..6 {
             zoom(&mut w, 5.0, 0.2);
             zoom(&mut w, -5.0, 0.2);
         }

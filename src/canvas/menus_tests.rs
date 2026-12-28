@@ -643,13 +643,80 @@ fn heading_sorts_keep_hidden_cells_with_their_rows() {
 
 #[test]
 fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
+    fn prepare(w: &mut Window, what: &str, viewport: [f32; 2], window: (f32, f32)) {
+        if w.rt.popup_menu().is_some() || w.rt.state.menu.is_some() {
+            w.dismiss_popup();
+        }
+        w.rt.use_clipboard(&rune::clipboard::memory());
+        w.rt.update(|s, tx| {
+            *s = Canvas::new();
+            s.viewport = viewport;
+            s.window = window;
+            s.initial_layout = false;
+            s.project().arrange(s.project().logical(viewport));
+            match what {
+                "cells" => {
+                    let p = s.project_mut();
+                    p.selected.clear();
+                    p.chart = None;
+                    p.active = (0, B2);
+                    p.far = Some(Pos::new(2, 2));
+                    tx.instant();
+                }
+                "tables" => {
+                    s.add_table(tx);
+                    s.select_all_tables(tx);
+                }
+                "chart" => s.add_chart(tx),
+                "caption" => s.act("show-caption", tx),
+                "rows" | "columns" => {
+                    let p = s.project_mut();
+                    let end = Pos::new(p.tables[0].cols - 1, p.tables[0].rows - 1);
+                    let (from, to) = match what {
+                        "rows" => (Pos::new(0, 2), Pos::new(end.col, 2)),
+                        _ => (Pos::new(1, 0), Pos::new(1, end.row)),
+                    };
+                    (p.active, p.far) = ((0, from), Some(to));
+                    tx.instant();
+                }
+                _ => unreachable!(),
+            }
+        });
+    }
+
     let mut missed = std::collections::BTreeSet::new();
     for item in flatten(&Canvas::new().menu_items()) {
         assert!(missed.insert(item.item_id().to_owned()), "listed twice");
     }
+    let mut w = Window::open();
+    let (viewport, window) = (w.rt.state.viewport, w.rt.state.window);
     for what in ["cells", "tables", "chart", "caption", "rows", "columns"] {
-        for id in missed.clone() {
-            let mut w = Window::selecting(what);
+        prepare(&mut w, what, viewport, window);
+        let available: Vec<_> = missed
+            .iter()
+            .filter(|id| {
+                w.enabled(id)
+                    || matches!(
+                        id.as_str(),
+                        "open-link"
+                            | "copy-link"
+                            | "script-edit"
+                            | "script-copy"
+                            | "paste-transposed"
+                            | "paste-formats"
+                    )
+            })
+            .cloned()
+            .collect();
+        for id in available {
+            prepare(&mut w, what, viewport, window);
+            let mut dialog;
+            let w = if id.starts_with("import") || id.starts_with("export") {
+                dialog = Window::selecting(what);
+                &mut dialog
+            } else {
+                &mut w
+            };
             if matches!(id.as_str(), "script-edit" | "script-copy") {
                 w.choose("script-new");
                 if id == "script-edit" {
@@ -658,14 +725,17 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                 }
             }
             if matches!(id.as_str(), "open-link" | "copy-link") {
-                w.rt.click("table-0-A3");
-                w.keys("https://example.com\n");
-                w.rt.click("table-0-A3");
-                w.press(Key::Escape);
+                w.rt.update(|s, tx| {
+                    let p = s.project_mut();
+                    p.selected.clear();
+                    p.chart = None;
+                    p.active = (0, Pos::new(0, 2));
+                    p.far = None;
+                    s.write("https://example.com");
+                    tx.instant();
+                });
             }
             if matches!(id.as_str(), "paste-transposed" | "paste-formats") {
-                w.rt.click("table-0-B2");
-                w.press(Key::Escape);
                 w.rt.update(|s, tx| {
                     let p = s.project_mut();
                     p.selected.clear();

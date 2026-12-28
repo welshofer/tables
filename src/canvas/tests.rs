@@ -73,6 +73,14 @@ struct Window {
     rt: Runtime<Canvas>,
 }
 
+impl Drop for Window {
+    fn drop(&mut self) {
+        if self.rt.state.storage.is_some() {
+            self.rt.update(|s, tx| s.leave(tx));
+        }
+    }
+}
+
 #[test]
 fn handles_keep_starting_row_boundaries() {
     let mut w = Window::open();

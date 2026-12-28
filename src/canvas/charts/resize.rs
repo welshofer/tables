@@ -158,12 +158,14 @@ impl Canvas {
             redraw = changed;
         }
         let click = edges.is_none() && d.phase == Phase::Up && !moved && !d.cancelled();
-        if click && d.clicks == 2 && (words || d.y < 40.0) {
+        let (title, plot) = (d.y < 40.0, self.project().charts[i].plot.is_some());
+        if click && d.clicks == 2 && (words || title || plot) {
             self.drag_origins.clear();
             self.let_go();
-            return match words {
-                true => self.edit_text(tx),
-                false => self.rename(Rename::Chart(i), tx),
+            return match (words, title) {
+                (true, _) => self.edit_text(tx),
+                (_, true) => self.rename(Rename::Chart(i), tx),
+                _ => self.edit_function(0, tx),
             };
         }
         let chart = &mut self.projects[self.current].charts[i];

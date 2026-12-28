@@ -133,9 +133,15 @@ pub(super) struct Hold {
     projects: HashMap<Uuid, HeldProject>,
 }
 
-fn chart_name(s: &Canvas, i: usize, j: usize) -> &str {
+fn chart_name(s: &Canvas, i: usize, j: usize) -> String {
     if i == s.current {
-        super::charts::title(s, j)
+        if let Some(plot) = s.curves_now(j) {
+            return s.projects[i].charts[j]
+                .title
+                .clone()
+                .unwrap_or_else(|| plot.title());
+        }
+        super::charts::title(s, j).into()
     } else {
         s.projects[i].chart_title(j)
     }
@@ -576,7 +582,7 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
     let item = row()
         .role("button")
         .label(format!("Go to {kind} “{name}” in {}", p.name))
-        .help(name)
+        .help(name.clone())
         .focusable(true)
         .press_on_return()
         .h(ROW_HEIGHT)

@@ -3,6 +3,7 @@
 
 pub(super) mod bounds;
 mod cartesian;
+pub(super) mod curves;
 mod menu;
 mod picker;
 mod radial;
@@ -38,6 +39,8 @@ pub(super) enum ChartKind {
     Donut,
     /// No chart at all, but words that are placed like one.
     Text,
+    /// Curves of math functions, without any cells.
+    Function,
 }
 
 impl ChartKind {
@@ -55,6 +58,7 @@ impl ChartKind {
             Self::Pie => "Pie chart",
             Self::Donut => "Donut chart",
             Self::Text => "Text",
+            Self::Function => "Function plot",
         }
     }
 }
@@ -87,6 +91,7 @@ pub(super) struct Chart {
     pub(super) axis_titles: [Option<String>; 2],
     /// Every mark has its value beside it.
     pub(super) values: bool,
+    pub(super) plot: Option<curves::Curves>,
 }
 
 impl Chart {
@@ -112,6 +117,7 @@ impl Chart {
             bounds: [None; 2],
             axis_titles: [None, None],
             values: false,
+            plot: None,
         }
     }
 
@@ -147,6 +153,7 @@ impl Chart {
             bounds,
             axis_titles,
             values,
+            plot,
         } = self;
         (*id, *kind, *series, *table) == (other.id, other.kind, other.series, other.table)
             && *locked == other.locked
@@ -155,7 +162,7 @@ impl Chart {
             && position.get() == other.position.get()
             && *size == other.size
             && *unlinked == other.unlinked
-            && *title == other.title
+            && (title, plot) == (&other.title, &other.plot)
             && *style == other.style
             && (*stacked, *legend, *values) == (other.stacked, other.legend, other.values)
             && *grid_lines == other.grid_lines
@@ -181,6 +188,7 @@ impl Clone for Chart {
             position: Live::new(self.position.get()),
             title: self.title.clone(),
             axis_titles: self.axis_titles.clone(),
+            plot: self.plot.clone(),
             ..*self
         }
     }
@@ -219,14 +227,15 @@ impl Project {
         i
     }
 
-    pub(super) fn chart_title(&self, i: usize) -> &str {
+    pub(super) fn chart_title(&self, i: usize) -> String {
         let chart = &self.charts[i];
         let table = self.tables.get(chart.table).filter(|_| !chart.unlinked);
-        let named = chart.shape.map_or_else(
-            || table.map_or(chart.kind.title(), |table| &table.name),
-            |s| s.kind.title(),
-        );
-        chart.title.as_deref().unwrap_or(named)
+        let named = || match (&chart.plot, chart.shape) {
+            (Some(plot), _) => plot.title(),
+            (None, Some(shape)) => shape.kind.title().into(),
+            (None, None) => table.map_or(chart.kind.title(), |table| &table.name).into(),
+        };
+        chart.title.clone().unwrap_or_else(named)
     }
 
     pub(super) fn splice_charts(&mut self, target: usize, edit: Splice) {
@@ -314,6 +323,10 @@ impl Canvas {
 
     pub(in crate::canvas) fn edit_chart(&mut self, tx: &mut Tx) {
         if self.refuse_locked(self.project().locked_selection(), tx) {
+            return;
+        }
+        if self.project().curves().is_some() {
+            self.edit_function(0, tx);
             return;
         }
         self.project_mut().leave_overview();
@@ -420,6 +433,7 @@ impl Canvas {
         }
         match ev.key {
             Key::Enter if self.project().words().is_some() => self.edit_text(tx),
+            Key::Enter if self.project().curves().is_some() => self.edit_function(0, tx),
             Key::Escape if self.chart_data.is_some() => self.cancel_chart_preview(tx),
             Key::Escape => self.deselect_chart(),
             Key::Enter if self.chart_data.is_some() => self.apply_chart(tx),
@@ -795,13 +809,17 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
             let chart = &p.charts[i];
             let (project, id) = (p.id, chart.id);
             let [w, h] = chart.size;
+            let plot = s.curves_now(i);
+            let functions = plot.as_ref().map(curves::Curves::title);
             let named = source.map_or(chart.kind.title(), |(table, _)| &p.tables[table].name);
+            let named = functions.as_deref().unwrap_or(named);
             let title = chart.title.as_deref().unwrap_or(named);
             let selected = p.chart == Some(i);
             let card = el()
                 .key(format!("chart-{i}"))
                 .role("group")
                 .label(match source {
+                    _ if functions.is_some() => format!("{}, {title}", chart.kind.title()),
                     Some(_) => format!("{}, {title}", chart.kind.title()),
                     None => format!("{title}, source changed or deleted"),
                 })
@@ -832,9 +850,10 @@ pub(super) fn views(s: &Canvas, t: &Theme) -> Vec<(uuid::Uuid, El)> {
                     .color(t.text)
                     .truncate_fade(),
             );
-            let card = match source {
-                Some((table, r)) => Plot::for_kind(p, table, r, chart.kind).draw(card, t, i),
-                None => message(
+            let card = match (&plot, source) {
+                (Some(plot), _) => curves::draw(card, t, chart.size, plot),
+                (_, Some((table, r))) => Plot::for_kind(p, table, r, chart.kind).draw(card, t, i),
+                _ => message(
                     card,
                     t,
                     chart.size,
@@ -890,9 +909,14 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
             .child(el().size(1.0, 16.0).fill(t.edge))
             .child(hint);
     }
-    let description = source(s, p.chart.unwrap()).map_or_else(
-        || "Choose a new data range".to_owned(),
-        |(i, r)| format!("{}{r}", names::qualifier(&p.tables[i].name)),
+    let description = s.curves_now(p.chart.unwrap()).map_or_else(
+        || {
+            source(s, p.chart.unwrap()).map_or_else(
+                || "Choose a new data range".to_owned(),
+                |(i, r)| format!("{}{r}", names::qualifier(&p.tables[i].name)),
+            )
+        },
+        |plot| plot.title(),
     );
     let base = row()
         .w_full()
@@ -924,7 +948,12 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
         )
         .child(button(t, "chart-apply", "Done", t.accent).on_press(Canvas::apply_chart))
     } else {
-        base.child(button(t, "chart-edit", "Edit Data", t.accent).on_press(Canvas::edit_chart))
+        let edit = if p.curves().is_some() {
+            "Edit Function"
+        } else {
+            "Edit Data"
+        };
+        base.child(button(t, "chart-edit", edit, t.accent).on_press(Canvas::edit_chart))
             .child(
                 button(t, "chart-delete", "Remove", t.danger)
                     .preserve_focus_on_press(matches!(s.renaming, Some(Rename::AxisTitle(..))))
@@ -944,6 +973,9 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         } else {
             words::controls(s, t)
         };
+    }
+    if p.curves().is_some() {
+        return curves::controls(s, t);
     }
     let chart = &p.charts[p.chart.unwrap()];
     let mut section = col().w_full().gap(10.0).child(picker::types(chart.kind, t));

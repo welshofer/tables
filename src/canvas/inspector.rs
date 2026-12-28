@@ -32,6 +32,8 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
         "Pivot"
     } else if s.project().words().is_some() {
         "Text"
+    } else if s.project().curves().is_some() {
+        "Plot"
     } else if s.project().chart.is_some() {
         "Chart"
     } else if s.project().selected.is_empty() {
@@ -70,6 +72,10 @@ pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
 impl Canvas {
     pub(super) fn toggle_inspector(&mut self, tx: &mut Tx) {
         self.inspector = !self.inspector;
+        // The field of a function is in there.
+        if self.project().curves().is_some() {
+            self.done_typing(tx);
+        }
         self.go_on_typing(tx);
         self.changed();
         tx.instant();
@@ -167,6 +173,14 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 .child(super::references::panel(s, t))
         }));
         ("pivot-inspector", "Pivot Table", what, page)
+    } else if p.curves().is_some() {
+        let hint = "Curves of functions, such as x^2".to_owned();
+        (
+            "plot-inspector",
+            "Function Plot",
+            hint,
+            charts::controls(s, t),
+        )
     } else if p.words().is_some() {
         let hint = "Words beside your tables".to_owned();
         ("text-inspector", "Text", hint, charts::controls(s, t))

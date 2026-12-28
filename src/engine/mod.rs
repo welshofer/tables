@@ -31,9 +31,7 @@ pub mod sheet;
 mod statistics;
 pub mod tailwind;
 pub(crate) mod text_arrays;
-// Canvas plots use this engine in PL-1.
 mod totals;
-#[allow(dead_code)]
 pub mod trace;
 mod units;
 pub mod value;

@@ -50,7 +50,9 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
     let title = p.chart_title(i);
     let mut out = json!({"id": c.id, "kind": c.kind.title().trim_end_matches(" chart"),
         "title": title, "summary": title.chars().take(80).collect::<String>()});
-    if c.kind == ChartKind::Text {
+    if let Some(plot) = &c.plot {
+        out["functions"] = json!(plot.functions.iter().map(|f| &f.text).collect::<Vec<_>>());
+    } else if c.kind == ChartKind::Text {
         out["text"] = json!(c.title.as_deref().unwrap_or_default());
         out["size"] = json!(c.style.points());
         out["bold"] = json!(c.style.bold);
@@ -120,6 +122,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         if s.projects[p].charts[i].kind == ChartKind::Text {
             return Err("That id belongs to a text box. Use change_text.".into());
         }
+        if s.projects[p].charts[i].plot.is_some() {
+            return Err("That id belongs to a function plot. Edit it in the inspector.".into());
+        }
         target = Some(i);
         p
     };
@@ -169,6 +174,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     }
     if let Some(kind) = a.kind {
         c.kind = from(json!(kind.to_ascii_lowercase()))?;
+    }
+    if c.kind == ChartKind::Function {
+        return Err("Use Insert → Function Plot to add a function plot.".into());
     }
     if matches!(c.kind, ChartKind::Pie | ChartKind::Donut)
         && (a.stacked.is_some() || a.values.is_some() || a.legend.is_some())

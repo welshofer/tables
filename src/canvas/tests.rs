@@ -9,6 +9,8 @@ mod chart_tests;
 mod continued_tests;
 #[path = "controls_tests.rs"]
 mod controls_tests;
+#[path = "curves_tests.rs"]
+mod curves_tests;
 #[path = "edge_tests.rs"]
 mod edge_tests;
 #[path = "files_tests.rs"]

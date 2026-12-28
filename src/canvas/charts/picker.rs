@@ -98,6 +98,16 @@ pub(super) fn types(current: ChartKind, t: &Theme) -> El {
         .child(row().child(choice(Scatter, "Scatter", &SCATTER)))
 }
 
+/// Starts naming the selected chart.
+pub(super) fn edit_title(t: &Theme) -> El {
+    let rename = |s: &mut Canvas, tx: &mut Tx| {
+        if let Some(i) = s.project().chart {
+            s.rename(Rename::Chart(i), tx);
+        }
+    };
+    super::button(t, "chart-title-edit", "Edit Title", t.text).on_press(rename)
+}
+
 /// The title, and what else a chart shows.
 pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
     let kit = ui::kit(t);
@@ -118,16 +128,7 @@ pub(super) fn options(chart: &Chart, series: usize, t: &Theme) -> El {
             .w_full()
             .h(24.0)
     };
-    let rename = |s: &mut Canvas, tx: &mut Tx| {
-        if let Some(i) = s.project().chart {
-            s.rename(Rename::Chart(i), tx);
-        }
-    };
-    let mut list = col().w_full().gap(6.0).child(
-        super::button(t, "chart-title-edit", "Edit Title", t.text)
-            .mb(4.0)
-            .on_press(rename),
-    );
+    let mut list = col().w_full().gap(6.0).child(edit_title(t).mb(4.0));
     if chart.kind.stacks() && series > 1 {
         let set: fn(&mut Chart, bool) = |chart, on| chart.stacked = on;
         list = list.child(toggle(

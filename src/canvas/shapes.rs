@@ -65,10 +65,10 @@ pub(super) struct Spec {
 impl Chart {
     pub(super) fn object_kind(&self) -> &'static str {
         self.shape.map_or(
-            if self.kind == ChartKind::Text {
-                "Text Box"
-            } else {
-                "Chart"
+            match self.kind {
+                ChartKind::Text => "Text Box",
+                ChartKind::Function => "Function Plot",
+                _ => "Chart",
             },
             |s| s.kind.title(),
         )

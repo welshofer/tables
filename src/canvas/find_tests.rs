@@ -1,5 +1,317 @@
 use super::*;
 
+#[test]
+fn data_errors_review_mismatched_ranges_do_not_name_an_input() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Invoices", "rows": [
+                ["Item", "Quantity", "Price", "Total"],
+                ["Sale", "2", "=1+\"wrong\"", ""], ["Sale", "3", "4", ""], ["Sale", "5", "6", ""]
+            ]
+        }),
+    )
+    .unwrap();
+    for formula in ["=SUM(B1:B4*C2:C4)", "=C2"] {
+        let out = w
+            .agent(
+                "check_formula",
+                serde_json::json!({
+                    "table": "Invoices", "cell": "D2", "formula": formula
+                }),
+            )
+            .unwrap();
+        assert_eq!(out["error"]["code"], "#VALUE!");
+        assert!(out["error"].get("source").is_none(), "{formula}");
+    }
+}
+
+#[test]
+fn data_errors_review_scalar_totals_keep_the_fee_source() {
+    let mut w = Window::open();
+    w.error_tables();
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Results", "cell": "A1", "formula": "=Inputs::A1+SUM(Revenue::B2:B5)"
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["error"]["source"]["name"], "Inputs");
+    assert_eq!(out["error"]["source"]["cell"], "A1");
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Results", "cell": "A1", "formula": "=ROUND(Revenue::A2,Inputs::A1)"
+            }),
+        )
+        .unwrap();
+    assert!(out["error"].get("source").is_none());
+}
+
+#[test]
+fn data_errors_review_resize_preview_does_not_inspect_an_outside_cell() {
+    let mut w = Window::open();
+    w.error_action("add-table");
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Next", "rows": [["", ""], ["", "=1/0"]]
+        }),
+    )
+    .unwrap();
+    w.go(2, 3, 1);
+    w.error_action("inspector");
+    let (x, y) = w.at("table-2-resize");
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x - 208.0, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables[2].cols, 2);
+    w.rt.pointer_up(x - 208.0, y);
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().active.1.col, 1);
+}
+
+#[test]
+fn data_errors_review_range_arithmetic_does_not_blame_a_price() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Invoices", "rows": [
+                ["Item", "Quantity", "Price", "Total"],
+                ["Sale", "2", "=1+\"wrong\"", "=SUM(B:B*C:C)"]
+            ]
+        }),
+    )
+    .unwrap();
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Invoices", "cell": "D2", "formula": "=SUM(B:B*C:C)"
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["error"]["code"], "#VALUE!");
+    assert!(out["error"].get("source").is_none());
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Invoices", "cell": "D2", "formula": "=SUM(\"wrong\",C2)"
+            }),
+        )
+        .unwrap();
+    assert!(out["error"].get("source").is_none());
+}
+
+#[test]
+fn data_errors_review_keeps_an_unfinished_chart_range() {
+    let mut w = Window::open();
+    w.error_tables();
+    w.go(0, 1, 1);
+    w.error_action("add-chart");
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+    let draft = w.rt.state.chart_data;
+    assert!(draft.is_some());
+    for command in ["next-error", "previous-error"] {
+        assert!(!w.rt.state.available(command));
+        w.error_action(command);
+        assert_eq!(w.rt.state.chart_data, draft);
+    }
+    w.rt.click("chart-apply");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].table, 1);
+}
+
+#[test]
+fn data_errors_review_deleted_references_do_not_blame_another_input() {
+    let mut w = Window::open();
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Invoices", "rows": [
+                ["Item", "Amount", "Tax", "Total"], ["Sale", "100", "=B2*8%", "=SUM(B2,C2)"]
+            ]
+        }),
+    )
+    .unwrap();
+    w.go(2, 1, 1);
+    w.error_action("delete-cols");
+    let formula = w.input(2, 2, 1).to_owned();
+    assert_eq!(formula, "=SUM(#REF!,B2)");
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Invoices", "cell": "C2", "formula": formula
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["error"]["code"], "#REF!");
+    assert!(out["error"].get("source").is_none());
+    let p = w.rt.state.project();
+    assert!(
+        p.results
+            .error_source(
+                &p.tables,
+                2,
+                Pos::new(2, 1),
+                crate::engine::value::ErrorKind::Ref
+            )
+            .is_none()
+    );
+    w.error_tables();
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Results", "cell": "A1", "formula": "=1/0+Inputs::A1"
+            }),
+        )
+        .unwrap();
+    assert!(out["error"].get("source").is_none());
+}
+
+impl Window {
+    fn error_action(&mut self, id: &str) {
+        self.rt.update(|s, tx| s.act(id, tx));
+        self.rt.frame(FRAME);
+    }
+
+    fn error_tables(&mut self) {
+        for (name, rows) in [
+            ("Inputs", vec![vec!["=1/0"], vec!["=1+"]]),
+            (
+                "Results",
+                vec![vec!["=Inputs::A1*2"], vec!["=IFERROR(Inputs::A1,0)+1/0"]],
+            ),
+        ] {
+            self.agent(
+                "create_table",
+                serde_json::json!({
+                    "name": name, "header_row": false, "rows": rows
+                }),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn data_errors_navigation_wraps_and_skips_hidden_cells() {
+    let mut w = Window::open();
+    w.error_tables();
+    w.go(0, 0, 0);
+    for (command, expected) in [
+        ("next-error", (2, "A1")),
+        ("next-error", (2, "A2")),
+        ("next-error", (3, "A1")),
+        ("previous-error", (2, "A2")),
+    ] {
+        w.error_action(command);
+        assert_eq!(w.at_cell(), (expected.0, expected.1.into()));
+    }
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2].hidden_rows.insert(1);
+    });
+    w.go(2, 0, 0);
+    w.error_action("next-error");
+    assert_eq!(w.at_cell(), (3, "A1".into()));
+    w.error_action("previous-error");
+    assert_eq!(w.at_cell(), (2, "A1".into()));
+    w.error_action("previous-error");
+    assert_eq!(w.at_cell(), (3, "A2".into()));
+}
+
+#[test]
+fn data_errors_inspector_and_agent_share_explanations_and_source_navigation() {
+    let mut w = Window::open();
+    w.error_tables();
+    w.go(3, 0, 0);
+    w.error_action("inspector");
+    let out = w
+        .agent(
+            "check_formula",
+            serde_json::json!({
+                "table": "Results", "cell": "A1", "formula": "=Inputs::A1*2"
+            }),
+        )
+        .unwrap();
+    assert_eq!(out["error"]["explanation"], "This formula divides by zero.");
+    assert!(
+        w.rt.accessibility_tree()
+            .nodes
+            .iter()
+            .any(|(_, n)| { n.label() == out["error"]["explanation"].as_str() })
+    );
+    assert_eq!(out["error"]["source"]["name"], "Inputs");
+    assert_eq!(out["error"]["source"]["cell"], "A1");
+    assert!(w.rt.accessibility_action("error-source", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.at_cell(), (2, "A1".into()));
+    w.go(3, 0, 0);
+    w.rt.update(|_, tx| tx.focus("error-source", true));
+    w.press(Key::Enter);
+    assert_eq!(w.at_cell(), (2, "A1".into()));
+    w.go(3, 0, 1);
+    let p = w.rt.state.project();
+    assert!(
+        p.results
+            .error_source(
+                &p.tables,
+                3,
+                Pos::new(0, 1),
+                crate::engine::value::ErrorKind::Div0
+            )
+            .is_none()
+    );
+}
+
+#[test]
+fn data_errors_update_after_edit_undo_and_reopening() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.error_tables();
+    w.go(2, 0, 0);
+    w.keys("2\n");
+    assert_eq!(w.rt.state.project().results.errors().count(), 2);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().results.errors().count(), 4);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    w.go(0, 0, 0);
+    w.error_action("next-error");
+    assert_eq!(w.at_cell(), (2, "A1".into()));
+}
+
+#[test]
+fn data_errors_navigation_leaves_typing_and_drags_alone() {
+    let mut w = Window::open();
+    w.error_tables();
+    w.go(3, 0, 0);
+    w.keys("=1+");
+    assert!(!w.rt.state.available("next-error"));
+    w.rt.update(|s, tx| s.act("next-error", tx));
+    assert_eq!(w.rt.state.input.text, "=1+");
+    assert!(w.rt.state.editing.is_some());
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| {
+        s.pressing = true;
+        s.act("previous-error", tx);
+        s.pressing = false;
+    });
+    assert_eq!(w.at_cell(), (3, "A1".into()));
+}
+
 impl Window {
     fn count(&self) -> bool {
         self.rt.find("find-count").is_some()

@@ -163,6 +163,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
             col()
                 .w_full()
                 .child(rule())
+                .children(super::errors::panel(s, t))
                 .child(super::references::panel(s, t))
         }));
         ("pivot-inspector", "Pivot Table", what, page)
@@ -466,5 +467,6 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         )
         .children(super::dimensions::controls(s, t))
         .child(rule())
+        .children(super::errors::panel(s, t))
         .child(super::references::panel(s, t))
 }

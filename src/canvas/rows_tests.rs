@@ -262,6 +262,129 @@ fn tb3_a_filtered_table_without_rows_still_has_a_column_width() {
 
 const LONG: &str = "Rent for the flat in Lisbon, paid by both of us on the first of each month";
 
+fn range_move_window(mut w: Window, cols: bool, member: &str) -> Window {
+    w.rt.set_viewport((2300.0, 1050.0), 2.0);
+    w.rt.click("add-table");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[2];
+        (t.header_col, t.footer) = (false, false);
+        (t.cols, t.rows, t.sheet) = if cols {
+            (8, 4, Sheet::default())
+        } else {
+            (4, 8, Sheet::default())
+        };
+        t.position.set([0.0, 350.0]);
+        for (n, input) in (1..).zip(["1", member, "2", "3", "", "", "7"]) {
+            t.sheet
+                .enter(if cols { Pos::new(n, 1) } else { Pos::new(1, n) }, input);
+        }
+        let area = if cols { "B2:E2" } else { "B2:B5" };
+        t.sheet.enter(
+            if cols { Pos::new(0, 0) } else { Pos::new(3, 0) },
+            &format!("=SUM({area})"),
+        );
+        let formula = format!("=SUM({}{area})", names::qualifier(&t.name));
+        let whole = if cols { "2:2" } else { "B:B" };
+        let whole = format!("=SUM({}{whole})", names::qualifier(&t.name));
+        p.tables[1].sheet.enter(B2, &formula);
+        p.tables[1].sheet.enter(Pos::new(2, 1), &whole);
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w
+}
+
+#[test]
+fn safe_range_reorders_keep_local_and_qualified_totals_and_one_undo() {
+    for cols in [false, true] {
+        let file = persistence_tests::Workspace::new();
+        let mut w = range_move_window(file.open(), cols, "0");
+        let heading = |n| format!("table-2-{}-{n}", if cols { "col" } else { "row" });
+        let local = if cols { Pos::new(0, 0) } else { Pos::new(3, 0) };
+        let before = w.rt.state.project().tables.clone();
+        assert_eq!(
+            w.rt.state.project().results.value(2, local),
+            Value::Num(6.0)
+        );
+        w.rt.click(&heading(2));
+        let (x, y) = w.at(&heading(7));
+        w.drag(
+            w.at(&heading(2)),
+            if cols { (x + 6.0, y) } else { (x, y + 6.0) },
+        );
+        let p = w.rt.state.project();
+        assert_eq!(p.results.value(2, local), Value::Num(6.0));
+        assert_eq!(p.results.value(1, B2), Value::Num(6.0));
+        assert_eq!(p.results.value(1, Pos::new(2, 1)), Value::Num(13.0));
+        assert_eq!(
+            p.tables[2]
+                .sheet
+                .input(if cols { Pos::new(7, 1) } else { Pos::new(1, 7) }),
+            "0",
+            "cols={cols}, range={:?}, notice={:?}, footer={}",
+            p.range(),
+            w.rt.state.notice,
+            p.tables[2].footer
+        );
+        w.shortcut('z');
+        assert!(
+            w.rt.state
+                .project()
+                .tables
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| a.same(b))
+        );
+        w.run("redo");
+        w.rt.frame(1.0);
+        drop(w);
+        assert_eq!(
+            file.open().rt.state.project().results.value(1, B2),
+            Value::Num(6.0)
+        );
+    }
+}
+
+#[test]
+fn safe_range_reorders_refuse_changed_results_and_conditional_totals() {
+    for (cols, conditional) in [(false, false), (true, false), (false, true)] {
+        let mut w = range_move_window(Window::open(), cols, if conditional { "0" } else { "10" });
+        if conditional {
+            w.rt.update(|s, _| {
+                let p = s.project_mut();
+                let input = format!("=SUMIF({}B:B,\">0\")", names::qualifier(&p.tables[2].name));
+                p.tables[1].sheet.enter(B2, &input);
+                p.recalculate();
+            });
+            w.rt.frame(FRAME);
+        }
+        let heading = |n| format!("table-2-{}-{n}", if cols { "col" } else { "row" });
+        w.rt.click(&heading(2));
+        let before = w.rt.state.project().tables.clone();
+        let (x, y) = w.at(&heading(7));
+        w.drag(
+            w.at(&heading(2)),
+            if cols { (x + 6.0, y) } else { (x, y + 6.0) },
+        );
+        assert!(
+            w.rt.state
+                .project()
+                .tables
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| a.same(b))
+        );
+        assert!(
+            w.rt.state
+                .notice
+                .as_ref()
+                .unwrap()
+                .contains("could change a formula")
+        );
+    }
+}
+
 #[test]
 fn move_commands_clear_a_series_that_leaves_its_range_and_save_valid_content() {
     let file = persistence_tests::Workspace::new();

@@ -626,11 +626,22 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
         " Highlighting was exported as colors, not rules.",
         " Some formulas were exported as values.",
     ];
-    let notice: String = limits
+    let mut notice: String = limits
         .into_iter()
         .zip(writer.skipped)
         .map(|(text, skipped)| if skipped { text } else { "" })
         .collect();
+    if p.tables.iter().any(|t| {
+        t.sheet.cells().iter().any(|(_, c)| {
+            c.style
+                .borders
+                .into_iter()
+                .flatten()
+                .any(|b| b.line != crate::engine::borders::Line::None)
+        })
+    }) {
+        notice += " Cell borders aren’t included.";
+    }
     Ok((zip(entries)?, notice))
 }
 fn crc(bytes: &[u8]) -> u32 {

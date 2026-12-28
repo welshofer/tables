@@ -91,17 +91,31 @@ impl Table {
                     Pos::new(across, along)
                 }
             };
-            let style = self.sheet.style(pos(*nearest));
-            let same = |n: &u32| self.sheet.style(pos(*n)) == style;
+            let look = |at| Style {
+                borders: Default::default(),
+                ..self.sheet.style(at)
+            };
+            let style = look(pos(*nearest));
+            let same = |n: &u32| look(pos(*n)) == style;
             if style == Style::default() || !beside.iter().all(same) {
                 continue;
             }
             for at in (first..first + count).map(pos) {
-                if self.sheet.cell(at).is_none() {
+                if self.sheet.cell(at).is_none_or(|c| {
+                    c.input.is_empty()
+                        && c.note.is_none()
+                        && Style {
+                            borders: Default::default(),
+                            ..c.style
+                        } == Style::default()
+                }) {
                     self.sheet.put(
                         at,
                         Cell {
-                            style,
+                            style: Style {
+                                borders: self.sheet.style(at).borders,
+                                ..style
+                            },
                             ..Cell::default()
                         },
                     );

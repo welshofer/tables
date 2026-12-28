@@ -253,6 +253,7 @@ const BAR: &[(&str, &[Row])] = &[
                 ],
             ),
             Do("Wrap Text", "wrap", ""),
+            More("Borders", super::borders::MENU),
             Line,
             Do("Automatic Format", "auto", ""),
             More("Number", formats::NUMBERS),
@@ -885,6 +886,7 @@ impl Canvas {
                 cells && crate::engine::numeral::Numeral::of(p.results.format(i, pos)).is_some(),
             ),
             "duration" => Some(cells && super::durations::of(p.results.format(i, pos)).is_some()),
+            _ if id.starts_with("border:") => Some(self.border.checked(id)),
             "choices" => Some(cells && menu),
             #[cfg(target_os = "macos")]
             _ if live(id).is_some() => {
@@ -1061,6 +1063,7 @@ impl Canvas {
         }
         match id {
             "notices" => !self.notices.recent.is_empty(),
+            _ if id.starts_with("border:") => cells,
             "script-new" => true,
             "script-edit" => !self.scripts.saved.is_empty(),
             "script-copy" | "script-run" | "script-stop" => false,
@@ -1387,6 +1390,7 @@ impl Canvas {
             "settings" => self.show_settings(tx),
             "numerals" => self.numeral(id, tx),
             "duration" => self.duration(id, tx),
+            _ if id.starts_with("border:") => self.border(id, tx),
             _ if id.starts_with("duration:") => self.duration(id, tx),
             "custom-format" => self.begin_custom_format(tx),
             _ if id.starts_with("radix:") => self.numeral(id, tx),

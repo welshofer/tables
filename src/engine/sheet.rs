@@ -158,6 +158,8 @@ pub struct Style {
     pub valign: Option<VAlign>,
     #[serde(skip_serializing_if = "is_default")]
     pub control: Option<super::NumericControl>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub borders: [Option<super::borders::Border>; 4],
 }
 
 /// The size of text without one of its own.
@@ -675,6 +677,8 @@ impl Sheet {
         series: bool,
         shift: impl Fn(&str, i64, i64) -> String,
     ) {
+        let border_order = super::borders::next_order(self);
+        let border_first = super::borders::first_order(src.iter().map(|at| self.style(at)));
         let vertical = dst.min.col == src.min.col && dst.max.col == src.max.col;
         let lanes = if vertical {
             src.min.col..=src.max.col
@@ -706,6 +710,7 @@ impl Sheet {
                 let offset = i64::from(i) - i64::from(s0);
                 let from = offset.rem_euclid(n);
                 let mut cell = cells[from as usize].clone();
+                super::borders::stamp(&mut cell.style, border_order, border_first);
                 // A note is about its own cell.
                 cell.note = self.cells.get(&at(i)).and_then(|cell| cell.note.clone());
                 if cell.is_formula() {

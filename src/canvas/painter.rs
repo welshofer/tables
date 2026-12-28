@@ -64,6 +64,8 @@ impl Canvas {
     }
 
     pub(super) fn paste_style(&mut self, tx: &mut Tx) {
+        let p = self.project();
+        let border_order = crate::engine::borders::next_order(&p.tables[p.active.0].sheet);
         match self.look {
             Some(Look::Text(look)) => self.restyle(
                 |style| {
@@ -75,6 +77,11 @@ impl Canvas {
                         control,
                         ..look
                     };
+                    crate::engine::borders::stamp(
+                        style,
+                        border_order,
+                        crate::engine::borders::first_order([look]),
+                    );
                 },
                 tx,
             ),

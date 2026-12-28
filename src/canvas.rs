@@ -6,6 +6,7 @@ mod agent;
 mod agent_changes;
 mod agent_connections;
 mod agent_settings;
+mod borders;
 mod calc;
 mod canvas_order;
 mod captions;
@@ -598,6 +599,7 @@ struct Canvas {
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     custom_format: Option<custom_formats::Draft>,
+    border: borders::Options,
     noting: Option<notes::Draft>,
     duplicates: Option<duplicates::Draft>,
     splitting: Option<split::Draft>,
@@ -743,6 +745,7 @@ impl Canvas {
             printing: None,
             choice: TextEdit::new(""),
             custom_format: None,
+            border: Default::default(),
             noting: None,
             duplicates: None,
             splitting: None,

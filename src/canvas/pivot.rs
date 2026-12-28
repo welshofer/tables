@@ -1979,7 +1979,7 @@ pub(super) fn changes_cells(id: &str) -> bool {
     if id == "split-column" {
         return true;
     }
-    if id.starts_with("duration:") {
+    if id.starts_with("duration:") || id.starts_with("border:") {
         return true;
     }
     if id == "delete-duplicates" {

@@ -4,6 +4,11 @@
 
 use std::f64::consts::{E, PI, TAU};
 
+#[path = "bounds.rs"]
+mod bounds;
+use bounds::INF;
+pub use bounds::Over;
+
 /// What can be worked out for every `x`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Math {
@@ -20,6 +25,7 @@ pub struct Known {
     pub name: &'static str,
     pub args: std::ops::RangeInclusive<usize>,
     of: fn(&[f64]) -> f64,
+    rule: fn(&[Over]) -> Over,
 }
 
 impl PartialEq for Known {
@@ -29,44 +35,48 @@ impl PartialEq for Known {
 }
 
 macro_rules! known {
-    ($($name:literal $args:expr => $of:expr;)*) => {
-        &[$(Known { name: $name, args: $args, of: $of }),*]
+    ($($name:literal $args:expr, $rule:expr => $of:expr;)*) => {
+        &[$(Known { name: $name, args: $args, of: $of, rule: $rule }),*]
     };
 }
 
 const KNOWN: &[Known] = known! {
-    "sin" 1..=1 => |a| a[0].sin();
-    "cos" 1..=1 => |a| a[0].cos();
-    "tan" 1..=1 => |a| a[0].tan();
-    "cot" 1..=1 => |a| ratio(1.0, a[0].tan());
-    "sec" 1..=1 => |a| ratio(1.0, a[0].cos());
-    "csc" 1..=1 => |a| ratio(1.0, a[0].sin());
-    "asin" 1..=1 => |a| a[0].asin();
-    "acos" 1..=1 => |a| a[0].acos();
-    "atan" 1..=1 => |a| a[0].atan();
-    "acot" 1..=1 => |a| PI / 2.0 - a[0].atan();
-    "asec" 1..=1 => |a| ratio(1.0, a[0]).acos();
-    "acsc" 1..=1 => |a| ratio(1.0, a[0]).asin();
-    "sinh" 1..=1 => |a| a[0].sinh();
-    "cosh" 1..=1 => |a| a[0].cosh();
-    "tanh" 1..=1 => |a| a[0].tanh();
-    "asinh" 1..=1 => |a| a[0].asinh();
-    "acosh" 1..=1 => |a| a[0].acosh();
-    "atanh" 1..=1 => |a| super::maths::atanh(a[0]);
-    "exp" 1..=1 => |a| a[0].exp();
-    "ln" 1..=1 => |a| log(a[0], E);
-    "log" 1..=2 => |a| log(a[0], a.get(1).copied().unwrap_or(10.0));
-    "sqrt" 1..=1 => |a| a[0].sqrt();
-    "cbrt" 1..=1 => |a| a[0].cbrt();
-    "abs" 1..=1 => |a| a[0].abs();
-    "sign" 1..=1 => |a| if a[0] == 0.0 { 0.0 } else { a[0].signum() };
-    "floor" 1..=1 => |a| a[0].floor();
-    "ceil" 1..=1 => |a| a[0].ceil();
-    "round" 1..=1 => |a| a[0].round();
-    "mod" 2..=2 => |a| a[0] - a[1] * (a[0] / a[1]).floor();
-    "min" 1..=9 => |a| a.iter().copied().fold(f64::INFINITY, f64::min);
-    "max" 1..=9 => |a| a.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    "fact" 1..=1 => |a| factorial(a[0]);
+    "sin" 1..=1, |a| bounds::wave(a[0], false) => |a| a[0].sin();
+    "cos" 1..=1, |a| bounds::wave(a[0], true) => |a| a[0].cos();
+    "tan" 1..=1, |a| bounds::pole(a[0], PI / 2.0, f64::tan) => |a| a[0].tan();
+    "cot" 1..=1, |a| bounds::pole(a[0], 0.0, |x| ratio(1.0, x.tan())) => |a| ratio(1.0, a[0].tan());
+    "sec" 1..=1, |a| bounds::reciprocal(a[0], true) => |a| ratio(1.0, a[0].cos());
+    "csc" 1..=1, |a| bounds::reciprocal(a[0], false) => |a| ratio(1.0, a[0].sin());
+    "asin" 1..=1, |a| bounds::mono(a[0], [-1.0, 1.0], f64::asin) => |a| a[0].asin();
+    "acos" 1..=1, |a| bounds::mono(a[0], [-1.0, 1.0], f64::acos) => |a| a[0].acos();
+    "atan" 1..=1, |a| bounds::mono(a[0], [-INF, INF], f64::atan) => |a| a[0].atan();
+    "acot" 1..=1, |a| bounds::mono(a[0], [-INF, INF], |x| PI / 2.0 - x.atan()) => |a| PI / 2.0 - a[0].atan();
+    "asec" 1..=1, |a| bounds::inverse(a[0], f64::acos) => |a| ratio(1.0, a[0]).acos();
+    "acsc" 1..=1, |a| bounds::inverse(a[0], f64::asin) => |a| ratio(1.0, a[0]).asin();
+    "sinh" 1..=1, |a| bounds::mono(a[0], [-INF, INF], f64::sinh) => |a| a[0].sinh();
+    "cosh" 1..=1, |a| bounds::bowl(a[0], f64::cosh) => |a| a[0].cosh();
+    "tanh" 1..=1, |a| bounds::mono(a[0], [-INF, INF], f64::tanh) => |a| a[0].tanh();
+    "asinh" 1..=1, |a| bounds::mono(a[0], [-INF, INF], f64::asinh) => |a| a[0].asinh();
+    "acosh" 1..=1, |a| bounds::mono(a[0], [1.0, INF], f64::acosh) => |a| a[0].acosh();
+    "atanh" 1..=1, |a| bounds::mono(a[0], [-1.0, 1.0], super::maths::atanh) => |a| super::maths::atanh(a[0]);
+    "exp" 1..=1, |a| {
+        let mut out = bounds::mono(a[0], [-INF, INF], f64::exp);
+        if a[0].high <= 0.0 { out.high = out.high.min(1.0); }
+        out
+    } => |a| a[0].exp();
+    "ln" 1..=1, |a| bounds::logs(a, E) => |a| log(a[0], E);
+    "log" 1..=2, |a| bounds::logs(a, 10.0) => |a| log(a[0], a.get(1).copied().unwrap_or(10.0));
+    "sqrt" 1..=1, |a| bounds::mono(a[0], [0.0, INF], f64::sqrt) => |a| a[0].sqrt();
+    "cbrt" 1..=1, |a| bounds::mono(a[0], [-INF, INF], f64::cbrt) => |a| a[0].cbrt();
+    "abs" 1..=1, |a| bounds::bowl(a[0], f64::abs) => |a| a[0].abs();
+    "sign" 1..=1, |a| bounds::step(a[0], |x| if x == 0.0 { 0.0 } else { x.signum() }) => |a| if a[0] == 0.0 { 0.0 } else { a[0].signum() };
+    "floor" 1..=1, |a| bounds::step(a[0], f64::floor) => |a| a[0].floor();
+    "ceil" 1..=1, |a| bounds::step(a[0], f64::ceil) => |a| a[0].ceil();
+    "round" 1..=1, |a| bounds::step(a[0], f64::round) => |a| a[0].round();
+    "mod" 2..=2, bounds::modulo => |a| a[0] - a[1] * (a[0] / a[1]).floor();
+    "min" 1..=9, |a| bounds::pick(a, f64::min) => |a| a.iter().copied().fold(f64::INFINITY, f64::min);
+    "max" 1..=9, |a| bounds::pick(a, f64::max) => |a| a.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    "fact" 1..=1, |a| bounds::fact(a[0]) => |a| factorial(a[0]);
 };
 
 /// Other ways to write a name.
@@ -218,6 +228,25 @@ impl Math {
         }
     }
 
+    pub(super) fn affine(&self) -> Option<[f64; 2]> {
+        match self {
+            _ if self.is_constant() => Some([0.0, self.at(0.0)]),
+            Self::X => Some([1.0, 0.0]),
+            Self::Neg(a) => Some(a.affine()?.map(|n| -n)),
+            Self::Op(op, sides) => {
+                let (a, b) = (sides[0].affine()?, sides[1].affine()?);
+                match op {
+                    '+' => Some([a[0] + b[0], a[1] + b[1]]),
+                    '-' => Some([a[0] - b[0], a[1] - b[1]]),
+                    '*' if b[0] == 0.0 => Some(a.map(|n| n * b[1])),
+                    '*' if a[0] == 0.0 => Some(b.map(|n| n * a[1])),
+                    '/' if b[0] == 0.0 && b[1] != 0.0 => Some(a.map(|n| n / b[1])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
     /// Reads a function of `x`, with or without `y =` or `f(x) =` before it, or says what is wrong
     /// with it.
     pub fn read(text: &str) -> Result<Self, String> {
@@ -573,6 +602,7 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
+    use super::super::trace::pieces;
     use super::*;
 
     /// A function, a place, and its value there.
@@ -690,5 +720,167 @@ mod tests {
                 .unwrap_err()
                 .contains("too long")
         );
+    }
+    #[test]
+    fn domains_and_turning_points() {
+        let cases = "x-x|-2|3|-5|5|whole; x^2|-2|3|0|9|whole; x^3|-2|3|-8|27|whole; x^(1/3)|-8|-1|-2|-1|whole; x^(2/3)|-8|1|0|4|whole; x^(-1/3)|-8|-1|-1|-0.5|whole; x^0.5|-1|4|0|2|part; x^0.5|-4|-1|inf|-inf|none; (x+2)^x|0|1|1|3|whole; 0^x|1|2|0|0|whole; 0^x|-2|-1|-inf|inf|part; 0^x|-1|1|-inf|inf|part; 2^x|-2|3|0.25|8|whole; 1/x|-1|1|-inf|inf|part; x/0|-1|1|inf|-inf|none; sin(x)|-4|4|-1|1|whole; cos(x)|0|7|-1|1|whole; tan(x)|1|2|-inf|inf|part; cot(x)|-1|1|-inf|inf|part; sec(x)|1|2|-inf|inf|part; csc(x)|-1|1|-inf|inf|part; asin(x)|-2|2|-1.5707963267948966|1.5707963267948966|part; acos(x)|-1|1|0|3.141592653589793|whole; asec(x)|-0.5|0.5|inf|-inf|none; acsc(x)|2|4|0.25268025514207865|0.5235987755982989|whole; sinh(x)|0|1|0|1.1752011936438014|whole; cosh(x)|-1|1|1|1.5430806348152437|whole; acosh(x)|0|1|0|0|part; atanh(x)|-1|1|-inf|inf|part; ln(x)|-1|0|inf|-inf|none; ln(x)|0|1|-inf|0|part; log(x,0.5)|1|4|-2|0|whole; log(8,x)|0.5|2|-inf|inf|part; log(8,1)|0|1|inf|-inf|none; sqrt(x)|-1|4|0|2|part; cbrt(x)|-8|8|-2|2|whole; abs(x)|-2|3|0|3|whole; sign(x)|-1|1|-1|1|part; floor(x)|0.1|0.9|0|0|whole; ceil(x)|0|1|0|1|part; round(x)|-0.6|0.6|-1|1|part; mod(x,3)|0.1|0.9|0.1|0.9|whole; min(x,1)|-2|3|-2|1|whole; max(x,1)|-2|3|1|3|whole; x!|1.1|1.9|inf|-inf|none; x!|0|4|1|24|part; x^floor(x)|-2|-1.5|0.25|0.4444444444444444|whole; exp(x)-exp(x)|700|1000|-inf|inf|part; exp(x)*(x-900)|800|1000|-inf|inf|part";
+        for row in cases.split(';').map(str::trim) {
+            let v: Vec<_> = row.split('|').map(str::trim).collect();
+            let nums: Vec<f64> = v[1..5].iter().map(|n| n.parse().unwrap()).collect();
+            let r = Math::read(v[0]).unwrap().over([nums[0], nums[1]]);
+            for (found, expected) in [(r.low, nums[2]), (r.high, nums[3])] {
+                let near = (found - expected).abs() < 1e-12 * expected.abs().max(1.0);
+                assert!(found == expected || near, "{row}: {r:?}");
+            }
+            assert_eq!(r.whole, v[5] == "whole", "{row}");
+            assert_eq!(r.none, v[5] == "none", "{row}");
+        }
+    }
+    fn pick(seed: &mut u64, n: usize) -> usize {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (*seed >> 32) as usize % n
+    }
+    fn call(k: &Known, a: &str, b: &str) -> String {
+        match k.args.contains(&2) {
+            true => format!("{}({a},{b})", k.name),
+            false => format!("{}({a})", k.name),
+        }
+    }
+    #[test]
+    fn random_bounds_enclose_every_sample() {
+        let mut seed = 731u64;
+        for i in 0..300 {
+            let mut text = String::from("x");
+            for _ in 0..3 {
+                let atom =
+                    ["x", "-2", "-1", "0", "0.5", "1/3", "2/3", "2", "3"][pick(&mut seed, 9)];
+                text = match pick(&mut seed, 8) {
+                    0 => format!("-({text})"),
+                    n @ 1..=5 => format!("({text}){}({atom})", ['+', '-', '*', '/', '^'][n - 1]),
+                    _ => call(&KNOWN[pick(&mut seed, KNOWN.len())], &text, atom),
+                };
+            }
+            text = call(&KNOWN[i % KNOWN.len()], &text, "x");
+            let math = Math::read(&text).unwrap();
+            let low = pick(&mut seed, 101) as f64 / 10.0 - 5.0;
+            let high = low + pick(&mut seed, 81) as f64 / 10.0;
+            let r = math.over([low, high]);
+            for j in 0..=32 {
+                let x = low + (high - low) * j as f64 / 32.0;
+                let x = if j == 32 { high } else { x };
+                let y = math.at(x);
+                let inside = y.is_nan() && !r.whole || !r.none && y >= r.low && y <= r.high;
+                assert!(inside, "{text}: {r:?} at {x}: {y}");
+            }
+        }
+    }
+    const RANGE: [f64; 2] = [-10.0, 10.0];
+    const EVERYDAY: &str = "x+1; x^2-4; x^3-3x; sin(x); x sin(x); sin(x)^2+cos(x)^2-1; e^x; e^(-x^2/2); 1/(1+x^2); 1/(1+e^(-x)); 2^x; atan(x); cbrt(x-4); |x-4|^0.1; x^(2/3); sqrt(x^2+1); ln(x^2+1); max(x,0); 100000+x; x/10^6; 7; 0; |sin(x)|; sqrt(|x|); 5sin(x)/(2+cos(x)); x^2 e^(-x); |x|^0.1; atan(10^14(x-1.3))";
+    fn draw(text: &str, columns: usize) -> Vec<Vec<[f64; 2]>> {
+        let math = Math::read(text).unwrap();
+        pieces(&math, RANGE, columns, [-100.0, 100.0], 0.0005)
+    }
+    fn extrema(lines: &[Vec<[f64; 2]>], x: [f64; 2]) -> [f64; 2] {
+        lines
+            .iter()
+            .flatten()
+            .filter(|p| p[0] >= x[0] - 1e-12 && p[0] <= x[1] + 1e-12)
+            .fold([INF, -INF], |r, p| [r[0].min(p[1]), r[1].max(p[1])])
+    }
+    #[test]
+    fn connected_functions_and_jumps() {
+        for text in EVERYDAY.split(';') {
+            assert_eq!(draw(text.trim(), 400).len(), 1, "{text}");
+        }
+        let identity = draw("cosh(x)^2-sinh(x)^2", 400);
+        let flat = identity.iter().flatten().all(|p| (p[1] - 1.0).abs() < 1e-6);
+        assert!(flat, "Unattained bounds must not become curve points.");
+        let wave = extrema(&draw("10(cos(125x)-cos(125x+0.1))", 400), [0.0, 0.05]);
+        assert!(wave[0] < -0.999 && wave[1] > 0.999, "{wave:?}");
+        let signal = Math::read("sin(2048*pi*x)").unwrap();
+        for (x, columns) in [([0.0, 0.5], 1), ([0.0, 6000.0], 400)] {
+            let aliased = pieces(&signal, x, columns, [-1.0, 1.0], 0.0005);
+            let band = extrema(&aliased, x);
+            assert!(band[0] < -0.999 && band[1] > 0.999, "{band:?}");
+        }
+        let oscillating = draw("sin(1/x)", 512);
+        assert!(!oscillating.is_empty());
+        let reciprocal = Math::read("sin(1/x)").unwrap();
+        let overflowing = pieces(&reciprocal, [1e-310, 2e-310], 1, [-1.0, 1.0], 0.0005);
+        assert!(overflowing.is_empty());
+        let sinc = Math::read("sin(x)/x").unwrap();
+        assert_eq!(
+            pieces(&sinc, [-1.0, 1.0], 512, [-1.0, 1.0], 0.0005).len(),
+            2
+        );
+        let sinc = Math::read("sin(800*pi*x)/(800*pi*x)").unwrap();
+        let fast = pieces(&sinc, [0.0, 1.0], 400, [-1.0, 1.0], 0.0005);
+        assert!(extrema(&fast, [0.0, 1.0])[0] < -0.21);
+        let sinc = Math::read("sin(12000*pi*x)/(12000*pi*x)").unwrap();
+        let wide = pieces(&sinc, RANGE, 400, [-1.0, 1.0], 0.0005);
+        assert!(extrema(&wide, RANGE)[0] < -0.21);
+        for text in "sign(x);floor(x);tan(x);1/x;1/(x-3.456);(x^2-1)/(x-1)".split(';') {
+            let math = Math::read(text).unwrap();
+            let lines = draw(text, 400);
+            assert!(lines.len() > 1, "{text}");
+            for line in lines {
+                let clipped = line.iter().all(|p| p[1].is_finite() && p[1].abs() <= 112.0);
+                assert!(clipped, "{text}");
+                let x = [line[0][0], line.last().unwrap()[0]];
+                assert!(math.over(x).whole, "{text} crosses a gap at {x:?}");
+            }
+        }
+    }
+    #[test]
+    fn fast_waves_narrow_peaks_and_cusps_are_present() {
+        for text in "sin(125x);sin(1000x);exp(-900(x-0.013)^2);|x-2.5|^(1/3)".split(';') {
+            for columns in [396, 400] {
+                let lines = draw(text, columns);
+                assert_eq!(lines.len(), 1, "{text}");
+                let ys = extrema(&lines, RANGE);
+                assert!(ys[1] > 0.999, "{text}");
+                if text.starts_with("sin") {
+                    assert!(ys[0] < -0.999, "{text}");
+                } else if text.starts_with('|') {
+                    assert_eq!(ys[0], 0.0, "{text}");
+                }
+            }
+        }
+        let lines = draw("sin(1000x)", 600);
+        for i in 0..600 {
+            let ys = extrema(
+                &lines,
+                [-10.0 + i as f64 / 30.0, -10.0 + (i + 1) as f64 / 30.0],
+            );
+            assert!(ys[0] < -0.999 && ys[1] > 0.999, "column {i}: {ys:?}");
+        }
+    }
+    #[test]
+    fn domain_ends_and_isolated_values_are_kept() {
+        let lines = draw("sqrt(4-x^2)", 400);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(draw("sqrt(x^2-4)", 400).len(), 2);
+        assert!((lines[0][0][0] + 2.0).abs() < 0.001);
+        assert!((lines.last().unwrap().last().unwrap()[0] - 2.0).abs() < 0.001);
+        let lines = draw("ln(x)", 400);
+        assert!(lines[0][0][1] <= -100.0);
+        assert!(lines[0][0][0] > 0.0 && lines[0][0][0] < 0.001);
+        assert_eq!(lines.last().unwrap().last().unwrap()[0], 10.0);
+        let log = Math::read("log(x)").unwrap();
+        let negative = pieces(&log, RANGE, 400, [-10.0, -5.0], 0.0005);
+        assert!(negative[0][0][0] < 1e-10 && negative[0][0][1] <= -10.0);
+        let reciprocal = Math::read("log(1/x)").unwrap();
+        let positive = pieces(&reciprocal, RANGE, 400, [5.0, 10.0], 0.0005);
+        assert!(positive.iter().flatten().any(|p| p[1] >= 10.0));
+        let decibels = Math::read("max(-100,10*log(x))").unwrap();
+        let bounded = pieces(&decibels, [0.0, 1.0], 400, [-100.0, 0.0], 0.0005);
+        assert!(bounded.iter().flatten().any(|p| p[1] <= -99.999));
+        for (text, p) in [
+            ("sign(x-1.3)", [1.3, 0.0]),
+            ("floor(x)+ceil(x)", [2.0, 4.0]),
+        ] {
+            let isolated = draw(text, 396).iter().any(|line| line.as_slice() == [p]);
+            assert!(isolated, "{text}");
+        }
     }
 }

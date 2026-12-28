@@ -15,6 +15,7 @@ mod steps;
 mod temporal;
 mod ticks;
 mod titles;
+pub(super) mod trend;
 pub(super) mod words;
 
 use super::{Canvas, Project, Rename, Table, commands::Press, inspector, names, spoken::At};
@@ -96,6 +97,8 @@ pub(super) struct Chart {
     pub(super) bounds: [Option<f64>; 2],
     pub(super) axis_titles: [Option<String>; 2],
     pub(super) colors: BTreeMap<u32, Tint>,
+    pub(super) trend: bool,
+    pub(super) trend_details: bool,
     /// Every mark has its value beside it.
     pub(super) values: bool,
     pub(super) plot: Option<curves::Curves>,
@@ -126,6 +129,8 @@ impl Chart {
             bounds: [None; 2],
             axis_titles: [None, None],
             colors: BTreeMap::new(),
+            trend: false,
+            trend_details: false,
             values: false,
             plot: None,
         }
@@ -167,6 +172,8 @@ impl Chart {
             bounds,
             axis_titles,
             colors,
+            trend,
+            trend_details,
             values,
             plot,
         } = self;
@@ -187,6 +194,7 @@ impl Chart {
             && *axis_titles == other.axis_titles
             && *colors == other.colors
             && *legend_position == other.legend_position
+            && (*trend, *trend_details) == (other.trend, other.trend_details)
     }
 
     fn series_in(&self, table: usize, range: Rect) -> Option<u32> {

@@ -346,7 +346,7 @@ impl Plot<'_> {
             }
         }
         card = super::titles::draw(card, chart, t, i, [left, top, width, height], legend.bottom);
-        if bounded {
+        let card = if bounded {
             card.child(super::bounds::clip(
                 points,
                 [left, top, width, height],
@@ -355,6 +355,19 @@ impl Plot<'_> {
             ))
         } else {
             card.child(points.absolute(0.0, 0.0).size(w, h))
-        }
+        };
+        card.children(self.draw_trends(
+            t,
+            i,
+            chart,
+            &self.rows,
+            |x, y| {
+                [
+                    left + xaxis.fraction(x) * width,
+                    bottom - yaxis.fraction(y) * height,
+                ]
+            },
+            [left, top, width, height],
+        ))
     }
 }

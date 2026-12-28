@@ -53,7 +53,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 35 chart series used only automatic colors.
 // Before 36 charts with axes always placed their legends at the top.
 // Before 37 individual cells had no borders.
-pub(super) const VERSION: u32 = 39;
+// Before 40 charts could not show linear trend lines.
+pub(super) const VERSION: u32 = 40;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -151,6 +152,10 @@ struct SavedChart {
     axis_titles: [Option<String>; 2],
     #[serde(default)]
     colors: BTreeMap<u32, crate::engine::Tint>,
+    #[serde(default)]
+    trend: bool,
+    #[serde(default)]
+    trend_details: bool,
     #[serde(default)]
     values: bool,
     #[serde(default, skip_serializing_if = "is_partial")]
@@ -353,6 +358,8 @@ impl SavedProject {
                     bounds: c.bounds,
                     axis_titles: c.axis_titles.clone(),
                     colors: c.colors.clone(),
+                    trend: c.trend,
+                    trend_details: c.trend_details,
                     values: c.values,
                     whole: c.whole,
                     plot: c.plot.clone(),
@@ -536,6 +543,8 @@ impl SavedProject {
                 .into_iter()
                 .filter(|(col, _)| !c.unlinked && (range.min.col..=range.max.col).contains(col))
                 .collect();
+            chart.trend = c.trend;
+            chart.trend_details = c.trend_details;
             chart.whole = c.whole;
             chart.plot = c
                 .plot

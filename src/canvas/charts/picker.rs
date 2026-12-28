@@ -156,6 +156,33 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
         let set: fn(&mut Chart, bool) = |chart, on| chart.values = on;
         list = list.child(toggle("chart-values", "Value Labels", chart.values, set));
     }
+    if super::trend::supported(chart.kind) {
+        let blocked = preview || (chart.kind == ChartKind::Column && chart.stacked && series > 1);
+        list = list.child(
+            toggle(
+                "chart-trend",
+                "Linear Trend Line",
+                chart.trend,
+                |chart, on| chart.trend = on,
+            )
+            .disabled(blocked)
+            .help("Finish Edit Data and turn off stacking to change trend lines."),
+        );
+        list = list.child(
+            toggle(
+                "chart-trend-details",
+                "Equation and R²",
+                chart.trend_details,
+                |chart, on| chart.trend_details = on,
+            )
+            .disabled(blocked || !chart.trend)
+            .help(if blocked {
+                "Finish Edit Data and turn off stacking to change trend lines."
+            } else {
+                "Turn on a linear trend line to show its equation and R²."
+            }),
+        );
+    }
     list
 }
 
@@ -242,6 +269,7 @@ pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -
             item
         };
         list = list.child(item);
+        list = list.children(plot.trend_text(chart, c, t));
     }
     if plot.series.is_empty() {
         list = list.child(

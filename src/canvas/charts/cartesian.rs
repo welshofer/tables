@@ -141,13 +141,7 @@ impl Plot<'_> {
         // Plot::rows omits rows without any numbers. A missing measurement
         // must break a line even if every series is blank at that category.
         // Filtered rows occupy no space in any chart.
-        let rows = if line {
-            (self.rows[0]..=*self.rows.last().unwrap())
-                .filter(|&r| self.p.tables[self.table].row_visible(r))
-                .collect()
-        } else {
-            self.rows.clone()
-        };
+        let rows = self.chart_rows(kind);
         let bounds = if super::bounds::supported(kind) {
             chart.bounds
         } else {
@@ -509,7 +503,7 @@ impl Plot<'_> {
                 .inert()
                 .a11y_hidden()
         });
-        if bounds.iter().any(Option::is_some) {
+        let card = if bounds.iter().any(Option::is_some) {
             card.child(super::bounds::clip(
                 el().children(lines).children(marks),
                 [left, top, width, height],
@@ -519,6 +513,14 @@ impl Plot<'_> {
             .children(labels)
         } else {
             card.children(lines).children(marks).children(labels)
-        }
+        };
+        card.children(self.draw_trends(
+            t,
+            i,
+            chart,
+            &rows,
+            |x, y| [mid(x as usize - 1), position(y / scale)],
+            [left, top, width, height],
+        ))
     }
 }

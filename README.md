@@ -372,6 +372,10 @@ Charts of pivot tables keep automatic series colors. Previewing data from anothe
 
 For charts with axes, **Legend Position** in the inspector chooses **None**, **Top**, **Bottom** or **Right**. Legends reserve their own space, and the choice is copied, saved and undone; the **Legend** switch still hides and shows the last chosen position.
 
+Column, line and scatter charts can show a dashed **Linear Trend Line**, with **Equation and R²** in the inspector. Fits use visible source rows and omit missing pairs; turn off stacking and finish **Edit Data** first. For column and line charts, x is the category number, starting at 1; scatter uses its numeric X values (date numbers for dates). These choices are copied, saved and undone.
+
+Equations for nearby timestamps are centered on an observed X value so subtracting large numbers does not lose the measured change.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

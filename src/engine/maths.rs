@@ -66,10 +66,10 @@ fn percentile(ns: &[f64], share: f64, exclusive: bool) -> Res<f64> {
     Ok(ns[low] + (ns[high] - ns[low]) * (at - low as f64))
 }
 
-pub(super) struct Line {
-    pub(super) slope: f64,
-    pub(super) height: f64,
-    pub(super) fit: f64,
+pub(crate) struct Line {
+    pub(crate) slope: f64,
+    pub(crate) height: f64,
+    pub(crate) fit: f64,
     left: f64,
     low: f64,
     mx: f64,
@@ -77,7 +77,7 @@ pub(super) struct Line {
 }
 
 impl Line {
-    pub(super) fn prediction(&self, x: f64) -> f64 {
+    pub(crate) fn prediction(&self, x: f64) -> f64 {
         self.low + (self.my + self.slope * ((x - self.left) - self.mx))
     }
 
@@ -87,7 +87,7 @@ impl Line {
 }
 
 /// Keep the centered fit so predictions do not subtract large offsets.
-pub(super) fn line(points: &[(f64, f64)]) -> Res<Line> {
+pub(crate) fn line(points: &[(f64, f64)]) -> Res<Line> {
     // Counted from the first one, so that rounding makes no difference out of equal numbers.
     let &(left, low) = points.first().ok_or(ErrorKind::Div0)?;
     let points = points.iter().map(|(x, y)| (x - left, y - low));

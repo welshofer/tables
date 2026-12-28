@@ -18,6 +18,7 @@ mod indirect;
 mod indirection;
 pub(crate) mod lambda;
 mod maths;
+pub(crate) use maths::{Line as LinearFit, line as linear_fit};
 mod money;
 pub mod numeral;
 mod numeric;

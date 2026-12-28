@@ -214,6 +214,255 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
     w.keys(&format!("{value}\n"));
 }
 
+fn show_trend(w: &mut Window, details: bool) {
+    w.reveal_control("chart-trend");
+    w.rt.click("chart-trend");
+    w.rt.frame(FRAME);
+    if details {
+        w.reveal_control("chart-trend-details");
+        w.rt.click("chart-trend-details");
+        w.rt.frame(FRAME);
+    }
+}
+
+#[test]
+fn chart_linear_trends_fit_each_kind_and_clip_without_moving_marks() {
+    for kind in ["column", "line", "scatter"] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["X", "Orders", "", ""],
+                ["1", "3", "", ""],
+                ["2", "5", "", ""],
+                ["3", "7", "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click(&format!("chart-type-{kind}"));
+        chart_bound(&mut w, "minimum", "0");
+        chart_bound(&mut w, "maximum", "10");
+        let key = format!(
+            "chart-0-{}-B3",
+            if kind == "column" { "bar" } else { "point" }
+        );
+        let mark = w.at(&key);
+        show_trend(&mut w, true);
+        assert_eq!(w.at(&key), mark);
+        assert!(chart_says(&w, "y = 2x + 1; R² = 1"));
+        let elements = w.rt.elements();
+        let trend = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-trend-1"))
+            .unwrap();
+        let plot = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-0-trend-plot"))
+            .unwrap();
+        for axis in 0..2 {
+            assert!(trend.visible[axis] >= plot.rect[axis] - 0.5);
+            assert!(
+                trend.visible[axis] + trend.visible[axis + 2]
+                    <= plot.rect[axis] + plot.rect[axis + 2] + 0.5,
+                "{kind}: {:?} within {:?}",
+                trend.visible,
+                plot.rect
+            );
+        }
+    }
+}
+
+#[test]
+fn chart_linear_trends_omit_missing_filtered_and_equal_x_pairs() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Orders", "", ""],
+            ["1", "1", "", ""],
+            ["2", "", "", ""],
+            ["3", "5", "", ""],
+            ["4", "7", "", ""],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    w.rt.click("chart-type-scatter");
+    show_trend(&mut w, true);
+    assert!(chart_says(&w, "y = 2x − 1; R² = 1"));
+    w.menu("table-0-col-0", "filter:0:3");
+    assert!(w.rt.find("chart-0-trend-1").is_none());
+    w.rt.click("table-0-clear-filter");
+    w.rt.frame(FRAME);
+    assert!(chart_says(&w, "y = 2x − 1; R² = 1"));
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Orders", "", ""],
+            ["1", "4", "", ""],
+            ["2", "4", "", ""],
+            ["3", "4", "", ""],
+        ],
+    );
+    assert!(w.rt.find("chart-0-trend-1").is_some());
+    assert!(chart_says(&w, "y = 0x + 4; R² = not available"));
+    scatter_data(
+        &mut w,
+        &[
+            ["X", "Orders", "", ""],
+            ["1", "3", "", ""],
+            ["1", "5", "", ""],
+            ["1", "7", "", ""],
+        ],
+    );
+    assert!(w.rt.find("chart-0-trend-1").is_none());
+}
+
+#[test]
+fn chart_linear_trends_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.reveal_control("chart-trend");
+    w.rt.update(|_, tx| tx.focus("chart-trend", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Text(" ".into()));
+    assert!(w.rt.state.project().charts[0].trend);
+    w.reveal_control("chart-trend-details");
+    assert!(w.rt.accessibility_action("chart-trend-details", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].trend_details);
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts[0].trend && !w.rt.state.project().charts[0].trend_details);
+    w.shortcut('d');
+    assert!(w.rt.state.project().charts.iter().all(|c| c.trend));
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.state.project().charts[0].trend);
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    let chart = saved["projects"][0]["charts"][0].as_object_mut().unwrap();
+    chart.remove("trend");
+    chart.remove("trend_details");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(!file.open().rt.state.project().charts[0].trend);
+}
+
+#[test]
+fn chart_linear_trends_guard_drags_data_edits_and_stacked_columns() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    w.reveal_control("chart-trend");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("chart-trend", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.project().charts[0].trend);
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    let tree = w.rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("chart-trend"))
+            .unwrap()
+            .1
+            .is_disabled()
+    );
+    w.rt.click("chart-inspector-apply");
+    w.rt.frame(FRAME);
+    show_trend(&mut w, false);
+    w.reveal_control("chart-stacked");
+    w.rt.click("chart-stacked");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-trend-1").is_none());
+    let tree = w.rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("chart-trend"))
+            .unwrap()
+            .1
+            .is_disabled()
+    );
+    w.reveal_control("chart-type-line");
+    w.rt.click("chart-type-line");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-trend-1").is_some());
+}
+
+#[test]
+fn chart_linear_trends_timestamp_equations_predict_the_observations() {
+    for (a, b, first, last) in [
+        ("1/5/2026 09:00", "1/5/2026 09:07", "3", "5"),
+        ("1767603600", "1767605400", "0.01%", "0.02%"),
+        ("1767603600", "1767603660", "0.01%", "0.75%"),
+        ("1767603600", "1767603660", "0.75%", "0.01%"),
+    ] {
+        let mut w = Window::open();
+        scatter_data(
+            &mut w,
+            &[
+                ["Time", "Orders", "", ""],
+                [a, first, "", ""],
+                [b, last, "", ""],
+            ],
+        );
+        w.rt.click("table-0-title");
+        w.tool("add-chart");
+        w.rt.click("chart-type-scatter");
+        show_trend(&mut w, true);
+        let elements = w.rt.elements();
+        let equation = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("chart-trend-details-1"))
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap();
+        let parts: Vec<_> = equation
+            .split(';')
+            .next()
+            .unwrap()
+            .split_ascii_whitespace()
+            .collect();
+        assert_eq!(parts[5], "(x");
+        let start: f64 = parts[2].parse().unwrap();
+        let slope: f64 = parts[4].parse().unwrap();
+        let slope = if parts[3] == "−" { -slope } else { slope };
+        let offset: f64 = parts[7].trim_end_matches(')').parse().unwrap();
+        let offset = if parts[6] == "+" { -offset } else { offset };
+        for row in 1..=2 {
+            let crate::engine::Value::Num(x) =
+                w.rt.state.project().results.value(0, Pos::new(0, row))
+            else {
+                panic!("timestamp")
+            };
+            let crate::engine::Value::Num(expected) =
+                w.rt.state.project().results.value(0, Pos::new(1, row))
+            else {
+                panic!("measurement")
+            };
+            assert!(
+                (start + slope * (x - offset) - expected).abs()
+                    < (expected.abs() * 1e-6).max(1e-12),
+                "{equation}"
+            );
+        }
+    }
+}
+
 fn legend_place(w: &mut Window, position: &str) {
     w.reveal_control("chart-legend-place");
     w.rt.click("chart-legend-place");

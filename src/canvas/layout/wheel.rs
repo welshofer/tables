@@ -75,6 +75,10 @@ impl Canvas {
         if let Some(m) = &mut self.moving {
             m.scrolled(pan, zoom);
         }
+        // The footer marker can scroll into view during a drag.
+        let redraw = redraw
+            || self.resizing.is_some()
+                && self.put_away.2.as_ref().is_some_and(|table| table.footer);
         let (p, anchor) = (self.project(), self.anchor.as_ref());
         if zoomed_here && anchor.is_some_and(|anchor| anchor.hardly_moved(p)) {
             p.zoomed_here.set(true);

@@ -619,6 +619,7 @@ impl Canvas {
 
     pub(super) fn resize(&mut self, i: usize, axis: Option<bool>, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down {
+            self.notice = None;
             self.deselect_chart();
             self.end_rename(true);
             self.finish(true, tx);
@@ -642,6 +643,11 @@ impl Canvas {
             && d.phase == Phase::Up
             && !d.cancelled()
             && d.data_xy[0] <= DRAG_THRESHOLD;
+        let footer = self
+            .put_away
+            .2
+            .as_ref()
+            .is_some_and(|t| t.is_footer(t.rows - 1));
         let p = &mut self.projects[self.current];
         let [dx, dy] = p.logical([d.dx, d.dy]);
         let limit = MAX_TABLE_COLS.min(p.free_columns() + p.tables[i].cols);
@@ -679,6 +685,7 @@ impl Canvas {
             rows.clamp(min_rows as u32, MAX_TABLE_ROWS),
         );
         let changed = (t.cols, t.rows) != size;
+        let row_changed = t.rows != size.1;
         (t.cols, t.rows) = size;
         t.keep_some();
         if d.phase == Phase::Up {
@@ -721,6 +728,21 @@ impl Canvas {
             p.fit_rows();
         } else if d.phase != Phase::Up {
             tx.live_only();
+        }
+        if row_changed && tx.system_screen_reader() {
+            if let Some(preview) = self.footer_preview(i) {
+                tx.announce(preview.message(), rune::LiveRegion::Polite);
+            } else if footer && d.cancelled() {
+                tx.announce(
+                    format!("Resize canceled. Footer row is row {}.", y as u32),
+                    rune::LiveRegion::Polite,
+                );
+            } else if footer && size.1 == y as u32 && d.phase != Phase::Up {
+                tx.announce(
+                    format!("Footer row stays in row {}.", y as u32),
+                    rune::LiveRegion::Polite,
+                );
+            }
         }
         if d.phase == Phase::Up {
             self.changed();

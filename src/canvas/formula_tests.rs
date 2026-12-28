@@ -1,6 +1,193 @@
 use super::*;
 use crate::engine::Value;
 
+#[test]
+fn references_review_consecutive_sorts_refresh_the_selected_formula() {
+    let mut w = Window::open();
+    w.select_cell("table-1-B3");
+    w.rt.update(|s, tx| s.act("inspector", tx));
+    for descending in [false, true] {
+        w.agent(
+            "sort_table",
+            serde_json::json!({
+                "table": "Summary", "by": [{"column": "A", "descending": descending}]
+            }),
+        )
+        .unwrap();
+        let p = w.rt.state.project();
+        let refs = names::references(p.tables[1].sheet.input(p.active.1));
+        let expected: Vec<_> = refs.iter().filter_map(|r| r.target(&p.tables, 1)).collect();
+        let actual = w.rt.state.references.connections(p);
+        assert_eq!(actual.reads.len(), expected.len());
+        for (link, (_, range)) in actual.reads.iter().zip(expected) {
+            assert_eq!(link.range, range);
+        }
+    }
+}
+
+#[test]
+fn references_review_actual_button_press_preserves_an_editor_draft() {
+    let mut w = Window::open();
+    w.select_cell("table-1-B2");
+    w.rt.update(|s, tx| s.act("inspector", tx));
+    w.rt.update(|_, tx| tx.focus("reference-read-0", true));
+    w.rt.frame(FRAME);
+    w.select_cell("table-1-B2");
+    w.keys("=1+");
+    w.rt.wheel_event(
+        WheelEvent::new(0.0, -1000.0)
+            .precise(true)
+            .at(1200.0, 500.0),
+    );
+    w.rt.frame(FRAME);
+    w.rt.click("reference-read-0");
+    w.keys("2");
+    assert_eq!(w.rt.state.input.text, "=1+2");
+    w.press(Key::Escape);
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn references_review_pivot_cells_expose_users_to_voiceover() {
+    let mut w = Window::open();
+    w.select_cell("table-0-B2");
+    w.rt.update(|s, tx| s.act("add-pivot", tx));
+    w.agent(
+        "create_table",
+        serde_json::json!({
+            "name": "Reader", "header_row": false, "rows": [["='Revenue Pivot'::B2"]]
+        }),
+    )
+    .unwrap();
+    w.go(2, 1, 1);
+    w.rt.update(|s, tx| {
+        if !s.inspector {
+            s.act("inspector", tx);
+        }
+    });
+    w.rt.update(|_, tx| tx.focus("reference-user-0", true));
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("reference-user-0", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().active, (3, Pos::new(0, 0)));
+}
+
+#[test]
+fn references_switch_marks_both_directions_and_leaves_cells_unchanged() {
+    let mut w = Window::open();
+    w.select_cell("table-0-B2");
+    assert_eq!(w.rt.state.references.builds.get(), 0);
+    assert!(w.rt.find("reference-dependent-1-B2").is_none());
+    w.rt.update(|s, tx| s.act("show-references", tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.checked("show-references"), Some(true));
+    assert!(w.rt.find("reference-dependent-1-B2").is_some());
+    let links = w.rt.state.references.connections(w.rt.state.project());
+    assert!(links.reads.is_empty());
+    assert_eq!(links.users.len(), 5);
+    let builds = w.rt.state.references.builds.get();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.references.builds.get(), builds);
+    w.rt.update(|s, tx| s.act("show-references", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("reference-dependent-1-B2").is_none());
+    assert_eq!(w.rt.state.project().tables[1].sheet.input(B2), TOTAL);
+}
+
+#[test]
+fn references_inspector_navigates_with_keyboard_and_voiceover() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.select_cell("table-1-B2");
+    w.rt.update(|s, tx| s.act("inspector", tx));
+    w.rt.update(|_, tx| tx.focus("reference-read-0", true));
+    w.rt.frame(FRAME);
+    let tree = w.rt.accessibility_tree();
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some("Go to Revenue::B2:B5"))
+    );
+    assert!(w.rt.accessibility_action("reference-read-0", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    assert_eq!(w.rt.state.project().far, Some(Pos::new(1, 4)));
+    w.select_cell("table-1-B2");
+    w.rt.update(|_, tx| tx.focus("reference-read-0", true));
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().active, (0, B2));
+}
+
+#[test]
+fn references_follow_edits_undo_and_reopened_formulas() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.select_cell("table-1-B2");
+    w.keys("=Revenue::B2+Revenue::$B$2+Revenue::C3\n");
+    w.select_cell("table-1-B2");
+    let links = w.rt.state.references.connections(w.rt.state.project());
+    assert_eq!(links.reads.len(), 2);
+    w.keys("=Revenue::D3\n");
+    w.select_cell("table-1-B2");
+    assert_eq!(
+        w.rt.state
+            .references
+            .connections(w.rt.state.project())
+            .reads[0]
+            .label,
+        "Revenue::D3"
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state
+            .references
+            .connections(w.rt.state.project())
+            .reads
+            .len(),
+        2
+    );
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    w.select_cell("table-1-B2");
+    assert_eq!(
+        w.rt.state
+            .references
+            .connections(w.rt.state.project())
+            .reads
+            .len(),
+        2
+    );
+    assert!(!w.rt.state.references.enabled);
+}
+
+#[test]
+fn references_leave_drafts_and_drags_alone_and_refuse_hidden_targets() {
+    let mut w = Window::open();
+    w.select_cell("table-1-B2");
+    w.keys("=1+");
+    w.rt.update(|s, tx| s.act("show-references", tx));
+    assert_eq!(w.rt.state.input.text, "=1+");
+    assert!(!w.rt.state.references.enabled);
+    w.press(Key::Escape);
+    w.rt.update(|s, tx| {
+        s.pressing = true;
+        s.act("show-references", tx);
+        s.pressing = false;
+        assert!(!s.references.enabled);
+        let p = s.project();
+        let owner = (p.tables[1].id, B2);
+        let canvas = p.id;
+        let link = s.references.connections(p).reads[0].clone();
+        for row in 1..=4 {
+            s.project_mut().tables[0].hidden_rows.insert(row);
+        }
+        s.visit_connection(canvas, owner, &link, tx);
+    });
+    assert_eq!(w.rt.state.project().active, (1, B2));
+}
+
 impl Window {
     fn leave_link_editor(&mut self) {
         if self.rt.state.editing.is_some() {

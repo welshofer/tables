@@ -322,6 +322,8 @@ Conditional totals and lookups that use **SEQUENCE** wait for every source formu
 
 You can type × ÷ ≤ ≥ and ≠, as in Numbers. Return changes them to the signs that Google Sheets and Excel read too. While you type a formula, a list offers the functions and tables that can finish the word. Use the arrow keys and press Return or Tab, or click one. Escape puts the list away. Inside a function its arguments appear, with the current one marked.
 
+Function names with dots, such as **NORM.DIST**, stay in the suggestions after you type the dot. The current function’s arguments stay visible beneath suggestions, with the current one in bold, even inside nested functions.
+
 **LET** gives names to values, so a long formula reads well: `=LET(net, SUM(B2:B5), tax, net*20%, net+tax)`. Each name counts in everything that follows it, can stand for a range of cells, and is offered while you type.
 
 **ADDRESS** makes an address: `=ADDRESS(2, 2)` gives `$B$2`; optional arguments choose relative addresses, R1C1 notation and a table name. **FORMULATEXT** shows what was typed in a formula cell, including across tables: `=FORMULATEXT(Revenue::D2)`. It follows edited formulas, renamed tables and inserted rows, and returns `#N/A` for a cell without a formula. These two functions stay local when sending to Google Sheets.

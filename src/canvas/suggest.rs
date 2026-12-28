@@ -43,7 +43,7 @@ impl Canvas {
         let before = head[..head.len() - word.len()].trim_end();
         let fits = word.starts_with(char::is_alphabetic)
             && before.ends_with(|c: char| "=+-−*×/÷^&(,;<>≤≥≠".contains(c))
-            && !tail.starts_with(|c: char| c.is_alphanumeric() || "_(:!'".contains(c));
+            && !tail.starts_with(|c: char| c.is_alphanumeric() || "._(:!'".contains(c));
         // A1 is a cell, whatever tables are called.
         let cell = |r: Reference| r.start.col.is_some() && r.start.row.is_some();
         (fits && !names::quoted(head) && !parse::address(word).is_some_and(cell)).then_some(word)
@@ -149,6 +149,46 @@ impl Canvas {
     }
 }
 
+fn signature(s: &Canvas, t: &Theme) -> Option<El> {
+    let (f, at) = s.call()?;
+    let small = |s: &str, weight, color| text(s.to_owned()).font(font(12.0, weight)).color(color);
+    let args: Vec<_> = f.args.split_terminator(", ").collect();
+    let last = args.len().saturating_sub(1);
+    let mut line = row().child(small(&format!("{}(", f.name), 600.0, t.text));
+    for (i, arg) in args.iter().enumerate() {
+        let on = i == at.min(last);
+        let ink = if on { t.accent } else { t.muted };
+        line = line.child(
+            small(arg, if on { 650.0 } else { 400.0 }, ink)
+                .key(format!("signature-arg-{i}"))
+                .label(if on {
+                    format!("{arg}, current argument")
+                } else {
+                    (*arg).to_owned()
+                }),
+        );
+        if i < last {
+            line = line.child(small(",\u{a0}", 400.0, t.muted));
+        }
+    }
+    let line = line.child(small(")", 600.0, t.text));
+    let current = args.get(at.min(last)).copied().unwrap_or_default();
+    Some(
+        col()
+            .key("signature")
+            .role("status")
+            .label(format!(
+                "{}({}). Current argument: {current}. {}",
+                f.name, f.args, f.help
+            ))
+            .px(10.0)
+            .py(7.0)
+            .gap(3.0)
+            .child(line)
+            .child(small(f.help, 400.0, t.muted).w(330.0).wrap_anywhere()),
+    )
+}
+
 pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
     let place = s.editing.filter(|_| s.functions.is_none())?;
     let panel = |key: &'static str| {
@@ -160,27 +200,7 @@ pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
     let small = |s: &str, weight, color| text(s.to_owned()).font(font(12.0, weight)).color(color);
     let choices = s.choices();
     if choices.is_empty() {
-        let (f, at) = s.call()?;
-        let args: Vec<_> = f.args.split_terminator(", ").collect();
-        let last = args.len().saturating_sub(1);
-        let mut line = row().child(small(&format!("{}(", f.name), 600.0, t.text));
-        for (i, arg) in args.iter().enumerate() {
-            let on = i == at.min(last);
-            let ink = if on { t.accent } else { t.muted };
-            line = line.child(small(arg, if on { 650.0 } else { 400.0 }, ink));
-            if i < last {
-                line = line.child(small(",\u{a0}", 400.0, t.muted));
-            }
-        }
-        let line = line.child(small(")", 600.0, t.text));
-        let help = small(f.help, 400.0, t.muted);
-        return Some(
-            panel("signature")
-                .role("status")
-                .label(format!("{}({}). {}", f.name, f.args, f.help))
-                .inert()
-                .child(col().px(10.0).py(7.0).gap(3.0).child(line).child(help)),
-        );
+        return Some(panel("signature-panel").child(signature(s, t)?));
     }
     let pick = s.assist.pick.min(choices.len() - 1);
     let rows = choices.into_iter().enumerate().map(|(i, choice)| {
@@ -231,6 +251,16 @@ pub(super) fn popup(s: &Canvas, t: &Theme) -> Option<El> {
         panel("suggestions")
             .role("listbox")
             .label("Suggestions")
-            .child(col().w(330.0).padding(5.0).children(rows)),
+            .child(
+                col()
+                    .child(
+                        col()
+                            .key("suggestion-rows")
+                            .w(330.0)
+                            .padding(5.0)
+                            .children(rows),
+                    )
+                    .children(signature(s, t)),
+            ),
     )
 }

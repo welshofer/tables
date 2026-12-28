@@ -69,6 +69,108 @@ fn a_function_is_finished_from_the_list_and_then_shows_its_arguments() {
 }
 
 #[test]
+fn polish_formula_dotted_names_are_offered_and_complete_norm_dist() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.keys("=NORM.");
+    assert!(w.listed());
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label()
+            .is_some_and(|label| label.starts_with("NORM.DIST."))
+    }));
+    w.keys("D");
+    w.press(Key::Tab);
+    assert_eq!(w.formula(), "=NORM.DIST(");
+    w.keys("0,0,1,TRUE)\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].sheet.input(B2), "=NORM.DIST(0,0,1,TRUE)");
+    assert!((p.results.value(0, B2).as_num().unwrap() - 0.5).abs() < 1e-12);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn polish_formula_arguments_stay_visible_with_nested_suggestions() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.keys("=IF(TRUE,SU");
+    assert!(w.listed() && w.rt.find("signature").is_some());
+    let current = |w: &mut Window, key: &str| {
+        w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+            node.author_id() == Some(key)
+                && node
+                    .label()
+                    .is_some_and(|label| label.contains("current argument"))
+        })
+    };
+    assert!(current(&mut w, "signature-arg-1"));
+    w.press(Key::Tab);
+    w.keys("NORM.D");
+    assert!(w.listed() && current(&mut w, "signature-arg-0"));
+    w.press(Key::Tab);
+    w.keys("0,0,1,TRUE");
+    assert!(current(&mut w, "signature-arg-3"));
+    w.keys(")");
+    assert!(current(&mut w, "signature-arg-0"));
+    w.keys(")");
+    assert!(current(&mut w, "signature-arg-1"));
+    w.keys(",0)\n");
+    assert!((w.rt.state.project().results.value(0, B2).as_num().unwrap() - 0.5).abs() < 1e-12);
+}
+
+#[test]
+fn polish_formula_dots_do_not_offer_names_inside_text_numbers_or_a_word() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    for input in ["=\"NORM.", "=1.23", "=Revenue::NORM.", "=NORM..D"] {
+        w.keys(input);
+        assert!(!w.listed(), "{input}");
+        while w.rt.state.editing.is_some() {
+            w.press(Key::Escape);
+        }
+    }
+    w.keys("=NORM.DIST(0,0,1,TRUE)");
+    w.rt.click("cell-input");
+    w.press(Key::Home);
+    for _ in 0..5 {
+        w.press(Key::Right);
+    }
+    assert!(
+        !w.listed(),
+        "The dot and remaining letters belong to this word."
+    );
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+}
+
+#[test]
+fn polish_formula_suggestions_stack_above_arguments_at_two_hundred_percent() {
+    let mut w = Window::open();
+    w.rt.set_viewport((1000.0, 700.0), 2.0);
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, tx| s.zoom_at(2.0, [24.0; 2], tx));
+    w.rt.frame(FRAME);
+    w.keys("=NORM.DIST(0,0,1,TR");
+    let bottom = (0..7)
+        .filter_map(|i| w.rt.presented(&format!("suggest-{i}")).map(|p| p.0))
+        .map(|rect| rect[1] + rect[3])
+        .fold(0.0, f32::max);
+    let signature = w.rt.presented("signature").unwrap().0;
+    let current = w.rt.presented("signature-arg-3").unwrap().0;
+    assert!(signature[1] >= bottom, "{bottom}, {signature:?}");
+    assert!(
+        current[0] >= 0.0 && current[0] + current[2] <= 1000.0,
+        "{current:?}"
+    );
+    assert!(
+        current[1] >= 0.0 && current[1] + current[3] <= 700.0,
+        "{current:?}"
+    );
+}
+
+#[test]
 fn names_given_with_let_are_offered_and_keep_their_looks() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

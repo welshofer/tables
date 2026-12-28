@@ -1,5 +1,6 @@
 use super::{Canvas, Chart, ChartKind};
 use crate::engine::{Value, value};
+use rune::{El, el};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +23,23 @@ impl Side {
 }
 
 pub(super) fn supported(kind: ChartKind) -> bool {
-    matches!(kind, ChartKind::Column | ChartKind::Bar)
+    matches!(
+        kind,
+        ChartKind::Column | ChartKind::Bar | ChartKind::Line | ChartKind::Area | ChartKind::Scatter
+    )
+}
+
+pub(super) fn clip(
+    content: El,
+    [left, top, width, height]: [f32; 4],
+    [w, h]: [f32; 2],
+    i: usize,
+) -> El {
+    el().key(format!("chart-{i}-plot"))
+        .absolute(left, top)
+        .size(width, height)
+        .clip_rounded(0.0)
+        .child(content.absolute(-left, -top).size(w, h))
 }
 
 pub(super) fn parse(input: &str) -> Result<Option<f64>, &'static str> {
@@ -43,7 +60,11 @@ pub(super) fn parse(input: &str) -> Result<Option<f64>, &'static str> {
 }
 
 pub(super) fn range(low: f64, high: f64, bounds: [Option<f64>; 2]) -> (f64, f64) {
-    let (low, high) = if low == high { (0.0, 1.0) } else { (low, high) };
+    let (low, high) = if low == high && (low == 0.0 || bounds.iter().all(Option::is_none)) {
+        (0.0, 1.0)
+    } else {
+        (low, high)
+    };
     let (mut from, mut to) = (bounds[0].unwrap_or(low), bounds[1].unwrap_or(high));
     if from >= to {
         let room = (high - low)

@@ -24,6 +24,30 @@ pub(super) struct Scale {
 }
 
 impl Scale {
+    fn bounded(low: f64, high: f64, steps: usize, bounds: [Option<f64>; 2]) -> Self {
+        let largest = bounds
+            .into_iter()
+            .flatten()
+            .map(f64::abs)
+            .fold(low.abs().max(high.abs()), f64::max);
+        let unit = if largest == 0.0 {
+            1.0
+        } else {
+            10.0_f64.powi((largest.log10().floor() as i32).clamp(-308, 308))
+        };
+        let (low, high) =
+            super::bounds::range(low / unit, high / unit, bounds.map(|n| n.map(|n| n / unit)));
+        let step = (high - low) / steps as f64;
+        Self {
+            low,
+            high,
+            unit,
+            step,
+            first: low / step,
+            count: steps,
+        }
+    }
+
     pub(super) fn new(mut low: f64, mut high: f64, steps: usize, step: Option<f64>) -> Self {
         if low == high
             && let Some(step) = step
@@ -150,21 +174,48 @@ impl Plot<'_> {
         let xlabels = super::temporal::Labels::new(xunit, xlow, xhigh);
         let ylabels = super::temporal::Labels::new(self.unit, ylow, yhigh);
         let xaxis = Scale::new(xlow, xhigh, xsteps, xlabels.step(xlow, xhigh, xsteps));
-        let yaxis = Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps));
+        let bounded = chart.bounds.iter().any(Option::is_some);
+        let value_steps = chart.steps.map_or(ysteps, usize::from);
+        let yaxis = if bounded {
+            Scale::bounded(ylow, yhigh, value_steps, chart.bounds)
+        } else {
+            Scale::new(ylow, yhigh, ysteps, ylabels.step(ylow, yhigh, ysteps))
+        };
+        let ylabels = if bounded {
+            super::temporal::Labels::new(self.unit, yaxis.low * yaxis.unit, yaxis.high * yaxis.unit)
+        } else {
+            ylabels
+        };
         let xticks: Vec<_> = xaxis.ticks().collect();
-        let yticks: Vec<_> = chart.steps.map_or_else(
-            || yaxis.ticks().collect(),
-            |steps| {
-                (0..=steps)
-                    .map(|i| {
-                        let fraction = f64::from(i) / f64::from(steps);
-                        (yaxis.low * (1.0 - fraction) + yaxis.high * fraction) * yaxis.unit
-                    })
-                    .collect()
-            },
-        );
+        let yticks: Vec<_> = chart
+            .steps
+            .or_else(|| bounded.then_some(value_steps as u8))
+            .map_or_else(
+                || yaxis.ticks().collect(),
+                |steps| {
+                    (0..=steps)
+                        .map(|i| {
+                            let fraction = f64::from(i) / f64::from(steps);
+                            (yaxis.low * (1.0 - fraction) + yaxis.high * fraction) * yaxis.unit
+                        })
+                        .collect()
+                },
+            );
         let xmoney = super::ticks::currency(&xticks, xunit, 70.0, 11.0);
-        let ymoney = super::ticks::currency(&yticks, self.unit, left - 12.0, 11.0);
+        let ymoney = super::ticks::currency(&yticks, self.unit, left - 12.0, 11.0).or_else(|| {
+            bounded.then(|| {
+                let labels: Vec<_> = yticks
+                    .iter()
+                    .map(|&n| {
+                        ylabels
+                            .date(n)
+                            .unwrap_or_else(|| super::ticks::precise(n, self.unit))
+                    })
+                    .collect();
+                let size = super::ticks::fit(&labels, left - 12.0, 11.0);
+                (labels, size)
+            })
+        });
         let label = |name: String| {
             text(name.clone())
                 .help(name)
@@ -200,7 +251,10 @@ impl Plot<'_> {
                 .align(Align::Center),
             );
         }
-        if chart.steps.is_some() && yaxis.low <= 0.0 && yaxis.high >= 0.0 && !yticks.contains(&0.0)
+        if (bounded || chart.steps.is_some())
+            && yaxis.low <= 0.0
+            && yaxis.high >= 0.0
+            && !yticks.contains(&0.0)
         {
             card = card.child(
                 el().key(format!("chart-{i}-baseline"))
@@ -237,10 +291,14 @@ impl Plot<'_> {
                 .align(Align::End),
             );
         }
+        let mut points = el();
         for &c in &self.series {
             for &r in &self.rows {
                 let at = Pos::new(c, r);
                 let Some(y) = self.number(at) else { continue };
+                if bounded && (y / yaxis.unit < yaxis.low || y / yaxis.unit > yaxis.high) {
+                    continue;
+                }
                 let xv = self.number(Pos::new(x, r)).unwrap();
                 let (px, py) = (
                     left + xaxis.fraction(xv) * width,
@@ -253,7 +311,7 @@ impl Plot<'_> {
                     self.name(c),
                     self.p.results.display(self.table, at)
                 );
-                card = card.child(
+                points = points.child(
                     el().key(format!("chart-{i}-point-{at}"))
                         .label(name.clone())
                         .help(name)
@@ -265,6 +323,15 @@ impl Plot<'_> {
                 );
             }
         }
-        card
+        if bounded {
+            card.child(super::bounds::clip(
+                points,
+                [left, top, width, height],
+                [w, h],
+                i,
+            ))
+        } else {
+            card.child(points.absolute(0.0, 0.0).size(w, h))
+        }
     }
 }

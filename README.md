@@ -309,9 +309,7 @@ Turn off **Grid Lines** in the chart inspector for a cleaner plot; axis labels, 
 
 Currency axes use familiar amounts such as **$15,000** and **-$5,000**. Where space is tight, they use **$15K** or smaller text to keep nearby balances distinct, without moving the plot or changing its dates.
 
-Use **Steps** beside **Edit Data** in the chart inspector for 2–16 evenly spaced value-axis intervals, or **Automatic** to fit the chart’s size. The choice is copied, saved and undone; scatter charts keep their X axis unchanged.
-
-For column and bar charts, this button is **Axis**. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The limits are copied, saved and undone, and bars are cut off at the plot’s edge. Other kinds keep automatic limits for now.
+Use **Axis** beside **Edit Data** in the chart inspector for 2–16 evenly spaced value-axis intervals, or **Automatic** to fit the chart’s size. Choose **Minimum** or **Maximum**, type a number and press Return; leave it empty for **Automatic**. The choice is copied, saved and undone, and marks stop at the plot’s edge; scatter charts keep their X axis unchanged.
 
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 

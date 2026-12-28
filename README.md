@@ -226,6 +226,8 @@ Limits leave out unselected groups, so totals cover only what remains. Combining
 
 A pivot that reads another pivot follows each generated column by its heading and date grouping. A field or filter whose column disappears is ignored until that column returns, even after sorting the source groups or reopening the canvas. Duplicate headings keep their order within the same-name group; give independent measures unique source headings before rearranging them. If the number of duplicate columns changes, the pivot asks for unique headings rather than guessing.
 
+**Layout** in the inspector chooses grand totals at the right and bottom, repeated group names and zeros for blank values; undefined comparisons still stay blank. Turning totals off hides their cells without changing references. New pivots fit their column widths until you resize them yourself. Agents can give `summarize_table` the same `layout` choices.
+
 Click a date field in **Rows** or **Columns** to group it by **Day**, **Week**, **Month**, **Quarter**, **Year** or **Weekday**, and by **Hour** if there are times. A new field starts with what fits its dates best. Add the same field again for months within years. **Group Numbers by Range** puts numbers into groups of the size you type: with 10, the number 9.99 is in **0–10** and 10 is in **10–20**.
 
 Times without dates offer **Hour**, with names such as “9 AM”; durations stay unique or use number ranges, and the same number field can appear twice with different range sizes. Press Return to keep a range size or Escape to cancel it; unfinished drafts end when you leave the field or undo, and never follow a field that moves or goes away.

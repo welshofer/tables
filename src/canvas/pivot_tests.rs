@@ -15,6 +15,35 @@ const ORDERS: [[&str; 4]; 8] = [
     ["Total", "", "", "=SUM(D2:D7)"],
 ];
 
+const LAYOUT: [[&str; 4]; 5] = [
+    ["Region", "Item", "Quarter", "Sales"],
+    ["North", "A", "Q1", "10"],
+    ["North", "A", "Q2", "20"],
+    ["North", "B", "Q1", "30"],
+    ["South", "C", "Q2", "40"],
+];
+
+#[test]
+fn pivot_layout_upgrade_preserves_existing_drawing_order() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.frame(1.0);
+    drop(w);
+    let mut saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = json!(persistence::VERSION - 1);
+    saved["projects"][0]["stacking"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let expected = saved["projects"][0]["stacking"].clone();
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let mut w = file.open();
+    w.rt.frame(1.0);
+    let now: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    assert_eq!(now["projects"][0]["stacking"], expected);
+}
+
 impl Window {
     /// Adds a table in a free place and says which one it is.
     pub(super) fn with_table<const N: usize>(&mut self, name: &str, rows: &[[&str; N]]) -> usize {
@@ -54,11 +83,11 @@ impl Window {
         let p = self.rt.state.project();
         let i = p.tables.len() - 1;
         let row = |row| {
-            let cols = 0..p.tables[i].cols;
+            let cols = p.tables[i].visible_cols();
             cols.map(|col| p.results.display(i, Pos::new(col, row)))
                 .collect()
         };
-        (0..p.tables[i].rows).map(row).collect()
+        p.tables[i].visible_rows().map(row).collect()
     }
 
     /// Changes what the last table shows as a pivot table.
@@ -411,6 +440,397 @@ fn pivot_filter_values_do_not_fill_rows_and_menu_uses_real_data() {
     w.go(i, 2, 0);
     w.keys("first\n");
     assert_eq!(w.pivoted().len(), 5);
+}
+
+#[test]
+fn pivot_layout_uses_produced_measures_and_preserves_single_summary_charts() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Measures",
+        &[
+            ["Region", "Item", "Sales", "Cost"],
+            ["North", "A", "10", "1"],
+            ["North", "B", "20", "2"],
+            ["South", "C", "40", "4"],
+        ],
+    );
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.act("add-pivot");
+    w.choose_group("pivot-rows-0", "remove");
+    w.choose_group("pivot-add-cols", "1");
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    w.go(i + 1, 0, 1);
+    w.choose_group("pivot-values-1", "remove");
+    assert_eq!(w.pivoted()[1], ["Grand Total", "10", "20", "40"]);
+    let j = w.rt.state.project().tables.len() - 1;
+    w.go(j, 1, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(3, 1)));
+    w.act("add-chart-line");
+    let range = w.rt.state.project().charts[0].range;
+    w.go(j, 1, 1);
+    for _ in 0..2 {
+        w.rt.click("pivot-grand-cols");
+        w.rt.frame(FRAME);
+        let p = w.rt.state.project();
+        assert_eq!(p.charts[0].range, range);
+        assert_eq!(charts::plotted(p, j, range), [1]);
+        let read = w
+            .summary(json!({"table":"Measures Pivot Pivot","values":[{"column":"A","how":"sum"}]}));
+        assert_eq!(read[1], "Grand Total | 10");
+    }
+    w.rt.click("pivot-grand-cols");
+    w.rt.frame(FRAME);
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert_eq!(w.rt.state.project().charts[0].range, range);
+    assert_eq!(charts::plotted(w.rt.state.project(), j, range), [1]);
+    w.rt.update(|s, _| s.project_mut().selected = vec![i + 1]);
+    w.act("delete");
+    let read =
+        w.summary(json!({"table":"Measures Pivot Pivot","values":[{"column":"A","how":"sum"}]}));
+    assert_eq!(read[1], "Grand Total | 10");
+}
+
+#[test]
+fn pivot_layout_missing_row_fields_remain_summary_data() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Groups",
+        &[
+            ["Region", "Sales", "Cost"],
+            ["North", "10", "1"],
+            ["South", "20", "2"],
+        ],
+    );
+    w.act("add-pivot");
+    w.act("add-pivot");
+    w.choose_group("pivot-rows-0", "remove");
+    w.choose_group("pivot-add-rows", "2");
+    w.choose_group("pivot-values-1", "remove");
+    w.rt.click("pivot-grand-cols");
+    w.rt.frame(FRAME);
+    w.go(i + 1, 0, 1);
+    w.choose_group("pivot-values-1", "remove");
+    assert_eq!(w.pivoted()[1], ["", "30"]);
+    let read = json!({"table":"Groups Pivot Pivot","values":[{"column":"B","how":"sum"}]});
+    assert_eq!(w.summary(read.clone())[1], "Grand Total | 30");
+    w.rt.update(|s, _| s.project_mut().selected = vec![i + 1]);
+    w.act("delete");
+    assert_eq!(w.summary(read)[1], "Grand Total | 30");
+}
+
+#[test]
+fn pivot_layout_partial_chart_ranges_survive_toggles_and_undo() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Ranges",
+        &[
+            ["Region", "Quarter", "Sales"],
+            ["North", "Q1", "10"],
+            ["North", "Q2", "20"],
+            ["South", "Q1", "40"],
+        ],
+    );
+    w.act("add-pivot");
+    w.choose_group("pivot-add-cols", "1");
+    w.go(i + 1, 2, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(3, 2)));
+    w.act("add-chart-line");
+    let range = w.rt.state.project().charts[0].range;
+    w.go(i + 1, 0, 1);
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].range, range);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().charts[0].range, range);
+}
+
+#[test]
+fn pivot_layout_hidden_totals_keep_chart_references_and_empty_headers() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Totals",
+        &[
+            ["Region", "Quarter", "Sales"],
+            ["North", "Q1", "10"],
+            ["North", "Q2", "20"],
+            ["South", "Q1", "40"],
+        ],
+    );
+    w.act("add-pivot");
+    w.choose_group("pivot-add-cols", "1");
+    w.go(i + 1, 3, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(3, 2)));
+    w.act("add-chart-line");
+    let range = w.rt.state.project().charts[0].range;
+    w.go(i + 1, 3, 1);
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    assert_eq!(p.charts[0].range, range);
+    assert!(charts::plotted(p, i + 1, range).is_empty());
+    assert!(p.tables[i + 1].visible(p.active.1));
+    w.act("show-cols");
+    assert_eq!(w.pivoted()[0].len(), 4);
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    let key = format!("table-{}-hidden-column-3", i + 1);
+    w.rt.update(|s, _| s.resizing = Some(i + 1));
+    assert!(w.rt.accessibility_action(&key, rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.pivoted()[0].len(), 3);
+    w.rt.update(|s, _| s.resizing = None);
+    assert!(w.rt.accessibility_action(&key, rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert_eq!(w.pivoted()[0].len(), 4);
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    w.rt.click("pivot-grand-rows");
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().charts[0].range, range);
+    assert_eq!(charts::plotted(w.rt.state.project(), i + 1, range), [1, 2]);
+    w.with_table("Empty", &[["Kind", "Amount"], ["A", "1"]]);
+    w.act("add-pivot");
+    w.rt.click("pivot-grand-cols");
+    w.rt.frame(FRAME);
+    w.choose_group("pivot-add-filter", "0");
+    w.choose_group("pivot-filter-0", "none");
+    assert_eq!(w.pivoted().len(), 1);
+    let result = w
+        .agent(
+            "summarize_table",
+            json!({"table":"Empty Pivot",
+        "values":[{"column":"B","how":"count"}],"plain":true}),
+        )
+        .unwrap();
+    assert!(result["rows"][1][1].is_null());
+}
+
+#[test]
+fn pivot_layout_divider_click_keeps_automatic_widths_and_redo() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Widths",
+        &[["Customer Category Description", "Amount"], ["A", "1"]],
+    );
+    w.act("add-pivot");
+    w.go(i, 1, 1);
+    w.keys("2\n");
+    w.shortcut('z');
+    w.go(i + 1, 0, 1);
+    w.act("fit-columns");
+    assert!(
+        w.rt.state.project().tables[i + 1]
+            .pivot
+            .as_ref()
+            .unwrap()
+            .auto_widths
+            .contains_key(&0)
+    );
+    w.rt.click(&format!("table-{}-resize-col-0", i + 1));
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.state.project().tables[i + 1]
+            .pivot
+            .as_ref()
+            .unwrap()
+            .auto_widths
+            .contains_key(&0)
+    );
+    w.act("redo");
+    assert_eq!(w.pivoted()[1], ["A", "2"]);
+}
+
+#[test]
+fn pivot_layout_menus_survive_data_edits_and_controls_wait_for_a_drag() {
+    let mut w = Window::open();
+    let i = w.with_table("Sales", &LAYOUT);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.rt.click("pivot-values-0");
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].sheet.enter(Pos::new(3, 1), "1e20");
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.pick("% of Grand Total");
+    assert!(w.pivoted()[0][2].contains("% of Grand Total"));
+    w.rt.update(|s, _| s.resizing = Some(i + 1));
+    assert!(w.rt.accessibility_action("pivot-zero", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(
+        !w.rt.state.project().tables[i + 1]
+            .pivot
+            .as_ref()
+            .unwrap()
+            .layout
+            .zero
+    );
+    w.rt.update(|s, _| s.resizing = None);
+    assert!(w.rt.accessibility_action("pivot-zero", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(
+        w.rt.state.project().tables[i + 1]
+            .pivot
+            .as_ref()
+            .unwrap()
+            .layout
+            .zero
+    );
+}
+
+#[test]
+fn pivot_layout_totals_repeat_names_and_zero_use_real_summaries() {
+    let mut w = Window::open();
+    w.with_table("Sales", &LAYOUT);
+    let args = json!({"table":"Sales","rows":["Region","Item"],"columns":["Quarter"],
+        "values":[{"column":"Sales","how":"sum"}]});
+    for grand in [[false, true], [true, false], [false, false], [true, true]] {
+        let mut a = args.clone();
+        a["layout"] = json!({"grand_totals":grand});
+        let rows = w.summary(a);
+        assert_eq!(rows.len(), 4 + usize::from(grand[1]));
+        assert_eq!(rows[0].ends_with("Grand Total"), grand[0]);
+        assert_eq!(rows.last().unwrap().starts_with("Grand Total"), grand[1]);
+    }
+    let mut a = args.clone();
+    a["layout"] = json!({"repeat_names":true,"zero":true});
+    let rows = w.summary(a);
+    assert_eq!(rows[2], "North | B | 30 | 0 | 30");
+    assert_eq!(rows[3], "South | C | 0 | 40 | 40");
+    let running = json!({"table":"Sales","values":[{"column":"Sales","how":"sum","show_as":"running_total"}]});
+    assert_eq!(w.summary(running)[1], "Grand Total | 100");
+    let plain = json!({"table":"Sales","values":[{"column":"Sales","how":"sum"}],"layout":{"grand_totals":[false,false]}});
+    assert_eq!(w.summary(plain)[1], " | 100");
+}
+
+#[test]
+fn pivot_layout_follows_edits_undo_voiceover_and_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table("Sales", &LAYOUT);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-rows", "1");
+    w.choose_group("pivot-add-cols", "2");
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|_, tx| tx.focus("pivot-grand-rows", false));
+    w.rt.frame(FRAME);
+    w.keys(" ");
+    assert_eq!(w.pivoted()[0].len(), 4);
+    w.shortcut('z');
+    assert_eq!(w.pivoted()[0].len(), 5);
+    for key in ["pivot-repeat", "pivot-zero", "pivot-grand-rows"] {
+        w.rt.click(key);
+        w.rt.frame(FRAME);
+    }
+    w.go(i, 3, 1);
+    w.keys("50\n");
+    assert_eq!(w.pivoted()[2], ["North", "B", "30", "0"]);
+    w.go(i + 1, 0, 1);
+    w.act("add-chart");
+    let plotted = |w: &Window| {
+        let p = w.rt.state.project();
+        charts::plotted(p, i + 1, p.charts.last().unwrap().range)
+    };
+    assert_eq!(plotted(&w), [1, 2, 3]);
+    let read = json!({"table":"Sales Pivot","values":[{"column":"C","how":"sum"}],"plain":true});
+    assert_eq!(
+        w.agent("summarize_table", read).unwrap()["rows"][1][1],
+        json!(80)
+    );
+    w.go(i, 3, 2);
+    w.keys("25\n");
+    assert_eq!(w.pivoted()[1], ["North", "A", "50", "25"]);
+    assert_eq!(plotted(&w), [1, 2, 3]);
+    w.go(i + 1, 0, 1);
+    let changed = w.pivoted();
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(file.open().pivoted(), changed);
+    let mut saved: Json = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = json!(persistence::VERSION - 1);
+    saved["projects"][0]["tables"][i + 1]
+        .as_object_mut()
+        .unwrap()
+        .remove("grouped");
+    let pivot = saved["projects"][0]["tables"][i + 1]["pivot"]
+        .as_object_mut()
+        .unwrap();
+    for key in ["layout", "auto_widths"] {
+        pivot.remove(key);
+    }
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let old = file.open().pivoted();
+    assert_eq!(old[2], ["", "B", "30", "", "30"]);
+    assert_eq!(old.last().unwrap(), &["Grand Total", "", "80", "65", "145"]);
+}
+
+#[test]
+fn pivot_layout_empty_date_measures_are_numeric_zero() {
+    let mut w = Window::open();
+    w.with_table(
+        "Dates",
+        &[
+            ["Region", "Quarter", "Date"],
+            ["North", "Q1", "3/1/2026"],
+            ["South", "Q2", "3/2/2026"],
+        ],
+    );
+    let result = w
+        .agent(
+            "summarize_table",
+            json!({"table":"Dates","rows":["Region"],
+        "columns":["Quarter"],"values":[{"column":"Date","how":"min"}],
+        "layout":{"zero":true},"plain":true}),
+        )
+        .unwrap();
+    assert_eq!(result["rows"][1][1], json!("2026-03-01"));
+    assert_eq!(result["rows"][1][2], json!(0));
+}
+
+#[test]
+fn pivot_widths_fit_new_labels_but_keep_the_persons_width_after_reopening() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let i = w.with_table(
+        "Dates",
+        &[
+            ["Date", "Amount"],
+            ["12/31/2025", "1"],
+            ["1/1/2026", "2"],
+            ["1/4/2026", "3"],
+        ],
+    );
+    w.act("add-pivot");
+    w.choose_group("pivot-rows-0", "Week");
+    let fits = |w: &Window| {
+        let p = w.rt.state.project();
+        assert!(p.tables[i + 1].sheet.width(0) + 0.5 >= p.fitted_width(i + 1, 0));
+    };
+    fits(&w);
+    w.go(i, 0, 0);
+    w.keys("Date of the Most Recent Customer Contact and Follow-Up\n");
+    fits(&w);
+    assert!(w.rt.state.project().tables[i + 1].sheet.width(0) > 260.0);
+    w.go(i + 1, 0, 1);
+    let at = w.at(&format!("table-{}-resize-col-0", i + 1));
+    w.drag(at, (at.0 + 42.0, at.1));
+    let width = w.rt.state.project().tables[i + 1].sheet.width(0);
+    w.go(i, 0, 0);
+    w.keys("A Much Longer Date Heading That the Person Wants to Keep Narrow\n");
+    assert_eq!(w.rt.state.project().tables[i + 1].sheet.width(0), width);
+    w.rt.frame(1.0);
+    drop(w);
+    assert_eq!(
+        file.open().rt.state.project().tables[i + 1].sheet.width(0),
+        width
+    );
 }
 
 #[test]

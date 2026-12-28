@@ -159,6 +159,9 @@ impl Project {
     /// Shows all rows or columns of the table again.
     pub(super) fn unhide(&mut self, cols: bool) {
         let t = &mut self.tables[self.active.0];
+        if let Some(p) = &mut t.pivot {
+            p.layout.grand_totals[usize::from(!cols)] = true;
+        }
         let end = if cols { t.cols } else { t.rows };
         t.show_range(cols, 0..end);
         self.recalculate();
@@ -243,9 +246,15 @@ fn mark(
             if s.refuse_locked(s.project().tables[i].locked, tx) {
                 return;
             }
+            if s.busy() || s.pressing {
+                return;
+            }
             s.finish(true, tx);
             let p = s.project_mut();
             let t = &mut p.tables[i];
+            if let Some(p) = &mut t.pivot {
+                p.layout.grand_totals[usize::from(!cols)] = true;
+            }
             t.show_range(cols, which.clone());
             p.recalculate();
             s.changed();

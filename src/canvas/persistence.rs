@@ -43,7 +43,8 @@ const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 24 tables could not be locked.
 // Before 25 column and bar charts had no typed value-axis limits.
 // Before 26 charts and text boxes could not be locked.
-pub(super) const VERSION: u32 = 26;
+// Before 27 pivot layout could not be chosen.
+pub(super) const VERSION: u32 = 27;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -237,6 +238,8 @@ struct SavedTable {
     hidden_cols: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pivot: Option<pivot::Pivot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grouped: Option<[[u32; 3]; 2]>,
 }
 
 impl From<&Project> for SavedProject {
@@ -276,6 +279,7 @@ impl SavedProject {
                 hidden_rows: t.hidden_rows.clone(),
                 hidden_cols: t.hidden_cols.clone(),
                 pivot: t.pivot.clone(),
+                grouped: t.grouped,
             })
             .collect();
         let (i, cell) = p.active;
@@ -401,6 +405,11 @@ impl SavedProject {
                     "Invalid table name, dimensions or cell coordinates.",
                 ));
             }
+            let grouped = t.grouped.filter(|groups| {
+                groups.iter().zip([t.cols, t.rows]).all(|(group, len)| {
+                    group[0] <= group[1] && group[1] <= group[2] && group[2] == len
+                })
+            });
             free -= t.cols;
             tables.push(Table {
                 id: t.id,
@@ -432,7 +441,7 @@ impl SavedProject {
                 fitted: BTreeMap::new(),
                 pivot: t.pivot,
                 failed: false,
-                grouped: None,
+                grouped,
             });
         }
         // Everything was saved for pivot tables as they were then. They may have fewer rows today,

@@ -63,7 +63,14 @@ impl Canvas {
         for axis in axes {
             if cols {
                 let width = value.unwrap_or_else(|| self.project().fitted_width(i, axis));
-                self.project_mut().tables[i].sheet.set_width(axis, width);
+                let width = crate::engine::sheet::column_width(width);
+                let table = &mut self.project_mut().tables[i];
+                if table.sheet.width(axis) != width
+                    && let Some(pivot) = &mut table.pivot
+                {
+                    pivot.auto_widths.remove(&axis);
+                }
+                table.sheet.set_width(axis, width);
             } else if let Some(height) = value {
                 self.project_mut().tables[i].heights.insert(axis, height);
             } else {

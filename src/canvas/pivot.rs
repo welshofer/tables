@@ -1,7 +1,9 @@
 //! Pivot tables group the rows of another table and summarize them. A pivot table is a table whose
 //! cells are worked out again with every change to the canvas, so nobody types over them.
 
+mod layout;
 pub(super) mod options;
+pub(super) use layout::Layout;
 
 use super::calc::Results;
 use super::filters::Keep;
@@ -22,7 +24,7 @@ const NO_VALUE: &str = "(blank)";
 const UNSURE: &str =
     "Show the amounts instead. This total is too close to zero to compare reliably.";
 /// The columns of a pivot table are as wide as their contents at first, up to this.
-const WIDE: f32 = 260.0;
+const WIDE: f32 = 800.0;
 pub(super) const FIXED: &str =
     "The cells of a pivot table come from its source. Change them there.";
 
@@ -39,6 +41,10 @@ pub(super) struct Pivot {
     pub(super) filter: Vec<(u32, Keep)>,
     #[serde(default)]
     pub(super) heads: BTreeMap<u32, String>,
+    #[serde(default)]
+    pub(super) layout: Layout,
+    #[serde(default)]
+    pub(super) auto_widths: BTreeMap<u32, f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -683,6 +689,7 @@ pub(super) struct Made {
     pub(super) rows: u32,
     header_col: bool,
     footer: bool,
+    grouped: [[u32; 3]; 2],
 }
 
 impl Made {
@@ -705,6 +712,7 @@ impl Made {
             rows: t.rows,
             header_col: t.header_col,
             footer: t.footer,
+            grouped: t.groups(),
         }
     }
 }
@@ -746,10 +754,13 @@ impl Source<'_> {
     /// The rows with data: without headings, totals and rows that are empty in these columns.
     fn rows(&self) -> impl Iterator<Item = u32> {
         let first = u32::from(self.t.sheet.header);
-        let end = self
-            .t
-            .total_row(self.results, self.i)
-            .unwrap_or(self.t.rows);
+        let end = if self.t.pivot.is_some() && !self.t.header_col {
+            self.t.rows
+        } else {
+            self.t
+                .total_row(self.results, self.i)
+                .unwrap_or(self.t.rows)
+        };
         let filled = |row: &u32| {
             let mut cols = self.cols.iter();
             cols.any(|col| self.value(*col, *row) != Value::Empty)
@@ -952,6 +963,8 @@ impl Pivot {
             values,
             filter: vec![],
             heads: BTreeMap::new(),
+            layout: Layout::default(),
+            auto_widths: BTreeMap::new(),
         }
     }
 
@@ -1224,8 +1237,10 @@ impl Pivot {
         };
         let left = down.len().max(1);
         let each = values.len().max(usize::from(!across.is_empty()));
-        let (wide, footer) = (left + stacks.len() * each, !values.is_empty());
-        let high = 1 + lines.len() + usize::from(footer);
+        let wide = left + stacks.len() * each;
+        let footer = !values.is_empty();
+        let summary = footer || (!values.is_empty() && down.is_empty());
+        let high = 1 + lines.len() + usize::from(summary);
         let room = room.min(MAX_TABLE_COLS) as usize;
         if wide > room {
             return Err(format!(
@@ -1315,14 +1330,14 @@ impl Pivot {
         let mut before: Option<&Vec<Key>> = None;
         let mut refused = false;
         let mut prepared = vec![vec![]; values.len() * stacks.len()];
-        let all = lines.iter().map(Some).chain(footer.then_some(None));
+        let all = lines.iter().map(Some).chain(summary.then_some(None));
         for (n, key) in all.enumerate() {
             let line = n + 1;
             match key {
                 // A group within a group only says once which one that is.
                 Some(key) => {
                     for (n, g) in down.iter().enumerate() {
-                        if before.is_none_or(|before| before[..=n] != key[..=n]) {
+                        if self.layout.repeat_names || before.is_none_or(|b| b[..=n] != key[..=n]) {
                             let at = Pos::new(g.col, first(n, &key[n]));
                             let label = g.every.label(&key[n]);
                             let value = label
@@ -1338,13 +1353,16 @@ impl Pivot {
                         }
                     }
                 }
-                None => put(0, line, &Value::text(TOTAL), bold),
+                None if !down.is_empty() || self.layout.grand_totals[1] => {
+                    put(0, line, &Value::text(TOTAL), bold)
+                }
+                None => {}
             }
             before = key;
             for (n, stack) in stacks.iter().enumerate() {
                 let place = [key.cloned(), stack.cloned()];
                 for (m, v) in values.iter().enumerate() {
-                    let style = Style {
+                    let mut style = Style {
                         bold: key.is_none(),
                         ..looks[m]
                     };
@@ -1354,6 +1372,17 @@ impl Pivot {
                     let at = if axis == 0 { line - 1 } else { n };
                     let state = (&mut prepared[slot], at, &mut refused);
                     let value = shown(v, m, place.clone(), &tallies, &siblings, axis, total, state);
+                    let value =
+                        if self.layout.zero && value == Value::Empty && v.show_as == ShowAs::Values
+                        {
+                            if style.format.kind() == Format::Date {
+                                style.format = Format::Number;
+                                style.decimals = Some(0);
+                            }
+                            Value::Num(0.0)
+                        } else {
+                            value
+                        };
                     put(left + n * each + m, line, &value, style);
                 }
             }
@@ -1369,6 +1398,22 @@ impl Pivot {
             rows,
             header_col,
             footer,
+            grouped: [
+                [
+                    left as u32,
+                    cols - if across.is_empty() { 0 } else { each as u32 },
+                    cols,
+                ],
+                [
+                    1,
+                    if down.is_empty() && !values.is_empty() {
+                        1
+                    } else {
+                        rows - u32::from(footer)
+                    },
+                    rows,
+                ],
+            ],
         })
     }
 }
@@ -1376,6 +1421,9 @@ impl Pivot {
 /// Where the columns or rows of a chart are after there are more groups or fewer. One that shows
 /// all of them goes on doing so, with or without their totals.
 fn follow((from, to): (u32, u32), whole: bool, old: [u32; 3], new: [u32; 3]) -> (u32, u32) {
+    if old == new {
+        return (from, to);
+    }
     let ([_, end, _], [_, new_end, len]) = (old, new);
     let moved = |at: u32| (at + new_end).saturating_sub(end).min(len - 1);
     let (from, to) = match from >= end {
@@ -1426,6 +1474,7 @@ impl Table {
     /// Makes an ordinary table of a pivot table, with what it shows. Values that were missing for
     /// others weren't shown.
     fn detach(&mut self) {
+        self.footer &= self.pivot.is_none() || self.header_col;
         (self.pivot, self.grouped) = (None, None);
         if std::mem::take(&mut self.failed) {
             for at in self
@@ -1443,10 +1492,11 @@ impl Table {
 
     /// Takes on new cells and says whether anything is different.
     fn refill(&mut self, mut made: Made) -> bool {
+        self.grouped = Some(made.grouped);
         made.cells
             .retain(|at, _| at.col < made.cols && at.row < made.rows);
         let mut sheet = self.sheet.clone();
-        sheet.header = made.rows > 1;
+        sheet.header = !self.failed || made.rows > 1;
         for at in sheet.cells().keys().copied().collect::<Vec<_>>() {
             sheet.put(at, Cell::default());
         }
@@ -1646,8 +1696,9 @@ impl Project {
                 changed |= self.tables[i].refill(made);
                 // As the fields are now, which these cells come from.
                 let t = &mut self.tables[i];
-                t.grouped = Some(before.groups()).filter(|_| t.failed);
-                t.grouped = Some(t.groups());
+                if t.failed {
+                    t.grouped = Some(before.groups());
+                }
             }
             if !changed {
                 break;
@@ -1680,16 +1731,34 @@ impl Project {
     /// Lets what points at the cells of a pivot table follow them. That waits for the end, since it
     /// can be smaller for a round.
     fn settle(&mut self, i: usize, old: [[u32; 3]; 2]) {
+        let t = &mut self.tables[i];
+        t.hidden_rows.clear();
+        t.hidden_cols.clear();
+        if let Some(p) = &t.pivot {
+            if !p.layout.grand_totals[0] && !p.cols.is_empty() {
+                t.hidden_cols.extend(t.groups()[0][1]..t.cols);
+            }
+            if !p.layout.grand_totals[1] && t.header_col && t.footer {
+                t.hidden_rows.insert(t.rows - 1);
+            }
+        }
         for col in 0..self.tables[i].cols {
-            if !self.tables[i].sheet.widths().contains_key(&col) {
-                let width = self.fitted_width(i, col).clamp(DEFAULT_COL_WIDTH, WIDE);
-                self.tables[i].sheet.set_width(col, width);
+            let t = &self.tables[i];
+            if !t.sheet.widths().contains_key(&col)
+                || t.pivot
+                    .as_ref()
+                    .is_some_and(|p| p.auto_widths.get(&col) == Some(&t.sheet.width(col)))
+            {
+                let width = crate::engine::sheet::column_width(
+                    self.fitted_width(i, col).clamp(DEFAULT_COL_WIDTH, WIDE),
+                );
+                let t = &mut self.tables[i];
+                t.sheet.set_width(col, width);
+                t.pivot.as_mut().unwrap().auto_widths.insert(col, width);
             }
         }
         let t = &mut self.tables[i];
         // Rows come and go, so what someone did to one would soon be about another.
-        t.hidden_rows.clear();
-        t.hidden_cols.clear();
         (t.filter, t.sort) = (None, vec![]);
         t.heights.retain(|row, _| *row < t.rows);
         let t = &self.tables[i];
@@ -1707,6 +1776,12 @@ impl Project {
         }
         if self.active.0 == i {
             self.active.1 = t.clamp(self.active.1);
+            if !t.col_visible(self.active.1.col) {
+                self.active.1.col = t.next_col(self.active.1.col, -1);
+            }
+            if !t.row_visible(self.active.1.row) {
+                self.active.1.row = t.next_row(self.active.1.row, -1);
+            }
             self.far = self.far.map(|far| t.clamp(far));
         }
     }

@@ -11,9 +11,10 @@ use rune::{
     Align, Cursor, El, Key, PopupEntry, PopupItem, PopupMenu, TextEdit, Tx, col, el, icon, row,
     text, text_input,
 };
+use rune_kit::Checkbox;
 use uuid::Uuid;
 
-const STALE: &str = "The fields changed while the menu was open. Choose again.";
+const STALE: &str = "The pivot table changed while the menu was open. Choose again.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -70,6 +71,14 @@ fn checked(menu: PopupMenu, id: String, title: String, on: bool) -> PopupMenu {
 }
 
 impl Pivot {
+    fn same_definition(&self, was: &Self) -> bool {
+        self.source == was.source
+            && self.rows == was.rows
+            && self.cols == was.cols
+            && self.values == was.values
+            && self.filter == was.filter
+            && self.layout == was.layout
+    }
     fn groups(&mut self, part: Part) -> [&mut Vec<Group>; 2] {
         match part {
             Part::Cols => [&mut self.cols, &mut self.rows],
@@ -228,8 +237,12 @@ pub(in crate::canvas) struct Draft {
 impl Draft {
     pub(in crate::canvas) fn at(&self, p: &Project) -> Option<usize> {
         let i = p.tables.iter().position(|t| t.id == self.was.table)?;
-        (p.reshaped == self.was.reshaped && p.tables[i].pivot.as_ref() == Some(&self.was.pivot))
-            .then_some(i)
+        (p.reshaped == self.was.reshaped
+            && p.tables[i]
+                .pivot
+                .as_ref()
+                .is_some_and(|pivot| pivot.same_definition(&self.was.pivot)))
+        .then_some(i)
     }
 }
 
@@ -247,7 +260,12 @@ impl Canvas {
     /// Where a menu's pivot table is, if its fields are still the same.
     fn still(&mut self, was: &Opened, tx: &mut Tx) -> Option<usize> {
         let p = self.project();
-        let same = |t: &Table| t.id == was.table && t.pivot.as_ref() == Some(&was.pivot);
+        let same = |t: &Table| {
+            t.id == was.table
+                && t.pivot
+                    .as_ref()
+                    .is_some_and(|pivot| pivot.same_definition(&was.pivot))
+        };
         let i = p.tables.iter().position(same);
         let i = i.filter(|_| p.reshaped == was.reshaped);
         if i.is_none() {
@@ -257,8 +275,13 @@ impl Canvas {
     }
 
     fn change_pivot(&mut self, i: usize, change: impl FnOnce(&mut Pivot), tx: &mut Tx) {
+        if self.busy() || self.pressing {
+            return;
+        }
+        if !self.finish_command(tx) {
+            return;
+        }
         self.ranging = None;
-        self.finish(true, tx);
         self.notice = None;
         let p = self.project_mut();
         if let Some(pivot) = p.tables.get_mut(i).and_then(|t| t.pivot.as_mut()) {
@@ -446,7 +469,9 @@ impl Canvas {
         };
         let d = self.ranging.take().unwrap();
         if let Some(i) = self.still(&d.was, tx) {
-            let change = |p: &mut Pivot| p.groups(d.part)[0][d.n].every = Every::Range(size);
+            let change = |p: &mut Pivot| {
+                p.groups(d.part)[0][d.n].every = Every::Range(size);
+            };
             self.change_pivot(i, change, tx);
         }
         tx.blur();
@@ -519,6 +544,51 @@ impl Canvas {
             },
         );
     }
+}
+
+fn layout(s: &Canvas, i: usize, t: &Theme) -> El {
+    let p = s.project().tables[i].pivot.as_ref().unwrap();
+    let now = p.layout;
+    let kit = crate::ui::kit(t);
+    let checks = [
+        (
+            "pivot-grand-rows",
+            "Grand Totals for Rows",
+            now.grand_totals[0],
+        ),
+        (
+            "pivot-grand-cols",
+            "Grand Totals for Columns",
+            now.grand_totals[1],
+        ),
+        ("pivot-repeat", "Repeat Group Names", now.repeat_names),
+        ("pivot-zero", "Blank Cells as 0", now.zero),
+    ]
+    .map(|(key, name, on)| {
+        Checkbox::new(on)
+            .label(name)
+            .on_toggle_tx(move |s: &mut Canvas, tx| {
+                s.change_pivot(
+                    i,
+                    |p| match key {
+                        "pivot-grand-rows" => p.layout.grand_totals[0] = !p.layout.grand_totals[0],
+                        "pivot-grand-cols" => p.layout.grand_totals[1] = !p.layout.grand_totals[1],
+                        "pivot-repeat" => p.layout.repeat_names = !p.layout.repeat_names,
+                        _ => p.layout.zero = !p.layout.zero,
+                    },
+                    tx,
+                )
+            })
+            .build(&kit)
+            .key(key)
+            .w_full()
+            .h(24.0)
+    });
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(small("Layout".into(), t.muted))
+        .children(checks)
 }
 
 /// What is left of a menu for cells that can't be changed.
@@ -717,5 +787,5 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
             .children(fields)
             .children(hint)
     });
-    col().w_full().children(parts)
+    col().w_full().children(parts).child(layout(s, i, t))
 }

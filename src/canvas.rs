@@ -630,6 +630,8 @@ struct Canvas {
     /// Started by typing over the cell, so the arrow keys finish it instead of moving the caret.
     /// A click into the text ends that.
     fresh: bool,
+    /// Typing replaced the cell, even if a later click changes how the arrow keys work.
+    replacing: bool,
     assist: suggest::Assist,
     functions: Option<formulas::Browser>,
     chart_data: Option<(usize, Rect)>,
@@ -749,6 +751,7 @@ impl Canvas {
             autocompleting: true,
             completion: Default::default(),
             fresh: false,
+            replacing: false,
             assist: Default::default(),
             functions: None,
             chart_data: None,
@@ -1063,6 +1066,7 @@ impl Canvas {
         self.end_rename(true);
         let starting = self.editing.is_none();
         if starting {
+            self.replacing = typed.is_some();
             self.project_mut().far = None;
             let text = typed.map_or_else(|| self.raw(), Cow::Borrowed).into_owned();
             self.input = TextEdit::new(text);
@@ -1117,7 +1121,8 @@ impl Canvas {
         if self.editing.take().is_none() {
             return;
         }
-        if commit && self.raw() != self.input.text {
+        let replacing = std::mem::take(&mut self.replacing);
+        if commit && (replacing || self.raw() != self.input.text) {
             self.history.name = Some("Typing".into());
             let plain = self.project().style().format == Format::Text;
             let text = match self.input.text.as_str() {

@@ -1,4 +1,157 @@
 use super::*;
+use crate::engine::{Cell, Value};
+
+#[test]
+fn fx8_retyping_identical_text_converts_fractions_and_dates() {
+    for (source, typed, expected) in [
+        ("1 3/4", "1 3/4", Value::Num(1.75)),
+        ("'1 3/4", "1 3/4", Value::Num(1.75)),
+        ("'2026-03-01", "2026-03-01", Value::Num(46082.0)),
+    ] {
+        let file = persistence_tests::Workspace::new();
+        let mut w = file.open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[0].sheet.put(
+                B2,
+                Cell {
+                    input: source.into(),
+                    ..Default::default()
+                },
+            );
+            p.tables[0].sheet.enter(Pos::new(2, 1), "=ISNUMBER(B2)");
+            p.recalculate();
+        });
+        w.rt.click("table-0-B2");
+        assert_eq!(w.rt.state.raw(), source);
+        assert_eq!(
+            w.rt.state.project().results.value(0, B2),
+            Value::text(typed)
+        );
+        w.keys(&format!("{typed}\n"));
+        assert_eq!(w.rt.state.project().results.value(0, B2), expected);
+        assert_eq!(
+            w.rt.state.project().results.value(0, Pos::new(2, 1)),
+            Value::Bool(true)
+        );
+        w.shortcut('z');
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), source);
+        assert_eq!(
+            w.rt.state.project().results.value(0, B2),
+            Value::text(typed)
+        );
+        w.run("redo");
+        assert_eq!(w.rt.state.project().results.value(0, B2), expected);
+        w.wait_save();
+        drop(w);
+        let w = file.open();
+        assert_eq!(w.rt.state.project().results.value(0, B2), expected);
+    }
+}
+
+#[test]
+fn fx8_replacement_survives_a_click_into_the_editor() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.put(
+            B2,
+            Cell {
+                input: "1 3/4".into(),
+                ..Default::default()
+            },
+        );
+        p.recalculate();
+    });
+    w.rt.click("table-0-B2");
+    w.keys("1 3/4");
+    w.rt.click("cell-input");
+    assert!(!w.rt.state.fresh);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().results.value(0, B2), Value::Num(1.75));
+}
+
+#[test]
+fn fx8_unchanged_edits_and_canceled_replacements_keep_text_and_undo() {
+    for source in ["1 3/4", "'2026-03-01"] {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[0].sheet.put(
+                B2,
+                Cell {
+                    input: source.into(),
+                    ..Default::default()
+                },
+            );
+            p.recalculate();
+        });
+        let other = w.rt.state.project().tables[0]
+            .sheet
+            .input(Pos::new(2, 1))
+            .to_owned();
+        w.rt.click("table-0-C2");
+        w.keys("9\n");
+        let before = w.rt.state.project().tables[0].sheet.cell(B2).cloned();
+        w.rt.click("table-0-B2");
+        w.press(Key::Enter);
+        assert!(w.rt.state.editing.is_some());
+        w.press(Key::Enter);
+        w.rt.click("table-0-B2");
+        let typed = w.rt.state.raw().into_owned();
+        w.keys(&format!("{typed}\x1b"));
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.cell(B2).cloned(),
+            before
+        );
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(2, 1)),
+            other
+        );
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.cell(B2).cloned(),
+            before
+        );
+    }
+}
+
+#[test]
+fn fx8_retyping_plain_text_or_the_same_number_adds_no_undo_step() {
+    for (format, text, expected) in [
+        (Format::Text, "1 3/4", Value::text("1 3/4")),
+        (Format::Text, "2026-03-01", Value::text("2026-03-01")),
+        (Format::Auto, "2", Value::Num(2.0)),
+    ] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.run(if format == Format::Text {
+            "text"
+        } else {
+            "auto"
+        });
+        w.keys(&format!("{text}\n"));
+        let other = w.rt.state.project().tables[0]
+            .sheet
+            .input(Pos::new(2, 1))
+            .to_owned();
+        w.rt.click("table-0-C2");
+        w.keys("9\n");
+        w.rt.click("table-0-B2");
+        let before = w.rt.state.project().tables[0].sheet.cell(B2).cloned();
+        w.keys(&format!("{text}\n"));
+        assert_eq!(w.rt.state.project().results.value(0, B2), expected);
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.cell(B2).cloned(),
+            before
+        );
+        w.shortcut('z');
+        assert_eq!(
+            w.rt.state.project().tables[0].sheet.input(Pos::new(2, 1)),
+            other
+        );
+    }
+}
 
 #[test]
 fn numeral_system_formats_support_tab_and_space_with_keyboard_navigation_off() {

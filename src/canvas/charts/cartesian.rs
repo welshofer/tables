@@ -135,13 +135,16 @@ impl Plot<'_> {
         let mut card = card.child(legend.element);
         let horizontal = kind == ChartKind::Bar;
         let area = kind == ChartKind::Area;
-        let line = kind == ChartKind::Line || area;
-        let stacked = chart.stacked && kind.stacks() && self.series.len() > 1;
+        let mixed = self.series.iter().any(|&c| self.line_series(chart, c));
+        let line = kind == ChartKind::Line || area || mixed;
+        let as_line =
+            |j: usize| kind == ChartKind::Line || area || self.line_series(chart, self.series[j]);
+        let stacked = chart.stacked && kind.stacks() && self.series.len() > 1 && !mixed;
 
         // Plot::rows omits rows without any numbers. A missing measurement
         // must break a line even if every series is blank at that category.
         // Filtered rows occupy no space in any chart.
-        let rows = self.chart_rows(kind);
+        let rows = self.chart_rows(chart);
         let bounds = if super::bounds::supported(kind) {
             chart.bounds
         } else {
@@ -331,17 +334,32 @@ impl Plot<'_> {
         }
 
         let max_step = (span / 7.0).min(axis / 2.0).max(50.0);
-        let beside = if stacked { 1 } else { self.series.len() };
+        let columns: Vec<_> = (0..self.series.len()).filter(|&j| !as_line(j)).collect();
+        let beside = if stacked {
+            1
+        } else if mixed {
+            columns.len().max(1)
+        } else {
+            self.series.len()
+        };
+        let slot = |j: usize| {
+            if mixed {
+                columns.iter().position(|&c| c == j).unwrap_or(0)
+            } else {
+                j
+            }
+        };
         let step = (group * 0.76 / beside as f32).min(max_step);
         let radius = (group * 0.33).clamp(1.75, 4.0 * zoom);
         let mut lines = Shape::new();
-        let (mut marks, mut labels, mut taken) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut marks, mut points, mut labels, mut taken) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let place = |j: usize, k: usize, (from, to): (f64, f64)| {
             let (origin, value) = (position(from), position(to));
-            if line {
+            if as_line(j) {
                 return [mid(k) - radius, value - radius, 2.0 * radius, 2.0 * radius];
             }
-            let j = if stacked { 0.0 } else { j as f32 };
+            let j = if stacked { 0.0 } else { slot(j) as f32 };
             let offset = mid(k) + (j + 0.06 - beside as f32 / 2.0) * step;
             let (edge, length) = (value.min(origin), (value - origin).abs());
             match horizontal {
@@ -359,6 +377,7 @@ impl Plot<'_> {
             }
         }
         for (j, &c) in self.series.iter().enumerate() {
+            let line = as_line(j);
             let ink = chart.color(t, self.p, self.table, self.range, c);
             let name = self.name(c);
             if area {
@@ -429,7 +448,7 @@ impl Plot<'_> {
                     let extent = (value - origin).abs();
                     // Away from zero is up in columns and to the right in bars.
                     let way = if (n < 0.0) == horizontal { -1.0 } else { 1.0 };
-                    let across = mid(k) + (j as f32 + 0.5 - beside as f32 / 2.0) * step;
+                    let across = mid(k) + (slot(j) as f32 + 0.5 - beside as f32 / 2.0) * step;
                     let on = if area { t.text } else { t.bg };
                     // The best place first, then where it could go instead.
                     let places = match (horizontal, stacked) {
@@ -491,7 +510,12 @@ impl Plot<'_> {
                 }
                 let val = self.p.results.display(self.table, at);
                 let label = format!("{} · {name} · {val}", categories[k]);
-                marks.push(mark.label(label.clone()).help(label));
+                let mark = mark.label(label.clone()).help(label);
+                if line {
+                    points.push(mark);
+                } else {
+                    marks.push(mark);
+                }
             }
         }
         card = super::titles::draw(card, chart, t, i, [left, top, width, height], legend.bottom);
@@ -505,14 +529,17 @@ impl Plot<'_> {
         });
         let card = if bounds.iter().any(Option::is_some) {
             card.child(super::bounds::clip(
-                el().children(lines).children(marks),
+                el().children(marks).children(lines).children(points),
                 [left, top, width, height],
                 [w, h],
                 i,
             ))
             .children(labels)
         } else {
-            card.children(lines).children(marks).children(labels)
+            card.children(marks)
+                .children(lines)
+                .children(points)
+                .children(labels)
         };
         card.children(self.draw_trends(
             t,

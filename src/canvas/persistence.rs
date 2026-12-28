@@ -55,7 +55,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 37 individual cells had no borders.
 // Before 40 charts could not show linear trend lines.
 // Before 41 function plots had no chosen axis ranges.
-pub(super) const VERSION: u32 = 41;
+// Before 42 column charts could not combine columns and lines.
+pub(super) const VERSION: u32 = 42;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -153,6 +154,8 @@ struct SavedChart {
     axis_titles: [Option<String>; 2],
     #[serde(default)]
     colors: BTreeMap<u32, crate::engine::Tint>,
+    #[serde(default)]
+    line_series: BTreeSet<u32>,
     #[serde(default)]
     trend: bool,
     #[serde(default)]
@@ -359,6 +362,7 @@ impl SavedProject {
                     bounds: c.bounds,
                     axis_titles: c.axis_titles.clone(),
                     colors: c.colors.clone(),
+                    line_series: c.line_series.clone(),
                     trend: c.trend,
                     trend_details: c.trend_details,
                     values: c.values,
@@ -544,6 +548,11 @@ impl SavedProject {
                 .colors
                 .into_iter()
                 .filter(|(col, _)| !c.unlinked && (range.min.col..=range.max.col).contains(col))
+                .collect();
+            chart.line_series = c
+                .line_series
+                .into_iter()
+                .filter(|col| !c.unlinked && (range.min.col..=range.max.col).contains(col))
                 .collect();
             chart.trend = c.trend;
             chart.trend_details = c.trend_details;

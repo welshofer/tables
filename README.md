@@ -381,6 +381,8 @@ Column, line and scatter charts can show a dashed **Linear Trend Line**, with **
 
 Equations for nearby timestamps are centered on an observed X value so subtracting large numbers does not lose the measured change.
 
+In a column chart’s **Data Series** list, choose **Column** or **Line** beside each series to combine both on one value axis. Choosing Line turns off stacking; missing line values leave gaps. Types follow inserted, moved and deleted columns, are copied, saved and undone, and the keyboard and VoiceOver use the same menu. Pivot charts keep column series.
+
 **Insert → Chart → Scatter**, or **Scatter** in the inspector, uses the first visible numeric column for X values and each later numeric column for a series of points; dates, timestamps, clocks and durations work too, while missing pairs, hidden rows and footers stay out. From the cells, Command-K and `scatter` inserts one, and Tab, Space and VoiceOver choose its type; Scatter shows points without value labels.
 
 Double-click a chart’s title to give it one of its own. Empty it to use the name of the table again.

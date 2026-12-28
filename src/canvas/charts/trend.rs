@@ -50,8 +50,10 @@ fn equation(fit: &LinearFit, [low, high]: [f64; 2]) -> String {
 }
 
 impl Plot<'_> {
-    pub(super) fn chart_rows(&self, kind: ChartKind) -> Vec<u32> {
-        if matches!(kind, ChartKind::Line | ChartKind::Area) {
+    pub(super) fn chart_rows(&self, chart: &Chart) -> Vec<u32> {
+        if matches!(chart.kind, ChartKind::Line | ChartKind::Area)
+            || self.series.iter().any(|&c| self.line_series(chart, c))
+        {
             (self.rows[0]..=*self.rows.last().unwrap())
                 .filter(|&r| self.p.tables[self.table].row_visible(r))
                 .collect()
@@ -160,7 +162,7 @@ impl Plot<'_> {
         let rows = if self.rows.is_empty() {
             vec![]
         } else {
-            self.chart_rows(chart.kind)
+            self.chart_rows(chart)
         };
         let fit = self.trend_fit(chart.kind, column, &rows);
         let words = match fit {

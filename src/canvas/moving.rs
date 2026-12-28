@@ -339,6 +339,11 @@ impl Project {
                     .map(|(col, tint)| (order.axis(col), tint))
                     .filter(|(col, _)| (chart.range.min.col..=chart.range.max.col).contains(col))
                     .collect();
+                chart.line_series = std::mem::take(&mut chart.line_series)
+                    .into_iter()
+                    .map(|col| order.axis(col))
+                    .filter(|col| (chart.range.min.col..=chart.range.max.col).contains(col))
+                    .collect();
             }
         }
         let r = order.rect(r);

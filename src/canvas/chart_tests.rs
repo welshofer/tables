@@ -214,6 +214,212 @@ fn chart_bound(w: &mut Window, side: &str, value: &str) {
     w.keys(&format!("{value}\n"));
 }
 
+fn series_type(w: &mut Window, column: u32, kind: &str) {
+    let key = format!("chart-series-kind-{column}");
+    w.reveal_control(&key);
+    w.rt.click(&key);
+    w.pick(kind);
+}
+
+#[test]
+fn chart_combined_series_group_columns_and_leave_line_gaps() {
+    let mut w = Window::open();
+    scatter_data(
+        &mut w,
+        &[
+            ["Day", "Sales", "Costs", "Returns"],
+            ["Mon", "10", "4", "1"],
+            ["Tue", "20", "", "2"],
+            ["Wed", "30", "12", "3"],
+        ],
+    );
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    chart_bound(&mut w, "minimum", "0");
+    chart_bound(&mut w, "maximum", "40");
+    w.rt.click("chart-stacked");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].stacked);
+    series_type(&mut w, 2, "line");
+    assert!(!w.rt.state.project().charts[0].stacked);
+    assert!(w.rt.find("chart-0-bar-C2").is_none());
+    assert!(w.rt.find("chart-0-point-C3").is_none());
+    let point = w.at("chart-0-point-C2").0;
+    assert!(w.at("chart-0-bar-B2").0 < point && point < w.at("chart-0-bar-D2").0);
+    assert!(w.rt.find("chart-0-lines").is_some());
+    w.shortcut('z');
+    assert!(
+        w.rt.state.project().charts[0].stacked
+            && w.rt.state.project().charts[0].line_series.is_empty()
+    );
+    w.rt.update(|s, tx| s.act("redo", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-point-C2").is_some());
+    w.reveal_control("chart-type-bar");
+    w.rt.click("chart-type-bar");
+    w.rt.frame(FRAME);
+    w.rt.click("chart-stacked");
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].stacked);
+    w.rt.click("chart-type-column");
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.project().charts[0].stacked);
+    assert!(w.rt.find("chart-0-point-C2").is_some());
+}
+
+#[test]
+fn chart_combined_series_keyboard_voiceover_copy_undo_and_reopen() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.tool("add-chart");
+    w.rt.update(|_, tx| tx.focus("chart-series-kind-1", true));
+    w.rt.frame(FRAME);
+    w.press(Key::Enter);
+    w.pick("line");
+    assert!(w.rt.accessibility_action("chart-series-kind-2", Action::Click, None));
+    w.rt.frame(FRAME);
+    w.pick("line");
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().charts[0]
+            .line_series
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    w.shortcut('d');
+    assert!(
+        w.rt.state
+            .project()
+            .charts
+            .iter()
+            .all(|c| c.line_series.contains(&1))
+    );
+    w.shortcut('z');
+    w.rt.update(|s, tx| s.leave(tx));
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.state.project().charts[0].line_series.contains(&1));
+    drop(w);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+    saved["version"] = (persistence::VERSION - 1).into();
+    saved["projects"][0]["charts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("line_series");
+    std::fs::write(file.path(), serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(
+        file.open().rt.state.project().charts[0]
+            .line_series
+            .is_empty()
+    );
+}
+
+#[test]
+fn chart_combined_series_follow_columns_and_reset_for_another_table() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.tool("add-chart");
+    series_type(&mut w, 1, "line");
+    w.rt.click("table-0-col-1");
+    w.rt.frame(FRAME);
+    w.menu("table-0-col-1", "col-left");
+    assert!(w.rt.state.project().charts[0].line_series.contains(&2));
+    w.rt.click("table-0-col-2");
+    w.rt.frame(FRAME);
+    w.rt.update(|s, tx| s.act("move-cols-right", tx));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.project().charts[0].line_series.contains(&3));
+    w.shortcut('z');
+    w.rt.click("table-0-col-2");
+    w.rt.frame(FRAME);
+    w.menu("table-0-col-2", "delete-cols");
+    assert!(w.rt.state.project().charts[0].line_series.is_empty());
+    w.shortcut('z');
+    w.rt.click("chart-0");
+    w.rt.frame(FRAME);
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    w.drag(w.at("table-1-A1"), w.at("table-1-C3"));
+    assert!(w.rt.find("chart-0-point-C2").is_none() && w.rt.find("chart-0-bar-C2").is_some());
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().charts[0].table, 1);
+    assert!(w.rt.state.project().charts[0].line_series.is_empty());
+}
+
+#[test]
+fn chart_combined_series_refuse_drag_stale_and_locked_choices() {
+    use rune::a11y::Action;
+    let mut w = Window::open();
+    w.tool("add-chart");
+    let (x, y) = w.at("chart-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 20.0, y + 20.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_action("chart-series-kind-1", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.resolve_popup(Some("line")).is_err());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x + 20.0, y + 20.0);
+    w.rt.click("chart-series-kind-1");
+    w.rt.update(|s, _| s.project_mut().charts[0].id = uuid::Uuid::new_v4());
+    w.pick("line");
+    assert!(w.rt.state.project().charts[0].line_series.is_empty());
+    assert!(w.rt.state.notice.unwrap().contains("series changed"));
+    w.rt.click("chart-series-kind-1");
+    w.rt.update(|s, _| s.project_mut().charts[0].locked = true);
+    w.pick("line");
+    assert!(w.rt.state.project().charts[0].line_series.is_empty());
+}
+
+#[test]
+fn chart_combined_series_paint_points_above_columns() {
+    for bounded in [false, true] {
+        let mut w = Window::open();
+        w.drag(w.at("table-0-C1"), w.at("table-0-D5"));
+        w.tool("add-chart");
+        if bounded {
+            chart_bound(&mut w, "minimum", "0");
+            chart_bound(&mut w, "maximum", "5000");
+        }
+        series_type(&mut w, 2, "line");
+        let elements = w.rt.elements();
+        let index = |key: &str| {
+            elements
+                .iter()
+                .position(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        assert!(index("chart-0-bar-D2") < index("chart-0-lines"));
+        assert!(index("chart-0-lines") < index("chart-0-point-C2"));
+    }
+}
+
+#[test]
+fn chart_combined_series_match_trend_categories_with_blank_rows() {
+    let mut w = Window::open();
+    w.drag(w.at("table-0-A1"), w.at("table-0-C5"));
+    w.tool("add-chart");
+    series_type(&mut w, 2, "line");
+    w.menu("table-0-row-1", "row-below");
+    w.rt.click("chart-0");
+    w.rt.frame(FRAME);
+    show_trend(&mut w, true);
+    let elements = w.rt.elements();
+    let equation = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("chart-trend-details-1"))
+        .unwrap()
+        .text
+        .as_deref()
+        .unwrap();
+    assert!(equation.starts_with("y = -800x + 5600"), "{equation}");
+    assert!(chart_says(&w, equation));
+}
+
 fn show_trend(w: &mut Window, details: bool) {
     w.reveal_control("chart-trend");
     w.rt.click("chart-trend");

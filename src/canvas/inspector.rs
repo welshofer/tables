@@ -1,7 +1,7 @@
 //! Shared formatting commands in a compact toolbar and a contextual inspector.
 use super::{
-    Canvas, charts, controls, custom_formats, data_formats, formats, numerals, organize, pivot,
-    table_controls, view,
+    Canvas, charts, controls, custom_formats, data_formats, formats, inspector_pages, numerals,
+    organize, pivot, table_controls, view,
 };
 use crate::engine::{Format, HAlign, Tint, VAlign};
 use crate::theme::{Theme, font, icons};
@@ -28,19 +28,7 @@ static BOTTOM: Icon = Icon::svg(
 );
 
 pub(super) fn toggle(s: &Canvas, t: &Theme, compact: bool) -> El {
-    let name = if s.project().chosen_pivot().is_some() {
-        "Pivot"
-    } else if s.project().words().is_some() {
-        "Text"
-    } else if s.project().curves().is_some() {
-        "Plot"
-    } else if s.project().chart.is_some() {
-        "Chart"
-    } else if s.project().selected.is_empty() {
-        "Format"
-    } else {
-        "Arrange"
-    };
+    let name = "Format";
     let ink = if s.inspector { t.accent } else { t.text };
     let mut button = row()
         .key("inspector-toggle")
@@ -211,12 +199,14 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
         };
         (
             "table-inspector",
-            "Arrange",
+            "Table",
             name,
             table_controls::controls(s, t),
         )
     };
-    let controls = if p.locked_selection() {
+    let controls = if inspector_pages::arranging(s) {
+        inspector_pages::arrange(s, t)
+    } else if p.locked_selection() {
         super::locks::controls(t)
     } else {
         controls
@@ -237,9 +227,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 .h_full()
                 .px(16.0)
                 .py(18.0)
-                .child(match title {
-                    "" => organize::tabs(s, t),
-                    _ => text(title).font(font(16.0, 650.0)).color(t.text),
+                .child(match inspector_pages::kind(s) {
+                    Some(kind) => inspector_pages::tabs(s, t, kind),
+                    None if title.is_empty() => organize::tabs(s, t),
+                    None => text(title).font(font(16.0, 650.0)).color(t.text),
                 })
                 .child(
                     text(description)

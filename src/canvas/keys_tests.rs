@@ -194,6 +194,176 @@ fn duration_number_formats_offer_keyboard_and_voiceover_unit_choices() {
 }
 
 #[test]
+fn polish_inspector_table_opens_with_style_and_all_controls_have_keyboard_access() {
+    let mut w = Window::open();
+    w.rt.set_full_keyboard_access(false);
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-B2");
+    w.rt.click("table-0-title");
+    w.press(Key::Function(6));
+    assert!(w.rt.find("table-design-Blue").is_some());
+    assert!(w.rt.find("align-left").is_none());
+    let mut visited = Vec::new();
+    for _ in 0..60 {
+        w.press(Key::Tab);
+        let Some(key) = focused(&w) else { break };
+        visited.push(key.clone());
+        if key == "delete-tables" {
+            break;
+        }
+    }
+    for key in [
+        "inspector-object-tab",
+        "inspector-arrange-tab",
+        "table-show-title",
+        "table-header",
+        "table-footer",
+        "column-width",
+        "row-height",
+        "delete-tables",
+    ] {
+        assert!(visited.iter().any(|v| v == key), "{key}: {visited:?}");
+    }
+    w.press(Key::Escape);
+    assert_eq!(focused(&w), None);
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    w.press(Key::Function(6));
+    w.press(Key::Tab);
+    w.press(Key::Tab);
+    assert_eq!(focused(&w).as_deref(), Some("inspector-arrange-tab"));
+    let _ = w.rt.take_announcements();
+    w.press(Key::Enter);
+    assert!(w.rt.find("object-arrange").is_some());
+    assert!(w.rt.find("align-left").is_none());
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|a| a.0 == "Arrange tab selected.")
+    );
+    assert_eq!(w.rt.state.project().active, (0, B2));
+}
+
+#[test]
+fn polish_inspector_remembers_pages_separately_for_tables_charts_and_text() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.click("inspector-arrange-tab");
+    w.rt.click("table-1-title");
+    assert!(w.rt.find("object-arrange").is_some());
+    w.tool("add-chart");
+    assert!(w.rt.find("chart-inspector-edit").is_some());
+    assert!(w.rt.find("object-arrange").is_none());
+    w.rt.click("inspector-arrange-tab");
+    w.rt.click("table-0-title");
+    assert!(w.rt.find("object-arrange").is_some());
+    w.run("add-text");
+    w.keys("A note beside the budget.");
+    assert!(w.rt.find("text-inspector").is_some());
+    assert!(w.rt.find("object-arrange").is_none());
+    w.rt.click("inspector-arrange-tab");
+    assert!(w.rt.state.wording.is_none());
+    assert_eq!(
+        w.rt.state.project().charts.last().unwrap().title.as_deref(),
+        Some("A note beside the budget.")
+    );
+    w.rt.click("inspector-object-tab");
+    assert!(w.rt.find("object-arrange").is_none());
+    w.rt.click("chart-0");
+    assert!(w.rt.find("object-arrange").is_some());
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-object-tab");
+    assert!(w.rt.find("table-design-Blue").is_some());
+}
+
+#[test]
+fn polish_inspector_arrange_reuses_order_lock_and_alignment_with_undo() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.click("inspector-arrange-tab");
+    let order = w.rt.state.project().layer_order();
+    w.rt.click("bring-front");
+    let p = w.rt.state.project();
+    assert_eq!(
+        p.layer_order().last(),
+        Some(&layers::Layer::Table(p.tables[0].id))
+    );
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().layer_order(), order);
+    w.rt.click("lock");
+    assert!(w.rt.state.project().tables[0].locked);
+    w.rt.click("unlock-object");
+    assert!(!w.rt.state.project().tables[0].locked);
+    w.shortcut('a');
+    let before: Vec<_> =
+        w.rt.state
+            .project()
+            .tables
+            .iter()
+            .map(|t| t.position.get())
+            .collect();
+    assert!(w.rt.find("align-left").is_some());
+    w.rt.click("align-left");
+    let p = w.rt.state.project();
+    assert_eq!(p.tables[0].position.get()[0], p.tables[1].position.get()[0]);
+    w.shortcut('z');
+    let after: Vec<_> =
+        w.rt.state
+            .project()
+            .tables
+            .iter()
+            .map(|t| t.position.get())
+            .collect();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn polish_inspector_page_switch_keeps_dimension_edits_and_saved_style() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    w.rt.click(&format!("table-tint-{}", Tint::Red.name()));
+    w.rt.click("column-width");
+    w.shortcut('a');
+    w.keys("150");
+    w.rt.click("inspector-arrange-tab");
+    assert!(w.rt.state.sizing.is_none());
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(0), 150.0);
+    w.shortcut('z');
+    assert_ne!(w.rt.state.project().tables[0].sheet.width(0), 150.0);
+    w.act("redo");
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.project().tables[0].tint, Tint::Red);
+    assert_eq!(w.rt.state.project().tables[0].sheet.width(0), 150.0);
+    assert!(w.rt.find("object-arrange").is_none());
+}
+
+#[test]
+fn polish_inspector_accessibility_tab_does_not_change_a_drag() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    w.rt.click("table-0-title");
+    w.rt.click("inspector-toggle");
+    let (x, y) = w.at("table-0-resize");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 40.0, y + 40.0);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.resizing.is_some());
+    assert!(w.rt.accessibility_action("inspector-arrange-tab", rune::a11y::Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("object-arrange").is_none());
+    w.press(Key::Escape);
+    w.rt.pointer_up(x, y);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.resizing.is_none());
+    assert!(w.rt.find("table-design-Blue").is_some());
+}
+
+#[test]
 fn numeral_system_formats_support_tab_and_space_with_keyboard_navigation_off() {
     let mut w = Window::open();
     w.rt.set_full_keyboard_access(false);
@@ -495,7 +665,7 @@ fn polish_objects_inspector_tabs_work_with_keyboard_navigation_off() {
     assert_eq!(focused(&w), None);
     w.run("add-chart");
     w.press(Key::Function(6));
-    for _ in 0..3 {
+    for _ in 0..5 {
         w.press(Key::Tab);
     }
     assert_eq!(focused(&w).as_deref(), Some("chart-type-line"));

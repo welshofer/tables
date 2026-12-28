@@ -22,9 +22,18 @@ fn alignment_icon(t: &Theme, vertical: bool, fraction: f32) -> El {
         .child(bar(3.5 + 4.0 * fraction, 10.5, 7.0, 3.5))
 }
 
-pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
+pub(super) fn arrange(s: &Canvas, t: &Theme) -> El {
     use Arrange::*;
     let count = s.project().selected.len();
+    if count < 2 {
+        return text(
+            "Shift-click another table’s title to align tables, or two more to distribute them.",
+        )
+        .w_full()
+        .wrap()
+        .font(font(11.5, 400.0))
+        .color(t.muted);
+    }
     let button = |action, key: &'static str, help: &'static str, content: El| {
         let (width, minimum) = match action {
             Horizontal | Vertical => (99.0, 3),
@@ -113,6 +122,10 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
                 .color(t.muted),
         );
     }
+    panel
+}
+
+pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
     let rule = || el().w_full().h(1.0).fill(t.edge).my(8.0);
     let object = |key: &'static str, title: &'static str, ink, act: fn(&mut Canvas, &mut Tx)| {
         el().key(key)
@@ -128,8 +141,9 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
             .child(text(title).font(font(12.0, 500.0)).color(ink))
             .on_press(act)
     };
-    panel
-        .child(rule())
+    col()
+        .w_full()
+        .gap(8.0)
         .child(table_style(s, t))
         .children(super::dimensions::controls(s, t))
         .child(rule())
@@ -194,7 +208,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(8.0)
-        .child(text("Table style").font(font(13.0, 600.0)).color(t.text))
+        .child(text("Table Style").font(font(13.0, 600.0)).color(t.text))
         .child(super::table_styles::gallery(s, t))
         .children(
             [
@@ -214,7 +228,7 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
                     .h(24.0)
             }),
         )
-        .child(label(t, "Header color").mt(4.0))
+        .child(label(t, "Header Color").mt(4.0))
         .child(row().w_full().gap(3.0).children(swatches).mb(4.0))
         .children(own.then(|| {
             toggle(

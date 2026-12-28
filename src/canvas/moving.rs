@@ -207,6 +207,60 @@ impl Project {
         Ok((cols, next + u32::from(forward)))
     }
 
+    fn keeps_move_results(&self, source: usize, order: &Order) -> bool {
+        let mut guarded = Vec::new();
+        for (owner, t) in self.tables.iter().enumerate() {
+            for (&at, cell) in t.sheet.cells().iter().filter(|(_, c)| c.is_formula()) {
+                let input = cell.input.to_ascii_uppercase();
+                let conditional = ["SUMIF", "AVERAGEIF", "MINIFS", "MAXIFS"]
+                    .iter()
+                    .any(|name| input.contains(name));
+                let mut changed = false;
+                for r in names::references(&cell.input) {
+                    if r.source(&self.tables, owner) != Some(source) {
+                        continue;
+                    }
+                    if conditional {
+                        return false;
+                    }
+                    let (a, b) = span(r.reference.rect(), order.cols);
+                    let (c, d) = span(order.rect(r.reference.rect()), order.cols);
+                    changed |= b - a != d - c;
+                }
+                if changed {
+                    guarded.push((owner, at, self.results.value(owner, at)));
+                }
+            }
+        }
+        if guarded.is_empty() {
+            return true;
+        }
+        let mut tables = self.tables.clone();
+        tables[source].sheet.reorder(order.cols, |n| order.axis(n));
+        for (owner, t) in tables.iter_mut().enumerate() {
+            names::rewrite_in(&mut t.sheet, |input| {
+                names::rewrite(input, |r| {
+                    Some(if r.source(&self.tables, owner) == Some(source) {
+                        order.reference(r.reference)
+                    } else {
+                        r.reference
+                    })
+                })
+            });
+        }
+        let mut results = super::calc::Results::default();
+        results.at(self.results.moment(), &tables);
+        guarded.into_iter().all(|(owner, at, before)| {
+            let at = if owner == source {
+                order.rect(Rect::cell(at)).min
+            } else {
+                at
+            };
+            matches!(before, crate::engine::Value::Num(n) if n.is_finite()
+                && results.value(owner, at) == crate::engine::Value::Num(n))
+        })
+    }
+
     fn move_to(&mut self, cols: bool, at: u32) -> Result<bool, &'static str> {
         let (i, r) = (self.active.0, self.moving_range(cols)?);
         let t = &self.tables[i];
@@ -227,27 +281,8 @@ impl Project {
         if !cols && total.is_some_and(|row| order.axis(row) != row) {
             return Err("Footer totals stay in place.");
         }
-        // Under this range policy, changed membership changes the range’s length.
-        let reads_changed = self.tables.iter().enumerate().any(|(owner, t)| {
-            t.sheet
-                .cells()
-                .values()
-                .filter(|c| c.is_formula())
-                .any(|c| {
-                    let input = c.input.to_ascii_uppercase();
-                    let conditional = ["SUMIF", "AVERAGEIF", "MINIFS", "MAXIFS"]
-                        .iter()
-                        .any(|name| input.contains(name));
-                    names::references(&c.input).iter().any(|r| {
-                        let rect = r.reference.rect();
-                        let (a, b) = span(rect, cols);
-                        let (c, d) = span(order.rect(rect), cols);
-                        r.source(&self.tables, owner) == Some(i) && (b - a != d - c || conditional)
-                    })
-                })
-        });
-        if reads_changed {
-            return Err("Adjust the formula ranges before moving these cells.");
+        if !self.keeps_move_results(i, &order) {
+            return Err("This move could change a formula’s result. Adjust its ranges first.");
         }
         let (name, id) = (t.name.clone(), t.id);
         self.tables[i].sheet.reorder(cols, |n| order.axis(n));

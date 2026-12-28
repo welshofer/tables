@@ -826,6 +826,97 @@ fn formatting_widths_and_freezes_merge_one_by_one() {
 }
 
 #[test]
+fn fx9_bold_and_color_merges_keep_automatic_formats_and_decimal_preferences() {
+    for (format, shown) in [
+        ("fraction", "1 3/4"),
+        ("pattern:0.00E+00", "1.750E+00"),
+        ("auto", "1.750"),
+    ] {
+        let at = Pos::new(1, 0);
+        let original = tab(0, "Sales", &[&["1.75", "=A1"]]);
+        let mut s = Canvas::imports(&[original.clone()]);
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::cell(at), |style| style.decimals = Some(3));
+        s.project_mut().active = (0, A1);
+        s.format(format, &mut Tx::default());
+        s.record();
+        let before = s.project().tables[0].sheet.style(at);
+        assert_eq!(before.format, Format::Auto);
+        assert_eq!(s.project().results.display(0, at), shown);
+        let mut bold = original.clone();
+        bold["data"][0]["rowData"][0]["values"][1]["userEnteredFormat"] =
+            json!({"textFormat": {"bold": true}});
+        assert_eq!(
+            s.arrives(2, &[bold.clone()]).unwrap(),
+            "Updated 1 cell from Google Sheets."
+        );
+        let style = s.project().tables[0].sheet.style(at);
+        assert_eq!((style.format, style.decimals), (Format::Auto, Some(3)));
+        assert!(style.bold);
+        assert_eq!(s.project().results.display(0, at), shown);
+        let mut color = bold.clone();
+        color["data"][0]["rowData"][0]["values"][1]["userEnteredFormat"]["backgroundColor"] =
+            json!({"red": 1.0});
+        s.arrives(3, &[color.clone()]).unwrap();
+        let colored = s.project().tables[0].sheet.style(at);
+        assert_eq!((colored.format, colored.decimals), (Format::Auto, Some(3)));
+        assert!(colored.bold && colored.fill.is_some());
+        s.undo(false, &mut Tx::default());
+        assert_eq!(s.project().tables[0].sheet.style(at), style);
+        s.undo(false, &mut Tx::default());
+        assert_eq!(s.project().tables[0].sheet.style(at), before);
+        s.undo(true, &mut Tx::default());
+        s.undo(true, &mut Tx::default());
+        s.arrives(4, &[color]).unwrap();
+        assert_eq!(s.project().tables[0].sheet.style(at), colored);
+        s.types(0, A1, "2.25");
+        assert_eq!(s.project().tables[0].sheet.style(at).format, Format::Auto);
+        assert_eq!(
+            s.project().results.display(0, at),
+            match format {
+                "fraction" => "2 1/4",
+                "auto" => "2.250",
+                _ => "2.250E+00",
+            }
+        );
+    }
+}
+
+#[test]
+fn fx9_merged_automatic_fraction_and_precision_survive_reopening() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let path = dir.join("canvases.json");
+    let original = tab(0, "Sales", &[&["1.75", "=A1"]]);
+    let at = Pos::new(1, 0);
+    let mut s = Canvas::open(path.clone()).unwrap();
+    let mut tx = Tx::default();
+    s.google_import(book(1, &[original.clone()]), &mut tx)
+        .unwrap();
+    s.project_mut().tables[0]
+        .sheet
+        .restyle(Rect::cell(at), |style| style.decimals = Some(3));
+    s.project_mut().active = (0, A1);
+    s.format("fraction", &mut tx);
+    let mut bold = original;
+    bold["data"][0]["rowData"][0]["values"][1]["userEnteredFormat"] =
+        json!({"textFormat": {"bold": true}});
+    s.arrives(2, &[bold]).unwrap();
+    s.leave(&mut tx);
+    drop(s);
+    let mut s = Canvas::open(path).unwrap();
+    let style = s.project().tables[0].sheet.style(at);
+    assert_eq!((style.format, style.decimals), (Format::Auto, Some(3)));
+    assert!(style.bold);
+    s.types(0, A1, "2");
+    s.project_mut().active = (0, A1);
+    s.format("auto", &mut tx);
+    assert_eq!(s.project().results.display(0, at), "2.000");
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_shorter_tab_leaves_room_for_what_this_canvas_uses_and_survives_a_relaunch() {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let path = dir.join("canvases.json");

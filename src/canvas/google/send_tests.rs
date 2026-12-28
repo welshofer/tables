@@ -609,6 +609,54 @@ fn scientific_and_fraction_formats_send_and_read_back_unchanged() {
 }
 
 #[test]
+fn fx9_sharing_inherited_formats_does_not_make_them_explicit_here() {
+    for (format, pattern) in [("fraction", "# ?/?"), ("pattern:0.00E+00", "0.000E+00")] {
+        let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["1.75", "=A1"]])]);
+        let at = Pos::new(1, 0);
+        s.project_mut().tables[0]
+            .sheet
+            .restyle(Rect::cell(at), |style| style.decimals = Some(3));
+        s.project_mut().active = (0, A1);
+        s.format(format, &mut Tx::default());
+        google.cell(0, 1, 0)["userEnteredFormat"]["textFormat"]["bold"] = json!(true);
+        google.version += 1;
+        s.arrives(google.version, &google.sheets).unwrap();
+        assert_eq!(s.sends(&mut google), done(2, 0));
+        assert_eq!(
+            google.cell(0, 1, 0)["userEnteredFormat"]["numberFormat"]["pattern"],
+            pattern
+        );
+        let style = s.project().tables[0].sheet.style(at);
+        assert_eq!((style.format, style.decimals), (Format::Auto, Some(3)));
+        assert!(style.bold);
+        assert_eq!(s.listed(), 0);
+        assert_eq!(s.sends(&mut google), done(0, 0));
+    }
+}
+
+#[test]
+fn fx9_google_value_replacements_keep_the_merged_number_format() {
+    for format in ["fraction", "pattern:0.00E+00"] {
+        let (mut s, mut google) = Canvas::linked(&[tab(0, "Sales", &[&["1.75", "=A1"]])]);
+        let at = Pos::new(1, 0);
+        s.project_mut().active = (0, at);
+        s.format("fewer-decimals", &mut Tx::default());
+        s.format("fewer-decimals", &mut Tx::default());
+        s.project_mut().active = (0, A1);
+        s.format(format, &mut Tx::default());
+        assert_eq!(s.sends(&mut google), done(2, 0));
+        let shown = s.project().results.display(0, at);
+        google.types(0, 1, 0, 1.75);
+        s.arrives(google.version, &google.sheets).unwrap();
+        assert_eq!(s.cell(0, at), "1.75");
+        assert_eq!(s.project().results.display(0, at), shown);
+        assert_ne!(s.project().tables[0].sheet.style(at).format, Format::Auto);
+        assert_eq!(s.listed(), 0);
+        assert_eq!(s.sends(&mut google), done(0, 0));
+    }
+}
+
+#[test]
 fn checkboxes_and_choices_come_from_google_and_go_there() {
     let mut sheet = sales("12", "30");
     let dollars = json!({"type": "CURRENCY", "pattern": "\"$\"#,##0.00"});

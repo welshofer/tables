@@ -607,16 +607,28 @@ impl Project {
                 }
             };
             let ours = here.tables.iter().find(|tab| tab.id == t.id).unwrap();
+            let contents = cells(ours, &called.here);
             let m = merge(
                 &cells(old, &called.base),
-                &cells(ours, &called.here),
+                &contents,
                 &cells(new, &Renames::new()),
                 &notes.broken,
                 |at| finer_changes(old, new, at),
             );
             out.cells += m.changes.len();
             out.clashes.extend(m.clashes.iter().map(|at| (t.id, *at)));
-            for (at, (input, style)) in m.changes {
+            for (at, (input, mut style)) in m.changes {
+                // Unchanged entries keep local settings rather than inferred shared formats.
+                if contents
+                    .get(&(at.col, at.row))
+                    .is_some_and(|(entered, before)| {
+                        *entered == input
+                            && (before.format, before.decimals) == (style.format, style.decimals)
+                    })
+                {
+                    let held = t.sheet.style(at);
+                    (style.format, style.decimals) = (held.format, held.decimals);
+                }
                 let input = renamed(&input, style, &called.local).0.into();
                 let note = t.sheet.cell(at).and_then(|cell| cell.note.clone());
                 t.sheet.put(at, Cell { input, style, note });

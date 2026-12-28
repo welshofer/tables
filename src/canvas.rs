@@ -577,6 +577,8 @@ struct Canvas {
     references: references::State,
     quick: Option<crate::quick::Quick>,
     shortcuts: Option<shortcuts::Panel>,
+    #[cfg(target_os = "macos")]
+    printing: Option<printing::Panel>,
     /// The next choice for a cell with a menu.
     choice: TextEdit,
     custom_format: Option<custom_formats::Draft>,
@@ -714,6 +716,8 @@ impl Canvas {
             references: Default::default(),
             quick: None,
             shortcuts: None,
+            #[cfg(target_os = "macos")]
+            printing: None,
             choice: TextEdit::new(""),
             custom_format: None,
             noting: None,
@@ -1186,6 +1190,10 @@ impl Canvas {
 
     /// Whether someone is naming, dragging or choosing something.
     fn busy(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.printing.is_some() {
+            return true;
+        }
         self.splitting.is_some()
             || self.scripts.editor.is_some()
             || self.renaming.is_some()

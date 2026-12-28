@@ -43,6 +43,7 @@ fn printing_exports_an_openable_light_pdf_and_cancel_preserves_the_canvas() {
     w.rt.click("table-0-B2");
     w.keys("12");
     w.choose("export-pdf");
+    w.rt.click("pdf-go");
     let path = folder.0.join("Sales.pdf");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
@@ -53,6 +54,7 @@ fn printing_exports_an_openable_light_pdf_and_cancel_preserves_the_canvas() {
     assert!(image.rgba.chunks_exact(4).any(|p| p[..3] != [255; 3]));
     assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
     w.choose("export-pdf");
+    w.rt.click("pdf-go");
     w.rt.resolve_file_dialog(None).unwrap();
     w.rt.frame(FRAME);
     assert_eq!(w.rt.state.project().tables.len(), 2);
@@ -137,13 +139,200 @@ fn printing_never_opens_a_native_dialog_offscreen_or_silently_omits_charts() {
     w.rt.click("table-0-B2");
     w.keys("12");
     w.shortcut('p');
+    w.rt.click("pdf-go");
     assert!(w.rt.state.notice.unwrap().contains("Export"));
     assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "12");
     w.rt.click("table-0-B2");
     w.tool("add-chart");
-    w.choose("export-pdf");
-    assert!(w.rt.state.notice.unwrap().contains("charts"));
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    assert!(plan["pages"].as_array().unwrap().iter().any(|p| {
+        p["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["rgba"].is_string())
+    }));
     assert_eq!(w.rt.state.project().charts.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_captures_every_chart_kind_offscreen_with_the_current_values() {
+    for id in [
+        "add-chart",
+        "add-chart-bar",
+        "add-chart-line",
+        "add-chart-area",
+        "add-chart-scatter",
+        "add-chart-pie",
+        "add-chart-donut",
+    ] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B2");
+        w.tool(id);
+        let p = w.rt.state.project();
+        let image = printing::chart_pixels(p, &p.charts[0]).unwrap();
+        let (width, height, rgba) = image.to_rgba().unwrap();
+        assert!(width > 400 && height > 200);
+        assert!(rgba.chunks_exact(4).any(|p| p[0].abs_diff(p[1]) > 20));
+        let plan = printing::pages(p, &rune::PrintOptions::new(), true).unwrap();
+        let bytes = tables_macos_auth::pdf::render(&plan.to_string()).unwrap();
+        let preview = rune::PdfPreview::open(bytes.into()).unwrap();
+        assert!(preview.page_count() > 0);
+        assert!(
+            preview
+                .rasterize(0, 792)
+                .unwrap()
+                .rgba
+                .chunks_exact(4)
+                .any(|p| p[0].abs_diff(p[1]) > 20)
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_options_work_by_keyboard_and_export_the_chosen_paper_and_scale() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.set_full_keyboard_access(false);
+    w.choose("export-pdf");
+    assert!(w.rt.state.printing.is_some() && !w.rt.state.available("add-table"));
+    for choose in [true, false, true, false, true, false, true] {
+        w.press(Key::Tab);
+        if choose {
+            w.press(Key::Enter);
+        }
+    }
+    let path = folder.0.join("Landscape.pdf");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let pdf = rune::PdfPreview::open(std::fs::read(path).unwrap().into()).unwrap();
+    assert!(pdf.page_count() > 1);
+    let image = pdf.rasterize(0, 1000).unwrap();
+    let ratio = image.width as f32 / image.height as f32;
+    assert!((1.40..1.43).contains(&ratio));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_options_cancel_and_refuse_a_canvas_changed_while_open() {
+    let mut w = Window::open();
+    let canvas = w.rt.state.project().id;
+    w.choose("export-pdf");
+    w.press(Key::Escape);
+    assert!(w.rt.state.printing.is_none());
+    assert_eq!(w.rt.state.project().id, canvas);
+    w.choose("export-pdf");
+    w.rt.update(|s, _| {
+        s.projects.push(Project::new(
+            "Elsewhere".into(),
+            vec![Table::new("Other", Sheet::default())],
+        ));
+        s.current = s.projects.len() - 1;
+    });
+    w.rt.click("pdf-go");
+    assert!(w.rt.state.notice.unwrap().contains("canvas changed"));
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_requires_finishing_a_visible_chart_data_preview() {
+    let mut w = Window::open();
+    w.drag(w.at("table-0-B2"), w.at("table-0-B4"));
+    w.tool("add-chart");
+    w.rt.click("chart-edit");
+    w.drag(w.at("table-1-A1"), w.at("table-1-B3"));
+    assert!(w.rt.state.chart_data.is_some());
+    w.choose("export-pdf");
+    assert!(w.rt.state.printing.is_none());
+    assert!(w.rt.state.notice.unwrap().contains("Done"));
+    assert_eq!(w.rt.state.project().charts[0].table, 0);
+    w.rt.click("chart-cancel");
+    w.choose("export-pdf");
+    assert!(w.rt.state.printing.is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_actual_size_keeps_text_overflow_on_the_next_horizontal_page() {
+    let mut w = Window::open();
+    let delivery = "Deliver to the loading dock, not the front office";
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables.truncate(1);
+        p.order = vec![0];
+        p.active = (0, Pos::new(0, 0));
+        p.selected.clear();
+        let t = &mut p.tables[0];
+        t.cols = 7;
+        t.rows = 2;
+        t.sheet = Sheet::default();
+        t.sheet.header = true;
+        t.sheet.enter(Pos::new(0, 0), "Delivery");
+        t.sheet.enter(Pos::new(3, 1), delivery);
+        p.recalculate();
+    });
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), false).unwrap();
+    assert_eq!(plan["pages"].as_array().unwrap().len(), 2);
+    let op = plan["pages"][1]["body"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["text"] == delivery)
+        .expect("The continued delivery text is missing");
+    let y = op["r"][1].as_f64().unwrap() as usize + 5;
+    let bytes = tables_macos_auth::pdf::render(&plan.to_string()).unwrap();
+    let image = rune::PdfPreview::open(bytes.into())
+        .unwrap()
+        .rasterize(1, 792)
+        .unwrap();
+    assert!((y..y + 20).any(|y| (52..140).any(|x| {
+        let at = (y * image.width as usize + x) * 4;
+        image.rgba[at..at + 3].iter().all(|c| *c < 100)
+    })));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_options_fit_three_widths_in_light_and_dark() {
+    for dark in [false, true] {
+        for size in [(740.0, 440.0), (1000.0, 640.0), (1330.0, 740.0)] {
+            let mut w = Window {
+                rt: build().headless_runtime(size, Env::new(dark, 2.0)),
+            };
+            w.rt.frame(FRAME);
+            w.choose("export-pdf");
+            let (r, _) = w.rt.presented("print-options").unwrap();
+            assert!(r[0] >= 0.0 && r[0] + r[2] <= size.0 && r[1] + r[3] <= size.1);
+            w.press(Key::Escape);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn printing_keeps_crossed_out_entries_visible_in_the_pdf() {
+    let mut w = Window::open();
+    let picture = |w: &Window| {
+        let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+        let bytes = tables_macos_auth::pdf::render(&plan.to_string()).unwrap();
+        rune::PdfPreview::open(bytes.into())
+            .unwrap()
+            .rasterize(0, 792)
+            .unwrap()
+            .rgba
+    };
+    let before = picture(&w);
+    w.rt.click("table-0-A2");
+    w.choose("strike");
+    assert!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(0, 1))
+            .strike
+    );
+    assert!(picture(&w) != before, "The PDF lost the strikethrough");
 }
 
 #[cfg(target_os = "macos")]

@@ -1470,7 +1470,9 @@ impl Canvas {
             }
             return true;
         }
-        if ev.mods == (Mods::CMD | Mods::CTRL)
+        if ev.mods.cmd
+            && ev.mods.ctrl
+            && !(ev.mods.shift || ev.mods.alt)
             && let Some(delta) = grid::arrow(&ev.key)
         {
             let id = match delta {

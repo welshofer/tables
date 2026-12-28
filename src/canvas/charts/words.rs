@@ -7,8 +7,8 @@ use crate::engine::{HAlign, Pos, Rect, Style, Tint};
 use crate::theme::{Theme, font, styled_font};
 use crate::ui;
 use rune::{
-    Align, Cursor, DecorationLine, El, Key, KeyEvent, LiveRegion, Mods, TextDecoration, TextEdit,
-    Tx, col, el, row, text, text_input,
+    Align, Cursor, DecorationLine, El, Key, KeyEvent, LiveRegion, TextDecoration, TextEdit, Tx,
+    col, el, row, text, text_input,
 };
 
 const WIDTH: f32 = 280.0;
@@ -226,7 +226,7 @@ impl Canvas {
         }
         let done = match ev.key {
             Key::Escape => true,
-            Key::Enter => ev.mods == Mods::CMD,
+            Key::Enter => ev.mods.cmd && !(ev.mods.ctrl || ev.mods.shift || ev.mods.alt),
             _ => false,
         };
         if done {

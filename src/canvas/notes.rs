@@ -5,9 +5,7 @@ use super::Canvas;
 use super::view::{GUTTER, HEAD};
 use crate::engine::{Pos, Tint};
 use crate::theme::{Theme, font};
-use rune::{
-    Cursor, El, Icon, Key, KeyEvent, Mods, TextEdit, Tx, col, el, icon, row, text, text_input,
-};
+use rune::{Cursor, El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
 use uuid::Uuid;
 
 const WIDTH: f32 = 236.0;
@@ -78,7 +76,7 @@ impl Canvas {
     pub(super) fn note_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let done = match ev.key {
             Key::Escape => true,
-            Key::Enter => ev.mods == Mods::CMD,
+            Key::Enter => ev.mods.cmd && !(ev.mods.ctrl || ev.mods.shift || ev.mods.alt),
             _ => false,
         };
         if done {

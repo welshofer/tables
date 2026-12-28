@@ -1,6 +1,48 @@
 use super::*;
 use charts::Chart;
 
+#[test]
+fn fc1_mac_command_return_finishes_a_text_box_without_changing_its_cells() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.act("add-text");
+    w.keys("First line");
+    w.press(Key::Enter);
+    assert!(w.rt.state.wording.is_some());
+    w.keys(" Second line");
+    assert_eq!(
+        w.rt.state.wording.as_ref().unwrap().text.text,
+        "First line Second line"
+    );
+    for extra in [Mods::CTRL, Mods::SHIFT, Mods::ALT] {
+        let mut ev = KeyEvent::from(Key::Enter);
+        ev.mods = Mods {
+            logo: true,
+            ..Mods::CMD | extra
+        };
+        w.rt.key(ev);
+        w.rt.frame(FRAME);
+        assert!(w.rt.state.wording.is_some());
+    }
+    let expected = w.rt.state.wording.as_ref().unwrap().text.text.clone();
+    let mut ev = KeyEvent::from(Key::Enter);
+    ev.mods = Mods {
+        logo: true,
+        ..Mods::CMD
+    };
+    w.rt.key(ev);
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.wording.is_none());
+    assert_eq!(words(&w).title.as_deref(), Some(expected.as_str()));
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.shortcut('z');
+    assert!(words(&w).title.is_none());
+    w.act("redo");
+    drop(w);
+    let w = file.open();
+    assert_eq!(words(&w).title.as_deref(), Some(expected.as_str()));
+}
+
 fn tx1_dictionary(text: &str) -> Vec<(usize, usize)> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();

@@ -16,6 +16,9 @@ const STARS: u8 = 5;
 const MAX_CHOICES: usize = 100;
 
 /// The choices of a menu, one a line.
+/// Empties a cell with choices. None of them can be this one, since they are divided by it.
+const NONE: &str = "\n";
+
 fn choices(own: Pattern) -> impl Iterator<Item = &'static str> {
     own.text().split('\n').filter(|choice| !choice.is_empty())
 }
@@ -178,10 +181,10 @@ impl Canvas {
         });
         let menu = menu
             .separator()
-            .item(PopupItem::new("", "None").checked(now.is_empty()));
+            .item(PopupItem::new(NONE, "None").checked(now.is_empty()));
         tx.popup_menu(menu, key, move |s: &mut Canvas, choice, tx| {
             if let Some(choice) = choice {
-                s.set_control(i, at, choice, tx);
+                s.set_control(i, at, if choice == NONE { "" } else { choice }, tx);
             }
         });
     }

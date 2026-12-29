@@ -175,12 +175,14 @@ impl Table {
             let place = Rect::new(at(area.min)?, at(area.max)?);
             inside(rest, place).then_some(place)
         };
-        let own: Vec<_> = self.merges.touching(from).collect();
+        // A row chosen by its heading can have only a part of one, which isn't repeated.
+        let own = self.merges.touching(from);
+        let own: Vec<_> = own.filter(|area| inside(from, *area)).collect();
         let times = 1..=length.div_ceil(step);
         let new: Vec<_> = times
             .flat_map(|n| own.iter().filter_map(move |area| again(*area, n)))
             .collect();
-        let mut merges = self.merges.replaced(block, &new)?;
+        let mut merges = self.replacing(&self.merges, block, &new)?;
         if own.is_empty() && step == 1 {
             merges = self.merges.clone();
         }

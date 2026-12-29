@@ -488,7 +488,9 @@ impl SavedProject {
                 .iter()
                 .filter(|(_, cell)| !merges::is_free(cell));
             let filled = filled.map(|(at, _)| *at);
-            let merges = Merges::sound(&t.merges, [t.cols, t.rows], filled);
+            let on = [sheet.header, t.header_col, t.footer];
+            let parts = merges::Parts::new(on, t.rows);
+            let merges = Merges::sound(&t.merges, [t.cols, t.rows], parts, filled);
             tables.push(Table {
                 id: t.id,
                 sheet_id: t.sheet_id,

@@ -175,6 +175,10 @@ impl Project {
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
         if count != 0 {
+            // Another row can take the place of the header.
+            let on = [table.sheet.header, header_col, footer];
+            let rows = if cols { table.rows } else { new_length as u32 };
+            table.keeps_parts(&[splice], on, rows)?;
             self.splice(splice);
         }
         let table = &mut self.tables[self.active.0];

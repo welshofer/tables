@@ -134,6 +134,15 @@ fn merged(root: &xml::Element) -> Vec<Rect> {
 /// What a formula fills besides its own cell, as it was saved.
 type Filled = BTreeMap<Pos, (Rect, Vec<(Pos, Value)>)>;
 
+struct Worksheet {
+    table: Table,
+    caches: BTreeMap<Pos, Option<Value>>,
+    filled: Filled,
+    skipped: usize,
+    /// How many columns its merged titles go over.
+    wide: u32,
+}
+
 fn table(
     root: &xml::Element,
     name: &str,
@@ -141,7 +150,7 @@ fn table(
     styles: &[Style],
     strings: &[String],
     later: bool,
-) -> Read<(Table, BTreeMap<Pos, Option<Value>>, Filled, usize)> {
+) -> Read<Worksheet> {
     let mut t = Table::new(name, Sheet::default());
     t.sheet.header = false;
     let mut cells = vec![];
@@ -184,7 +193,7 @@ fn table(
             }
         }
     }
-    let (mut cols, mut rows, mut skipped) = (0, 0, 0);
+    let (mut cols, mut rows, mut wide, mut skipped) = (0, 0, 0, 0);
     let (mut seen, mut caches) = (BTreeSet::new(), BTreeMap::new());
     let (mut filled, mut values) = (Filled::new(), BTreeMap::new());
     let fills = cells.iter().any(|(_, cell)| {
@@ -284,7 +293,7 @@ fn table(
     {
         // A title over all of a sheet isn't wider than what is under it.
         if area.max.col <= most.col && area.max.row <= most.row {
-            (cols, rows) = (cols.max(area.max.col + 1), rows.max(area.max.row + 1));
+            (wide, rows) = (wide.max(area.max.col + 1), rows.max(area.max.row + 1));
         }
     }
     (t.cols, t.rows) = (cols.max(1), rows.max(1));
@@ -314,7 +323,13 @@ fn table(
             }
         }
     }
-    Ok((t, caches, filled, skipped))
+    Ok(Worksheet {
+        table: t,
+        caches,
+        filled,
+        skipped,
+        wide,
+    })
 }
 
 pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
@@ -387,7 +402,8 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
     let later = book
         .first("workbookPr")
         .is_some_and(|e| yes(e.attr("date1904")));
-    let (mut tables, mut caches, mut fills, mut skipped) = (vec![], vec![], vec![], 0);
+    let (mut tables, mut caches, mut skipped) = (vec![], vec![], 0);
+    let (mut fills, mut wides) = (vec![], vec![]);
     let mut targets = BTreeSet::new();
     for (s, (_, name)) in sheets.iter().zip(&titles) {
         let id = s
@@ -404,12 +420,13 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             return Err("This workbook contains a sheet that isn’t a table.");
         }
         let root = part(&parts, path, "worksheet")?;
-        let (mut t, cached, filled, n) = table(&root, name, &titles, &styles, &strings, later)?;
-        t.tint = Table::tint_for(tables.len());
-        tables.push(t);
-        caches.push(cached);
-        fills.push(filled);
-        skipped += n;
+        let mut sheet = table(&root, name, &titles, &styles, &strings, later)?;
+        sheet.table.tint = Table::tint_for(tables.len());
+        tables.push(sheet.table);
+        caches.push(sheet.caches);
+        fills.push(sheet.filled);
+        wides.push(sheet.wide);
+        skipped += sheet.skipped;
     }
     let refs: Vec<_> = tables
         .iter()
@@ -433,6 +450,14 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         }
         if r.reference.start.row.is_some() && max.row < layout::MAX_TABLE_ROWS {
             t.rows = t.rows.max(max.row + 1);
+        }
+    }
+    // Titles go as far as their merged cells, unless that would leave no room for the data.
+    let wides = tables.iter().zip(wides).map(|(t, wide)| t.cols.max(wide));
+    let wides: Vec<_> = wides.collect();
+    if wides.iter().sum::<u32>() <= crate::engine::refs::MAX_COLS {
+        for (t, wide) in tables.iter_mut().zip(wides) {
+            t.cols = wide;
         }
     }
     if tables.iter().map(|t| t.cols).sum::<u32>() > crate::engine::refs::MAX_COLS {

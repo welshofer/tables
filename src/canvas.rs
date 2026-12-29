@@ -166,8 +166,8 @@ struct Table {
     hidden_cols: BTreeSet<u32>,
     /// Cells that are one.
     merges: merges::Merges,
-    /// Those that just came apart, until someone hears about it.
-    apart: Vec<Rect>,
+    /// Those that just came apart and why, until someone hears about it.
+    apart: Vec<(Rect, &'static str)>,
     /// Rows that wrapped text makes higher, worked out again with every change.
     fitted: BTreeMap<u32, f32>,
     /// What it summarizes, if it is a pivot table, and whether that can't be shown right now.
@@ -475,6 +475,7 @@ struct Project {
     /// What of these came from the headings.
     headed: Option<((usize, Pos), Option<Pos>)>,
     grown: std::cell::RefCell<Option<merges::Grown>>,
+    stand: std::cell::RefCell<Option<merges::Stand>>,
     // Empty when working with cells. Otherwise these are whole tables.
     selected: Vec<usize>,
     charts: Vec<charts::Chart>,
@@ -516,6 +517,7 @@ impl Project {
             far: None,
             headed: None,
             grown: Default::default(),
+            stand: Default::default(),
             selected: vec![],
             charts: vec![],
             chart: None,

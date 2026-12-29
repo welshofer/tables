@@ -110,7 +110,7 @@ pub(super) fn fitted(table: &Table, shown: impl Fn(Pos) -> String) -> BTreeMap<u
     for (&at, cell) in table.sheet.cells() {
         let wraps = cell.style.wrap || cell.input.contains('\n');
         let large = cell.style.points() > TEXT_SIZE && !cell.input.is_empty();
-        if !(wraps || large) || at.row >= table.rows {
+        if !(wraps || large) || at.row >= table.rows || table.is_covered(at) {
             continue;
         }
         // A cell over several rows takes the room that they have.

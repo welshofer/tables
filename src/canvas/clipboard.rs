@@ -85,6 +85,8 @@ pub(super) struct Clipboard {
     rows: Vec<u32>,
     // A formula may recalculate before Paste Values is requested.
     cells: Vec<(Cell, Value)>,
+    /// Where each of them is from. What a partly hidden merged cell shows is in its first cell.
+    from: Vec<Pos>,
     /// By their places in the lists.
     merges: Vec<Rect>,
     cut: bool,
@@ -149,12 +151,14 @@ impl Clipboard {
             cols: vec![self.cols[0]],
             rows: vec![self.rows[0]],
             cells: vec![self.cells[0].clone()],
+            from: vec![self.from[0]],
             merges: vec![],
             ..*self
         }
     }
 
-    /// The merged cells of a table once this is in it. A single cell leaves them as they are.
+    /// The merged cells of a table once this is in it. A single cell leaves them as they are. The
+    /// table already has the rows that it gets above its footer.
     fn merges_in(
         &self,
         table: &Table,
@@ -184,7 +188,7 @@ impl Clipboard {
                 return Err(COVERS);
             }
         }
-        merges.replaced(block, &new)
+        table.replacing(&merges, block, &new)
     }
 
     /// Where the merged cells of a cut were. They have no gaps.
@@ -353,17 +357,19 @@ impl Clipboard {
     }
 
     fn prepare(&self, p: &Project, to: (usize, Pos), copy: bool) -> Prepared {
-        let (i, mut at) = to;
+        let (i, at) = to;
         let t = &p.tables[i];
-        if self.cells.len() == 1 {
-            at = t.holder(at);
-        }
         if t.pivot.is_some() || t.filter.is_some() {
             return Err("Choose an editable table without a filter for these cells.");
         }
         let limit = MAX_TABLE_COLS.min(t.cols + p.free_columns());
-        let cols = t.landing(at.col, limit, self.cols.len(), true);
-        let rows = t.landing(at.row, MAX_TABLE_ROWS, self.rows.len(), false);
+        let mut cols = t.landing(at.col, limit, self.cols.len(), true);
+        let mut rows = t.landing(at.row, MAX_TABLE_ROWS, self.rows.len(), false);
+        if self.cells.len() == 1 && !t.area(at).is_single() {
+            // One cell goes into the first of a merged one, whether that shows or not.
+            let first = t.holder(at);
+            (cols, rows) = (vec![first.col], vec![first.row]);
+        }
         if cols.len() != self.cols.len() || rows.len() != self.rows.len() {
             return Err("The pasted cells would exceed the table size limit.");
         }
@@ -382,18 +388,10 @@ impl Clipboard {
         }
         let qualifier =
             (!copy && self.table != i).then(|| names::qualifier(&p.tables[self.table].name));
-        let single = (self.cells.len() == 1).then(|| spots(t, axes));
-        let spots = single.unwrap_or_default();
         let to = &mut draft.tables[i];
-        let sheet = &mut to.sheet;
-        self.write(
-            sheet,
-            axes,
-            &spots,
-            !copy,
-            qualifier.as_deref(),
-            Paste::Cells,
-        );
+        let (sheet, spots) = (&mut to.sheet, Spots::new());
+        let qualifier = qualifier.as_deref();
+        self.write(sheet, axes, &spots, !copy, qualifier, Paste::Cells);
         to.adopt(merges, axes);
         draft.tables[i].after_entry(blank, |at| {
             cols.binary_search(&at.col).is_ok() && rows.binary_search(&at.row).is_ok()
@@ -456,7 +454,8 @@ impl Clipboard {
                     Paste::Transposed => (across % self.rows.len(), index % w),
                     _ => (index % self.rows.len(), across % w),
                 };
-                let (cell, value) = &self.cells[source * w + col];
+                let n = source * w + col;
+                let (cell, value) = &self.cells[n];
                 if kind == Paste::Formats {
                     let mut kept = sheet.cell(p).cloned().unwrap_or_default();
                     if kept.style.format == Format::Text
@@ -482,8 +481,8 @@ impl Clipboard {
                 let mut cell = cell.clone();
                 crate::engine::borders::stamp(&mut cell.style, border_order, border_first);
                 if cell.is_formula() && !moving {
-                    let dc = i64::from(p.col) - i64::from(self.cols[col]);
-                    let dr = i64::from(p.row) - i64::from(self.rows[source]);
+                    let dc = i64::from(p.col) - i64::from(self.from[n].col);
+                    let dr = i64::from(p.row) - i64::from(self.from[n].row);
                     cell.input = names::shifted(&cell.input, dc, dr).into();
                 } else if cell.is_formula()
                     && let Some(name) = qualifier
@@ -562,6 +561,7 @@ impl Canvas {
             project: self.current,
             table,
             source: (project.id, t.id),
+            from: positions(&cols, &rows).collect(),
             cols,
             rows,
             cells,
@@ -712,21 +712,21 @@ impl Canvas {
         if rows.is_empty() || cols.is_empty() {
             return None;
         }
+        // Cells under a merged one have nothing but how they look.
+        let from = positions(&cols, &rows).map(|p| source.seen_at(p).unwrap_or(p));
+        let from: Vec<_> = from.collect();
+        let cell = |p: &Pos| {
+            let cell = source.sheet.cell(*p).cloned().unwrap_or_default();
+            (cell, project.results.value(table, *p))
+        };
         Some(Clipboard {
             text,
             blank_copy: None,
             project: self.current,
             table,
             source: (project.id, source.id),
-            cells: positions(&cols, &rows)
-                .map(|p| match source.seen_at(p) {
-                    Some(p) => (
-                        source.sheet.cell(p).cloned().unwrap_or_default(),
-                        project.results.value(table, p),
-                    ),
-                    None => (Cell::default(), Value::Empty),
-                })
-                .collect(),
+            cells: from.iter().map(cell).collect(),
+            from,
             merges: source.merged_in([&cols, &rows]),
             cols,
             rows,
@@ -757,6 +757,9 @@ impl Canvas {
         let sheet = &mut table.sheet;
         clip.write(sheet, block, &Spots::new(), false, None, Paste::Cells);
         table.adopt(clip.merges.iter().copied().collect(), block);
+        // A footer by itself is an ordinary row, where a merged cell can't begin in the header.
+        let parts = table.parts(0);
+        table.header_col &= table.merges.iter().all(|area| parts.keep(area));
         if let Some(closing) = source.closing_row()
             && let Ok(row) = clip.rows.binary_search(&closing)
         {
@@ -1122,27 +1125,29 @@ impl Canvas {
         // Adding rows would change the formulas about to be moved.
         let moving = clip.is_some_and(|c| c.cut && c.project == self.current);
         let from_here = moving && !values_only && !formats_only && clip.unwrap().table == i;
-        let merges = |table: &Table, block: Block<'_>| match clip {
-            Some(c) => c.merges_in(table, from_here, block, kind),
-            None if single => Ok(table.merges.clone()),
-            None => table.merges.replaced(block, &[]),
-        };
-        let ready = dest_rows.partition_point(|&r| !adds || r < footer);
-        if let Err(message) = merges(target, [&dest_cols, &dest_rows[..ready]]) {
-            self.refuse(message, tx);
+        if adds && (moving || target.rows + over > MAX_TABLE_ROWS) {
+            self.refuse(
+                "There isn’t enough room above the footer. Add rows first.",
+                tx,
+            );
             return;
         }
+        // Where everything goes is known before the first change, so refusing changes nothing.
+        let longer = adds.then(|| target.with_rows(over));
+        let table = longer.as_ref().unwrap_or(target);
         if adds {
-            if moving || target.rows + over > MAX_TABLE_ROWS {
-                self.refuse(
-                    "There isn’t enough room above the footer. Add rows first.",
-                    tx,
-                );
-                return;
-            }
-            project.add_rows(i, over);
-            dest_rows = project.tables[i].landing(at.row, MAX_TABLE_ROWS, h, false);
+            dest_rows = table.landing(at.row, MAX_TABLE_ROWS, h, false);
         }
+        let block = [&dest_cols[..], &dest_rows[..]];
+        let merges = match clip {
+            Some(c) => c.merges_in(table, from_here, block, kind),
+            None if single => Ok(table.merges.clone()),
+            None => table.replacing(&table.merges, block, &[]),
+        };
+        let merges = match merges {
+            Ok(merges) => merges,
+            Err(message) => return self.refuse(message, tx),
+        };
         let at = Pos::new(dest_cols[0], dest_rows[0]);
         let last = Pos::new(*dest_cols.last().unwrap(), *dest_rows.last().unwrap());
         let dst = Rect::new(at, last);
@@ -1154,16 +1159,14 @@ impl Canvas {
             self.refuse(CUT_CHANGED, tx);
             return;
         }
+        if adds {
+            project.add_rows(i, over);
+        }
         project.grow(i, dst.max.col + 1, dst.max.row + 1);
         let blank = if formats_only {
             vec![]
         } else {
             project.tables[i].before_entry(dest_rows.iter().copied())
-        };
-        let block = [&dest_cols[..], &dest_rows[..]];
-        let merges = match merges(&project.tables[i], block) {
-            Ok(merges) => merges,
-            Err(message) => return self.refuse(message, tx),
         };
         let spots = match single {
             true => spots(&project.tables[i], block),

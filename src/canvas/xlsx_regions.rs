@@ -39,9 +39,14 @@ fn regions(p: &Project, i: usize) -> Vec<Rect> {
             !c.input.is_empty() || style != Style::default()
         })
         .flat_map(|(&at, c)| {
-            // Also what a formula fills.
+            // All of a merged cell belongs together, whether its other cells have something or
+            // not, and so does all that a formula fills.
+            let cell = match t.is_covered(at) {
+                true => Rect::cell(at),
+                false => t.area(at),
+            };
             let filled = c.is_formula().then(|| p.results.area(i, at).iter());
-            t.area(at).iter().chain(filled.into_iter().flatten())
+            cell.iter().chain(filled.into_iter().flatten())
         })
         .collect();
     if cells.is_empty() {
@@ -205,10 +210,12 @@ pub(super) fn split(p: Project) -> Project {
                 t.heights.insert(row - a.range.min.row, h);
             }
         }
-        t.merges = source.merges.map(|area| {
-            let there = |p: Pos| Pos::new(p.col - a.range.min.col, p.row - a.range.min.row);
-            inside(a.range, area).then(|| Rect::new(there(area.min), there(area.max)))
-        });
+        let there = |p: Pos| Pos::new(p.col - a.range.min.col, p.row - a.range.min.row);
+        let areas = source.merges.touching(a.range);
+        let areas = areas.filter(|area| inside(a.range, *area));
+        t.merges = areas
+            .map(|area| Rect::new(there(area.min), there(area.max)))
+            .collect();
         t.keep_some();
         tables.push(t);
     }

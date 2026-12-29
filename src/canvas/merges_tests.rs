@@ -60,13 +60,16 @@ fn cells_become_one_with_all_their_text_and_come_apart_again() {
     let mut w = file.open();
     w.mark(0, "A2:B3");
     w.run("bold");
+    w.mark(0, "B3");
+    w.rt.update(|s, tx| s.restyle(|style| style.fill = Some(Tint::Blue), tx));
     w.mark(0, "A2:B3");
     w.choose("merge-cells");
     assert_eq!(w.said(), "Merged A2:B3. The texts of 4 cells were joined.");
     assert_eq!(w.typed(0, "A2"), "Online $4,800.00\nRetail $3,200.00");
     assert!(w.table(0).sheet.style(pos("A2")).bold);
     for at in ["B2", "A3", "B3"] {
-        assert!(w.table(0).sheet.cell(pos(at)).is_none(), "{at} is empty");
+        let cell = w.table(0).sheet.cell(pos(at));
+        assert!(cell.is_none_or(merges::is_free), "{at} is empty");
     }
     // What reads the cells sees blanks, but for the first.
     assert_eq!(w.showing(0, "B6"), "$4,000.00");
@@ -89,11 +92,19 @@ fn cells_become_one_with_all_their_text_and_come_apart_again() {
     let mut w = file.open();
     assert_eq!(w.merged(0), "A2:B3");
     w.mark(0, "A2");
+    w.run("italic");
     w.choose("unmerge-cells");
     assert_eq!(w.said(), "Unmerged A2:B3. Its content is in A2.");
     assert_eq!((w.merged(0), w.selection()), ("".into(), "A2:B3".into()));
     assert_eq!(w.typed(0, "A2"), "Online $4,800.00\nRetail $3,200.00");
-    assert!(w.typed(0, "B3").is_empty() && w.table(0).sheet.style(pos("B3")).bold);
+    // The others look as they did, with what someone changed since.
+    let looks = ["A2", "B2", "B3"].map(|at| {
+        let look = w.table(0).sheet.style(pos(at));
+        (look.bold, look.italic, look.fill)
+    });
+    let blue = Some(Tint::Blue);
+    assert_eq!(looks, [None, None, blue].map(|fill| (true, true, fill)));
+    assert_eq!(w.typed(0, "B3"), "");
     w.shortcut('z');
     assert_eq!(w.merged(0), "A2:B3");
 }
@@ -475,6 +486,16 @@ fn filling_repeats_merged_cells_and_continues_what_they_say() {
         w.choose("unmerge-cells");
     }
     assert_eq!(w.reads(2, "C2 C3 D3"), "Q2||");
+    // A row has only the end of one, and doesn't repeat that.
+    w.merge(0, "A2:A3");
+    w.rt.click("table-0-row-2");
+    w.rt.frame(FRAME);
+    let (x, y) = w.at("table-0-fill");
+    w.drag((x, y), (x, y + 3.0 * 34.0));
+    assert_eq!(
+        (w.merged(0), w.typed(0, "B6")),
+        ("A2:A3".into(), "$3200".into())
+    );
 }
 
 #[test]
@@ -688,6 +709,221 @@ fn a_partly_hidden_merged_cell_still_shows_what_it_has() {
 }
 
 #[test]
+fn formulas_read_a_partly_hidden_merged_cell_by_its_first_cell() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    w.mark(2, "C5:C5");
+    w.keys("10\n");
+    w.mark(2, "D5:D5");
+    w.keys("=C5*2\n");
+    w.merge(2, "A2:B2");
+    w.menu("table-2-col-0", "hide-cols");
+    // What is dropped on it is in its first cell, which nobody sees.
+    w.mark(2, "C5:C5");
+    w.drag(w.at("table-2-move-cells-left"), w.at("table-2-A2"));
+    assert_eq!(w.rt.state.notice, None);
+    assert_eq!(w.reads(2, "A2 B2 C5 D5"), "10|||=A2*2");
+    assert_eq!(w.showing(2, "D5"), "20");
+    // A copy is as far from there as its formula is.
+    w.run("show-cols");
+    w.mark(2, "B3:B3");
+    w.keys("=A3*2\n");
+    w.merge(2, "B3:B4");
+    w.menu("table-2-row-2", "hide-rows");
+    w.mark(2, "B3:B3");
+    w.shortcut('c');
+    w.mark(2, "C6:C6");
+    w.shortcut('v');
+    assert_eq!(w.typed(2, "C6"), "=B6*2");
+}
+
+#[test]
+fn keys_go_on_from_the_part_of_a_merged_cell_that_shows() {
+    let mut w = Window::open();
+    let at = |w: &Window| w.rt.state.project().active.1.to_string();
+    w.merge(0, "A1:D1");
+    w.menu("table-0-col-0", "hide-cols");
+    w.rt.click("table-0-A1");
+    w.press(Key::Down);
+    assert_eq!(at(&w), "B2");
+    w.rt.frame(1.0);
+    w.rt.click("table-0-A1");
+    w.keys("Title\n5\n");
+    let read = w.reads(0, "A1 A2 B2");
+    assert_eq!((read.as_str(), at(&w)), ("Title|Online|5", "B3".into()));
+    w.run("show-cols");
+    // The same across, where a filter leaves only the second of its rows.
+    w.merge(0, "A2:A3");
+    w.menu("table-0-col-1", "filter:1:2");
+    assert!(!w.table(0).row_visible(1) && w.table(0).row_visible(2));
+    for key in [Key::Right, Key::Tab] {
+        w.rt.frame(1.0);
+        w.rt.click("table-0-A2");
+        w.press(key.clone());
+        assert_eq!(at(&w), "B3", "{key:?}");
+    }
+    // Once it comes apart, the filter hides the cell with its content.
+    w.rt.frame(1.0);
+    w.rt.click("table-0-A2");
+    w.choose("unmerge-cells");
+    assert_eq!((w.merged(0), at(&w)), ("A1:D1".into(), "A1".into()));
+}
+
+#[test]
+fn a_column_without_a_cell_of_its_own_is_looked_through_only_once() {
+    let mut w = Window::open();
+    let both = |row| Rect::new(Pos::new(2, row), Pos::new(3, row));
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].rows = 300;
+        (0..300).for_each(|row| p.tables[0].merge(both(row)));
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-col-3");
+    w.rt.frame(FRAME);
+    let before = merges::WALKS.get();
+    for _ in 0..3 {
+        w.rt.state.menu_items();
+        w.rt.frame(FRAME);
+    }
+    let walks = merges::WALKS.get() - before;
+    assert!(walks < 3, "{walks}");
+    // It is another one as soon as there is one, or as that is hidden.
+    let stands = |w: &Window| w.rt.state.project().cell().to_string();
+    assert_eq!(stands(&w), "C1");
+    for (row, hidden, now) in [(40, false, "D41"), (30, false, "D31"), (30, true, "D41")] {
+        w.rt.update(|s, _| {
+            let t = &mut s.project_mut().tables[0];
+            match hidden {
+                true => _ = t.hidden_rows.insert(row),
+                false => t.unmerge(&[both(row)]),
+            }
+        });
+        assert_eq!(stands(&w), now);
+    }
+}
+
+#[test]
+fn filled_and_pasted_cells_are_not_merged_across_a_header_or_footer() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    w.mark(2, "B3:B3");
+    w.keys("Q1\n");
+    w.run("footer");
+    w.merge(2, "B3:B4");
+    let refused = |w: &mut Window| {
+        assert_eq!(w.rt.state.notice.take(), Some(merges::MIXED));
+        assert_eq!((w.merged(2), w.table(2).rows), ("B3:B4".into(), 6));
+        w.rt.frame(1.0);
+    };
+    let (x, y) = w.at("table-2-fill");
+    w.drag((x, y), (x, y + 2.0 * 34.0));
+    refused(&mut w);
+    w.mark(2, "B3:B3");
+    w.shortcut('c');
+    w.mark(2, "C1:C1");
+    w.shortcut('v');
+    refused(&mut w);
+    w.rt.click("table-2-B3");
+    let to = w.at("table-2-C1");
+    w.drag(w.at("table-2-move-cells-top"), to);
+    refused(&mut w);
+    // Above the footer there will be room for it.
+    w.mark(2, "C5:C5");
+    w.shortcut('v');
+    assert_eq!((w.rt.state.notice, w.table(2).rows), (None, 7));
+    assert_eq!(w.merged(2), "B3:B4 C5:C6");
+    // What begins in the footer makes another row the footer.
+    w.mark(2, "D7:D7");
+    let before = w.table(2).clone();
+    w.shortcut('v');
+    assert_eq!(w.rt.state.notice.take(), Some(merges::MIXED));
+    assert!(w.table(2).same(&before));
+    // A block without any row is none.
+    assert!(before.replacing(&before.merges, [&[1], &[]], &[]) == Ok(before.merges.clone()));
+}
+
+#[test]
+fn a_refused_paste_changes_nothing() {
+    let mut w = Window::open();
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    w.run("footer");
+    w.merge(2, "B2:B3");
+    w.shortcut('c');
+    // Its second row would go below this one, into a new row above the footer.
+    w.menu("table-2-row-4", "hide-rows");
+    w.mark(2, "C4:C4");
+    let before = w.table(2).clone();
+    w.shortcut('v');
+    let why = w.rt.state.notice.take().unwrap();
+    assert!(why.starts_with("Show what is hidden"), "{why}");
+    assert!(w.table(2).same(&before));
+}
+
+#[test]
+fn nothing_leaves_a_merged_cell_partly_in_a_header_or_footer() {
+    let mut w = Window::open();
+    let refused = |w: &mut Window, i: usize, merged: &str, what: &str| {
+        assert_eq!(w.rt.state.notice.take(), Some(merges::HALF), "{what}");
+        assert_eq!(w.merged(i), merged, "{what}");
+        w.rt.frame(1.0);
+    };
+    w.mark(0, "A1:A1");
+    w.run("header-col");
+    w.merge(0, "A1:B1");
+    w.run("header");
+    refused(&mut w, 0, "A1:B1", "a body cell again");
+    w.menu("table-0-row-0", "row-above");
+    refused(&mut w, 0, "A1:B1", "below a new header");
+    w.mark(0, "C2:C2");
+    w.run("footer");
+    w.merge(0, "A6:B6");
+    w.run("footer");
+    refused(&mut w, 0, "A1:B1 A6:B6", "no footer any more");
+    w.merge(0, "C2:C3");
+    w.menu("table-0-row-0", "delete-rows");
+    refused(&mut w, 0, "A1:B1 A6:B6 C2:C3", "in place of the header");
+    w.mark(0, "D6:D6");
+    w.rt.update(|s, tx| s.paste("1\n2", tx));
+    refused(&mut w, 0, "A1:B1 A6:B6 C2:C3", "above a new footer");
+    let t = w.table(0);
+    assert!(t.sheet.header && t.header_col && t.footer && t.rows == 6);
+    // By itself, a footer is a row like any other.
+    w.mark(0, "A6:B6");
+    w.run("table-from-selection");
+    let t = w.table(2);
+    assert_eq!((w.merged(2).as_str(), t.rows), ("A1:B1", 1));
+    assert!(!t.header_col && !t.sheet.header);
+    w.shortcut('z');
+
+    // The switches in the inspector are the same.
+    w.rt.click("add-table");
+    w.rt.frame(FRAME);
+    w.run("header-col");
+    w.merge(2, "A1:C1");
+    w.run("transpose-table");
+    refused(&mut w, 2, "A1:C1", "on its side");
+    w.rt.click("table-2-title");
+    w.run("inspector");
+    w.reveal_control("table-header");
+    w.rt.click("table-header");
+    refused(&mut w, 2, "A1:C1", "in the inspector");
+    assert!(w.table(2).sheet.header && w.table(2).header_col);
+    // An empty one gives way when the table gets smaller, and stays above the footer.
+    w.mark(2, "C2:C2");
+    w.run("footer");
+    w.merge(2, "B3:C5");
+    let (x, y) = w.at("table-2-resize");
+    w.drag((x, y), (x, y - 34.0));
+    let now = (w.table(2).rows, w.merged(2));
+    assert_eq!(now, (5, "A1:C1 B3:C4".into()));
+}
+
+#[test]
 fn a_library_opens_without_merged_cells_that_nobody_could_have_made() {
     use serde_json::{Value, json};
     let file = persistence_tests::Workspace::new();
@@ -699,13 +935,15 @@ fn a_library_opens_without_merged_cells_that_nobody_could_have_made() {
     let mut data: Value = serde_json::from_slice(&bytes).unwrap();
     let good = data["projects"][0]["tables"][0]["merges"].clone();
     assert_eq!(good, json!([[0, 1, 0, 2]]));
-    // One cell, over another, beyond the table, over something that would be hidden, and no area.
+    // One cell, over another, beyond the table, over something that would be hidden, across the
+    // header, and no area.
     data["projects"][0]["tables"][0]["merges"] = json!([
         [0, 1, 0, 2],
         [3, 3, 3, 3],
         [0, 2, 0, 3],
         [3, 4, 4, 5],
         [1, 3, 2, 3],
+        [1, 0, 1, 1],
         "bad"
     ]);
     let w = persistence_tests::repaired(&file, data, "merged cells");
@@ -713,6 +951,59 @@ fn a_library_opens_without_merged_cells_that_nobody_could_have_made() {
         (w.merged(0), w.typed(0, "C4")),
         ("A2:A3".into(), "$1100".into())
     );
+}
+
+#[test]
+fn many_merged_cells_open_without_going_through_all_of_them_for_each() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.rows = 400;
+        for row in 6..400 {
+            t.sheet.enter(Pos::new(0, row), "Both");
+            t.merge(Rect::new(Pos::new(0, row), Pos::new(1, row)));
+        }
+        p.recalculate();
+    });
+    let (bytes, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+    let before = merges::WALKS.get();
+    let (read, _) = xlsx_read::read(&bytes, "Many").unwrap();
+    let walks = merges::WALKS.get() - before;
+    assert_eq!(read.tables[0].merges.iter().count(), 394);
+    assert!(walks < 60, "{walks}");
+}
+
+#[test]
+fn titles_wider_than_their_data_do_not_keep_a_workbook_from_opening() {
+    let days = |count: usize| {
+        let mut w = Window::open();
+        w.rt.update(|s, _| {
+            let day = |n| {
+                let mut t = Table::new(&format!("Day {n}"), Default::default());
+                (t.cols, t.rows) = (8, 2);
+                t.sheet.enter(pos("A1"), "All of the day");
+                t.sheet.enter(pos("H2"), "7");
+                t
+            };
+            *s.project_mut() = Project::new("Month".into(), (0..count).map(day).collect());
+        });
+        let (bytes, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+        let parts = files_tests::excel_parts(&bytes).into_iter();
+        let parts = parts.map(|(name, text)| {
+            let title = "</sheetData><mergeCells><mergeCell ref=\"A1:Z1\"/></mergeCells>";
+            (name, text.replace("</sheetData>", title))
+        });
+        let bytes = xlsx::zip(parts.collect()).unwrap();
+        let (read, _) = xlsx_read::read(&bytes, "Month").unwrap();
+        let sizes = read.tables.iter().map(|t| {
+            let title = t.merges.iter().next().unwrap();
+            (t.cols, title.to_string())
+        });
+        sizes.collect::<Vec<_>>()
+    };
+    assert_eq!(days(2), vec![(26, "A1:Z1".to_owned()); 2]);
+    assert_eq!(days(31), vec![(8, "A1:H1".to_owned()); 31]);
 }
 
 #[test]
@@ -934,6 +1225,27 @@ fn a_page_shows_a_merged_cell_once_and_breaks_before_it() {
         .flat_map(|page| page["body"].as_array().unwrap());
     let groups = all.filter(|op| op["text"].as_str().unwrap().starts_with("Group"));
     assert_eq!(groups.count(), 15);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_merged_cell_higher_than_a_page_goes_on_over_the_next() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.rows = 80;
+        t.sheet.enter(pos("A7"), "Long");
+        t.merge(area("A7:A80"));
+        p.recalculate();
+    });
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    let pages = plan["pages"].as_array().unwrap();
+    assert!(pages.len() > 1);
+    for page in pages {
+        let body = page["body"].as_array().unwrap();
+        assert_eq!(body.iter().filter(|op| op["text"] == "Long").count(), 1);
+    }
 }
 
 #[cfg(unix)]

@@ -289,7 +289,7 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         let place = [tx + view::GUTTER + t.x(col), 0.0, t.width(col), h];
                         let before = [left.replace(col), above];
                         let at = Pos::new(col, row);
-                        let Some(drawn) = t.drawn(at, before, [0, 0], place, 0) else {
+                        let Some(drawn) = t.drawn(at, before, [0, 0], place) else {
                             continue;
                         };
                         let (at, [cx, top, w, h]) = (drawn.at, drawn.place());

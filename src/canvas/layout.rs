@@ -764,7 +764,7 @@ impl Canvas {
         let row_changed = t.rows != size.1;
         (t.cols, t.rows) = size;
         if let Some(before) = &self.put_away.2 {
-            t.merges = before.merges.clipped(t.cols, t.rows);
+            t.cut_merges(&before.merges);
         }
         t.keep_some();
         if d.phase == Phase::Up {

@@ -92,7 +92,10 @@ impl Draft {
     fn merged(&self) -> bool {
         let areas = self.before.merges.iter().filter(|area| area.rows() > 1);
         let mut rows = areas.map(|area| area.min.row..=area.max.row);
-        rows.any(|rows| self.rows.iter().any(|row| rows.contains(row)))
+        rows.any(|rows| {
+            let next = self.rows.partition_point(|row| row < rows.start());
+            self.rows.get(next).is_some_and(|row| rows.contains(row))
+        })
     }
 
     fn refresh(&mut self) {

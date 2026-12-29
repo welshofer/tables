@@ -4,7 +4,7 @@ use crate::canvas::merges;
 pub(super) fn tool() -> Json {
     mcp::tool(
         "merge_cells",
-        "Make one cell of adjacent cells, or take merged cells apart, as one undo step. The merged cell has the look of the top left one. If only one cell has something in it, that stays with its format, also a formula. Otherwise what the cells show is joined as text. Unmerging leaves the content in the top left cell. Header, footer and body cells can’t be merged with each other, nor whole rows or columns.",
+        "Make one cell of adjacent cells, or take merged cells apart, as one undo step. The merged cell has the look of the top left one. If only one cell has something in it, that stays with its format, also a formula. Otherwise what the cells show is joined as text. Unmerging leaves the content in the top left cell, and the others look as before. Header, footer and body cells can’t be merged with each other, nor whole rows or columns.",
         false,
         &["table", "range"],
         json!({

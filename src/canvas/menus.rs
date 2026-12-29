@@ -1567,7 +1567,8 @@ impl Canvas {
         let tables = self.styled_tables().to_vec();
         let p = self.project_mut();
         let on = tables.iter().all(|&i| get(&p.tables[i]));
-        if !on && tables.iter().any(|&i| p.tables[i].header_cuts(id)) {
+        let cut = |i: &usize| p.tables[*i].is_cut_by(&[(id, !on)]);
+        if tables.iter().any(cut) {
             self.notice = Some(super::merges::HALF);
             return;
         }

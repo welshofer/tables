@@ -156,10 +156,15 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     let kept = command == "delete-rows" && selected(project, i, r, |p| p.whole_body(r));
     if changes_cells {
         selected(project, i, r, |p| {
+            let header = p.tables[i].sheet.header;
             if !cols && a.action == "delete" && names::same(&a.range, "header") {
                 p.tables[i].sheet.header = false;
             }
-            p.change_structure_range(command, r)
+            let done = p.change_structure_range(command, r);
+            if done.is_err() {
+                p.tables[i].sheet.header = header;
+            }
+            done
         })
         .map_err(String::from)?;
     } else if a.action == "hide" {
@@ -251,16 +256,18 @@ pub(in crate::canvas) fn delete(
         });
         let edits = edits.filter_map(Result::transpose);
         let edits = edits.collect::<Result<Vec<_>, _>>()?;
+        let t = &p.tables[i];
+        let [first, last] = [0, length - 1].map(|n| !gone.contains(&n));
+        let on = match cols {
+            true => [t.sheet.header, t.header_col && first, t.footer],
+            false => [t.sheet.header && first, t.header_col, t.footer && last],
+        };
+        let size = if cols { (left, t.rows) } else { (t.cols, left) };
+        t.keeps_parts(&edits, on, size.1)?;
         p.splice_all(&edits);
         let t = &mut p.tables[i];
-        if cols {
-            t.header_col &= !gone.contains(&0);
-            t.cols = left;
-        } else {
-            t.sheet.header &= !gone.contains(&0);
-            t.footer &= !gone.contains(&(length - 1));
-            t.rows = left;
-        }
+        [t.sheet.header, t.header_col, t.footer] = on;
+        (t.cols, t.rows) = size;
         p.far = None;
         p.recalculate();
         Ok(edits)

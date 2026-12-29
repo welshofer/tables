@@ -745,9 +745,23 @@ impl Table {
             if !self.visible(pos) {
                 continue;
             }
-            let mut cell = self.sheet.cell(pos).cloned().unwrap_or_default();
-            change(&mut cell.style, pos);
-            self.sheet.put(pos, cell);
+            for at in self.area(pos).iter() {
+                let mut cell = self.sheet.cell(at).cloned().unwrap_or_default();
+                let before = cell.style;
+                change(&mut cell.style, pos);
+                if at != pos {
+                    // It shows once the cells come apart. What they accept and the lines between
+                    // them are their own.
+                    cell.style = Style {
+                        format: before.format,
+                        decimals: before.decimals,
+                        control: before.control,
+                        borders: before.borders,
+                        ..cell.style
+                    };
+                }
+                self.sheet.put(at, cell);
+            }
         }
     }
 }

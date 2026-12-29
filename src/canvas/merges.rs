@@ -1,5 +1,6 @@
 //! Adjacent cells that are one, as in Numbers. The top left cell has the content and the look of
-//! all of them. The others stay empty, so a formula that reads them sees blanks.
+//! all of them. The others stay empty, so a formula that reads them sees blanks. They keep a look
+//! of their own for when they come apart, and for Google Sheets, where they never became one.
 
 use super::{Canvas, Project, Table, count, locks, names, pivot};
 use crate::engine::{
@@ -8,7 +9,7 @@ use crate::engine::{
     value::literal_text,
 };
 use rune::{El, Tx, el};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -17,18 +18,31 @@ pub(super) const PART: &str =
     "This would change only a part of a merged cell. Unmerge it first, or include all of it.";
 pub(super) const TORN: &str = "This would tear a merged cell apart. Unmerge it first.";
 pub(super) const HALF: &str =
-    "A merged cell would only partly be in this header. Unmerge it before turning on the header.";
+    "This would leave a merged cell partly in a header or footer. Unmerge it first.";
 const FEW: &str = "Select two or more adjacent cells to merge them.";
 const NONE: &str = "There is no merged cell in the selection.";
 pub(super) const WHOLE: &str =
     "Whole rows and columns can’t be merged. Select the cells themselves, not the headings.";
-const MIXED: &str =
+pub(super) const MIXED: &str =
     "Header cells, footer cells and body cells can’t be merged with each other. Select one kind.";
 const HIDDEN: &str = "Show the rows and columns between these cells before merging them.";
 const FILLED: &str =
     "An array formula fills some of these cells. Move it or delete it before merging them.";
+const HIDES: &str = "more than one of its cells has something in it now";
+const CUT: &str = "it would only partly be in a header or footer";
 const CIRCLE: &str =
     "The formula would move to the top left cell, which it reads. Change it before merging.";
+
+#[cfg(test)]
+thread_local! {
+    /// How often all of the areas, or all of the selected cells, were gone through.
+    pub(super) static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn walk() {
+    WALKS.with(|walks| walks.set(walks.get() + 1));
+}
 
 /// Areas that don't overlap. Each of their columns has an entry for its top, so the last one at or
 /// above a cell is the only one that can have the cell in it.
@@ -65,6 +79,8 @@ impl Merges {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = Rect> + '_ {
+        #[cfg(test)]
+        walk();
         let first = self.0.iter().filter(|(top, area)| **top == area.min);
         first.map(|(_, area)| *area)
     }
@@ -124,10 +140,12 @@ impl Merges {
     }
 
     /// Areas from a file, by their left, top, right and bottom. Those that nobody could have made
-    /// are left out: outside of their table, over each other, or with something under them.
+    /// are left out: outside of their table, over each other, partly in a header or footer, or with
+    /// something under them.
     pub(super) fn sound(
         saved: &[[u32; 4]],
         [cols, rows]: [u32; 2],
+        parts: Parts,
         filled: impl Iterator<Item = Pos>,
     ) -> Self {
         let areas = saved.iter().filter(|[left, top, right, bottom]| {
@@ -137,10 +155,11 @@ impl Merges {
             .map(|&[left, top, right, bottom]| {
                 Rect::new(Pos::new(left, top), Pos::new(right, bottom))
             })
+            .filter(|area| parts.keep(*area))
             .collect();
         let under = filled.filter_map(|at| all.at(at).filter(|area| area.min != at));
-        let bad: Vec<_> = under.collect();
-        all.retain(|area| !bad.contains(&area));
+        let bad: BTreeSet<_> = under.map(|area| area.min).collect();
+        all.retain(|area| !bad.contains(&area.min));
         all
     }
 
@@ -170,14 +189,81 @@ enum Part {
     Footer,
 }
 
-impl Table {
-    fn part(&self, at: Pos) -> Part {
+/// Which rows and columns of a table are its headers and its footer.
+#[derive(Clone, Copy)]
+pub(super) struct Parts {
+    header: bool,
+    header_col: bool,
+    footer: Option<u32>,
+}
+
+impl Parts {
+    pub(super) fn new([header, header_col, footer]: [bool; 3], rows: u32) -> Self {
+        Self {
+            header,
+            header_col,
+            footer: (footer && rows > 1).then(|| rows - 1),
+        }
+    }
+
+    fn of(self, at: Pos) -> Part {
         match at.row {
-            0 if self.sheet.header => Part::Header,
-            row if self.is_footer(row) => Part::Footer,
+            0 if self.header => Part::Header,
+            row if self.footer == Some(row) => Part::Footer,
             _ if self.header_col && at.col == 0 => Part::HeaderColumn,
             _ => Part::Body,
         }
+    }
+
+    /// Whether all of an area is of one kind.
+    pub(super) fn keep(self, area: Rect) -> bool {
+        self.of(area.min) == self.of(area.max)
+    }
+}
+
+impl Table {
+    /// Refuses edits if a merged cell would only partly be in a header or footer after them. The
+    /// table has these parts and so many rows then.
+    pub(super) fn keeps_parts(
+        &self,
+        edits: &[Splice],
+        on: [bool; 3],
+        rows: u32,
+    ) -> Result<(), &'static str> {
+        let parts = Parts::new(on, rows);
+        let moved = |area, edit: &Splice| super::charts::moved(area, *edit);
+        let cut = |area| {
+            let after = edits.iter().try_fold(area, moved);
+            after.is_some_and(|area| !parts.keep(area))
+        };
+        match self.merges.iter().any(cut) {
+            true => Err(HALF),
+            false => Ok(()),
+        }
+    }
+
+    /// The parts of this table, once it has at least so many rows.
+    pub(super) fn parts(&self, rows: u32) -> Parts {
+        let on = [self.sheet.header, self.header_col, self.footer];
+        Parts::new(on, self.rows.max(rows))
+    }
+
+    /// Whether a merged cell would only partly be in a header or footer once these are on or off.
+    pub(super) fn is_cut_by(&self, settings: &[(&str, bool)]) -> bool {
+        let mut parts = self.parts(0);
+        for &(id, on) in settings {
+            match id {
+                "header" => parts.header = on,
+                "header-col" => parts.header_col = on,
+                "footer" => {
+                    // It gets a row of its own if the last one isn't free.
+                    let more = u32::from(self.footer_growth(on) == Ok(true));
+                    parts.footer = on.then_some(self.rows - 1 + more);
+                }
+                _ => {}
+            }
+        }
+        !self.merges.iter().all(|area| parts.keep(area))
     }
 
     pub(super) fn area(&self, at: Pos) -> Rect {
@@ -229,9 +315,15 @@ impl Table {
         [width, height]
     }
 
-    /// Makes one cell of these, with what the first one has, the lines around the others and the
-    /// notes of all.
     pub(super) fn merge(&mut self, area: Rect) {
+        self.gather(area);
+        self.merges.clear(area);
+        self.merges.add(area);
+    }
+
+    /// Gives the first of these cells the lines around the others and the notes of all, and leaves
+    /// the others with nothing but their look.
+    pub(super) fn gather(&mut self, area: Rect) {
         let mut cell = self.sheet.cell(area.min).cloned().unwrap_or_default();
         let notes: Vec<_> = area.iter().filter_map(|at| self.sheet.note(at)).collect();
         cell.note = (!notes.is_empty()).then(|| notes.join("\n").into());
@@ -244,11 +336,9 @@ impl Table {
             cell.style.borders[side] = cell.style.borders[side].or(line);
         }
         for at in self.sheet.filled(area) {
-            self.sheet.put(at, Cell::default());
+            self.sheet.put(at, look(self.sheet.style(at)));
         }
         self.sheet.put(area.min, cell);
-        self.merges.clear(area);
-        self.merges.add(area);
     }
 
     /// Makes the merged cells of a file, but for those that hide something.
@@ -256,47 +346,56 @@ impl Table {
         let clipped = self.merges.clipped(self.cols, self.rows).saved();
         let filled = self.sheet.cells().iter().filter(|(_, cell)| !is_free(cell));
         let filled = filled.map(|(at, _)| *at);
-        self.merges = Merges::sound(&clipped, [self.cols, self.rows], filled);
-        for area in self.merges.iter().collect::<Vec<_>>() {
-            self.merge(area);
-        }
+        self.merges = Merges::sound(&clipped, [self.cols, self.rows], self.parts(0), filled);
     }
 
-    /// Takes a merged cell apart. Each of its cells looks like it, and the first has the content.
-    pub(super) fn unmerge(&mut self, area: Rect) {
-        self.merges.clear(area);
-        let first = self.sheet.cell(area.min).cloned().unwrap_or_default();
-        for at in area.iter() {
+    /// Takes merged cells apart. The first of the cells of each has the content, and the others
+    /// look as they did before. The lines around all of them stay where they are.
+    pub(super) fn unmerge(&mut self, areas: &[Rect]) {
+        self.merges = self.merges.without(areas);
+        for (area, at) in areas.iter().flat_map(|r| r.iter().map(move |at| (r, at))) {
             let outer = [
                 at.row == area.min.row,
                 at.col == area.max.col,
                 at.row == area.max.row,
                 at.col == area.min.col,
             ];
-            let mut cell = match at == area.min {
-                true => first.clone(),
-                false => Cell {
-                    style: plain(first.style),
-                    ..Cell::default()
-                },
-            };
-            for (line, outer) in cell.style.borders.iter_mut().zip(outer) {
-                *line = line.filter(|_| outer);
+            let around = self.sheet.style(area.min).borders;
+            let mut cell = self.sheet.cell(at).cloned().unwrap_or_default();
+            for (side, line) in cell.style.borders.iter_mut().enumerate() {
+                *line = match outer[side] {
+                    true => around[side],
+                    false => line.filter(|_| at != area.min),
+                };
             }
             self.sheet.put(at, cell);
         }
     }
 
-    /// Whether a merged cell would only partly be in the header row or column that is turned on.
-    pub(super) fn header_cuts(&self, id: &str) -> bool {
-        self.merges.iter().any(|Rect { min, max }| match id {
-            "header" => min.row == 0 && max.row > 0,
-            "header-col" => {
-                let heading = self.sheet.header && max.row == 0;
-                min.col == 0 && max.col > 0 && !heading && !self.is_footer(min.row)
+    /// Where everything will be once there are more rows above the footer.
+    pub(super) fn with_rows(&self, count: u32) -> Self {
+        let edit = Splice {
+            cols: false,
+            at: self.rows - 1,
+            count: count.into(),
+        };
+        let mut t = self.clone();
+        t.rows += count;
+        t.merges = t.merges.map(|area| super::charts::moved(area, edit));
+        let hidden = t.hidden_rows.iter().filter_map(|row| edit.moved(*row));
+        t.hidden_rows = hidden.collect();
+        t
+    }
+
+    /// What is left of merged cells in a table that ends earlier now, above its footer.
+    pub(super) fn cut_merges(&mut self, before: &Merges) {
+        let (parts, last) = (self.parts(0), self.rows - 1);
+        self.merges = before.clipped(self.cols, self.rows).map(|mut area| {
+            if parts.footer == Some(last) && area.max.row == last && area.min.row < last {
+                area.max.row -= 1;
             }
-            _ => false,
-        })
+            Some(area)
+        });
     }
 
     /// Rows change places only with all of their cells.
@@ -310,6 +409,14 @@ impl Table {
             }
         }
         Ok(())
+    }
+}
+
+/// A cell with nothing in it that looks like this.
+fn look(style: Style) -> Cell {
+    Cell {
+        style,
+        ..Cell::default()
     }
 }
 
@@ -331,8 +438,8 @@ pub(super) struct Drawn {
     before: [f32; 2],
     /// The size of all of it.
     pub(super) size: [f32; 2],
-    /// How many visible rows are above it.
-    pub(super) slot: usize,
+    /// How many of its visible rows are above the place where it is drawn.
+    pub(super) above: usize,
 }
 
 impl Table {
@@ -344,7 +451,6 @@ impl Table {
         before: [Option<u32>; 2],
         pane: [u32; 2],
         [x, y, w, h]: [f32; 4],
-        slot: usize,
     ) -> Option<Drawn> {
         let area = self.area(at);
         if area.is_single() {
@@ -355,7 +461,7 @@ impl Table {
                 corner: [x, y],
                 before: [0.0; 2],
                 size: [w, h],
-                slot,
+                above: 0,
             });
         }
         let was = |n: Option<u32>, first| n.is_some_and(|n| n >= first);
@@ -373,7 +479,7 @@ impl Table {
             corner: [x - left + across, y - above + down],
             before: [across, down],
             size: [width, height],
-            slot: slot - rows.count(),
+            above: rows.count(),
         })
     }
 }
@@ -417,6 +523,28 @@ fn plain(style: Style) -> Style {
 
 /// The selection with all of its merged cells, and what that was worked out for.
 pub(super) type Grown = (Merges, (usize, Pos), Option<Pos>, Rect);
+
+/// The cell that stands for rows or columns, and what that was worked out for.
+pub(super) struct Stand {
+    selected: ((usize, Pos), Option<Pos>),
+    merges: Merges,
+    size: [u32; 2],
+    hidden: [BTreeSet<u32>; 2],
+    filtered: Vec<bool>,
+    cell: Pos,
+}
+
+impl Stand {
+    fn is_for(&self, p: &Project) -> bool {
+        let table = &p.tables[p.active.0];
+        self.selected == (p.active, p.far)
+            && self.merges == table.merges
+            && self.size == [table.cols, table.rows]
+            && self.hidden[0] == table.hidden_cols
+            && self.hidden[1] == table.hidden_rows
+            && self.filtered == table.filtered()
+    }
+}
 
 impl Project {
     /// Whether rows or columns are selected that someone chose by their headings, or that a
@@ -478,8 +606,23 @@ impl Project {
         if holder == at || !self.by_heading() {
             return holder;
         }
+        let mut known = self.stand.borrow_mut();
+        if let Some(stand) = known.as_ref().filter(|stand| stand.is_for(self)) {
+            return stand.cell;
+        }
+        #[cfg(test)]
+        walk();
         let mut cells = self.range().iter();
-        cells.find(|&at| table.visible(at)).unwrap_or(holder)
+        let cell = cells.find(|&at| table.visible(at)).unwrap_or(holder);
+        *known = Some(Stand {
+            selected: (self.active, self.far),
+            merges: table.merges.clone(),
+            size: [table.cols, table.rows],
+            hidden: [table.hidden_cols.clone(), table.hidden_rows.clone()],
+            filtered: table.filtered().to_vec(),
+            cell,
+        });
+        cell
     }
 
     /// Selects only the cell that stands for the selection.
@@ -521,7 +664,7 @@ impl Project {
         if table.area(r.min) == r {
             return Err(FEW);
         }
-        if table.part(r.min) != table.part(r.max) {
+        if !table.parts(0).keep(r) {
             return Err(MIXED);
         }
         let cols = (r.min.col..=r.max.col).all(|col| table.col_visible(col));
@@ -621,9 +764,7 @@ impl Project {
         if areas.is_empty() {
             return Err(NONE);
         }
-        for &area in &areas {
-            table.unmerge(area);
-        }
+        table.unmerge(&areas);
         let said = match areas[..] {
             [area] if table.sheet.input(area.min).is_empty() => format!("Unmerged {area}."),
             [area] => format!("Unmerged {area}. Its content is in {}.", area.min),
@@ -636,17 +777,13 @@ impl Project {
         Ok(said)
     }
 
-    /// Moves cells of a table. Formulas that read one of them by itself follow it.
+    /// Moves what merged cells have to another one of their cells, which gives its look for that.
+    /// Formulas that read one of them by itself follow it.
     pub(super) fn carry(&mut self, i: usize, moved: &BTreeMap<Pos, Pos>) {
         let sheet = &mut self.tables[i].sheet;
-        let cells: Vec<_> = moved
-            .keys()
-            .map(|from| sheet.cell(*from).cloned().unwrap_or_default())
-            .collect();
-        for from in moved.keys() {
-            sheet.put(*from, Cell::default());
-        }
-        for (to, cell) in moved.values().zip(cells) {
+        for (from, to) in moved {
+            let cell = sheet.cell(*from).cloned().unwrap_or_default();
+            sheet.put(*from, look(sheet.style(*to)));
             sheet.put(*to, cell);
         }
         self.redirect(i, moved);
@@ -681,22 +818,33 @@ impl Project {
         table.merges = table.merges.map(|area| super::charts::moved(area, edit));
     }
 
-    /// Merged cells are inside their table, and whatever a cell has can be seen. An update from
-    /// Google Sheets can put something under a merged cell, which comes apart then.
+    /// Merged cells are inside their table, of one kind, and whatever a cell has can be seen. An
+    /// update from Google Sheets can put something under a merged cell or change where the footer
+    /// is. Then it comes apart.
     pub(super) fn settle_merges(&mut self) {
         for table in self.tables.iter_mut().filter(|t| !t.merges.is_empty()) {
             let inside = |area: Rect| area.max.col < table.cols && area.max.row < table.rows;
             if !table.merges.iter().all(inside) {
                 table.merges = table.merges.clipped(table.cols, table.rows);
             }
-            let sheet = &table.sheet;
+            let (cells, parts) = (table.sheet.cells(), table.parts(0));
             let hides = |area: Rect| {
-                let mut under = sheet.filled(area).into_iter().filter(|at| *at != area.min);
-                under.any(|at| !sheet.cell(at).is_none_or(is_free))
+                let column = |col| Pos::new(col, area.min.row)..=Pos::new(col, area.max.row);
+                let columns = (area.min.col..=area.max.col).map(column);
+                let mut under = columns.flat_map(|column| cells.range(column));
+                under.any(|(at, cell)| *at != area.min && !is_free(cell))
             };
-            let apart: Vec<_> = table.merges.iter().filter(|area| hides(*area)).collect();
-            table.merges.retain(|area| !apart.contains(&area));
-            table.apart.extend(apart);
+            let why = |area: Rect| match hides(area) {
+                true => Some(HIDES),
+                false => (!parts.keep(area)).then_some(CUT),
+            };
+            let apart = table.merges.iter();
+            let apart = apart.filter_map(|area| Some((area, why(area)?)));
+            let (areas, reasons): (Vec<_>, Vec<_>) = apart.unzip();
+            if !areas.is_empty() {
+                table.unmerge(&areas);
+                table.apart.extend(areas.into_iter().zip(reasons));
+            }
         }
     }
 }
@@ -723,6 +871,11 @@ impl Canvas {
         let name = if on { "Merge Cells" } else { "Unmerge Cells" };
         self.history.name = Some(name.into());
         let p = self.project_mut();
+        let selected = (p.active, p.far);
+        if !headed {
+            // What was one cell is selected with all of it that shows.
+            (p.active.1, p.far) = (range.min, (!on).then_some(range.max));
+        }
         let done = match on {
             true => p.merge(i, range),
             false => p.unmerge(i, range),
@@ -732,13 +885,10 @@ impl Canvas {
                 if on && p.tables[i].sheet_id.is_some() {
                     said.push_str(" They stay separate cells in Google Sheets.");
                 }
-                if !headed {
-                    // What was one cell is selected with all that it was.
-                    (p.active.1, p.far) = (range.min, (!on).then_some(range.max));
-                }
                 self.say(said, tx);
             }
             Err(message) => {
+                (p.active, p.far) = selected;
                 self.history.name = None;
                 self.refuse(message, tx);
             }
@@ -755,10 +905,12 @@ impl Canvas {
         let before = said.len();
         for table in self.projects.iter_mut().flat_map(|p| &mut p.tables) {
             let areas = std::mem::take(&mut table.apart);
-            said.extend(areas.iter().map(|area| {
-                let name = &table.name;
-                format!("Unmerged {area} in “{name}”, because more than one of its cells has something in it now.")
-            }));
+            let name = &table.name;
+            said.extend(
+                areas
+                    .iter()
+                    .map(|(area, why)| format!("Unmerged {area} in “{name}”, because {why}.")),
+            );
         }
         if said.len() > before {
             self.say(said.join(" "), tx);

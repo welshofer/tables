@@ -87,7 +87,7 @@ pub struct Saved {
 /// The same sparse sheet format is used by standalone documents and canvas tables.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct SheetData {
-    header: bool,
+    pub(crate) header: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bands: Option<Tint>,
     pub(crate) widths: Vec<(u32, f32)>,

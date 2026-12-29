@@ -4,6 +4,7 @@ use super::layout::MAX_TABLE_ROWS;
 use super::{Canvas, Table, names};
 use crate::engine::{Pos, Rect};
 use rune::Tx;
+use std::iter::once;
 use uuid::Uuid;
 
 /// Where a run of Tabs began. It only counts while the active cell is where Tab left it.
@@ -23,6 +24,16 @@ pub(super) struct Entry {
 }
 
 impl Table {
+    /// Where a cell shows in the grid. The first cells of a merged one can be hidden.
+    fn shown(&self, at: Pos) -> Pos {
+        let area = self.area(at);
+        let mut cols = once(at.col).chain(area.min.col..=area.max.col);
+        let mut rows = once(at.row).chain(area.min.row..=area.max.row);
+        let col = cols.find(|col| self.col_visible(*col));
+        let row = rows.find(|row| self.row_visible(*row));
+        Pos::new(col.unwrap_or(at.col), row.unwrap_or(at.row))
+    }
+
     /// The place beside this one, past all of a merged cell. The same at the end of the table.
     fn beside(&self, p: Pos, (dx, dy): (i32, i32)) -> Pos {
         let area = self.area(p);
@@ -64,7 +75,7 @@ impl Canvas {
         let table = &p.tables[i];
         let entry = self.entry.filter(|e| (e.table, e.cell) == (table.id, at));
         let entry = entry.filter(|e| p.far.is_none() && table.area(at).contains(e.at));
-        entry.map_or(at, |e| e.at)
+        table.shown(entry.map_or(at, |e| e.at))
     }
 
     fn travel(&mut self, extend: bool, to: impl Fn(&Table, Pos) -> Pos) {

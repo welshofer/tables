@@ -180,6 +180,11 @@ impl Table {
                 .unwrap_or(false)
     }
 
+    /// The rows that a filter leaves out, by their place.
+    pub(super) fn filtered(&self) -> &[bool] {
+        self.filter.as_ref().map_or(&[], |filter| &filter.hidden)
+    }
+
     pub(super) fn visible_rows(&self) -> impl DoubleEndedIterator<Item = u32> {
         (0..self.rows).filter(|&r| self.row_visible(r))
     }

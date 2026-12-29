@@ -788,7 +788,7 @@ fn read(s: &Canvas, a: Read) -> Reply {
             if input != shown {
                 inputs.insert(at.to_string(), json!(input));
             }
-            if a.styles && t.sheet.style(at) != Style::default() {
+            if a.styles && t.sheet.style(at) != Style::default() && !t.is_covered(at) {
                 styles.insert(at.to_string(), json!(t.sheet.style(at)));
             }
             if let Some(note) = t.sheet.note(at) {

@@ -126,7 +126,8 @@ pub(super) fn metadata(t: &mut SavedTable, r: &mut Repairs) {
     let inputs = t.sheet.cells.iter().filter(|c| !c.2.is_empty());
     let inputs = inputs.map(|c| Pos::new(c.0, c.1));
     let notes = t.sheet.notes.iter().map(|n| Pos::new(n.0, n.1));
-    let sound = Merges::sound(&t.merges, [cols, rows], inputs.chain(notes)).saved();
+    let parts = merges::Parts::new([t.sheet.header, t.header_col, t.footer], rows);
+    let sound = Merges::sound(&t.merges, [cols, rows], parts, inputs.chain(notes)).saved();
     let sound: HashSet<_> = sound.into_iter().filter(|_| t.pivot.is_none()).collect();
     r.retain(&mut t.merges, "merged cells", |area| sound.contains(area));
 }

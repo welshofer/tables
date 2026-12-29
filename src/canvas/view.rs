@@ -1337,10 +1337,10 @@ fn table(
                 strokes = super::borders::paint(strokes, table, p, &border_neighbors, place, t);
                 let before = [left, above.replace(r)];
                 let pane = [cols.start, lines.start];
-                let Some(drawn) = table.drawn(p, before, pane, place, slot) else {
+                let Some(drawn) = table.drawn(p, before, pane, place) else {
                     continue;
                 };
-                let (p, slot, [w, h]) = (drawn.at, drawn.slot, drawn.size);
+                let (p, slot, [w, h]) = (drawn.at, slot - drawn.above, drawn.size);
                 let chosen = active == Some(p);
                 let mut style = table.sheet.style(p);
                 let calculated = project.results.value(i, p);

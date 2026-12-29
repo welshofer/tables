@@ -210,6 +210,15 @@ impl Window {
         self.event(command.attr("code").unwrap(), given.collect())
     }
 
+    fn make_table(&mut self, name: &str, data: Json) -> Answer {
+        let with = [
+            ("new", json!({"type": CLASSES["table"]})),
+            ("with data", data),
+            ("with properties", properties(&[("name", json!(name))])),
+        ];
+        self.tell("make", Json::Null, &with)
+    }
+
     /// What agents may do has nothing to do with AppleScript.
     fn agents_off(&mut self) {
         self.rt.frame(FRAME);
@@ -410,6 +419,226 @@ fn applescript_values_keep_their_kind() {
     w.is(&format!("formula of {cell}"), missing());
     let (number, _) = w.set(&value, json!({"reco": {}})).unwrap_err();
     assert_eq!(number, -1700);
+}
+
+#[test]
+fn applescript_formats_keep_a_currency_or_a_time_that_is_there() {
+    let mut w = Window::open();
+    w.choose("settings");
+    w.rt.click("settings-pound");
+    w.rt.click("settings-save");
+    let rows = [["€5", "6", "=A1*2"], ["9:30", "Dec 28, 2026", "=A2"]];
+    w.make_table("Prices", json!(rows)).unwrap();
+    for (row, format, shown) in [
+        (1, "currency", ["€5.00", "£6.00", "€10.00"]),
+        (2, "date and time", ["9:30", "Dec 28, 2026", "9:30"]),
+    ] {
+        let row = format!("row {row} of table \"Prices\" of canvas 1");
+        w.set(&format!("format of {row}"), choice(format)).unwrap();
+        w.is(
+            &format!("formatted value of every cell of {row}"),
+            json!(shown),
+        );
+        w.is(&format!("format of {row}"), choice(format));
+    }
+}
+
+#[test]
+fn applescript_leaves_a_cell_empty_that_gets_a_missing_value() {
+    let mut w = Window::open();
+    w.set("row count of table 1 of canvas 1", json!(7)).unwrap();
+    let phone = json!(["Phone", 100, 20, missing()]);
+    let row = "value of every cell of row 7 of table 1 of canvas 1";
+    w.set(row, phone.clone()).unwrap();
+    w.is(row, phone.clone());
+    // What a list leaves out goes on like the rows above.
+    for (data, profit) in [(json!(["Fax", 9, 5]), "=B3-C3"), (phone, "")] {
+        let at = json!({"kobj": object("row 3 of table 1 of canvas 1"), "kpos": {"enum": "befo"}});
+        let new = [
+            ("new", json!({"type": CLASSES["row"]})),
+            ("at", json!({"insl": at})),
+            ("with data", data),
+        ];
+        w.tell("make", Json::Null, &new).unwrap();
+        assert_eq!(w.input(0, 3, 2), profit);
+    }
+}
+
+#[test]
+fn applescript_leaves_the_rows_between_two_cells_as_they_are() {
+    let mut w = Window::open();
+    let rows = json!([["Name"], ["Ann"], ["Bob"], [""], ["Bob"], ["Eve"]]);
+    w.make_table("Team", rows).unwrap();
+    let team = "table \"Team\" of canvas 1";
+    let fill = |cells: &str| format!("background color of cells {cells} of {team}");
+    for cells in ["2 thru 3", "5 thru 6"] {
+        w.set(&fill(cells), json!([65535, 0, 0])).unwrap();
+    }
+    let bob = format!("value of every cell of {team} whose value is \"Bob\"");
+    w.set(&bob, json!("Rob")).unwrap();
+    let names = ["Name", "Ann", "Rob", "", "Rob", "Eve"];
+    assert_eq!([0, 1, 2, 3, 4, 5].map(|row| w.input(2, 0, row)), names);
+    w.is(&fill("4 thru 4"), json!([missing()]));
+}
+
+#[test]
+fn applescript_clears_and_formats_only_the_cells_that_show() {
+    let mut w = Window::open();
+    w.menu("table-0-row-2", "hide-rows");
+    let cells = "range \"A2:C4\" of table 1 of canvas 1";
+    let row = |w: &Window| {
+        let sheet = &w.rt.state.project().tables[0].sheet;
+        [0, 1, 2, 3].map(|col| sheet.cell(Pos::new(col, 2)).cloned())
+    };
+    let hidden = row(&w);
+    w.set(&format!("format of {cells}"), choice("percent"))
+        .unwrap();
+    w.set(
+        &format!("background color of {cells}"),
+        json!([65535, 0, 0]),
+    )
+    .unwrap();
+    assert_eq!(row(&w), hidden);
+    w.is(
+        "format of cell \"B4\" of table 1 of canvas 1",
+        choice("percent"),
+    );
+    w.tell("clear", object(cells), &[]).unwrap();
+    assert_eq!(row(&w), hidden);
+    let [none, retail] = [missing(), json!("Retail")];
+    w.is(
+        &format!("value of every cell of column 1 of {cells}"),
+        json!([none, retail, none]),
+    );
+    w.shortcut('z');
+    w.is(
+        &format!("value of every cell of column 1 of {cells}"),
+        json!(["Online", "Retail", "Wholesale"]),
+    );
+}
+
+#[test]
+fn applescript_asks_which_column_a_name_means_if_it_can_be_two() {
+    let mut w = Window::open();
+    let rows = json!([["Name", "A", "B", "C"], ["Ann", 1, 2, 3]]);
+    w.make_table("Grades", rows).unwrap();
+    let grades = "table \"Grades\" of canvas 1";
+    let why = "“A” is the letter of one column of “Grades” and the heading of another one. Use the number, column 1 or column 2.";
+    let column = object(&format!("column \"A\" of {grades}"));
+    assert_eq!(w.tell("delete", column, &[]), Err((-1728, why.to_owned())));
+    for (name, address) in [("name", 1), ("D", 4), ("B:B", 2)] {
+        w.is(
+            &format!("address of column \"{name}\" of {grades}"),
+            json!(address),
+        );
+    }
+    // What the app calls a column stays that one, whatever the headings are.
+    let second = w.get(&format!("column of cell \"B1\" of {grades}"));
+    w.tell("delete", second.unwrap(), &[]).unwrap();
+    w.is(
+        &format!("value of every cell of row 1 of {grades}"),
+        json!(["Name", "B", "C"]),
+    );
+}
+
+#[test]
+fn applescript_sets_properties_in_the_order_that_they_need() {
+    let mut w = Window::open();
+    let table = "table 1 of canvas 1";
+    let given = [
+        ("name", json!("Sales")),
+        ("row count", json!(4)),
+        ("footer row count", json!(1)),
+    ];
+    w.set(&format!("properties of {table}"), properties(&given))
+        .unwrap();
+    w.is(
+        &format!("value of every cell of column 1 of {table}"),
+        json!(["Channel", "Online", "Retail", "Total"]),
+    );
+    // A footer goes below a single row first.
+    w.make_table("One", json!([["Tea"]])).unwrap();
+    let one = "table \"One\" of canvas 1";
+    let given = [given[1].clone(), given[2].clone()];
+    w.set(&format!("properties of {one}"), properties(&given))
+        .unwrap();
+    w.is(&format!("row count of {one}"), json!(4));
+    w.is(&format!("footer row count of {one}"), json!(1));
+
+    let sums = [
+        ("new", json!({"type": CLASSES["table"]})),
+        (
+            "with data",
+            json!([["Item", "Price"], ["Tea", 4], ["Total", "=SUM(B2:B2)"]]),
+        ),
+        (
+            "with properties",
+            properties(&[
+                ("row count", json!(5)),
+                ("name", json!("Sums")),
+                ("footer row count", json!(1)),
+            ]),
+        ),
+    ];
+    w.tell("make", Json::Null, &sums).unwrap();
+    assert_eq!(
+        [1, 2, 3, 4].map(|row| w.input(3, 1, row)),
+        ["4", "", "", "=SUM(B2:B4)"]
+    );
+
+    // The value is typed into a cell that has the format already, whatever was in it.
+    let cell = format!("cell \"B2\" of {table}");
+    for (value, format, result) in [
+        (json!("007"), "text", json!("007")),
+        (json!(5), "automatic", json!(5)),
+        (json!("12"), "percent", json!(0.12)),
+    ] {
+        let given = properties(&[("value", value), ("format", choice(format))]);
+        w.set(&format!("properties of {cell}"), given).unwrap();
+        w.is(&format!("value of {cell}"), result);
+        w.is(&format!("format of {cell}"), choice(format));
+    }
+    let new = [
+        ("new", json!({"type": CLASSES["column"]})),
+        ("at", object(table)),
+        ("with data", json!(["Code", "007"])),
+        ("with properties", properties(&[("format", choice("text"))])),
+    ];
+    w.tell("make", Json::Null, &new).unwrap();
+    w.is(&format!("value of cell \"E2\" of {table}"), json!("007"));
+}
+
+#[test]
+fn applescript_calculates_once_for_many_rows_or_cells() {
+    let some = |what: &str, value: &str| {
+        format!("every {what} of table 1 of canvas 1 whose {value} ends with \"e\"")
+    };
+    let (rows, cells) = (some("row", "value of cell 1"), some("cell", "value"));
+    for command in ["delete", "clear", "set"] {
+        let mut w = Window::open();
+        w.rt.click("table-0-B5");
+        let before = w.rt.state.project().results.runs;
+        match command {
+            "set" => {
+                let same = properties(&[("value", json!("Same")), ("text wrap", json!(true))]);
+                w.set(&format!("properties of {cells}"), same)
+            }
+            "clear" => w.tell(command, object(&cells), &[]),
+            _ => w.tell(command, object(&rows), &[]),
+        }
+        .unwrap();
+        let project = w.rt.state.project();
+        // Values and looks change one after the other.
+        let times = if command == "set" { 2 } else { 1 };
+        assert_eq!(project.results.runs - before, times, "{command}");
+        if command == "delete" {
+            assert_eq!(project.active, (0, Pos::new(1, 2)));
+            w.is(
+                "value of every cell of column 2 of table 1 of canvas 1",
+                json!(["Sales", 3200, 1600, 4800]),
+            );
+        }
+    }
 }
 
 #[test]
@@ -756,6 +985,10 @@ fn applescript_runs_javascript_and_saved_scripts_and_gets_their_results() {
             json!({"reco": {"usrf": ["total", 3, "none", missing()]}}),
         ),
         ("let x = 1", Json::Null),
+        (
+            "tool('edit', {calls: [{tool: 'add_rows', arguments: {table: 'Summary', rows: [['Sum']]}}]}).results.length",
+            json!(1),
+        ),
     ] {
         assert_eq!(run(&mut w, source), Ok(result), "{source}");
     }
@@ -815,6 +1048,52 @@ fn applescript_runs_javascript_and_saved_scripts_and_gets_their_results() {
     };
     assert_eq!(stopped.number, -128);
     w.is(sales, json!(7));
+}
+
+#[test]
+fn applescript_files_that_come_during_a_script_open_when_it_is_done() {
+    let folder = persistence_tests::Workspace::new();
+    let mut w = Window::open();
+    let file = |name: &str| folder.path().with_file_name(name);
+    let (plan, fruit) = (file("Plan.tablescanvas"), file("Fruit.csv"));
+    let own = [
+        ("to", json!({"file": plan})),
+        ("as", choice("Tables Canvas")),
+    ];
+    w.tell("export", object("canvas 1"), &own).unwrap();
+    std::fs::write(&fruit, "Item,Price\nTea,4\n").unwrap();
+
+    let (send, reply) = mpsc::channel();
+    let source = "const cell = canvas.table('Revenue').cell('B2');\nfor (let i = 0; i < 40; i++) cell.value = i;\nthrow new Error('No more')";
+    let event = json!({"event": "TbCvDoJS", "given": {"----": source}}).to_string();
+    w.rt.update(|s, tx| _ = applescript::take(s, &event, send, tx));
+    let until = Instant::now() + Duration::from_secs(15);
+    let sales = "value of cell \"B2\" of table 1 of canvas 1";
+    while w.get(sales) == Ok(json!(4800)) {
+        assert!(Instant::now() < until);
+    }
+    w.rt.update(|s, tx| {
+        s.open_documents(&[plan], tx);
+        s.open_documents(&[fruit], tx);
+    });
+    w.is("name of every canvas", json!(["Sales overview"]));
+    let failed = loop {
+        assert!(Instant::now() < until);
+        w.rt.frame(FRAME);
+        if let Ok(answer) = reply.try_recv() {
+            break answer.unwrap_err();
+        }
+    };
+    assert_eq!(
+        failed.message,
+        "The script stopped in line 3: No more. Its changes were undone."
+    );
+    w.is(sales, json!(4800));
+    w.is("name of every canvas", json!(["Sales overview", "Plan"]));
+    w.is(
+        "name of every table of current canvas",
+        json!(["Revenue", "Summary", "Fruit"]),
+    );
 }
 
 #[test]

@@ -1467,6 +1467,12 @@ fn mcp_mc6_permissions_filter_tools_and_gate_the_real_call_path() {
         .unwrap_err()
         .contains("Read and Change")
     );
+    let batch = json!({"calls": [{"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[7]]}}]});
+    assert!(
+        w.agent("edit", batch)
+            .unwrap_err()
+            .contains("Read and Change")
+    );
     assert!(w.rt.state.project().tables[0].same(&before));
     w.script_menu("agents");
     w.rt.click("agents-off");
@@ -6415,6 +6421,29 @@ fn script_one_step_failure_requires_keep_or_undo_and_blocks_other_canvases() {
             assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["$4800", "$1900"]);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_failure_keeps_files_waiting_until_its_changes_are_undone() {
+    let folder = persistence_tests::Workspace::new();
+    let fruit = folder.path().with_file_name("Fruit.csv");
+    std::fs::write(&fruit, "Item,Price\nTea,4\n").unwrap();
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value=9; throw new Error('No');");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    w.rt.update(|s, tx| s.open_documents(&[fruit], tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Fruit.csv opens after you choose Keep Changes or Undo Changes."
+    );
+    w.rt.click("script-revert");
+    w.rt.frame(FRAME);
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    assert_eq!(w.rt.state.project().tables[2].name, "Fruit");
 }
 
 #[cfg(target_os = "macos")]

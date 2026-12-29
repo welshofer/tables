@@ -29,6 +29,11 @@ mod table_format;
 #[path = "agent_text.rs"]
 mod text_tools;
 
+#[cfg(target_os = "macos")]
+pub(super) use formatting::cleared;
+#[cfg(target_os = "macos")]
+pub(super) use structural::delete as delete_lines;
+
 use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::pivot::{Every, Group, How, Layout, Measure, Order, Pivot, ShowAs, Source, Top};
@@ -48,6 +53,8 @@ use std::borrow::Cow;
 #[path = "agent_scripts.rs"]
 mod script_tools;
 use std::collections::BTreeMap;
+#[cfg(target_os = "macos")]
+use std::collections::BTreeSet;
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -1392,6 +1399,23 @@ fn enter_block(project: &mut Project, i: usize, wrote: Rect, rows: &Rows, exact:
     };
     formulas.extend(t.after_entry(blank, written));
     formulas
+}
+
+/// Enters what a script has for cells of a table, wherever they are. An empty row goes on like the
+/// ones above it, but not because of a cell that is to be empty, and not in such a cell.
+#[cfg(target_os = "macos")]
+pub(super) fn enter_cells(project: &mut Project, i: usize, cells: BTreeMap<Pos, Json>) {
+    if cells.is_empty() {
+        return;
+    }
+    let t = &mut project.tables[i];
+    let entries = cells.iter().filter(|(_, value)| *value != "");
+    let blank = t.before_entry(entries.map(|(at, _)| at.row).collect::<BTreeSet<_>>());
+    for (at, value) in &cells {
+        enter(&mut t.sheet, *at, &vec![vec![value.clone()]], false);
+    }
+    t.after_entry(blank, |at| cells.contains_key(&at));
+    project.recalculate();
 }
 
 #[derive(Deserialize)]

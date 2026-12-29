@@ -483,34 +483,41 @@ impl Sheet {
 
     /// Inserts or deletes whole rows or columns, and every formula follows the cells it named.
     pub fn splice(&mut self, edit: Splice) {
+        self.splice_all(&[edit]);
+    }
+
+    /// Makes several edits, one after the other, but goes through the formulas only once.
+    pub fn splice_all(&mut self, edits: &[Splice]) {
         let old = std::mem::take(Rc::make_mut(&mut self.cells));
         let cells = old
             .into_iter()
             .filter_map(|(p, mut c)| {
-                let p = edit.moved_pos(p)?;
+                let p = edits.iter().try_fold(p, |p, edit| edit.moved_pos(p))?;
                 if c.is_formula() {
-                    c.input = parse::splice_input(&c.input, edit).into();
+                    c.input = parse::splice_input(&c.input, edits).into();
                 }
                 (p.col < MAX_COLS && p.row < MAX_ROWS).then_some((p, c))
             })
             .collect();
         self.cells = Rc::new(cells);
         self.refresh_used_rows();
-        if edit.cols {
-            self.widths = Rc::new(
-                self.widths
-                    .iter()
-                    .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
-                    .collect(),
-            );
-        }
-        let resize = |n: u32, min: u32, max: u32| {
-            (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
-        };
-        if edit.cols {
-            self.cols = resize(self.cols, START_COLS, MAX_COLS);
-        } else {
-            self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
+        for edit in edits {
+            if edit.cols {
+                self.widths = Rc::new(
+                    self.widths
+                        .iter()
+                        .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
+                        .collect(),
+                );
+            }
+            let resize = |n: u32, min: u32, max: u32| {
+                (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
+            };
+            if edit.cols {
+                self.cols = resize(self.cols, START_COLS, MAX_COLS);
+            } else {
+                self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
+            }
         }
         self.grow();
     }

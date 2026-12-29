@@ -23,7 +23,7 @@
     <command name="make" code="corecrel" description="Make a canvas, a table, a row or a column.">
       <parameter name="new" code="kocl" type="type" description="The class of the new object: canvas, table, row or column."/>
       <parameter name="at" code="insh" type="location specifier" optional="yes" description="Where it goes, as in at end of canvas 1 or at before row 3 of table 1 of canvas 1."/>
-      <parameter name="with data" code="data" type="any" optional="yes" description="What its cells hold: a list for a row or a column, a list of rows for a table. A row with data at the end of a table goes below the last one that has any."/>
+      <parameter name="with data" code="data" type="any" optional="yes" description="What its cells hold: a list for a row or a column, a list of rows for a table, with the footer last. A row with data at the end of a table goes below the last one that has any."/>
       <parameter name="with properties" code="prdt" type="record" optional="yes" description="Its properties, as in {name:&quot;Plan&quot;, row count:5}."/>
       <result type="specifier" description="The new object."/>
     </command>
@@ -92,9 +92,9 @@ end tell</pre>
       <element type="range"/>
     </class>
 
-    <class name="range" code="NmCR" description="Some cells of a table, from corner to corner, such as range &quot;A1:D3&quot;. Rows, columns and cells are ranges as well. What its cells don’t have in common is missing value.">
+    <class name="range" code="NmCR" description="Some cells of a table, from corner to corner, such as range &quot;A1:D3&quot;. Rows, columns and cells are ranges as well. What its cells don’t have in common is missing value. Changing how they look leaves hidden cells as they are.">
       <property name="name" code="pnam" type="text" access="r" description="Its place in the table, such as A1:D3."/>
-      <property name="format" code="NMCT" type="cell format" description="The format of the cells. Controls such as checkboxes can be read, but not made."/>
+      <property name="format" code="NMCT" type="cell format" description="The format of the cells. Setting it changes the ones that don’t have a format of that kind yet, so amounts keep their currency. Controls such as checkboxes can be read, but not made."/>
       <property name="alignment" code="texA" type="alignment options" description="Where the text is between left and right."/>
       <property name="vertical alignment" code="txVA" type="vertical alignment options" description="Where the text is between top and bottom."/>
       <property name="text wrap" code="wrap" type="boolean" description="Whether long text goes on in another line."/>
@@ -137,7 +137,7 @@ end tell</pre>
       <property name="height" code="sith" type="real" description="The height of the row, from 20 to 1,000 points."/>
     </class>
 
-    <class name="column" code="NMCo" inherits="range" description="One column, by its letter as in column &quot;B&quot;, its heading as in column &quot;Sales&quot;, or its number.">
+    <class name="column" code="NMCo" inherits="range" description="One column, by its letter as in column &quot;B&quot;, its heading as in column &quot;Sales&quot;, or its number. If the letter of one column is the heading of another, only the number will do.">
       <property name="address" code="NMad" type="integer" access="r" description="The number of the column, from 1."/>
       <property name="width" code="sitw" type="real" description="The width of the column, from 32 to 800 points."/>
     </class>
@@ -154,9 +154,9 @@ end tell</pre>
     <enumeration name="cell format" code="NMCT">
       <enumerator name="automatic" code="faut" description="The format that fits the value."/>
       <enumerator name="number" code="nmbr" description="A number."/>
-      <enumerator name="currency" code="fcur" description="An amount of money."/>
+      <enumerator name="currency" code="fcur" description="An amount of money, in the currency from Settings if it has none yet."/>
       <enumerator name="percent" code="fper" description="A percentage."/>
-      <enumerator name="date and time" code="fdtm" description="A date, with or without the time."/>
+      <enumerator name="date and time" code="fdtm" description="A date, a time of day, or both."/>
       <enumerator name="duration" code="fdur" description="A length of time."/>
       <enumerator name="fraction" code="ffra" description="A fraction, such as 1/2."/>
       <enumerator name="scientific" code="fsci" description="Scientific notation, such as 1.20E+03."/>
@@ -192,7 +192,7 @@ end tell</pre>
       <enumerator name="Tables Canvas" code="TbDc" description="A Tables Canvas file (.tablescanvas) with everything on a canvas."/>
     </enumeration>
 
-    <command name="clear" code="NmTbCLR " description="Empty cells and take their format and colors away.">
+    <command name="clear" code="NmTbCLR " description="Empty cells and take their format and colors away. Hidden cells stay as they are.">
       <direct-parameter type="range" description="The cells to clear, or a table."/>
     </command>
     <command name="sort" code="NmTbSORT" description="Sort the rows of a table. Its header and its footer stay in place.">

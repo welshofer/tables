@@ -163,6 +163,10 @@ impl Canvas {
     }
 
     pub(super) fn google_import(&mut self, import: Import, tx: &mut Tx) -> Result<()> {
+        // Undoing what the script did would take the canvas along.
+        if self.history.grouped() {
+            return Err("A script is running. Open the spreadsheet again when it is done.");
+        }
         // Check again on the UI thread. A repeat selection must never reset
         // local changes, even when the Drive version has advanced.
         if let Some(index) = self.google_existing(&import.file.id)? {

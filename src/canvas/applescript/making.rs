@@ -3,7 +3,7 @@
 use super::changes::*;
 use super::finder::{CANVAS, COLUMN, Finder, Kind, ROW, TABLE, Thing};
 use super::properties::NAME;
-use super::setting::{in_order, one, put, write};
+use super::setting::{in_order, one, put};
 use super::{Event, Failure, Result, values, word};
 use crate::canvas::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use crate::canvas::{Canvas, Table, agent, count};
@@ -101,7 +101,7 @@ fn make_table(
         _ => return Err(not_allowed("A new table goes to the end of a canvas.")),
     };
     free(s, p, tx)?;
-    let rows = rows(s, data, &mut given)?;
+    let (rows, room) = rows(s, data, &mut given)?;
     let name = match given.remove(NAME) {
         Some(name) => name.as_str().map(str::to_owned),
         None => Some(s.projects[p].new_table_name()),
@@ -122,6 +122,11 @@ fn make_table(
         let made = |t: &Table| json!(t.id) == reply["id"];
         let i = s.projects[p].tables.iter().position(made);
         let i = i.ok_or("The table is gone.")?;
+        if let Some((first, count)) = room {
+            let project = &mut s.projects[p];
+            project.stretch_footer(i, first, first, count);
+            project.recalculate();
+        }
         for (word, value) in in_order(given) {
             put(s, Thing::Table(p, i), &word, &value, tx)?;
         }
@@ -131,14 +136,21 @@ fn make_table(
     Ok(Thing::Table(p, made))
 }
 
-/// The cells of a new table: at least its data, and as many rows and columns as it is given.
-fn rows(s: &Canvas, data: Option<Json>, given: &mut Map<String, Json>) -> Result<Vec<Vec<Json>>> {
+type Rows = Vec<Vec<Json>>;
+
+/// The cells of a new table: at least its data, and as many rows and columns as it is given. If
+/// that makes room above a footer, it says where and how many rows.
+fn rows(
+    s: &Canvas,
+    data: Option<Json>,
+    given: &mut Map<String, Json>,
+) -> Result<(Rows, Option<(u32, u32)>)> {
     let mut rows = match data {
         None => vec![],
         Some(Json::Array(rows)) if rows.iter().all(Json::is_array) => {
             let rows = rows.iter().filter_map(Json::as_array);
             let rows = rows.map(|row| row.iter().map(values::given).collect());
-            rows.collect::<Result<Vec<Vec<_>>>>()?
+            rows.collect::<Result<Rows>>()?
         }
         Some(_) => {
             return Err(wrong(
@@ -154,7 +166,7 @@ fn rows(s: &Canvas, data: Option<Json>, given: &mut Map<String, Json>) -> Result
     let (height, width) = (size("NmTr")?, size("NmTc")?);
     if height.is_none() && width.is_none() && rows.is_empty() {
         // The size that people chose for new tables.
-        return Ok(rows);
+        return Ok((rows, None));
     }
     let usual = &s.settings.values;
     let longest = rows.iter().map(Vec::len).max();
@@ -164,12 +176,17 @@ fn rows(s: &Canvas, data: Option<Json>, given: &mut Map<String, Json>) -> Result
     if width > MAX_TABLE_COLS as usize || height > MAX_TABLE_ROWS as usize {
         return Err("A table has at most 100 columns and 2,000 rows.".into());
     }
+    // The last row of the data is for a footer, if there is one, and stays the last.
+    let footer = !rows.is_empty() && given.get("NmFr") == Some(&json!(1));
+    let first = rows.len() - usize::from(footer);
+    let count = height - rows.len();
+    rows.splice(first..first, vec![vec![]; count]);
     // The tool counts empty cells as well.
-    rows.resize(height, vec![]);
     for row in &mut rows {
         row.resize(width, Json::Null);
     }
-    Ok(rows)
+    let room = (footer && count > 0).then_some((first as u32, count as u32));
+    Ok((rows, room))
 }
 
 fn make_line(
@@ -191,7 +208,7 @@ fn make_line(
         Some(Json::Array(data)) => data,
         data => data.into_iter().collect(),
     };
-    let data: Vec<Json> = data.iter().map(values::given).collect::<Result<_>>()?;
+    let mut data: Vec<Json> = data.iter().map(values::given).collect::<Result<_>>()?;
     let t = &s.projects[p].tables[i];
     let room = if cols { t.rows } else { t.cols } as usize;
     if data.len() > room {
@@ -208,18 +225,25 @@ fn make_line(
     let about = (if cols { "edit_columns" } else { "edit_rows" }, p, Some(i));
     step(s, about, tx, |s, tx| {
         let n = if append {
-            let args = json!({"table": table, "rows": [data]});
+            // Data is typed into cells that look as they will: 007 stays 007 in one for text. So a
+            // row that is to look like something is empty at first.
+            let now = match given.is_empty() {
+                true => std::mem::take(&mut data),
+                false => vec![json!(""); data.len()],
+            };
+            let args = json!({"table": table, "rows": [now]});
             let reply = tool(s, "add_rows", args, tx)?;
             let range = reply["range"].as_str().unwrap_or_default();
             agent::exact(&s.projects[p].tables[i], range)?.min.row
         } else {
-            insert(s, (p, i), cols, n, data, tx)?;
+            insert(s, (p, i), cols, n, tx)?;
             n
         };
         let made = line(s, (p, i), cols, n);
         for (word, value) in given {
             put(s, made, &word, &value, tx)?;
         }
+        fill(s, (p, i), cols, n, data);
         Ok((made, format!("added a {what} to “{name}”.")))
     })
 }
@@ -253,29 +277,26 @@ fn end(t: &Table, cols: bool) -> u32 {
     }
 }
 
-/// Makes room for a row or a column and fills it from its beginning.
-fn insert(
-    s: &mut Canvas,
-    (p, i): (usize, usize),
-    cols: bool,
-    n: u32,
-    data: Vec<Json>,
-    tx: &mut Tx,
-) -> Result<()> {
+/// Makes room for a row or a column.
+fn insert(s: &mut Canvas, (p, i): (usize, usize), cols: bool, n: u32, tx: &mut Tx) -> Result<()> {
     let t = &s.projects[p].tables[i];
     let (beside, action) = match n < end(t, cols) {
         true => (n, "insert_before"),
         // It looks like the last one, and not like a footer.
         false => (n - 1, "insert_after"),
     };
-    let args = json!({"table": t.id, "range": lines(cols, beside, beside), "action": action});
+    let args = json!({"table": t.id, "range": address(cols, beside), "action": action});
     let name = if cols { "edit_columns" } else { "edit_rows" };
-    tool(s, name, args, tx)?;
+    tool(s, name, args, tx).map(drop)
+}
+
+/// Fills a row or a column from its beginning.
+fn fill(s: &mut Canvas, (p, i): (usize, usize), cols: bool, n: u32, data: Vec<Json>) {
     let cells = data.into_iter().zip(0..).map(|(value, along)| match cols {
         true => (Pos::new(n, along), value),
         false => (Pos::new(along, n), value),
     });
-    write(s, (p, i), cells.collect(), tx)
+    agent::enter_cells(&mut s.projects[p], i, cells.collect());
 }
 
 /// A whole row or column of a table.
@@ -351,7 +372,7 @@ fn delete_lines(s: &mut Canvas, lines: Lines, tx: &mut Tx) -> Result<()> {
     };
     let one = lines.keys().all(|&(q, j, _)| (p, i) == (q, j));
     let name = if cols { "edit_columns" } else { "edit_rows" };
-    step(s, (name, p, one.then_some(i)), tx, |s, tx| {
+    step(s, (name, p, one.then_some(i)), tx, |s, _| {
         let what = match lines.len() {
             1 => {
                 let gone = lines.values().map(BTreeSet::len).sum();
@@ -361,7 +382,7 @@ fn delete_lines(s: &mut Canvas, lines: Lines, tx: &mut Tx) -> Result<()> {
             _ => "rows and columns".into(),
         };
         for ((p, i, cols), gone) in lines {
-            remove(s, (p, i), cols, gone, tx)?;
+            remove(s, (p, i), cols, &gone)?;
         }
         Ok(((), format!("deleted {what}.")))
     })
@@ -418,6 +439,8 @@ fn delete_canvases(s: &mut Canvas, gone: BTreeSet<usize>, tx: &mut Tx) -> Result
     })
 }
 
+const LINKED: &str = "Change rows and columns in Google Sheets for a linked table.";
+
 /// Gives a table this many rows or columns. They come and go at its end, but above a footer.
 pub(super) fn resize(
     s: &mut Canvas,
@@ -431,13 +454,13 @@ pub(super) fn resize(
     let (free, linked) = (project.free_columns(), project.google.is_some());
     let t = &mut project.tables[i];
     if linked && t.sheet_id.is_some() {
-        return Err("Change rows and columns in Google Sheets for a linked table.".into());
+        return Err(LINKED.into());
     }
     let now = if cols { t.cols } else { t.rows };
     if to < now {
         let end = now - u32::from(!cols && t.is_footer(now - 1));
         let gone = end.saturating_sub(now - to)..end;
-        return remove(s, (p, i), cols, gone.collect(), tx);
+        return remove(s, (p, i), cols, &gone.collect());
     }
     if cols {
         if to > MAX_TABLE_COLS {
@@ -458,42 +481,18 @@ pub(super) fn resize(
     Ok(())
 }
 
-/// Deletes rows or columns, from the last to the first, so that the others keep their numbers.
-fn remove(
-    s: &mut Canvas,
-    (p, i): (usize, usize),
-    cols: bool,
-    gone: BTreeSet<u32>,
-    tx: &mut Tx,
-) -> Result<()> {
-    let t = &s.projects[p].tables[i];
-    let header = if cols { t.header_col } else { t.sheet.header };
-    // The tools want those by their names.
-    let special = |n: u32| match n {
-        0 if header => Some("header"),
-        n if !cols && t.is_footer(n) => Some("footer"),
-        _ => None,
-    };
-    let mut runs: Vec<(u32, u32, Option<&str>)> = vec![];
-    for n in gone {
-        match runs.last_mut() {
-            Some((_, end, None)) if *end + 1 == n && special(n).is_none() => *end = n,
-            _ => runs.push((n, n, special(n))),
-        }
+fn remove(s: &mut Canvas, (p, i): (usize, usize), cols: bool, gone: &BTreeSet<u32>) -> Result<()> {
+    let project = &mut s.projects[p];
+    if project.google.is_some() && project.tables[i].sheet_id.is_some() {
+        return Err(LINKED.into());
     }
-    let (name, table) = (if cols { "edit_columns" } else { "edit_rows" }, t.id);
-    for (first, last, special) in runs.into_iter().rev() {
-        let range = special.map_or_else(|| lines(cols, first, last), str::to_owned);
-        let args = json!({"table": table, "range": range, "action": "delete"});
-        tool(s, name, args, tx)?;
-    }
-    Ok(())
+    Ok(agent::delete_lines(project, i, cols, gone)?)
 }
 
-/// Rows and columns as an address: 3:5 or B:C.
-fn lines(cols: bool, first: u32, last: u32) -> String {
+/// A row or a column as an address: 3:3 or B:B.
+fn address(cols: bool, n: u32) -> String {
     match cols {
-        true => format!("{}:{}", col_name(first), col_name(last)),
-        false => format!("{}:{}", first + 1, last + 1),
+        true => format!("{0}:{0}", col_name(n)),
+        false => format!("{0}:{0}", n + 1),
     }
 }

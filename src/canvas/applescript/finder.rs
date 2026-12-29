@@ -4,8 +4,9 @@
 use super::properties::LENGTH;
 use super::{Failure, Result, number, word};
 use crate::canvas::{Canvas, Table, agent, names};
-use crate::engine::{Pos, Rect, col_name, parse, refs::col_index};
+use crate::engine::{Pos, Rect, parse, refs::col_index};
 use serde_json::{Value as Json, json};
+use std::ops::RangeInclusive;
 use uuid::Uuid;
 
 pub(super) const CANVAS: &str = "TbCv";
@@ -435,14 +436,26 @@ impl Finder<'_> {
                 row.and_then(|row| row.checked_sub(within.min.row as usize + 1))
             }
             COLUMN => {
-                let letter = single.and_then(col_index);
-                let col = letter.filter(|col| *col < self.table(p, i).cols);
-                let col = match col {
-                    Some(col) => Some(col),
-                    None => self.headed(p, i, name)?,
+                let cols = within.min.col..=within.max.col;
+                let letter = single.and_then(col_index).filter(|col| cols.contains(col));
+                let headed = match letter {
+                    // B:B can only be meant as a letter.
+                    Some(_) if name.contains(':') => None,
+                    _ => self.headed(p, i, cols, name)?,
                 };
-                col.and_then(|col| col.checked_sub(within.min.col))
-                    .map(|col| col as usize)
+                let place = |col: u32| (col - within.min.col) as usize;
+                match (letter, headed) {
+                    (Some(letter), Some(headed)) if letter != headed => {
+                        return Err(Failure::missing(format!(
+                            "“{name}” is the letter of one column of “{}” and the heading of \
+                             another one. Use the number, column {} or column {}.",
+                            self.table(p, i).name,
+                            place(letter) + 1,
+                            place(headed) + 1
+                        )));
+                    }
+                    (letter, headed) => letter.or(headed).map(place),
+                }
             }
             _ => {
                 let at = parse::address(name).map(|r| r.rect());
@@ -453,18 +466,24 @@ impl Finder<'_> {
         })
     }
 
-    /// The column with this heading.
-    fn headed(&self, p: usize, i: usize, name: &str) -> Result<Option<u32>> {
+    /// Which of these columns has this heading.
+    fn headed(
+        &self,
+        p: usize,
+        i: usize,
+        cols: RangeInclusive<u32>,
+        name: &str,
+    ) -> Result<Option<u32>> {
         let (project, t) = (&self.s.projects[p], self.table(p, i));
         if !t.sheet.header {
             return Ok(None);
         }
         let heading = |col: &u32| t.field(&project.results, i, *col);
-        let mut cols = (0..t.cols).filter(|col| names::same(&heading(col), name));
+        let mut cols = cols.filter(|col| names::same(&heading(col), name));
         match (cols.next(), cols.next()) {
             (Some(_), Some(_)) => Err(Failure::missing(format!(
-                "Several columns of “{}” are headed “{name}”. Use the letter of one, such as \
-                 column \"B\".",
+                "Several columns of “{}” are headed “{name}”. Use the number of one, such as \
+                 column 2.",
                 t.name
             ))),
             (col, _) => Ok(col),
@@ -549,7 +568,8 @@ impl Finder<'_> {
                     Kind::Row if r.cols() < all.cols() => object("indx", json!(1), part()),
                     Kind::Column if r.rows() < all.rows() => object("indx", json!(1), part()),
                     Kind::Row => object("indx", json!(r.min.row + 1), table),
-                    Kind::Column => object("name", json!(col_name(r.min.col)), table),
+                    // Its letter could be the heading of another one.
+                    Kind::Column => object("indx", json!(r.min.col + 1), table),
                 }
             }
         }

@@ -252,6 +252,11 @@ impl Reference {
             end: Some(put(end, e)),
         })
     }
+
+    /// The same for several edits, each of what the ones before it left.
+    pub fn spliced_by(&self, edits: &[Splice]) -> Option<Self> {
+        edits.iter().try_fold(*self, |r, edit| r.spliced(*edit))
+    }
 }
 
 /// Rows or columns inserted (`count > 0`) before `at`, or deleted (`count < 0`) from `at` on.

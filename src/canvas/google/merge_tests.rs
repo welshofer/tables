@@ -104,6 +104,17 @@ impl Canvas {
 }
 
 #[test]
+fn a_spreadsheet_waits_for_a_script_whose_undo_would_take_it_along() {
+    let mut s = Canvas::new();
+    s.initial_layout = false;
+    s.begin_script_step("Report".into());
+    let import = book(1, &[sales("1", "2")]);
+    let why = s.google_import(import, &mut Tx::default()).unwrap_err();
+    assert!(why.starts_with("A script is running."), "{why}");
+    assert_eq!(s.projects.len(), 1);
+}
+
+#[test]
 fn object_locks_allow_google_updates_without_unlocking() {
     let mut s = Canvas::imports(&[sales("10", "20")]);
     let mut tx = Tx::default();

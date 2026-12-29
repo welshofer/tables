@@ -1,8 +1,8 @@
 //! AppleScript, with a dictionary like the one of Apple Numbers: assets/Tables.sdef. What a script
 //! sends comes as JSON from macos-auth/src/applescript.m and is answered on the next turn of the
-//! loop. Changes go through the tools that agents have, so they keep to the same rules, and each is
-//! one step to undo. macOS asks which apps may send anything, so what agents may do on this Mac
-//! doesn't matter here.
+//! loop. Changes go through the tools that agents have, or do the same as those, so they keep to
+//! the same rules, and each is one step to undo. macOS asks which apps may send anything, so what
+//! agents may do on this Mac doesn't matter here.
 
 mod changes;
 mod compare;

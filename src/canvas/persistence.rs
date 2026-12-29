@@ -1201,7 +1201,7 @@ impl Canvas {
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let calendar = super::rules::dates::poll(self, clock, tx);
         #[cfg(target_os = "macos")]
-        let scripted = self.script_poll(clock, tx);
+        let scripted = self.script_poll(clock, tx) | self.open_waiting(tx);
         #[cfg(not(target_os = "macos"))]
         let scripted = false;
         if let Some(super::Rename::Axis(id, _) | super::Rename::AxisTitle(id, _)) = self.renaming

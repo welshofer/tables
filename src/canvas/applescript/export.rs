@@ -2,6 +2,8 @@
 
 use super::finder::Thing;
 use super::{Answer, Event, Failure, Result, WHO, number, word};
+use crate::canvas::files::left_out;
+use crate::canvas::images::Store;
 use crate::canvas::persistence::{document, write_over};
 use crate::canvas::{Canvas, Project, printing, xlsx};
 use rune::{PrintMargins, PrintOptions, Tx};
@@ -34,8 +36,12 @@ pub(super) fn export(s: &mut Canvas, event: &Event, tx: &mut Tx) -> Answer {
             (bytes, limits) = xlsx::workbook(&s.projects[p])?;
             bytes
         }
-        ("Npdf", Thing::Canvas(p)) => pdf(&s.projects[p])?,
-        ("TbDc", Thing::Canvas(p)) => document::write(&s.projects[p])?,
+        ("Npdf", Thing::Canvas(p)) => pdf(&s.projects[p], &s.images)?,
+        ("TbDc", Thing::Canvas(p)) => {
+            let (bytes, missing) = document::write_with(&s.projects[p], &s.images)?;
+            limits = left_out(missing);
+            bytes
+        }
         ("Nexl" | "Npdf" | "TbDc", Thing::Table(..)) => {
             return Err("Only CSV holds a single table. Export its canvas instead.".into());
         }
@@ -67,12 +73,12 @@ fn csv(p: &Project, i: usize) -> Vec<u8> {
     p.table_text(i, ',').into_bytes()
 }
 
-fn pdf(p: &Project) -> Result<Vec<u8>> {
+fn pdf(p: &Project, images: &Store) -> Result<Vec<u8>> {
     let options = PrintOptions::new()
         .job_name(&p.name)
         .margins(PrintMargins::none());
     let pages = printing::pages(p, &options, true)?;
-    Ok(tables_macos_auth::pdf::render(&pages.to_string())?)
+    Ok(printing::render(&pages, &images.files)?)
 }
 
 /// A file, or its path as text: with slashes, or with colons as older scripts have them.

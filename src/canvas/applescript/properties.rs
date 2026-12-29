@@ -12,13 +12,14 @@ pub(super) const NAME: &str = "pnam";
 pub(super) const VALUE: &str = "NMCv";
 /// All properties of something in one record.
 pub(super) const ALL: &str = "pALL";
+pub(super) const FORMAT: &str = "NMCT";
 pub(super) const LOCKED: &str = "pLck";
 pub(super) const CURRENT: &str = "TbCc";
 pub(super) const SELECTION: &str = "NMTs";
 /// Lists and text have it, as everywhere in AppleScript.
 pub(super) const LENGTH: &str = "leng";
 /// How cells look, as far as the dictionary has words for it.
-pub(super) const LOOKS: [&str; 7] = ["NMCT", "texA", "txVA", "wrap", "NMfs", "texC", "ceBC"];
+pub(super) const LOOKS: [&str; 7] = [FORMAT, "texA", "txVA", "wrap", "NMfs", "texC", "ceBC"];
 
 /// The properties of a class, besides its class.
 fn words(of: Thing) -> Vec<&'static str> {
@@ -193,7 +194,7 @@ pub(super) fn look(style: Style, word: &str) -> Json {
         json!([red, green, blue].map(|c| u32::from(c) * 257))
     };
     match word {
-        "NMCT" => json!({"enum": format(style)}),
+        FORMAT => json!({"enum": format(style)}),
         "texA" => json!({"enum": match style.align {
             None => "aaut",
             Some(HAlign::Left) => "alft",
@@ -217,7 +218,8 @@ pub(super) fn look(style: Style, word: &str) -> Json {
     }
 }
 
-fn format(style: Style) -> &'static str {
+/// What a script calls the format of a cell.
+pub(super) fn format(style: Style) -> &'static str {
     let format = style.format;
     let own = match format {
         Format::Custom(own) => own.text(),

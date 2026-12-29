@@ -9,6 +9,7 @@ use rune::{
 };
 use rune_kit::{CodeEditor, GutterMarker, MarkerTone};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +56,8 @@ pub(super) struct State {
     pub saved: Vec<Script>,
     pub editor: Option<Editor>,
     pub choice: bool,
+    /// Files to open when the script is done, and where they were dropped.
+    pub files: Vec<(Vec<PathBuf>, Option<[f32; 2]>)>,
     #[cfg(target_os = "macos")]
     pub run: Option<super::script_run::Run>,
     #[cfg(target_os = "macos")]

@@ -173,7 +173,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         project.tables[i].show_range(cols, which);
         project.recalculate();
     }
-    project.following(|p| reconcile(p, i, edit));
+    project.following(|p| reconcile(p, i, edit.as_slice()));
     let name = project.tables[i].name.clone();
     let verb = match a.action.as_str() {
         "delete" => "deleted",
@@ -213,7 +213,64 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     Ok(out)
 }
 
-fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
+/// Deletes some rows or columns for a script. However many there are, it calculates once.
+#[cfg(target_os = "macos")]
+pub(in crate::canvas) fn delete(
+    p: &mut Project,
+    i: usize,
+    cols: bool,
+    gone: &BTreeSet<u32>,
+) -> Result<(), &'static str> {
+    let t = &p.tables[i];
+    let (whole, length) = (all(t), if cols { t.cols } else { t.rows });
+    let left = length - gone.len() as u32;
+    if left == 0 {
+        return Err("A table needs at least one row and one column.");
+    }
+    if left == 1 && !cols && t.is_footer(length - 1) && !gone.contains(&(length - 1)) {
+        return Err("Keep at least two rows while the table has a footer.");
+    }
+    let mut runs: Vec<(u32, u32)> = vec![];
+    for &n in gone {
+        match runs.last_mut().filter(|(_, last)| *last + 1 == n) {
+            Some((_, last)) => *last = n,
+            None => runs.push((n, n)),
+        }
+    }
+    let edits = selected(p, i, whole, |p| {
+        // From the last to the first, so that the others keep their numbers until it is their turn.
+        let edits = runs.into_iter().rev().map(|(first, last)| {
+            let mut r = whole;
+            if cols {
+                (r.min.col, r.max.col) = (first, last);
+                p.restructuring_range("delete-cols", r)
+            } else {
+                (r.min.row, r.max.row) = (first, last);
+                p.restructuring_range("delete-rows", r)
+            }
+        });
+        let edits = edits.filter_map(Result::transpose);
+        let edits = edits.collect::<Result<Vec<_>, _>>()?;
+        p.splice_all(&edits);
+        let t = &mut p.tables[i];
+        if cols {
+            t.header_col &= !gone.contains(&0);
+            t.cols = left;
+        } else {
+            t.sheet.header &= !gone.contains(&0);
+            t.footer &= !gone.contains(&(length - 1));
+            t.rows = left;
+        }
+        p.far = None;
+        p.recalculate();
+        Ok(edits)
+    })?;
+    reconcile(p, i, &edits);
+    Ok(())
+}
+
+/// Keeps the same cells selected after a change of rows or columns, as far as they are there.
+fn reconcile(p: &mut Project, target: usize, edits: &[Splice]) {
     let (i, at) = p.active;
     let far = p.far.unwrap_or(at);
     let forward = [at.col <= far.col, at.row <= far.row];
@@ -224,10 +281,8 @@ fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
         return;
     }
     let mut r = Rect::new(at, far);
-    if i == target
-        && let Some(e) = edit
-    {
-        let address = parse::address(&format!("{at}:{far}")).expect("cell addresses");
+    for &e in edits.iter().filter(|_| i == target) {
+        let address = parse::address(&format!("{}:{}", r.min, r.max)).expect("cell addresses");
         r = address.spliced(e).map(|r| r.rect()).unwrap_or_else(|| {
             let mut next = at;
             if e.cols {
@@ -235,7 +290,7 @@ fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
             } else {
                 next.row = e.at;
             }
-            Rect::cell(t.clamp(next))
+            Rect::cell(next)
         });
     }
     r = Rect::new(t.clamp(r.min), t.clamp(r.max));

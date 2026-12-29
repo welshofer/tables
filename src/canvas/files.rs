@@ -58,6 +58,15 @@ fn read(path: &Path) -> Result<Table, &'static str> {
     table(name.trim(), &rows)
 }
 
+/// What to say about a canvas file without some of its images.
+pub(super) fn left_out(missing: usize) -> String {
+    match missing {
+        0 => String::new(),
+        1 => " One of its images is missing, so it isn’t included.".into(),
+        n => format!(" {n} of its images are missing, so they aren’t included."),
+    }
+}
+
 impl Canvas {
     /// Finder and scripts can want something before the first frame establishes the undo baseline.
     pub(super) fn lay_out_early(&mut self) {
@@ -92,6 +101,9 @@ impl Canvas {
 
     pub(super) fn receive_files(&mut self, paths: &[PathBuf], at: Option<[f32; 2]>, tx: &mut Tx) {
         self.notice = None;
+        if self.history.grouped() {
+            return self.open_later(paths, at, tx);
+        }
         if paths.len() > MOST {
             return self.say(format!("Import up to {MOST} files at once."), tx);
         }
@@ -201,6 +213,36 @@ impl Canvas {
         }
     }
 
+    /// Undoing what a script did would take along what was opened meanwhile.
+    fn open_later(&mut self, paths: &[PathBuf], at: Option<[f32; 2]>, tx: &mut Tx) {
+        let what = match paths {
+            [path] => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{name} opens")
+            }
+            _ => "The files open".into(),
+        };
+        let when = match self.scripts.choice {
+            true => "after you choose Keep Changes or Undo Changes",
+            false => "when the script is done",
+        };
+        self.scripts.files.push((paths.to_vec(), at));
+        self.say(format!("{what} {when}."), tx);
+    }
+
+    /// Opens the files that came while a script was running.
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_waiting(&mut self, tx: &mut Tx) -> bool {
+        if self.history.grouped() || self.scripts.files.is_empty() {
+            return false;
+        }
+        for (paths, at) in std::mem::take(&mut self.scripts.files) {
+            self.receive_files(&paths, at, tx);
+            self.record();
+        }
+        true
+    }
+
     pub(super) fn export_excel(&mut self, tx: &mut Tx) {
         self.finish(true, tx);
         let p = self.project();
@@ -253,11 +295,7 @@ impl Canvas {
             Ok(written) => written,
             Err(e) => return self.refuse(e, tx),
         };
-        let missing = match missing {
-            0 => String::new(),
-            1 => " One of its images is missing, so it isn’t included.".into(),
-            n => format!(" {n} of its images are missing, so they aren’t included."),
-        };
+        let missing = left_out(missing);
         let name = self.project().name.replace(['/', ':'], "-");
         let options = FileDialogOptions {
             title: "Export as Canvas".into(),
@@ -287,7 +325,7 @@ impl Canvas {
             ..Default::default()
         };
         tx.open_files(options, |s: &mut Self, picked, tx| match picked {
-            Ok(Some(paths)) => s.import_files(&paths, None, tx),
+            Ok(Some(paths)) => s.receive_files(&paths, None, tx),
             Ok(None) => {}
             Err(_) => s.refuse("Couldn’t open the file picker.", tx),
         });

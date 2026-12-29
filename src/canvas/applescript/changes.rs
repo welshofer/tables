@@ -3,10 +3,11 @@
 
 use super::finder::{COLUMN, Found, Kind, ROW, Thing};
 use super::making::{beside, delete, make};
-use super::setting::{set, write};
+use super::setting::set;
 use super::*;
-use crate::canvas::{agent, agent_changes};
-use crate::engine::{Pos, col_name};
+use crate::canvas::{agent, agent_changes, count};
+use crate::engine::{Pos, Rect, col_name};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(super) fn change(s: &mut Canvas, event: &Event, tx: &mut Tx) -> Answer {
@@ -151,32 +152,42 @@ pub(super) fn select(
     Ok(())
 }
 
-/// Empties cells and takes their look away.
+/// Empties cells and takes their look away. Hidden ones stay as they are, as when someone deletes.
 fn clear(s: &mut Canvas, event: &Event, tx: &mut Tx) -> Result<()> {
-    let things = event.finder(s).find(event.direct(), None)?.things()?;
-    let areas = things.iter().map(|&thing| match thing {
-        Thing::Table(p, i) => Ok((p, i, agent::all(&s.projects[p].tables[i]))),
-        Thing::Cells(p, i, _, r) => Ok((p, i, r)),
-        _ => Err(Failure::missing("Only cells can be cleared.")),
-    });
-    let areas = areas.collect::<Result<Vec<_>>>()?;
-    for &(p, i, _) in &areas {
+    let mut tables: BTreeMap<(usize, usize), Vec<Rect>> = BTreeMap::new();
+    for thing in event.finder(s).find(event.direct(), None)?.things()? {
+        let (table, r) = match thing {
+            Thing::Table(p, i) => ((p, i), agent::all(&s.projects[p].tables[i])),
+            Thing::Cells(p, i, _, r) => ((p, i), r),
+            _ => return Err(Failure::missing("Only cells can be cleared.")),
+        };
+        tables.entry(table).or_default().push(r);
+    }
+    for &(p, i) in tables.keys() {
         open(s, p, i, tx)?;
     }
-    let Some(&(p, i, _)) = areas.first() else {
+    let Some(&(p, i)) = tables.keys().next() else {
         return Ok(());
     };
-    let one = areas.iter().all(|&(q, j, _)| (p, i) == (q, j));
-    step(s, ("clear_cells", p, one.then_some(i)), tx, |s, tx| {
-        for (p, i, r) in areas {
-            let t = &s.projects[p].tables[i];
-            let filled = t.sheet.filled(r).into_iter().map(|at| (at, json!("")));
-            write(s, (p, i), filled.collect(), tx)?;
-            let args = json!({"table": id(s, p, i), "range": r.to_string(), "clear": true});
-            tool(s, "format_cells", args, tx)?;
+    let one = (tables.len() == 1).then_some(i);
+    step(s, ("clear_cells", p, one), tx, |s, _| {
+        let place = match one {
+            Some(i) => format!("“{}”", s.projects[p].tables[i].name),
+            None => count(tables.len(), "table"),
+        };
+        for ((p, i), areas) in tables {
+            let project = &mut s.projects[p];
+            let t = &mut project.tables[i];
+            let cells = areas.into_iter().flat_map(|r| t.sheet.filled(r));
+            for at in cells.filter(|at| t.visible(*at)).collect::<Vec<_>>() {
+                let mut cell = t.sheet.cell(at).cloned().unwrap_or_default();
+                cell.input = "".into();
+                cell.style = agent::cleared(cell.style);
+                t.sheet.put(at, cell);
+            }
+            project.recalculate();
         }
-        let name = &s.projects[p].tables[i].name;
-        Ok(((), format!("cleared cells in “{name}”.")))
+        Ok(((), format!("cleared cells in {place}.")))
     })
 }
 

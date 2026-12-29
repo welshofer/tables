@@ -137,6 +137,16 @@ fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
     Ok(st.format)
 }
 
+/// What stays when a look is taken away: what there is to click.
+pub(in crate::canvas) fn cleared(st: Style) -> Style {
+    let clicked = controls::known(st.format) || st.control.is_some();
+    Style {
+        format: if clicked { st.format } else { Format::Auto },
+        control: st.control,
+        ..Style::default()
+    }
+}
+
 impl Look {
     fn prepare(self) -> Result<impl Fn(&mut Style), String> {
         let numeral = self.format.as_ref().and_then(Json::as_str) == Some("Numeral System");
@@ -181,14 +191,8 @@ impl Look {
             return Err("Use places instead of decimals with Numeral System.".into());
         }
         Ok(move |st: &mut Style| {
-            let previous = st.format;
-            let control = st.control;
             if self.clear {
-                *st = Style::default();
-                if controls::known(previous) || control.is_some() {
-                    st.format = previous;
-                    st.control = control;
-                }
+                *st = cleared(*st);
             }
             if let Some(f) = format {
                 st.format = f;

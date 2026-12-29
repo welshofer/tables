@@ -579,6 +579,6 @@ pub fn reordered(
 }
 
 /// The input after rows or columns are inserted or deleted.
-pub fn splice_input(input: &str, edit: Splice) -> String {
-    rewrite(input, |r| r.spliced(edit))
+pub fn splice_input(input: &str, edits: &[Splice]) -> String {
+    rewrite(input, |r| r.spliced_by(edits))
 }

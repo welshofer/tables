@@ -4,10 +4,10 @@
 use super::changes::*;
 use super::finder::{Finder, Found, Kind, Thing};
 use super::making::resize;
-use super::properties::{ALL, CURRENT, LOCKED, LOOKS, NAME, SELECTION, VALUE};
+use super::properties::{self, ALL, CURRENT, FORMAT, LOCKED, LOOKS, NAME, SELECTION, VALUE};
 use super::{Event, Failure, Result, number, values, word};
-use crate::canvas::{Canvas, controls, count, google};
-use crate::engine::{Pos, Rect, col_name};
+use crate::canvas::{Canvas, agent, controls, count, google};
+use crate::engine::{Format, Pos, Rect, Style, col_name};
 use rune::Tx;
 use serde_json::{Map, Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -69,7 +69,12 @@ fn set_all(s: &mut Canvas, things: &[Thing], to: Map<String, Json>, tx: &mut Tx)
         (None, [Thing::Canvas(p), ..]) => ("rename_canvas", *p, None),
         _ => return Err(not_allowed(READ_ONLY)),
     };
+    let text = to.get(FORMAT).is_some_and(|format| word(format) == "ctxt");
+    let replaced = text && to.contains_key(VALUE);
     step(s, about, tx, |s, tx| {
+        if replaced {
+            give_way(s, things, tx)?;
+        }
         for (property, value) in in_order(to) {
             put_all(s, things, &property, &value, tx)?;
         }
@@ -82,19 +87,43 @@ fn set_all(s: &mut Canvas, things: &[Thing], to: Map<String, Json>, tx: &mut Tx)
     })
 }
 
-/// A locked table takes nothing else, so it is unlocked first or locked last.
+/// The order that properties need, as records have none. A locked table takes nothing else. Headers
+/// and a footer come before the counts of rows and columns, which then leave them alone. A format
+/// comes before a value, which is typed into it.
 pub(super) fn in_order(given: Map<String, Json>) -> Vec<(String, Json)> {
     let mut given: Vec<_> = given.into_iter().collect();
-    given.sort_by_key(|(property, to)| match property == LOCKED {
-        true => 2 * u8::from(*to == json!(true)),
-        false => 1,
+    given.sort_by_key(|(property, to)| match property.as_str() {
+        LOCKED if *to == json!(true) => 4,
+        LOCKED => 0,
+        "NmHr" | "NmHC" | "NmFr" | FORMAT => 1,
+        "NmTr" | "NmTc" => 2,
+        _ => 3,
     });
     given
 }
 
-/// Sets one property of several things. Cells of one table can look different all at once.
+/// Where a number would become text, that format is refused. One that is about to be replaced makes
+/// way for some text first.
+fn give_way(s: &mut Canvas, things: &[Thing], tx: &mut Tx) -> Result<()> {
+    for ((p, i), mut cells) in by_table(things, json!("'-"))? {
+        open(s, p, i, tx)?;
+        let sheet = &s.projects[p].tables[i].sheet;
+        cells.retain(|at, _| {
+            !sheet.input(*at).is_empty() && sheet.style(*at).format != Format::Text
+        });
+        agent::enter_cells(&mut s.projects[p], i, cells);
+    }
+    Ok(())
+}
+
+/// Whether cells of one table take this property all at once.
+fn together(property: &str) -> bool {
+    LOOKS.contains(&property) || [VALUE, "sitw"].contains(&property)
+}
+
+/// Sets one property of several things.
 fn put_all(s: &mut Canvas, things: &[Thing], property: &str, to: &Json, tx: &mut Tx) -> Result<()> {
-    if !LOOKS.contains(&property) && property != "sitw" {
+    if !together(property) {
         return things
             .iter()
             .try_for_each(|&thing| put(s, thing, property, to, tx));
@@ -107,6 +136,13 @@ fn put_all(s: &mut Canvas, things: &[Thing], property: &str, to: &Json, tx: &mut
             tables.entry((p, i)).or_default().push(r);
         }
     }
+    if property == VALUE {
+        for ((p, i), cells) in by_table(things, to.clone())? {
+            open(s, p, i, tx)?;
+            agent::enter_cells(&mut s.projects[p], i, cells);
+        }
+        return Ok(());
+    }
     for ((p, i), mut areas) in tables {
         // “every cell of” a range is a single area again.
         let cells: HashSet<_> = areas.iter().flat_map(Rect::iter).collect();
@@ -116,7 +152,8 @@ fn put_all(s: &mut Canvas, things: &[Thing], property: &str, to: &Json, tx: &mut
         }
         match property {
             "sitw" => set_widths(s, (p, i), &areas, to, tx)?,
-            _ => set_looks(s, (p, i), &areas, property, to, tx)?,
+            FORMAT => set_format(s, (p, i), &areas, to, tx)?,
+            _ => set_look(s, (p, i), &areas, property, to, tx)?,
         }
     }
     Ok(())
@@ -148,7 +185,7 @@ fn set_widths(
     tool(s, "format_table", args, tx).map(drop)
 }
 
-fn set_looks(
+fn set_look(
     s: &mut Canvas,
     (p, i): (usize, usize),
     areas: &[Rect],
@@ -157,22 +194,69 @@ fn set_looks(
     tx: &mut Tx,
 ) -> Result<()> {
     open(s, p, i, tx)?;
-    let t = &s.projects[p].tables[i];
-    let controlled = |at: Pos| {
-        let style = t.sheet.style(at);
-        controls::known(style.format) || style.control.is_some()
-    };
-    if property == "NMCT" && areas.iter().flat_map(Rect::iter).any(controlled) {
-        return Err(not_allowed(format!(
-            "Some of these cells of “{}” have checkboxes, stars or other controls. Change those in \
-             the app.",
-            t.name
-        )));
-    }
     let (field, value) = look(property, to)?;
     let areas: Vec<_> = areas.iter().map(Rect::to_string).collect();
-    let args = json!({"table": t.id, "range": areas, field: value});
+    let args = json!({"table": id(s, p, i), "range": areas, field: value});
     tool(s, "format_cells", args, tx).map(drop)
+}
+
+/// A script only names a kind of format. Cells that have one of that kind keep it, so that €5 stays
+/// in euros and 9:30 a time of day. So does a formula that shows one it got from other cells.
+fn set_format(
+    s: &mut Canvas,
+    (p, i): (usize, usize),
+    areas: &[Rect],
+    to: &Json,
+    tx: &mut Tx,
+) -> Result<()> {
+    open(s, p, i, tx)?;
+    let usual = format(s, to)?;
+    let (project, t) = (&s.projects[p], &s.projects[p].tables[i]);
+    let mut formats: Vec<(Json, BTreeSet<Pos>)> = vec![];
+    for at in areas
+        .iter()
+        .flat_map(Rect::iter)
+        .filter(|at| t.visible(*at))
+    {
+        let style = t.sheet.style(at);
+        if controls::known(style.format) || style.control.is_some() {
+            return Err(not_allowed(format!(
+                "Some of these cells of “{}” have checkboxes, stars or other controls. Change \
+                 those in the app.",
+                t.name
+            )));
+        }
+        let shown = Style {
+            format: project.results.format(i, at),
+            ..style
+        };
+        let format = match properties::format(style) {
+            own if own == word(to) => continue,
+            "faut" if properties::format(shown) == word(to) => json!(shown.format),
+            _ => usual.clone(),
+        };
+        match formats.iter_mut().find(|(other, _)| *other == format) {
+            Some((_, cells)) => _ = cells.insert(at),
+            None => formats.push((format, BTreeSet::from([at]))),
+        }
+    }
+    for (format, cells) in formats {
+        let args = json!({"table": id(s, p, i), "range": runs(cells), "format": format});
+        tool(s, "format_cells", args, tx)?;
+    }
+    Ok(())
+}
+
+/// Cells as fewer areas, each as far down a column as it goes.
+fn runs(cells: BTreeSet<Pos>) -> Vec<String> {
+    let mut runs: Vec<Rect> = vec![];
+    for at in cells {
+        match runs.last_mut().map(|r| &mut r.max) {
+            Some(last) if (last.col, last.row + 1) == (at.col, at.row) => *last = at,
+            _ => runs.push(Rect::cell(at)),
+        }
+    }
+    runs.iter().map(Rect::to_string).collect()
 }
 
 /// Sets one property of one thing.
@@ -183,7 +267,7 @@ pub(super) fn put(
     to: &Json,
     tx: &mut Tx,
 ) -> Result<()> {
-    if LOOKS.contains(&property) || property == "sitw" {
+    if together(property) {
         return put_all(s, &[thing], property, to, tx);
     }
     // It also says so if there is no such property.
@@ -209,7 +293,14 @@ pub(super) fn put(
                 NAME => ("name", json!(text()?)),
                 "NmHr" => ("header_row", json!(one(to, "header row")?)),
                 "NmHC" => ("header_column", json!(one(to, "header column")?)),
-                "NmFr" => ("footer_row", json!(one(to, "footer row")?)),
+                "NmFr" => {
+                    let on = one(to, "footer row")?;
+                    // It goes below the only row, as in the app.
+                    if on && s.projects[p].tables[i].rows == 1 {
+                        resize(s, (p, i), false, 2, tx)?;
+                    }
+                    ("footer_row", json!(on))
+                }
                 "NmFH" => ("freeze_row", json!(on()?)),
                 "NmFC" => ("freeze_column", json!(on()?)),
                 "NmTr" | "NmTc" => {
@@ -221,10 +312,6 @@ pub(super) fn put(
             };
             let args = json!({"table": id(s, p, i), field: value});
             tool(s, "format_table", args, tx).map(drop)
-        }
-        Thing::Cells(p, i, Kind::Cell, r) if property == VALUE => {
-            open(s, p, i, tx)?;
-            write(s, (p, i), vec![(r.min, values::given(to)?)], tx)
         }
         Thing::Cells(p, i, Kind::Row, r) if property == "sith" => {
             unlocked(s, p, i, tx)?;
@@ -252,32 +339,38 @@ pub(super) fn one(n: &Json, what: &str) -> Result<bool> {
     }
 }
 
-/// How the tools know a way for cells to look.
-fn look(property: &str, to: &Json) -> Result<(&'static str, Json)> {
-    let unknown = || wrong("Cells can’t look like that.");
-    Ok(match property {
-        "NMCT" => {
-            let format = match word(to) {
-                "faut" => json!("Automatic"),
-                "nmbr" => json!("Number"),
-                "fcur" => json!("Currency"),
-                "fper" => json!("Percent"),
-                "fdtm" => json!("Date"),
-                "fdur" => json!("Duration"),
-                "ctxt" => json!("Plain Text"),
-                "fcns" => json!("Numeral System"),
-                "ffra" => json!({"Custom": "# ?/?"}),
-                "fsci" => json!({"Custom": "0.00E+00"}),
-                "" | "msng" => return Err(unknown()),
-                _ => {
-                    return Err(not_allowed(
-                        "Checkboxes, ratings, pop-up menus, steppers and sliders have to be made \
-                         in the app.",
-                    ));
-                }
-            };
-            ("format", format)
+/// How the tools know the kind of format that a script names.
+fn format(s: &Canvas, to: &Json) -> Result<Json> {
+    Ok(match word(to) {
+        "faut" => json!("Automatic"),
+        "nmbr" => json!("Number"),
+        "fcur" => match s.settings.values.currency_command().split_once(':') {
+            Some((_, pattern)) => json!({"Custom": pattern}),
+            None => json!("Currency"),
+        },
+        "fper" => json!("Percent"),
+        "fdtm" => json!("Date"),
+        "fdur" => json!("Duration"),
+        "ctxt" => json!("Plain Text"),
+        "fcns" => json!("Numeral System"),
+        "ffra" => json!({"Custom": "# ?/?"}),
+        "fsci" => json!({"Custom": "0.00E+00"}),
+        "" | "msng" => return Err(wrong(UNKNOWN)),
+        _ => {
+            return Err(not_allowed(
+                "Checkboxes, ratings, pop-up menus, steppers and sliders have to be made in the \
+                 app.",
+            ));
         }
+    })
+}
+
+const UNKNOWN: &str = "Cells can’t look like that.";
+
+/// How the tools know another way for cells to look.
+fn look(property: &str, to: &Json) -> Result<(&'static str, Json)> {
+    let unknown = || wrong(UNKNOWN);
+    Ok(match property {
         "texA" => {
             let align = match word(to) {
                 "aaut" => Json::Null,
@@ -328,7 +421,8 @@ fn look(property: &str, to: &Json) -> Result<(&'static str, Json)> {
 /// The cells that are to get a value, in the order that a script gave them.
 type Cells = Vec<((usize, usize), Pos)>;
 
-fn set_values(s: &mut Canvas, things: &[Thing], to: Json, tx: &mut Tx) -> Result<()> {
+/// What the cells of each table are to get.
+fn by_table(things: &[Thing], to: Json) -> Result<BTreeMap<(usize, usize), BTreeMap<Pos, Json>>> {
     let cells = things.iter().map(|&thing| match thing {
         Thing::Cells(p, i, Kind::Cell, r) => Ok(((p, i), r.min)),
         _ => Err(Failure::missing(
@@ -337,10 +431,15 @@ fn set_values(s: &mut Canvas, things: &[Thing], to: Json, tx: &mut Tx) -> Result
     });
     let cells: Cells = cells.collect::<Result<_>>()?;
     let values = one_each(to, &cells)?;
-    let mut tables: BTreeMap<(usize, usize), Vec<(Pos, Json)>> = BTreeMap::new();
+    let mut tables: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
     for ((table, at), value) in cells.into_iter().zip(values) {
-        tables.entry(table).or_default().push((at, value));
+        tables.entry(table).or_default().insert(at, value);
     }
+    Ok(tables)
+}
+
+fn set_values(s: &mut Canvas, things: &[Thing], to: Json, tx: &mut Tx) -> Result<()> {
+    let tables = by_table(things, to)?;
     for &(p, i) in tables.keys() {
         open(s, p, i, tx)?;
     }
@@ -348,8 +447,8 @@ fn set_values(s: &mut Canvas, things: &[Thing], to: Json, tx: &mut Tx) -> Result
         Some(&(p, i)) => ("write_cells", p, (tables.len() == 1).then_some(i)),
         None => return Ok(()),
     };
-    step(s, about, tx, |s, tx| {
-        let wrote = tables.values().map(Vec::len).sum();
+    step(s, about, tx, |s, _| {
+        let wrote = tables.values().map(BTreeMap::len).sum();
         let place = match tables.len() {
             1 => format!(
                 "“{}”",
@@ -358,7 +457,7 @@ fn set_values(s: &mut Canvas, things: &[Thing], to: Json, tx: &mut Tx) -> Result
             n => count(n, "table"),
         };
         for ((p, i), cells) in tables {
-            write(s, (p, i), cells, tx)?;
+            agent::enter_cells(&mut s.projects[p], i, cells);
         }
         Ok(((), format!("wrote {} in {place}.", count(wrote, "cell"))))
     })
@@ -383,26 +482,4 @@ fn one_each(to: Json, cells: &Cells) -> Result<Vec<Json>> {
         return Err(format!("There {is} {values} for {cells}. Give one for each.").into());
     }
     list.iter().map(values::given).collect()
-}
-
-/// Enters values into cells of one table. The ones between them stay as they are.
-pub(super) fn write(
-    s: &mut Canvas,
-    (p, i): (usize, usize),
-    mut cells: Vec<(Pos, Json)>,
-    tx: &mut Tx,
-) -> Result<()> {
-    let t = &s.projects[p].tables[i];
-    // Emptying an empty cell isn’t an entry that its row could go on from.
-    cells.retain(|(at, value)| !(value == "" && t.sheet.input(*at).is_empty()));
-    let Some(area) = cells.iter().map(|(at, _)| Rect::cell(*at)).reduce(around) else {
-        return Ok(());
-    };
-    let mut rows = vec![vec![Json::Null; area.cols() as usize]; area.rows() as usize];
-    for (at, value) in cells {
-        let (row, col) = (at.row - area.min.row, at.col - area.min.col);
-        rows[row as usize][col as usize] = value;
-    }
-    let args = json!({"table": t.id, "start": area.min.to_string(), "rows": rows});
-    tool(s, "write_cells", args, tx).map(drop)
 }

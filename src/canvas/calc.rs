@@ -33,6 +33,8 @@ pub(super) struct Results {
     shown: RefCell<BTreeMap<Pos, String>>,
     #[cfg(test)]
     pub(super) displays: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(super) runs: usize,
 }
 
 impl Results {
@@ -176,6 +178,10 @@ impl Results {
 
     fn prepare(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {
         self.populations.get_mut().clear();
+        #[cfg(test)]
+        {
+            self.runs += 1;
+        }
         let changed = self.cells(tables);
         self.calc.pivots = tables
             .iter()

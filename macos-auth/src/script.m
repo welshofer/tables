@@ -63,11 +63,17 @@ int tables_script_stdout_write(const char *bytes, size_t length) {
 
 typedef const char *(*TablesCall)(void *, const char *, const char *, bool *);
 typedef bool (*TablesStop)(void *);
+struct TablesRun { TablesStop stop; void *state; };
+
+#ifdef TABLES_STORE
+// Nothing public ends a script from inside. The app ends the process that it runs in instead.
+static void tables_watch(__unused JSContext *context, __unused struct TablesRun *run) {}
+static void tables_unwatch(__unused JSContext *context) {}
+#else
 extern void JSContextGroupSetExecutionTimeLimit(JSContextGroupRef, double,
                                                bool (*)(JSContextRef, void *), void *);
 extern void JSContextGroupClearExecutionTimeLimit(JSContextGroupRef);
 
-struct TablesRun { TablesStop stop; void *state; };
 static bool tables_should_stop(JSContextRef context, void *data) {
     struct TablesRun *run = data;
     if (run->stop(run->state)) return true;
@@ -75,6 +81,16 @@ static bool tables_should_stop(JSContextRef context, void *data) {
     JSContextGroupSetExecutionTimeLimit(JSContextGetGroup(context), 0.02, tables_should_stop, data);
     return false;
 }
+
+static void tables_watch(JSContext *context, struct TablesRun *run) {
+    JSContextGroupSetExecutionTimeLimit(JSContextGetGroup(context.JSGlobalContextRef), 0.02,
+                                        tables_should_stop, run);
+}
+
+static void tables_unwatch(JSContext *context) {
+    JSContextGroupClearExecutionTimeLimit(JSContextGetGroup(context.JSGlobalContextRef));
+}
+#endif
 
 static bool tables_script_parses(JSContext *context, NSString *source) {
     JSStringRef text = JSStringCreateWithCFString((__bridge CFStringRef)source);
@@ -90,8 +106,7 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
     @autoreleasepool {
         JSContext *context = [JSContext new];
         struct TablesRun run = {stop, state};
-        JSContextGroupRef group = JSContextGetGroup(context.JSGlobalContextRef);
-        JSContextGroupSetExecutionTimeLimit(group, 0.02, tables_should_stop, &run);
+        tables_watch(context, &run);
         context[@"__tablesCall"] = ^NSString *(NSString *name, NSString *json) {
             bool failed = false;
             const char *reply = call(state, name.UTF8String ?: "", json.UTF8String ?: "", &failed);
@@ -124,7 +139,7 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
         }
         JSValue *error = context.exception;
         if (!error) {
-            JSContextGroupClearExecutionTimeLimit(group);
+            tables_unwatch(context);
             return NULL;
         }
         *line = error[@"line"].toUInt32;
@@ -139,7 +154,7 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
         JSValue *message = error[@"message"];
         NSString *text = message.isUndefined ? error.toString : message.toString;
         char *reply = strdup(text.UTF8String ?: "The script stopped.");
-        JSContextGroupClearExecutionTimeLimit(group);
+        tables_unwatch(context);
         return reply;
     }
 }

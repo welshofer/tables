@@ -1,0 +1,40 @@
+# Xcode only signs and archives here. scripts/mac-app.sh puts the app together, and
+# scripts/testflight.sh says where this repository is.
+name: Tables
+options:
+  deploymentTarget:
+    macOS: "27.0"
+targets:
+  Tables:
+    type: application
+    platform: macOS
+    settings:
+      PRODUCT_NAME: Tables Canvas
+      EXECUTABLE_NAME: Tables
+      PRODUCT_BUNDLE_IDENTIFIER: com.welshofer.tables
+      TABLES_APP: $(TABLES_ROOT)/target/store/Tables Canvas.app
+      INFOPLIST_FILE: $(TABLES_APP)/Contents/Info.plist
+      DEVELOPMENT_TEAM: QGNJVQUKK7
+      CODE_SIGN_STYLE: Automatic
+      CODE_SIGN_ENTITLEMENTS: $(TABLES_ROOT)/store/Tables.entitlements
+      ENABLE_HARDENED_RUNTIME: YES
+      ENABLE_USER_SCRIPT_SANDBOXING: NO
+      ARCHS: arm64
+    postCompileScripts:
+      - name: Copy the app from scripts/mac-app.sh
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+        script: |
+          contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
+          rsync -a --exclude Info.plist "$TABLES_APP/Contents/" "$contents/"
+          codesign --force --options runtime --sign "$EXPANDED_CODE_SIGN_IDENTITY" \
+            --identifier "$PRODUCT_BUNDLE_IDENTIFIER.script" \
+            --entitlements "$TABLES_ROOT/store/Script.entitlements" "$contents/Helpers/tables-script"
+schemes:
+  Tables:
+    build:
+      targets:
+        Tables: all
+    archive:
+      config: Release

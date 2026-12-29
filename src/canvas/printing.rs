@@ -11,7 +11,7 @@ use super::{
     images::{Digest, Files},
     layers::Layer,
     overflow,
-    persistence::write_over,
+    persistence::write_chosen,
     view,
     xlsx::rgb,
 };
@@ -598,7 +598,7 @@ impl Canvas {
                 ..Default::default()
             };
             tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
-                Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => {
+                Ok(Some(path)) if write_chosen(&path, &bytes).is_ok() => {
                     s.say("Exported the canvas as PDF.".into(), tx)
                 }
                 Ok(None) => {}

@@ -90,7 +90,7 @@ impl Canvas {
             print: None,
         });
         std::thread::spawn(move || {
-            let result = tables_macos_auth::javascript::run_for_result(
+            let result = tables_macos_auth::javascript::run_in_app(
                 &cli::script_setup(&args),
                 &source,
                 |name, args| {

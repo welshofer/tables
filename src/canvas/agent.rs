@@ -73,7 +73,7 @@ fn instructions() -> String {
     let names: Vec<&str> = calc::functions().map(|f| f.name).collect();
     format!(
         "Tables Canvas is a spreadsheet app on this computer. Each canvas shows several tables side \
-         by side, with charts and text between them, as Apple Numbers does. Start with \
+         by side, with charts, text and images between them, as Apple Numbers does. Start with \
          list_canvases. Cells are named as in Excel: B2, A1:C9, A:A. A formula reads another table \
          on the same canvas as Revenue::B2 or 'Net sales'::B2:B9. Use formulas for anything \
          computed, so the tables stay live. A table's name shows above its cells, so leave it out \
@@ -133,7 +133,9 @@ fn all_tools() -> Vec<Json> {
     let mut tools = vec![
         tool(
             "list_canvases",
-            "List every canvas with its tables: ids, names and sizes, and which canvas is open.",
+            "List every canvas with its tables: ids, names and sizes, and which canvas is open. \
+             Its objects are charts, text boxes and images. An image has the description that the \
+             person gave it, and its position and size in points.",
             true,
             &[],
             json!({}),
@@ -598,7 +600,10 @@ fn list(s: &Canvas) -> Json {
             "open": p == s.current,
             "google": project.google.is_some(),
             "charts": (0..project.charts.len())
-                .filter(|&i| project.charts[i].kind != super::charts::ChartKind::Text)
+                .filter(|&i| {
+                    let chart = &project.charts[i];
+                    chart.kind != super::charts::ChartKind::Text && chart.image.is_none()
+                })
                 .map(|i| project.chart_title(i)).collect::<Vec<_>>(),
             "objects": (0..project.charts.len()).map(|i| chart_tools::describe(project, i)).collect::<Vec<_>>(),
             "tables": tables.collect::<Vec<_>>(),

@@ -401,11 +401,8 @@ impl Workspace {
                     {
                         continue;
                     }
-                    let least = match c.kind {
-                        ChartKind::Text => charts::words::LEAST,
-                        _ => charts::MIN_SIZE[axis],
-                    };
-                    let size = value.max(least).min(charts::MAX_SIZE[axis]);
+                    let size = value.max(least(c.kind)[axis]);
+                    let size = size.min(charts::MAX_SIZE[axis]);
                     r.set(value, size, "chart sizes");
                 }
             }

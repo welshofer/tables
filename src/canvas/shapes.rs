@@ -68,6 +68,7 @@ impl Chart {
             match self.kind {
                 ChartKind::Text => "Text Box",
                 ChartKind::Function => "Function Plot",
+                ChartKind::Image => "Image",
                 _ => "Chart",
             },
             |s| s.kind.title(),

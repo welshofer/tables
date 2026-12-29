@@ -12,7 +12,8 @@ pub(super) use atomic::{Barrier, fail_sync, store as store_with, sync as sync_ba
 use super::charts::{self, Chart, ChartKind, curves::Curves};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{
-    Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, names, pivot, rows,
+    Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, images, images::Image,
+    names, pivot, rows,
 };
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
@@ -58,7 +59,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 42 column charts could not combine columns and lines.
 // Before 43 charts had no logarithmic axes.
 // Before 44 filters and highlighting had no top and bottom values.
-pub(super) const VERSION: u32 = 44;
+// Before 45 there were no images.
+pub(super) const VERSION: u32 = 45;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -171,7 +173,18 @@ struct SavedChart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plot: Option<Curves>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pivot_labels: Option<Vec<u32>>,
+}
+
+/// The least width and height of an object, in points.
+fn least(kind: ChartKind) -> [f32; 2] {
+    match kind {
+        ChartKind::Text => [charts::words::LEAST; 2],
+        ChartKind::Image => [images::LEAST; 2],
+        _ => charts::MIN_SIZE,
+    }
 }
 
 fn chart_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
@@ -373,6 +386,7 @@ impl SavedProject {
                     values: c.values,
                     whole: c.whole,
                     plot: c.plot.clone(),
+                    image: c.image.clone(),
                     pivot_labels: c.pivot_labels.clone(),
                 })
                 .collect(),
@@ -571,6 +585,14 @@ impl SavedProject {
                 chart.kind = ChartKind::Function;
                 chart.unlink();
             }
+            // One without its details shows that it is missing.
+            let image = c.image.filter(|_| chart.plot.is_none()).map(Image::sound);
+            let kept = || (chart.kind == ChartKind::Image).then(Image::default);
+            chart.image = image.or_else(kept);
+            if chart.image.is_some() {
+                chart.kind = ChartKind::Image;
+                chart.unlink();
+            }
             chart.pivot_labels = c.pivot_labels;
             chart.fit();
             p.charts.push(chart);
@@ -743,15 +765,12 @@ impl Workspace {
                     return Err(invalid("Missing or duplicate object ID."));
                 }
                 for (axis, value) in c.size.iter().enumerate() {
-                    let least = match c.kind {
-                        // As high as its words are, which is worked out again when it opens.
-                        ChartKind::Text if c.shape.is_none() && axis == 1 && value.is_finite() => {
-                            continue;
-                        }
-                        ChartKind::Text => charts::words::LEAST,
-                        _ => charts::MIN_SIZE[axis],
-                    };
-                    if !(least..=charts::MAX_SIZE[axis]).contains(value) {
+                    // As high as its words are, which is worked out again when it opens.
+                    let words = c.kind == ChartKind::Text && c.shape.is_none();
+                    if words && axis == 1 && value.is_finite() {
+                        continue;
+                    }
+                    if !(least(c.kind)[axis]..=charts::MAX_SIZE[axis]).contains(value) {
                         return Err(invalid("Invalid chart dimensions."));
                     }
                 }
@@ -874,6 +893,7 @@ pub(super) struct Autosave {
     first_dirty: Option<f64>,
     after_snapshot: Option<f64>,
     job: Option<save::Job>,
+    images: images::Files,
     #[cfg(test)]
     gate: Option<save::Gate>,
     notice: Option<String>,
@@ -982,6 +1002,7 @@ impl Canvas {
         s.viewport = self.viewport;
         s.agent_staging = true;
         s.agents = self.agents.clone();
+        s.images = self.images.clone();
         #[cfg(target_os = "macos")]
         {
             s.scripts.calling = self.scripts.calling;
@@ -1047,6 +1068,7 @@ impl Canvas {
         // Only a missing workspace starts the sample. Never replace unreadable user data.
         let mut notice = None;
         let mut force = false;
+        let known = path.exists();
         let (mut s, migrating_from) = match fs::read(&path) {
             Ok(bytes) => {
                 let decoded = decode(&bytes);
@@ -1081,7 +1103,18 @@ impl Canvas {
             Err(err) if err.kind() == ErrorKind::NotFound => (Self::new(), None),
             Err(err) => return Err(err),
         };
+        s.images = images::Store::beside(&path).into();
+        if known {
+            let images = s
+                .projects
+                .iter()
+                .chain(&s.deleted)
+                .flat_map(Project::images);
+            let used = images.map(|image| image.hash);
+            s.images.files.tidy(&path, used, now);
+        }
         s.storage = Some(Autosave {
+            images: s.images.files.clone(),
             path,
             _lock: lock,
             dirty: s.initial_layout || migrating_from.is_some() || force,
@@ -1152,11 +1185,13 @@ impl Canvas {
         self.live_start();
         let hushed = self.hush(clock, tx);
         let released = self.release_sidebar(clock, tx);
+        let pictured = self.images.news();
         self.autosave(clock, tx)
             || hushed
             || moved
             || made_way
             || released
+            || pictured
             || scripted
             || noticed
             || repaired
@@ -1238,12 +1273,14 @@ impl Canvas {
             return;
         };
         let revision = store.revision;
-        let result = replace(
-            &store.path,
-            Workspace::capture(self),
-            store.migrating_from,
-            store.force,
-        );
+        let result = store.images.write().and_then(|()| {
+            replace(
+                &store.path,
+                Workspace::capture(self),
+                store.migrating_from,
+                store.force,
+            )
+        });
         self.save_result(revision, self.pending_projects(), result, tx);
     }
 

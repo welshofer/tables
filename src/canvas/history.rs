@@ -491,6 +491,7 @@ impl Canvas {
             && self.carrying.is_none()
             && self.drag_origins.is_empty()
             && self.slider_drag.is_none()
+            && self.fading.is_none()
     }
 
     fn record_step(&mut self, merge: bool) -> bool {

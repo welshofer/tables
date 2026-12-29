@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/scrolling.m");
     println!("cargo:rerun-if-changed=src/script.m");
     println!("cargo:rerun-if-changed=src/pdf.m");
+    println!("cargo:rerun-if-changed=src/image.m");
     println!("cargo:rerun-if-changed=src/spelling.m");
     cc::Build::new()
         .file("src/app.m")
@@ -14,12 +15,14 @@ fn main() {
         .file("src/scrolling.m")
         .file("src/script.m")
         .file("src/pdf.m")
+        .file("src/image.m")
         .file("src/spelling.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=CoreGraphics");
+    println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=AuthenticationServices");
     println!("cargo:rustc-link-lib=framework=JavaScriptCore");
 }

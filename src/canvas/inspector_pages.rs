@@ -1,6 +1,6 @@
 //! Each kind of object remembers its formatting or arrangement page for this app session.
 
-use super::{Canvas, layers, locks, table_controls};
+use super::{Canvas, images, layers, locks, table_controls};
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{Color, Cursor, El, LiveRegion, Tx, col, el, row, text};
@@ -12,9 +12,12 @@ pub(super) enum Kind {
     Text,
     Shape,
     Plot,
+    Image,
 }
 
 impl Kind {
+    pub(super) const COUNT: usize = Self::Image as usize + 1;
+
     fn title(self) -> &'static str {
         match self {
             Self::Table => "Table",
@@ -22,6 +25,7 @@ impl Kind {
             Self::Text => "Text",
             Self::Shape => "Shape",
             Self::Plot => "Plot",
+            Self::Image => "Image",
         }
     }
 }
@@ -32,6 +36,7 @@ pub(super) fn kind(s: &Canvas) -> Option<Kind> {
         Some(i) if p.charts[i].shape.is_some() => Some(Kind::Shape),
         Some(_) if p.words().is_some() => Some(Kind::Text),
         Some(_) if p.curves().is_some() => Some(Kind::Plot),
+        Some(_) if p.image().is_some() => Some(Kind::Image),
         Some(_) => Some(Kind::Chart),
         None => (!p.selected.is_empty()).then_some(Kind::Table),
     }
@@ -133,5 +138,5 @@ pub(super) fn arrange(s: &Canvas, t: &Theme) -> El {
             .child(el().w_full().h(1.0).fill(t.edge).my(8.0))
             .child(table_controls::arrange(s, t));
     }
-    page
+    page.children(images::arrange(s, t))
 }

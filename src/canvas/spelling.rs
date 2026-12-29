@@ -10,6 +10,7 @@ enum Hit {
     Title(Uuid),
     Cell(Uuid, Pos),
     Text(Uuid),
+    Description(Uuid),
 }
 pub(super) struct State {
     pub(super) on: bool,
@@ -91,7 +92,10 @@ impl Canvas {
     fn spelling_edit(&self, key: &str) -> Option<(&TextEdit, Uuid, Option<Pos>)> {
         let p = self.project();
         match key {
-            "words" => self.wording.as_ref().map(|d| (&d.text, d.chart, None)),
+            "words" | "image-description-field" => {
+                let draft = self.wording.as_ref().filter(|d| d.part.key() == key);
+                draft.map(|d| (&d.text, d.chart, None))
+            }
             "note" => self.noting.as_ref().map(|d| (&d.text, d.table, Some(d.at))),
             "cell-input" | "bar-input" => self
                 .editing
@@ -180,6 +184,10 @@ impl Canvas {
                 .iter()
                 .filter_map(|c| Some((Hit::Text(c.id), c.title.as_deref()?))),
         );
+        texts.extend(p.charts.iter().filter(|c| !c.locked).filter_map(|c| {
+            let image = c.image.as_ref()?;
+            Some((Hit::Description(c.id), &*image.description))
+        }));
         let last = self
             .spelling
             .last
@@ -241,6 +249,13 @@ impl Canvas {
                 } else {
                     self.rename(Rename::Chart(i), tx);
                     self.title.set_selection(a, b);
+                }
+            }
+            Hit::Description(id) => {
+                self.open_object(self.project().id, id, true, tx);
+                self.edit_image(tx);
+                if let Some(draft) = &mut self.wording {
+                    draft.text.set_selection(a, b);
                 }
             }
         }

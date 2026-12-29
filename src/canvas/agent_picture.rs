@@ -30,13 +30,13 @@ impl Target {
 pub(super) fn tool() -> Json {
     mcp::tool(
         "show_canvas",
-        "Show a fitted PNG of a canvas, table or chart, using the app’s real views without opening a window or changing data, view or undo. Give at most one selector; omitted selectors use the open canvas. Large canvases use the app’s overview. Width and height are pixels.",
+        "Show a fitted PNG of a canvas, table, chart or image, using the app’s real views without opening a window or changing data, view or undo. Give at most one selector; omitted selectors use the open canvas. Large canvases use the app’s overview. Width and height are pixels.",
         true,
         &[],
         json!({
             "canvas": {"type":"string","description":"Canvas id or unique name from list_canvases."},
             "table": {"type":"string","description":"Table id or name from list_canvases."},
-            "chart": {"type":"string","description":"Chart id from list_canvases objects; not a text-box id."},
+            "chart": {"type":"string","description":"Chart or image id from list_canvases objects; not a text-box id."},
             "width": {"type":"integer","minimum":200,"maximum":1600,"description":"Default: 1280."},
             "height": {"type":"integer","minimum":200,"maximum":1200,"description":"Default: 720."}
         }),
@@ -169,8 +169,10 @@ pub(super) fn show(s: &Canvas, a: Args, tx: &Tx) -> Result<Json, String> {
         (a.width as f32, a.height as f32),
         Env::new(false, 1.0),
     );
-    rt.frame(0.0);
-    rt.frame(0.1);
+    s.images.patiently(|| {
+        rt.frame(0.0);
+        rt.frame(0.1);
+    });
     let gpu = rune::render::Gpu::try_new(rune::render::Gpu::instance(), None)
         .map_err(|_| "The graphics device couldn’t make a picture. Try again later.")?;
     let mut renderer = make_renderer(&gpu, rune::render::OFFSCREEN_FORMAT)?;

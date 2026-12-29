@@ -88,6 +88,7 @@ fn picture(s: &Canvas, target: super::agent_picture::Target, cx: &mut Cx<Canvas>
     let t = theme(cx.system_dark(), cx.system_increased_contrast());
     let (w, h) = cx.window_size();
     let p = s.project();
+    s.images.begin(cx.env().scale, p.logical([w, h]));
     let links = formulas::Links::new(s, &t);
     let overview = (p.zoom < GRID_ZOOM).then(|| s.areas(&[], None));
     let mut cards: std::collections::HashMap<_, _> =
@@ -145,6 +146,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     if s.initial_layout {
         p.arrange(viewport);
     }
+    s.images.begin(cx.env().scale, viewport);
     let links = formulas::Links::new(s, &t);
     let clip = p.culls_cells().then_some(viewport);
     let end = viewport[0] - p.pan.get()[0];
@@ -200,7 +202,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         Some(target @ Rename::Chart(i)) => p
             .charts
             .get(i)
-            .map(|c| (target, &c.position, c.size[0], 7.0)),
+            .map(|c| (target, &c.position, c.size[0].max(180.0), 7.0)),
         _ => None,
     };
     if let Some((target, position, width, y)) = name {
@@ -243,14 +245,14 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             }
         })
         .on_drag(|s: &mut Canvas, d, tx| s.drag(None, d, tx))
-        .accepts_extensions(&files::KINDS)
+        .accepts_extensions(&files::DROPPED)
         .on_drop_files(|s: &mut Canvas, paths, tx| {
             let at = tx.drop_point().map(|point| [point.x, point.y]);
             s.dropping = false;
-            s.receive_files(paths, at, tx);
+            s.drop_files(paths, at, tx);
         })
         .on_drop_rejected(|s: &mut Canvas, _, tx| {
-            s.say("Drop CSV or tab-separated files to make tables, or an Excel workbook or canvas file to open a new canvas.".into(), tx);
+            s.say("Drop CSV or tab-separated files to make tables, images to add them, or an Excel workbook or canvas file to open a new canvas.".into(), tx);
         })
         .on_drop_hover(|s: &mut Canvas, over, _| s.dropping = over)
         .on_magnify(|s: &mut Canvas, ev, tx| {
@@ -309,7 +311,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             rune::SystemMaterial::Glass,
             effects,
         ));
-    let mut root = row().w_full().h_full().on_paste(Canvas::paste);
+    let mut root = row()
+        .w_full()
+        .h_full()
+        .on_paste_content(Canvas::paste_content);
     root = root.on_focus_within_change(|s: &mut Canvas, _, tx| s.refresh_menus(tx));
     if s.sidebar {
         root = root.child(ui::material(
@@ -468,7 +473,10 @@ fn footer(s: &Canvas, t: &Theme) -> El {
             let [w, h] = p.charts[i].size;
             text(format!("{w:.0} × {h:.0}"))
                 .key("chart-dimensions")
-                .help("Chart dimensions are shown in points.")
+                .help(match p.charts[i].image {
+                    Some(_) => "Image dimensions are shown in points.",
+                    None => "Chart dimensions are shown in points.",
+                })
                 .font(font(12.0, 500.0))
                 .color(t.muted)
         }))
@@ -845,6 +853,7 @@ pub(super) fn name_field(s: &Canvas, t: &Theme, target: Rename) -> El {
     .label(match target {
         Rename::Project => "Canvas name",
         Rename::Table(_) => "Table name",
+        Rename::Chart(_) if s.project().image().is_some() => "Image name",
         Rename::Chart(_) => "Chart title",
         Rename::Axis(_, side) => side.title(),
         Rename::AxisTitle(_, false) => "X Axis Title",

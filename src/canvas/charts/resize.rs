@@ -1,17 +1,28 @@
 //! Chart gestures use canvas points throughout. Each axis can move its
 //! leading edge (-1), trailing edge (1), or stay fixed (0).
 use super::{Canvas, ChartKind, MAX_SIZE, MIN_SIZE, Rename, words::LEAST};
+use crate::canvas::images;
 use crate::theme::Theme;
 use rune::{Cursor, Drag, El, Phase, Tx, el, icon};
 
-/// The edges and corners to drag. The height of a text box follows from its width.
-pub(super) fn handles(
+/// What someone can drag to resize an object.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::canvas) enum Grips {
+    Chart,
+    /// The height of a text box follows from its width.
+    Words,
+    /// These get smaller with it, so that a small image can still be moved.
+    Image,
+}
+
+/// The edges and corners to drag.
+pub(in crate::canvas) fn handles(
     mut card: El,
     t: &Theme,
     i: usize,
     [w, h]: [f32; 2],
     selected: bool,
-    words: bool,
+    grips: Grips,
     locked: bool,
 ) -> El {
     if locked {
@@ -25,6 +36,10 @@ pub(super) fn handles(
         );
     }
     use Cursor::{ResizeEw, ResizeNesw, ResizeNs, ResizeNwse};
+    let (what, reach) = match grips {
+        Grips::Image => ("image", (w.min(h) / 4.0).min(11.0)),
+        _ => ("chart", 11.0),
+    };
     // The entire edge accepts a drag. Leave its ends for the larger corner
     // targets and keep the same keys when a press raises an unselected card.
     for (key, label, [dx, dy], cursor) in [
@@ -38,22 +53,25 @@ pub(super) fn handles(
         ("se", "bottom right", [1, 1], ResizeNwse),
     ] {
         let corner = dx != 0 && dy != 0;
-        if words && (dy != 0 || !selected) {
+        let short = |length: f32| grips == Grips::Image && length < 44.0;
+        if grips == Grips::Words && (dy != 0 || !selected)
+            || !corner && short(if dx == 0 { w } else { h })
+        {
             continue;
         }
         let band = |dir, length: f32| {
-            let half = if corner { 11.0 } else { 6.0 };
+            let half = if corner { reach } else { reach.min(6.0) };
             match dir {
                 -1 => (-half, 2.0 * half),
                 1 => (length - half, 2.0 * half),
-                _ => (11.0, length - 22.0),
+                _ => (reach, length - 2.0 * reach),
             }
         };
         let (x, width) = band(dx, w);
         let (y, height) = band(dy, h);
         let mut grip = el()
             .key(format!("chart-{i}-resize-{key}"))
-            .label(format!("Resize chart from {label}"))
+            .label(format!("Resize {what} from {label}"))
             .absolute(x, y)
             .size(width, height)
             .cursor(cursor)
@@ -91,7 +109,7 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn drag_chart(
+    pub(in crate::canvas) fn drag_chart(
         &mut self,
         i: usize,
         edges: Option<[i8; 2]>,
@@ -131,6 +149,9 @@ impl Canvas {
         }
 
         let words = self.project().charts[i].kind == ChartKind::Text;
+        let image = self.project().charts[i].image.as_ref();
+        let constrained = image.is_some_and(|image| image.constrained || tx.mods().shift);
+        let image = image.is_some();
         // Always start from the press rectangle so reversing a clamped drag
         // and cancelling a gesture both restore the original geometry.
         let [x, y, w, h] = d.data_rect;
@@ -144,10 +165,16 @@ impl Canvas {
             true => self.project().logical([d.dx, d.dy]),
             false => [0.0; 2],
         };
-        if let Some(edges) = edges {
+        if let Some(edges) = edges.filter(|_| constrained) {
+            (at, size) = images::pulled(d.data_rect, edges, delta);
+        } else if let Some(edges) = edges {
             for axis in 0..2 {
                 let before = size[axis];
-                let least = if words { [LEAST; 2] } else { MIN_SIZE };
+                let least = match (words, image) {
+                    (true, _) => [LEAST; 2],
+                    (_, true) => [w, h].map(|side| side.min(images::LEAST_DRAGGED)),
+                    _ => MIN_SIZE,
+                };
                 if edges[axis] == 0 {
                     continue;
                 }
@@ -173,7 +200,8 @@ impl Canvas {
             redraw = changed;
         }
         let click = edges.is_none() && d.phase == Phase::Up && !moved && !d.cancelled();
-        let (title, plot) = (d.y < 40.0, self.project().charts[i].plot.is_some());
+        let title = d.y < 40.0 && !image;
+        let plot = self.project().charts[i].plot.is_some();
         if click && d.clicks == 2 && (words || title || plot) {
             self.drag_origins.clear();
             self.let_go();
@@ -189,6 +217,14 @@ impl Canvas {
         chart.size = size;
         chart.fit();
         if d.phase == Phase::Up {
+            if image && moved {
+                let step = if edges.is_some() {
+                    "Resize Image"
+                } else {
+                    "Move Image"
+                };
+                self.history.name = Some(step.into());
+            }
             self.drag_origins.clear();
             self.let_go();
             self.changed();

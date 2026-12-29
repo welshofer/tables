@@ -1408,10 +1408,10 @@ fn canvas_file_cancel_failure_and_damaged_or_newer_documents_change_nothing() {
         .write(true)
         .open(&large)
         .unwrap()
-        .set_len((64 << 20) + 1)
+        .set_len((512 << 20) + 1)
         .unwrap();
     w.rt.update(|s, tx| s.receive_files(&[large], None, tx));
-    assert!(said(&w).ends_with("Canvas files must be smaller than 64 MB."));
+    assert!(said(&w).ends_with("Canvas files must be smaller than 512 MB."));
 }
 
 #[test]
@@ -1715,7 +1715,7 @@ fn dropped_files_land_where_they_are_dropped_and_others_are_refused() {
     );
     assert_eq!((p.results.display(2, B2), s.dropping), ("5".into(), false));
 
-    w.rt.drop_files(vec![folder.file("photo.png", "")], Some((x, y)));
+    w.rt.drop_files(vec![folder.file("photo.pdf", "")], Some((x, y)));
     w.rt.frame(FRAME);
     assert_eq!(w.rt.state.project().tables.len(), 4);
     assert!(said(&w).starts_with("Drop CSV"));

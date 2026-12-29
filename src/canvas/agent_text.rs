@@ -57,6 +57,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         if s.projects[p].charts[i].locked {
             return Err(crate::canvas::locks::LOCKED.into());
         }
+        if s.projects[p].charts[i].image.is_some() {
+            return Err(super::chart_tools::IMAGE.into());
+        }
         if s.projects[p].charts[i].kind != ChartKind::Text {
             return Err("That id belongs to a chart. Use change_chart.".into());
         }

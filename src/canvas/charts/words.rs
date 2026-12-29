@@ -1,8 +1,8 @@
 //! Text boxes: a heading or an explanation beside the tables. One is selected, moved, copied,
 //! lined up and undone like a chart, and only draws and edits differently.
 
-use super::{Canvas, Chart, ChartKind, button, resize};
-use crate::canvas::{Project, rows, spoken::At};
+use super::{Canvas, Chart, ChartKind, Grips, button, handles};
+use crate::canvas::{Project, images, rows, spoken::At};
 use crate::engine::{HAlign, Pos, Rect, Style, Tint};
 use crate::theme::{Theme, font, styled_font};
 use crate::ui;
@@ -39,15 +39,34 @@ pub(in crate::canvas) enum Part {
     Words,
     Function(usize),
     End(usize),
+    /// What VoiceOver reads for an image, its width or height, and where it is.
+    Description,
+    Side(usize),
+    Place(usize),
 }
 
 impl Part {
-    pub(super) fn key(self) -> &'static str {
+    pub(in crate::canvas) fn key(self) -> &'static str {
         match self {
             Self::Words => "words",
             Self::Function(_) => "function",
             Self::End(_) => "plot-end",
+            _ => images::field_keys(self).map_or("", |(typing, _)| typing),
         }
+    }
+
+    /// Where Tab goes from here, or Shift-Tab.
+    fn next(self, back: bool) -> Option<Self> {
+        let all: &[Self] = match self {
+            Self::End(_) => &[0, 1, 2, 3].map(Self::End),
+            Self::Side(_) | Self::Place(_) => {
+                &[Self::Side(0), Self::Side(1), Self::Place(0), Self::Place(1)]
+            }
+            _ => return None,
+        };
+        let i = all.iter().position(|part| *part == self)?;
+        let i = if back { i.checked_sub(1)? } else { i + 1 };
+        all.get(i).copied()
     }
 }
 
@@ -139,7 +158,7 @@ impl Canvas {
         let Some(draft) = self.wording.take() else {
             return true;
         };
-        let mut wrong = None;
+        let (mut wrong, mut step) = (None, None);
         self.spelling.document = false;
         let charts = &mut self.project_mut().charts;
         if let Some(chart) = charts.iter_mut().find(|c| c.id == draft.chart) {
@@ -151,6 +170,10 @@ impl Canvas {
                         wrong = Some(super::curves::BAD_AXIS);
                     }
                 }
+                (part @ (Part::Description | Part::Side(_) | Part::Place(_)), _) => {
+                    wrong = chart.set_image_part(part, &words).err();
+                    step = images::step(part);
+                }
                 _ => {
                     chart.title = Some(words).filter(|words| !words.trim().is_empty());
                     chart.fit();
@@ -158,6 +181,9 @@ impl Canvas {
             }
         }
         self.changed();
+        if let Some(step) = step {
+            self.history.name = Some(step.into());
+        }
         // What comes next is a step of its own.
         self.record();
         if let Some(why) = wrong {
@@ -233,7 +259,7 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    pub(in crate::canvas) fn words_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if let Some(part) = self.wording.as_ref().map(|d| d.part)
             && part != Part::Words
         {
@@ -244,17 +270,21 @@ impl Canvas {
                     self.wording = None;
                     self.done_typing(tx);
                 }
-                Key::Tab if let Part::End(n) = part => {
+                Key::Tab if matches!(part, Part::End(_) | Part::Side(_) | Part::Place(_)) => {
                     let valid = self.end_text(tx);
                     tx.blur();
-                    let next = if ev.mods.shift {
-                        n.checked_sub(1)
-                    } else {
-                        (n < 3).then_some(n + 1)
-                    };
-                    if let Some(next) = next.filter(|_| valid) {
-                        self.edit_part(Part::End(next), tx);
+                    match part.next(ev.mods.shift).filter(|_| valid) {
+                        Some(next @ Part::End(_)) => self.edit_part(next, tx),
+                        Some(next) => self.edit_image_part(next, tx),
+                        None => {}
                     }
+                    tx.instant();
+                }
+                Key::Tab if part == Part::Description => {
+                    self.end_text(tx);
+                    let next = images::beside_description(ev.mods.shift);
+                    tx.scroll_into_view(next);
+                    tx.focus(next, true);
                     tx.instant();
                 }
                 _ => return false,
@@ -420,15 +450,11 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
     } else {
         card = card.hover(t.hover);
     }
-    resize::handles(
-        card,
-        t,
-        i,
-        [w, h],
-        selected,
-        chart.shape.is_none(),
-        chart.locked,
-    )
+    let grips = match chart.shape {
+        Some(_) => Grips::Chart,
+        None => Grips::Words,
+    };
+    handles(card, t, i, [w, h], selected, grips, chart.locked)
 }
 
 /// What the inspector offers for a text box.

@@ -479,6 +479,11 @@ fn render(output: Output, result: Json) -> Result<Printed, String> {
                     let title = title.replace(['\r', '\n'], "\\n");
                     lines.push(format!("  Chart: {title}"));
                 }
+                let objects = canvas["objects"].as_array().into_iter().flatten();
+                for image in objects.filter(|object| object["kind"] == "Image") {
+                    let title = text(image, "title").replace(['\r', '\n'], "\\n");
+                    lines.push(format!("  Image: {title}"));
+                }
                 paragraphs.push(lines.join("\n"));
             }
             Ok((Some(paragraphs.join("\n\n")), vec![]))

@@ -33,6 +33,7 @@ impl Job {
         let path = store.path.clone();
         let version = store.migrating_from;
         let force = store.force;
+        let images = store.images.clone();
         #[cfg(test)]
         let gate = store.gate.take();
         #[cfg(test)]
@@ -47,6 +48,8 @@ impl Job {
                         .map_err(io::Error::other)?;
                     go.recv().map_err(io::Error::other)?;
                 }
+                // A library never mentions an image that isn’t there yet.
+                images.write()?;
                 replace(&path, workspace, version, force)
             })?;
         // A test that doesn't hold the save back finds the file written, however busy the machine is.

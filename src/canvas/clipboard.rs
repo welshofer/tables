@@ -803,12 +803,16 @@ impl Canvas {
         };
         let target = destination(self);
         tx.read_clipboard(move |s: &mut Canvas, content, tx| {
+            let blank = s.copied_blank(content);
             let message = if !s.cell_clipboard_active(tx)
                 || target != destination(s)
                 || (kind != Paste::Values && (s.pressing || s.panning))
             {
                 "The selection changed, so nothing was pasted."
-            } else if content.text().is_empty() && !s.copied_blank(content) {
+            } else if !blank && kind == Paste::Cells && s.paste_images(content, tx) {
+                s.clip = None;
+                return;
+            } else if !blank && content.text().is_empty() {
                 s.clip = None;
                 "There’s no text to paste."
             } else {
@@ -816,6 +820,17 @@ impl Canvas {
             };
             s.refuse(message, tx);
         });
+    }
+
+    /// Pastes copied objects or images from other apps, or else the text.
+    pub(super) fn paste_content(
+        &mut self,
+        content: &rune::clipboard::ClipboardContent,
+        tx: &mut Tx,
+    ) {
+        if self.owns_paste(content.text()) || !self.paste_images(content, tx) {
+            self.paste(content.text(), tx);
+        }
     }
 
     pub(super) fn paste(&mut self, text: &str, tx: &mut Tx) {

@@ -333,7 +333,7 @@ impl Canvas {
         let value = match part {
             Part::Function(n) => plot.functions.get(n).map(|f| f.text.clone()),
             Part::End(n) => plot.end(n).map(|n| n.to_string()),
-            Part::Words => None,
+            _ => None,
         };
         let mut text = TextEdit::new(value.unwrap_or_default());
         text.set_selection(0, text.text.len());

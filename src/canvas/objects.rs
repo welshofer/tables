@@ -355,6 +355,11 @@ impl Canvas {
         });
     }
 
+    /// Whether the clipboard still has the objects that were copied here.
+    pub(super) fn owns_paste(&self, text: &str) -> bool {
+        self.table_clip.as_ref().is_some_and(|clip| clip.owns(text))
+    }
+
     /// Pastes copied tables, or makes a table out of rows from another app. Returns false when
     /// the text belongs in cells instead.
     pub(super) fn paste_tables(&mut self, text: &str, tx: &mut Tx) -> bool {

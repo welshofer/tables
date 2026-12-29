@@ -377,14 +377,15 @@ mod tests {
         let turn = AtomicBool::new(false);
         assert_eq!(wait(&reply, &turn, soon), Err(false));
         assert!(!take(&turn), "The window finds it given up");
-        // One that has begun is waited for some more, and its answer counts.
+        // One that has begun is waited for some more, and its answer counts. A busy machine can
+        // wake a thread much later than it asked for.
         let turn = AtomicBool::new(false);
         assert!(take(&turn));
         let late = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(1500));
             send.send(7).unwrap();
         });
-        assert_eq!(wait(&reply, &turn, Duration::from_millis(20)), Ok(7));
+        assert_eq!(wait(&reply, &turn, Duration::from_secs(1)), Ok(7));
         late.join().unwrap();
         assert_eq!(wait(&reply, &turn, soon), Err(true));
     }

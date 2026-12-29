@@ -211,6 +211,34 @@ fn tx1_document_check_selects_titles_cells_and_boxes_and_corrections_undo_and_sa
 }
 
 #[test]
+fn a_document_check_goes_past_misspelled_words_in_locked_objects() {
+    let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
+    let mut w = Window::open();
+    w.act("add-text");
+    w.keys("mispelled");
+    w.press(Key::Escape);
+    w.act("lock");
+    // It only bars what would change it.
+    for id in ["print", "settings", "open", "shortcuts", "new-template"] {
+        assert!(w.rt.state.available(id), "{id}");
+    }
+    assert!(!w.rt.state.available("delete"));
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.sheet.enter(Pos::new(0, 1), "wrnog");
+        s.project_mut().recalculate();
+    });
+    w.shortcut(';');
+    assert_eq!(w.rt.state.input.selected(), "wrnog");
+    w.press(Key::Escape);
+    w.shortcut(';');
+    assert!(w.rt.state.wording.is_none() && w.rt.state.project().words().is_some());
+    assert!(w.rt.state.notice.unwrap().contains("locked"));
+    w.shortcut(';');
+    assert_eq!(w.rt.state.input.selected(), "wrnog");
+}
+
+#[test]
 fn tx1_stale_word_menus_do_not_ignore_different_text() {
     let _dictionary = rune::spell::with_test_misspelled(tx1_dictionary);
     let mut w = Window::open();

@@ -257,7 +257,8 @@ impl Canvas {
         }
         self.commit_script_name(tx);
         self.scripts.editor = None;
-        let (i, at) = self.project().active;
+        let p = self.project();
+        let (i, at) = (p.active.0, p.cell());
         tx.focus(format!("table-{i}-{at}"), true);
         tx.instant();
     }

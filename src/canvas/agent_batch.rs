@@ -1,11 +1,12 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 
-const EDITS: [&str; 14] = [
+const EDITS: [&str; 15] = [
     "write_cells",
     "add_rows",
     "create_table",
     "format_cells",
+    "merge_cells",
     "format_table",
     "create_chart",
     "create_plot",

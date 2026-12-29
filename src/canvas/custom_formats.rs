@@ -39,12 +39,12 @@ impl Canvas {
     pub(super) fn begin_custom_format(&mut self, tx: &mut Tx) {
         self.finish(true, tx);
         let p = self.project();
-        let current = p.results.format(p.active.0, p.active.1);
+        let current = p.results.format(p.active.0, p.cell());
         let original = match current {
             Format::Custom(pat) if Numeral::of(current).is_none() => pat.text().to_owned(),
             Format::Currency => "\"$\"#,##0.00".into(),
             Format::Percent => "0.##%".into(),
-            Format::Date if p.results.display(p.active.0, p.active.1).contains(':') => {
+            Format::Date if p.results.display(p.active.0, p.cell()).contains(':') => {
                 "mmm d, yyyy h:mm am/pm".into()
             }
             Format::Date => "mmm d, yyyy".into(),
@@ -146,7 +146,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
     let draft = s.custom_format.as_ref()?;
     let target = draft.target;
     let p = s.project();
-    let sample = match p.results.value(p.active.0, p.active.1) {
+    let sample = match p.results.value(p.active.0, p.cell()) {
         Value::Num(n) => n,
         _ => 1234.567,
     };

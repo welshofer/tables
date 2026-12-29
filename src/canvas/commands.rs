@@ -44,6 +44,7 @@ fn group_menu(menu: PopupMenu, cols: bool) -> PopupMenu {
         "paste-values",
         "clear",
         "clear-style",
+        "unmerge-cells",
         "note",
         "delete-notes",
     ];
@@ -180,6 +181,20 @@ impl Target {
         };
         (t.clamp(start), t.clamp(end))
     }
+
+    /// The same, by the first cell of a merged one. Within that, both ends are one cell.
+    fn reached(self, t: &Table, pan: [f32; 2], drag: Option<[f32; 2]>) -> (Pos, Pos) {
+        let (start, end) = self.endpoints(t, pan, drag);
+        match (self, t.area(start)) {
+            (Self::Cell(_), area) if area.contains(end) => (area.min, area.min),
+            (Self::Cell(_), area) => (area.min, end),
+            _ => (start, end),
+        }
+    }
+
+    fn is_heading(self) -> bool {
+        !matches!(self, Self::Cell(_))
+    }
 }
 
 impl Canvas {
@@ -281,7 +296,13 @@ impl Canvas {
             }
         }
         self.pressing = d.phase != Phase::Up && !d.cancelled;
-        if self.link_pointer(i, target, d, tx) {
+        let p = self.project();
+        let (start, end) = target.reached(&p.tables[i], p.pan.get(), d.at);
+        let pressed = match target {
+            Target::Cell(_) => Target::Cell(start),
+            heading => heading,
+        };
+        if self.link_pointer(i, pressed, d, tx) {
             return;
         }
         if d.cancelled || d.phase == Phase::Move {
@@ -296,9 +317,13 @@ impl Canvas {
             }
             return;
         }
-        let p = self.project();
-        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
-        if self.pick_chart_data(i, start, end, d, tx) {
+        // One merged cell is named by its first. Among others, all of it is meant.
+        let merges = &self.project().tables[i].merges;
+        let mut picked = Rect::new(start, end);
+        if !target.is_heading() && start != end {
+            picked = merges.grown(picked);
+        }
+        if self.pick_chart_data(i, picked, d, tx) {
             return;
         }
         if d.phase == Phase::Down {
@@ -324,7 +349,7 @@ impl Canvas {
                 let p = self.project_mut();
                 p.selected.clear();
                 // What was typed may have left a pivot table with fewer rows.
-                let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), d.at);
+                let (start, end) = target.reached(&p.tables[i], p.pan.get(), d.at);
                 let at = if d.shift && p.active.0 == i {
                     match target {
                         Target::Row(_) => Pos::new(start.col, p.active.1.row),
@@ -337,6 +362,7 @@ impl Canvas {
                 };
                 p.active = (i, at);
                 p.far = target.far(at, end);
+                p.keep_heading(target.is_heading());
                 if d.clicks == 2 && matches!(target, Target::Cell(_)) {
                     if let Some(was) = self.source_target(i, start) {
                         self.drilling = Some(was);
@@ -351,13 +377,14 @@ impl Canvas {
         let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
             if self.editing.is_none() {
                 project.far = target.far(project.active.1, end).filter(|_| !d.cancelled);
+                project.keep_heading(target.is_heading());
                 if d.phase == Phase::Up {
                     self.changed();
                 }
             }
             return;
         };
-        *range = Rect::new(start, end);
+        *range = picked;
         let reference = if i == project.active.0 {
             range.to_string()
         } else {
@@ -417,7 +444,7 @@ impl Canvas {
         self.raise(i);
         self.notice = None;
         let p = self.project_mut();
-        let (start, end) = target.endpoints(&p.tables[i], p.pan.get(), None);
+        let (start, end) = target.reached(&p.tables[i], p.pan.get(), None);
         let within = p.active.0 == i && p.range().contains(start);
         let kept = match target {
             Target::Column(_) => within && p.whole()[0],
@@ -427,6 +454,7 @@ impl Canvas {
         if !p.selected.is_empty() || !kept {
             p.active = (i, start);
             p.far = target.far(start, end);
+            p.keep_heading(target.is_heading());
         }
         p.selected.clear();
         let r = p.structure_range();
@@ -469,13 +497,22 @@ impl Canvas {
             });
         }
         let sheet = &p.tables[i].sheet;
-        let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.active.1).is_some());
+        let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.cell()).is_some());
         let write = PopupItem::new("note", if here { "Edit Note…" } else { "Add Note…" });
         let menu = menu.separator().item(write);
         let menu = match noted {
             true => menu.item(PopupItem::new("delete-notes", "Delete Note")),
             false => menu,
         };
+        let joining = [
+            ("merge-cells", "Merge Cells"),
+            ("unmerge-cells", "Unmerge Cells"),
+        ];
+        let joining = joining.into_iter().skip(target.is_heading().into());
+        let joining = joining.filter(|(id, _)| self.available(id));
+        let menu = joining.fold(menu.separator(), |menu, (id, title)| {
+            menu.item(PopupItem::new(id, title))
+        });
         let hiding: &[&str] = match target {
             Target::Row(_) => &["hide-rows", "show-rows", "move-rows-up", "move-rows-down"],
             Target::Column(_) => &[
@@ -559,7 +596,9 @@ impl Canvas {
         match id {
             "open-link" | "copy-link" => return self.link_action(id, tx),
             "sort-more" | "filter-more" | "header" | "header-col" | "footer" | "banded"
-            | "gridlines" | "fill-down" | "fill-right" => return self.act(id, tx),
+            | "gridlines" | "fill-down" | "fill-right" | "merge-cells" | "unmerge-cells" => {
+                return self.act(id, tx);
+            }
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
             "paste" => {
@@ -615,7 +654,7 @@ impl Canvas {
             return;
         }
         let p = self.project();
-        let (i, mut pos) = p.active;
+        let (i, mut pos) = (p.active.0, p.cell());
         if matches!(id, "more-decimals" | "fewer-decimals") {
             let Some(next) = p.decimal_cell() else {
                 return;

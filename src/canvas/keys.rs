@@ -2,7 +2,7 @@
 
 use super::layout::MAX_TABLE_ROWS;
 use super::{Canvas, Table, names};
-use crate::engine::Pos;
+use crate::engine::{Pos, Rect};
 use rune::Tx;
 use uuid::Uuid;
 
@@ -14,14 +14,35 @@ pub(super) struct TabRun {
     from: u32,
 }
 
+/// Where the keyboard came into a merged cell. It goes on from there, in the same row or column.
+#[derive(Clone, Copy)]
+pub(super) struct Entry {
+    table: Uuid,
+    cell: Pos,
+    at: Pos,
+}
+
 impl Table {
+    /// The place beside this one, past all of a merged cell. The same at the end of the table.
     fn beside(&self, p: Pos, (dx, dy): (i32, i32)) -> Pos {
-        self.clamp(Pos::new(self.next_col(p.col, dx), self.next_row(p.row, dy)))
+        let area = self.area(p);
+        let past = |by: i32, at: u32, [first, last]: [u32; 2], next: &dyn Fn(u32) -> u32| {
+            let edge = if by < 0 { first } else { last };
+            match next(edge) {
+                to if by == 0 || to == edge => at,
+                to => to,
+            }
+        };
+        let (cols, rows) = ([area.min.col, area.max.col], [area.min.row, area.max.row]);
+        self.clamp(Pos::new(
+            past(dx, p.col, cols, &|col| self.next_col(col, dx)),
+            past(dy, p.row, rows, &|row| self.next_row(row, dy)),
+        ))
     }
 
     /// The end of the run of filled cells in one direction, or the next filled cell.
     fn edge(&self, from: Pos, delta: (i32, i32)) -> Pos {
-        let filled = |p: Pos| !self.sheet.input(p).is_empty();
+        let filled = |p: Pos| !self.sheet.input(self.holder(p)).is_empty();
         let mut p = self.beside(from, delta);
         let within = filled(from) && filled(p);
         loop {
@@ -36,21 +57,43 @@ impl Table {
 }
 
 impl Canvas {
-    fn travel(&mut self, extend: bool, to: impl FnOnce(&Table, Pos) -> Pos) {
+    /// Where the keyboard is in the grid.
+    fn spot(&self) -> Pos {
+        let p = self.project();
+        let (i, at) = p.active;
+        let table = &p.tables[i];
+        let entry = self.entry.filter(|e| (e.table, e.cell) == (table.id, at));
+        let entry = entry.filter(|e| p.far.is_none() && table.area(at).contains(e.at));
+        entry.map_or(at, |e| e.at)
+    }
+
+    fn travel(&mut self, extend: bool, to: impl Fn(&Table, Pos) -> Pos) {
         self.number_open = None;
         self.tab_run = None;
+        let spot = self.spot();
         let p = self.project_mut();
-        let (i, anchor) = p.active;
-        let from = if extend {
-            p.far.unwrap_or(anchor)
+        let i = p.active.0;
+        let (table, before) = (&p.tables[i], p.range());
+        let mut end = spot;
+        if extend {
+            // Nothing seems to happen for as long as a merged cell has the end in it.
+            let grown = |end| table.merges.grown(Rect::new(p.active.1, end));
+            let mut from = p.far.unwrap_or(spot);
+            end = to(table, from);
+            while end != from && grown(end) == before {
+                (from, end) = (end, to(table, end));
+            }
+            p.far = Some(end);
         } else {
-            anchor
-        };
-        let end = to(&p.tables[i], from);
-        p.far = extend.then_some(end);
-        if !extend {
-            p.active.1 = end;
+            end = to(table, end);
+            (p.active.1, p.far) = (table.holder(end), None);
         }
+        p.headed = None;
+        self.entry = (!extend).then(|| Entry {
+            table: p.tables[i].id,
+            cell: p.active.1,
+            at: end,
+        });
         self.keep_in_view(i, end);
     }
 
@@ -68,12 +111,14 @@ impl Canvas {
         let t = &p.tables[p.active.0];
         let start = t.first_cell();
         let end = Pos::new(t.cols - 1, t.rows - 1);
-        if !p.cells_selected() || (p.range().min, p.range().max) == (start, end) {
+        if !p.cells_selected() || p.range() == t.merges.grown(Rect::new(start, end)) {
             return self.select_all_tables(tx);
         }
         let p = self.project_mut();
         p.active.1 = start;
         p.far = Some(end);
+        p.headed = None;
+        p.anchor();
         tx.instant();
     }
 
@@ -86,10 +131,11 @@ impl Canvas {
         }
         self.finish(true, tx);
         let run = self.tab_run.take().filter(|r| (r.table, r.at) == (id, at));
-        if let Some(run) = run.filter(|_| !back) {
-            self.project_mut().active.1.col = run.from;
-        }
-        self.step((0, if back { -1 } else { 1 }), false);
+        let run = run.filter(|_| !back);
+        self.travel(false, |t, p| {
+            let from = run.map_or(p, |run| Pos::new(run.from, p.row));
+            t.beside(from, (0, if back { -1 } else { 1 }))
+        });
     }
 
     /// Tab goes across, and on to the next row from the last column.
@@ -99,23 +145,21 @@ impl Canvas {
         let from = self
             .tab_run
             .filter(|r| (r.table, r.at) == (id, at))
-            .map_or(at.col, |r| r.from);
+            .map_or(self.spot().col, |r| r.from);
         let table = &self.project().tables[i];
         let (first, last) = (table.first_col(), table.last_col());
-        if !back && at.col == last && self.editing.is_some() {
+        if !back && table.area(at).max.col >= last && self.editing.is_some() {
             self.make_room();
         }
         self.finish(true, tx);
         // One way along the row, then on to the far end of the next.
-        let (way, turn, start) = if back {
-            (-1, first, last)
-        } else {
-            (1, last, first)
-        };
-        self.travel(false, |t, p| match t.next_row(p.row, way) {
-            _ if p.col != turn => t.beside(p, (way, 0)),
-            row if row != p.row => Pos::new(start, row),
-            _ => p,
+        let (way, start) = if back { (-1, last) } else { (1, first) };
+        self.travel(false, |t, p| {
+            match (t.beside(p, (way, 0)), t.next_row(p.row, way)) {
+                (next, _) if next != p => next,
+                (_, row) if row != p.row => Pos::new(start, row),
+                _ => p,
+            }
         });
         let at = self.project().active.1;
         self.tab_run = Some(TabRun {
@@ -132,9 +176,10 @@ impl Canvas {
         let (i, at) = p.active;
         let t = &p.tables[i];
         // The row as it will be once this entry is in it.
-        let input = |c| match c == at.col {
-            true => self.input.text.as_str(),
-            false => t.sheet.input(Pos::new(c, at.row)),
+        let row = t.area(at).max.row;
+        let input = |c| match t.holder(Pos::new(c, row)) {
+            here if here == at => self.input.text.as_str(),
+            other => t.sheet.input(other),
         };
         // A row of totals closes a table, so nothing follows it.
         let total = |c| {
@@ -142,7 +187,7 @@ impl Canvas {
                 .iter()
                 .any(|r| r.reference.rect().rows() > 1)
         };
-        if at.row + 1 == t.rows
+        if row + 1 == t.rows
             && t.rows < MAX_TABLE_ROWS
             && t.filter.is_none()
             && !t.footer
@@ -152,9 +197,9 @@ impl Canvas {
             let typed = self.raw() != self.input.text;
             let p = self.project_mut();
             // This row takes over a look before the next one does.
-            p.tables[i].before_entry([at.row]);
+            p.tables[i].before_entry([row]);
             p.tables[i].rows += 1;
-            p.go_on(i, at.row + 1, 1);
+            p.go_on(i, row + 1, 1);
             // Otherwise what was typed is worked out in a moment, together with the new row.
             if !typed {
                 p.recalculate();

@@ -434,7 +434,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         && said.is_none()
         && coming.is_none()
         && p.cells_selected()
-        && !p.range().is_single()
+        && !p.one_cell()
         && !s.footer_taken();
     let leading = if show_totals {
         row()
@@ -615,7 +615,7 @@ fn cell_editor(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> Option<El>
     let [dx, dy] = table.pinned(pan);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
     let y = table.title_height() + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
-    let (own, high) = (table.width(at.col) - 1.0, table.height(at.row) - 1.0);
+    let [own, high] = table.cell_size(at).map(|side| side - 1.0);
     let text = &*s.input.text;
     let field = editor(s, t, Place::Cell, links);
     let (field, width, height) = if text.starts_with('=') {
@@ -707,7 +707,7 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
     let address = format!(
         "{}{}",
         names::qualifier(&p.tables[p.active.0].name),
-        p.range()
+        p.address()
     );
     let field = if s.editing == Some(Place::Bar) {
         editor(s, t, Place::Bar, links).single_line()
@@ -1103,6 +1103,7 @@ fn table(
             .mixed
             .contains(&super::layers::Layer::Table(table.id));
     let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
+    let active = range.map(|_| project.cell());
     let highlights = links.outlines(s, i);
     let chart_highlight = charts::highlights(s, i, t);
     let mut body = el()
@@ -1306,7 +1307,9 @@ fn table(
         }
         let mut over = Vec::new();
         let mut strokes = rune::Shape::new();
+        let mut left = None;
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
+            let mut above = None;
             let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
             if lines.start == 0 {
                 heads.push(
@@ -1327,10 +1330,16 @@ fn table(
                 );
             }
             for (&Line { slot, r, y, h }, cells) in lined().zip(&mut cells) {
+                let place = [x, y, w, h];
                 let p = Pos::new(c, r);
-                strokes =
-                    super::borders::paint(strokes, table, p, &border_neighbors, [x, y, w, h], t);
-                let chosen = range.is_some() && p == project.active.1;
+                strokes = super::borders::paint(strokes, table, p, &border_neighbors, place, t);
+                let before = [left, above.replace(r)];
+                let pane = [cols.start, lines.start];
+                let Some(drawn) = table.drawn(p, before, pane, place, slot) else {
+                    continue;
+                };
+                let (p, slot, [w, h]) = (drawn.at, drawn.slot, drawn.size);
+                let chosen = active == Some(p);
                 let mut style = table.sheet.style(p);
                 let calculated = project.results.value(i, p);
                 let formula = s.formula_text(i, p);
@@ -1437,30 +1446,28 @@ fn table(
                     }
                     _ => Some(label.w_full().h_full().pl(9.0).pr(room).py(above)),
                 };
-                let mut cell = el()
-                    .key(format!("table-{i}-{p}"))
-                    .role("gridcell")
-                    .label(s.formula_label(i, p, &calculated))
-                    .row_index(r as usize + 1)
-                    .column_index(c as usize + 1)
-                    .a11y_selected(range.is_some_and(|range| range.contains(p)))
-                    .absolute(x, 0.0)
-                    .size(w - gap, h - gap)
-                    .fill(fill)
-                    .cursor(Cursor::Default)
-                    .children(label)
-                    .children(arrow);
-                if chosen {
+                let note = table.sheet.note(p);
+                let inside = label.into_iter().chain(arrow);
+                let inside = inside.chain(note.map(|_| notes::mark(t, w - gap)));
+                let mut cell = drawn.cell(i, y, gap, inside.collect());
+                cell = cell.fill(fill).cursor(Cursor::Default);
+                if drawn.is_whole() {
+                    cell = cell
+                        .role("gridcell")
+                        .label(s.formula_label(i, p, &calculated))
+                        .row_index(p.row as usize + 1)
+                        .column_index(p.col as usize + 1)
+                        .row_span(drawn.area.rows() as usize)
+                        .column_span(drawn.area.cols() as usize)
+                        .a11y_selected(range.is_some_and(|range| range.contains(p)));
+                }
+                if chosen && drawn.is_whole() {
                     cell = s.reachable(cell, At::Cell(i, p));
                 }
-                let note = table.sheet.note(p);
                 let help = whole.into_iter().chain(note.map(Into::into));
                 let help: Vec<String> = help.collect();
                 if !help.is_empty() {
                     cell = cell.help(help.join("\n\n"));
-                }
-                if note.is_some() {
-                    cell = cell.child(notes::mark(t, w - gap));
                 }
                 if s.find.marks(i, p) {
                     cell = cell.fill(fill.mix(t.fill(Tint::Yellow), 0.75));
@@ -1468,8 +1475,9 @@ fn table(
                 if let Some(ink) = chart_highlight(p) {
                     cell = cell.fill(fill.mix(ink, 0.18)).border(1.5, ink);
                 }
-                cells.push(selectable(cell, i, Target::Cell(p)));
+                cells.push(selectable(cell, i, Target::Cell(drawn.from)));
             }
+            left = Some(c);
         }
         if lines.start == 0 {
             body = body.child(together(
@@ -1568,9 +1576,9 @@ fn table(
             if !waiting {
                 mark = mark.border(2.0, color);
             }
-            if !r.is_single() {
+            if !project.one_cell() {
                 mark = mark.fill(color.alpha(if t.dark { 0.17 } else { 0.09 }));
-                let active = overlay(Rect::cell(project.active.1));
+                let active = overlay(table.area(project.cell()));
                 body = body.child(if waiting {
                     active.fill(color.alpha(if t.dark { 0.13 } else { 0.07 }))
                 } else {
@@ -1591,9 +1599,10 @@ fn table(
                     .looping(rune::LoopSpec::dash_phase(1.0)),
             );
         }
+        let whole = |r: Rect| if r.is_single() { table.area(r.min) } else { r };
         for &(r, ink) in &highlights {
             body = body.child(
-                overlay(r)
+                overlay(whole(r))
                     .fill(ink.alpha(if t.dark { 0.18 } else { 0.09 }))
                     .border(1.75, ink)
                     .radius(3.0),
@@ -1601,7 +1610,7 @@ fn table(
         }
         for r in s.references.users(project, i) {
             body = body.child(
-                overlay(r)
+                overlay(whole(r))
                     .key(format!("reference-dependent-{i}-{}", r.min))
                     .border(1.5, t.accent)
                     .radius(3.0),

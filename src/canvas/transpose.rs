@@ -2,7 +2,7 @@
 
 use super::{Canvas, layout::MAX_TABLE_COLS, names};
 use crate::engine::{
-    Pos, Sheet,
+    Pos, Rect, Sheet,
     parse::{self, Tok},
     sheet::DEFAULT_COL_WIDTH,
 };
@@ -124,6 +124,8 @@ impl Canvas {
         }
         t.header_col = t.sheet.header;
         t.sheet = sheet;
+        let flip = |at: Pos| Pos::new(at.row, at.col);
+        t.merges = (before.merges).map(|area| Some(Rect::new(flip(area.min), flip(area.max))));
         std::mem::swap(&mut t.rows, &mut t.cols);
         std::mem::swap(&mut t.freeze_row, &mut t.freeze_col);
         t.fitted.clear();
@@ -132,10 +134,11 @@ impl Canvas {
             self.say("The table already has this arrangement.".into(), tx);
             return;
         }
-        let flip = |at: Pos| Pos::new(at.row, at.col);
         if p.active.0 == i {
-            p.active.1 = flip(p.active.1);
-            p.far = p.far.map(flip);
+            p.following(|p| {
+                p.active.1 = flip(p.active.1);
+                p.far = p.far.map(flip);
+            });
         }
         p.reshaped += 1;
         p.recalculate();

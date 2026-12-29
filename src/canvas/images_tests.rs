@@ -1252,6 +1252,7 @@ fn agents_see_images_and_leave_them_alone() {
         image.description = "Our shop".into();
     });
     let listed = w.agent("list_canvases", json!({})).unwrap();
+    assert!(agent_tests::as_described(&w, "list_canvases", &listed));
     let canvas = &listed["canvases"][0];
     let object = canvas["objects"][0].clone();
     let [x, y, ..] = place(&w, 0);

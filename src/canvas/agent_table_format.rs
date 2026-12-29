@@ -59,6 +59,11 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
     if let Some(on) = a.footer_row {
         t.footer_growth(on)?;
     }
+    for (id, on) in [("header", a.header_row), ("header-col", a.header_column)] {
+        if on == Some(true) && !menus::setting(id).unwrap().0(t) && t.header_cuts(id) {
+            return Err(crate::canvas::merges::HALF.into());
+        }
+    }
     if let Some(name) = &a.name
         && let Some(error) = project.table_name_error(i, name)
     {

@@ -1368,7 +1368,7 @@ impl Window {
         self.rt.frame(FRAME);
     }
 
-    fn enabled(&self, id: &str) -> bool {
+    pub(super) fn enabled(&self, id: &str) -> bool {
         self.rt.state.available(id)
     }
 
@@ -1994,6 +1994,11 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     w.choose("plain-table");
     assert!(w.rt.state.notice.is_none());
     assert!(missed.remove("plain-table"));
+    let mut w = Window::selecting("cells");
+    w.choose("merge-cells");
+    w.choose("unmerge-cells");
+    assert!(w.rt.state.notice.is_none());
+    assert!(missed.remove("unmerge-cells"));
     let missed: Vec<_> = missed.iter().map(String::as_str).collect();
     let linked = [
         "google",

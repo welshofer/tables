@@ -85,7 +85,7 @@ impl Canvas {
 
 pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool) -> El {
     let p = s.project();
-    let (i, pos) = p.active;
+    let (i, pos) = (p.active.0, p.cell());
     let style = p.style();
     let align = view::alignment(style.align, &p.results.value(i, pos));
     // The cells of a pivot table look like the ones they come from.
@@ -205,7 +205,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
         (
             "cell-inspector",
             "",
-            format!("{}  ·  {}", p.tables[p.active.0].name, p.range()),
+            format!("{}  ·  {}", p.tables[p.active.0].name, p.address()),
             match s.organizing {
                 true => organize::page(s, t),
                 false => cells(s, t),
@@ -275,7 +275,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
 
 fn cells(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (i, pos) = p.active;
+    let (i, pos) = (p.active.0, p.cell());
     let style = p.style();
     let current = p.results.format(i, pos);
     let section = |label| text(label).font(font(12.0, 550.0)).color(t.muted);

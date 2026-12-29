@@ -4,7 +4,7 @@ use super::xlsx_parts::{
     BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
 };
 use super::{Project, Table, layout, names, xml, zipped};
-use crate::engine::{Cell, Pos, Sheet, Style, Value, functions, parse::Expr};
+use crate::engine::{Cell, Pos, Rect, Sheet, Style, Value, functions, parse::Expr};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LARGE: &str = "A table holds up to 100 columns and 2,000 rows.";
@@ -112,6 +112,18 @@ fn supported(e: &Expr, known: &[String]) -> bool {
         _ => true,
     }
 }
+fn merged(root: &xml::Element) -> Vec<Rect> {
+    let cells = root.first("mergeCells").into_iter();
+    let areas = cells.flat_map(|e| e.all("mergeCell")).filter_map(|e| {
+        let (a, b) = e.attr("ref")?.split_once(':')?;
+        Some(Rect::new(position(a).ok()?, position(b).ok()?))
+    });
+    let begins = |area: &Rect| {
+        area.min.col < layout::MAX_TABLE_COLS && area.min.row < layout::MAX_TABLE_ROWS
+    };
+    areas.filter(begins).collect()
+}
+
 fn table(
     root: &xml::Element,
     name: &str,
@@ -225,7 +237,22 @@ fn table(
             },
         );
     }
+    let areas = merged(root);
+    let most = Pos::new(layout::MAX_TABLE_COLS - 1, layout::MAX_TABLE_ROWS - 1);
+    for area in areas
+        .iter()
+        .filter(|area| !t.sheet.input(area.min).is_empty())
+    {
+        // A title over all of a sheet isn't wider than what is under it.
+        if area.max.col <= most.col && area.max.row <= most.row {
+            (cols, rows) = (cols.max(area.max.col + 1), rows.max(area.max.row + 1));
+        }
+    }
     (t.cols, t.rows) = (cols.max(1), rows.max(1));
+    let areas = areas.into_iter().map(|Rect { min, max }| {
+        Rect::new(min, Pos::new(max.col.min(most.col), max.row.min(most.row)))
+    });
+    t.merges = areas.collect();
     for c in root.first("cols").into_iter().flat_map(|e| e.all("col")) {
         let lo = integer(c, "min", 0)?.checked_sub(1).ok_or(BAD)?;
         let hi = integer(c, "max", 0)?;
@@ -388,6 +415,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         for at in blanks {
             t.sheet.put(at, Cell::default());
         }
+        t.join_opened();
     }
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {

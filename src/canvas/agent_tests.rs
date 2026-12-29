@@ -99,6 +99,13 @@ fn schema_accepts(schema: &Json, value: &Json) -> bool {
     true
 }
 
+/// Assistants refuse replies that differ from what a tool says it gives.
+pub(super) fn as_described(w: &Window, tool: &str, reply: &Json) -> bool {
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = tools.iter().find(|t| t["name"] == tool).unwrap();
+    schema_accepts(&tool["outputSchema"], reply)
+}
+
 #[test]
 fn mcp_mc11_name_based_table_renames_are_not_advertised_as_idempotent() {
     let mut w = Window::open();
@@ -4018,7 +4025,11 @@ impl Window {
         reply
     }
 
-    fn cli(&mut self, args: &[&str], input: Option<&str>) -> Result<String, (i32, String)> {
+    pub(super) fn cli(
+        &mut self,
+        args: &[&str],
+        input: Option<&str>,
+    ) -> Result<String, (i32, String)> {
         let (code, out, err) = self.cli_output(args, input);
         assert!(code == 0 || out.is_empty());
         if code == 0 { Ok(out) } else { Err((code, err)) }

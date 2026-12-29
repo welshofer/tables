@@ -41,6 +41,8 @@ mod images_tests;
 mod keys_tests;
 #[path = "menus_tests.rs"]
 mod menus_tests;
+#[path = "merges_tests.rs"]
+mod merges_tests;
 #[path = "notes_tests.rs"]
 mod notes_tests;
 #[path = "objects_tests.rs"]

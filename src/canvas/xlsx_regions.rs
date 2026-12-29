@@ -1,6 +1,6 @@
 //! Independent worksheet regions become tables without changing their references.
 
-use super::{Project, Table, names};
+use super::{Project, Table, merges::inside, names};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, parse::Tok, refs::MAX_COLS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +37,7 @@ fn regions(t: &Table) -> Vec<Rect> {
             style.color = None;
             !c.input.is_empty() || style != Style::default()
         })
-        .map(|(&p, _)| p)
+        .flat_map(|(&p, _)| t.area(p).iter())
         .collect();
     if cells.is_empty() {
         return vec![full(t)];
@@ -200,6 +200,10 @@ pub(super) fn split(p: Project) -> Project {
                 t.heights.insert(row - a.range.min.row, h);
             }
         }
+        t.merges = source.merges.map(|area| {
+            let there = |p: Pos| Pos::new(p.col - a.range.min.col, p.row - a.range.min.row);
+            inside(a.range, area).then(|| Rect::new(there(area.min), there(area.max)))
+        });
         t.keep_some();
         tables.push(t);
     }

@@ -241,7 +241,7 @@ fn fc4a_a_single_object_clipboard_does_not_block_empty_row_preview() {
     assert!(w.rt.state.duplicates.is_some());
 }
 
-fn html_clipboard(w: &mut Window) -> rune::clipboard::ClipboardContent {
+pub(super) fn html_clipboard(w: &mut Window) -> rune::clipboard::ClipboardContent {
     let result = Rc::new(RefCell::new(None));
     let read = result.clone();
     w.rt.update(|_, tx| {

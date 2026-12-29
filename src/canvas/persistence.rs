@@ -11,6 +11,7 @@ pub(super) use atomic::{Barrier, fail_sync, store as store_with, sync as sync_ba
 
 use super::charts::{self, Chart, ChartKind, curves::Curves};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
+use super::merges::{self, Merges};
 use super::{
     Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, images, images::Image,
     names, pivot, rows,
@@ -60,7 +61,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 43 charts had no logarithmic axes.
 // Before 44 filters and highlighting had no top and bottom values.
 // Before 45 there were no images.
-pub(super) const VERSION: u32 = 45;
+// Before 46 tables had no merged cells.
+pub(super) const VERSION: u32 = 46;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -106,6 +108,9 @@ struct SavedProject {
     zoom: f32,
     active: (usize, u32, u32),
     far: Option<(u32, u32)>,
+    /// Whether these are whole rows or columns that were chosen by their headings.
+    #[serde(default)]
+    headed: bool,
     selected: Vec<usize>,
     #[serde(default)]
     charts: Vec<SavedChart>,
@@ -287,6 +292,8 @@ struct SavedTable {
     hidden_rows: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     hidden_cols: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merges: Vec<[u32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pivot: Option<pivot::Pivot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -329,6 +336,7 @@ impl SavedProject {
                 heights: t.heights.clone(),
                 hidden_rows: t.hidden_rows.clone(),
                 hidden_cols: t.hidden_cols.clone(),
+                merges: t.merges.saved(),
                 pivot: t.pivot.clone(),
                 grouped: t.grouped,
             })
@@ -358,6 +366,7 @@ impl SavedProject {
             zoom: p.zoom,
             active: (i, cell.col, cell.row),
             far: p.far.map(|pos| (pos.col, pos.row)),
+            headed: p.by_heading(),
             selected: p.selected.clone(),
             charts: charts
                 .iter()
@@ -473,6 +482,13 @@ impl SavedProject {
                 })
             });
             free -= t.cols;
+            let sheet = t.sheet.sheet();
+            let filled = sheet
+                .cells()
+                .iter()
+                .filter(|(_, cell)| !merges::is_free(cell));
+            let filled = filled.map(|(at, _)| *at);
+            let merges = Merges::sound(&t.merges, [t.cols, t.rows], filled);
             tables.push(Table {
                 id: t.id,
                 sheet_id: t.sheet_id,
@@ -481,7 +497,7 @@ impl SavedProject {
                 show_title: t.show_title,
                 show_caption: t.show_caption,
                 caption: t.caption,
-                sheet: t.sheet.sheet(),
+                sheet,
                 cols: t.cols,
                 rows: t.rows,
                 // Past the edge nobody could reach it.
@@ -498,6 +514,11 @@ impl SavedProject {
                 heights: rows::sound(t.heights, t.rows),
                 hidden_rows: t.hidden_rows,
                 hidden_cols: t.hidden_cols,
+                merges: match t.pivot {
+                    Some(_) => Merges::default(),
+                    None => merges,
+                },
+                apart: vec![],
                 rules: t.rules,
                 sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),
                 fitted: BTreeMap::new(),
@@ -519,6 +540,7 @@ impl SavedProject {
         p.pan_to(self.pan);
         p.active = (i, p.tables[i].clamp(Pos::new(col, row)));
         p.far = self.far.map(|(c, r)| p.tables[i].clamp(Pos::new(c, r)));
+        p.keep_heading(self.headed);
         p.selected = self.selected;
         for c in self.charts {
             let (table, range) = c.source.restore(&p)?;
@@ -1197,6 +1219,8 @@ impl Canvas {
         if let Some(notice) = notice {
             self.say(notice, tx);
         }
+        self.projects[self.current].anchor();
+        let apart = self.say_apart(tx);
         let made_way = self.record();
         let moved = self.say_selection(tx);
         let noticed = self.observe_notice(tx);
@@ -1210,6 +1234,7 @@ impl Canvas {
         self.autosave(clock, tx)
             || hushed
             || moved
+            || apart
             || made_way
             || released
             || arrived

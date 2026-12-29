@@ -56,12 +56,12 @@ fn range(t: &Table, name: &str, cols: bool) -> Result<Rect, String> {
 }
 
 fn selected<R>(p: &mut Project, i: usize, r: Rect, f: impl FnOnce(&mut Project) -> R) -> R {
-    let old = (p.active, p.far, p.selected.clone(), p.chart);
+    let old = (p.active, p.far, p.headed, p.selected.clone(), p.chart);
     (p.active, p.far) = ((i, r.min), Some(r.max));
     p.selected.clear();
     p.chart = None;
     let result = f(p);
-    (p.active, p.far, p.selected, p.chart) = old;
+    (p.active, p.far, p.headed, p.selected, p.chart) = old;
     result
 }
 
@@ -127,8 +127,10 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         None
     };
     let t = &s.projects[p].tables[i];
+    // A merged cell keeps its content for as long as a part of it is left.
+    let gone = |at: Pos| r.contains(at) && r.contains(t.area(at).max);
     let deleted_count = if a.action == "delete" {
-        t.sheet.cells().keys().filter(|at| r.contains(**at)).count()
+        t.sheet.cells().keys().filter(|at| gone(**at)).count()
     } else {
         0
     };
@@ -136,7 +138,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         t.sheet
             .cells()
             .iter()
-            .filter(|(at, _)| r.contains(**at))
+            .filter(|(at, _)| gone(**at))
             .take(REPORT_LIMIT)
             .map(|(at, c)| {
                 (
@@ -171,7 +173,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         project.tables[i].show_range(cols, which);
         project.recalculate();
     }
-    reconcile(project, i, edit);
+    project.following(|p| reconcile(p, i, edit));
     let name = project.tables[i].name.clone();
     let verb = match a.action.as_str() {
         "delete" => "deleted",

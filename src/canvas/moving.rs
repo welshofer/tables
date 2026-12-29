@@ -2,13 +2,14 @@ use super::{
     Canvas, Project, Table,
     commands::{Press, Target},
     layout::DRAG_THRESHOLD,
-    names, pivot,
+    merges, names, pivot,
 };
 use crate::engine::{
     Pos, Rect,
     refs::{Corner, Reference},
 };
 use rune::{Drag, Phase, Tx};
+use std::collections::BTreeMap;
 pub(super) const LINKED: &str = "Canvases linked to Google Sheets can’t be reordered safely here.";
 
 fn span(r: Rect, cols: bool) -> (u32, u32) {
@@ -137,6 +138,28 @@ impl Order {
         };
         (*low, *high) = self.bounds(*low, *high);
         r
+    }
+
+    /// Where cells go that are one and so stay side by side. None if they don't.
+    fn whole(&self, r: Rect) -> Option<Rect> {
+        let (low, high) = span(r, self.cols);
+        let places = || (low..=high).map(|n| self.axis(n));
+        let (first, last) = (places().min()?, places().max()?);
+        let at = |n, p: Pos| match self.cols {
+            true => Pos::new(n, p.row),
+            false => Pos::new(p.col, n),
+        };
+        (last - first == high - low).then(|| Rect::new(at(first, r.min), at(last, r.max)))
+    }
+
+    /// The cell of a merged one that becomes its first, and so has to have the content.
+    fn first(&self, r: Rect) -> Pos {
+        let (low, high) = span(r, self.cols);
+        let n = (low..=high).min_by_key(|n| self.axis(*n)).unwrap_or(low);
+        match self.cols {
+            true => Pos::new(n, r.min.row),
+            false => Pos::new(r.min.col, n),
+        }
     }
 
     fn reference(&self, mut r: Reference) -> Reference {
@@ -281,9 +304,20 @@ impl Project {
         if !cols && total.is_some_and(|row| order.axis(row) != row) {
             return Err("Footer totals stay in place.");
         }
+        if t.merges.iter().any(|area| order.whole(area).is_none()) {
+            return Err(merges::TORN);
+        }
+        let firsts = t.merges.iter().map(|area| (area.min, order.first(area)));
+        let firsts: BTreeMap<_, _> = firsts.filter(|(from, to)| from != to).collect();
+        let before = (!firsts.is_empty()).then(|| self.tables.clone());
+        self.carry(i, &firsts);
         if !self.keeps_move_results(i, &order) {
+            if let Some(before) = before {
+                self.tables = before;
+            }
             return Err("This move could change a formula’s result. Adjust its ranges first.");
         }
+        let (t, headed) = (&self.tables[i], self.by_heading());
         let (name, id) = (t.name.clone(), t.id);
         self.tables[i].sheet.reorder(cols, |n| order.axis(n));
         for (owner, t) in self.tables.iter_mut().enumerate() {
@@ -310,6 +344,7 @@ impl Project {
             false => &mut t.hidden_rows,
         };
         *hidden = hidden.iter().map(|&n| order.axis(n)).collect();
+        t.merges = t.merges.map(|area| order.whole(area));
         if cols {
             for (col, _) in &mut t.sort {
                 *col = order.axis(*col);
@@ -352,6 +387,7 @@ impl Project {
             (r.min.row..=r.max.row).find(|&r| t.row_visible(r)).unwrap(),
         );
         (self.active, self.far) = ((i, anchor), Some(r.max));
+        self.keep_heading(headed);
         self.recalculate();
         self.reshaped += u64::from(cols);
         Ok(true)

@@ -25,8 +25,11 @@ impl Table {
                 && at.col < self.cols
                 && (!cell.input.is_empty() || self.sheet.note(*at).is_some())
         });
-        let add =
-            on && !self.footer && (self.rows < 2 || (occupied && self.closing_row() != Some(last)));
+        let occupied = occupied && self.closing_row() != Some(last);
+        // A merged cell isn't half a footer.
+        let merged = |col| self.area(Pos::new(col, last)).rows() > 1;
+        let taken = self.rows < 2 || occupied || (0..self.cols).any(merged);
+        let add = on && !self.footer && taken;
         if add && self.rows == MAX_TABLE_ROWS {
             return Err("Adding a footer would exceed this table’s row limit.");
         }
@@ -102,6 +105,10 @@ impl Project {
             "delete-cols" => (true, r.min.col, -w),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
                 self.move_destination(id)?;
+                return Ok(None);
+            }
+            "merge-cells" | "unmerge-cells" => {
+                self.merging(id == "merge-cells", r)?;
                 return Ok(None);
             }
             _ => {
@@ -260,10 +267,12 @@ impl Project {
             self.tables[i].rows += count;
             self.go_on(i, last, count);
             if active.0 == i {
-                let corners = std::iter::once(&mut self.active.1).chain(&mut self.far);
-                for corner in corners.filter(|corner| corner.row == last) {
-                    corner.row += count;
-                }
+                self.following(|p| {
+                    let corners = std::iter::once(&mut p.active.1).chain(&mut p.far);
+                    for corner in corners.filter(|corner| corner.row == last) {
+                        corner.row += count;
+                    }
+                });
             }
             return true;
         }
@@ -301,6 +310,7 @@ impl Project {
             super::clipboard::CellMove::Splice(edit),
         ));
         self.reshaped += u64::from(edit.cols);
+        self.splice_merges(target, edit);
         self.splice_charts(target, edit);
         self.tables[target].splice_rules(edit);
         if !edit.cols {
@@ -437,6 +447,7 @@ impl Project {
             return Err(super::moving::LINKED);
         }
         let table = &self.tables[i];
+        table.can_sort(region)?;
         let sheet = &table.sheet;
         // Sort on the calculated values before moving any cells. Keep ties
         // stable and blanks last in either direction.
@@ -510,6 +521,16 @@ impl Project {
                 next.sheet.put(Pos::new(c, to), cell);
             }
         }
+        next.merges = table.merges.map(|area| {
+            let row = |row| mapping.get(&row).copied().unwrap_or(row);
+            Some(match region.contains(area.min) {
+                true => Rect::new(
+                    Pos::new(area.min.col, row(area.min.row)),
+                    Pos::new(area.max.col, row(area.max.row)),
+                ),
+                false => area,
+            })
+        });
         for (at, input) in &changes[i] {
             if !region.contains(*at) || mapping.get(&at.row).is_none_or(|to| *to == at.row) {
                 let mut cell = next.sheet.cell(*at).cloned().unwrap_or_default();

@@ -42,10 +42,10 @@ impl Project {
         let table = &self.tables[i];
         let widest = table
             .visible_rows()
-            .map(|row| {
-                let p = Pos::new(c, row);
-                styled_width(&self.results.display(i, p), &table.sheet.style(p))
-            })
+            .filter_map(|row| table.seen_at(Pos::new(c, row)))
+            // Text in a cell that goes over several columns has their room.
+            .filter(|p| table.area(*p).cols() == 1)
+            .map(|p| styled_width(&self.results.display(i, p), &table.sheet.style(p)))
             .fold(0.0, f32::max);
         if widest == 0.0 {
             DEFAULT_COL_WIDTH

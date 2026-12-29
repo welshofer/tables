@@ -202,6 +202,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Show All Rows", "show-rows", ""),
             Do("Show All Columns", "show-cols", ""),
             Line,
+            Do("Merge Cells", "merge-cells", "ctrl+cmd+m"),
+            Do("Unmerge Cells", "unmerge-cells", "ctrl+cmd+shift+m"),
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
             Do("Transpose", "transpose-table", ""),
@@ -849,7 +851,7 @@ impl Canvas {
     pub(super) fn checked(&self, id: &str) -> Option<bool> {
         let p = self.project();
         let cells = p.cells_selected() && p.active_visible();
-        let (i, pos) = p.active;
+        let (i, pos) = (p.active.0, p.cell());
         let words = p.words();
         let style = words.map_or_else(|| p.style(), |i| p.charts[i].style);
         let menu = matches!(style.format, Format::Menu(_));
@@ -1475,6 +1477,7 @@ impl Canvas {
             "copy" | "cut" if !self.project().mixed.is_empty() => self.copy_mixed(id == "cut", tx),
             "paste" if !self.project().mixed.is_empty() => tx.request_paste(),
             "fill-down" | "fill-right" => self.fill_selection(id == "fill-right", tx),
+            "merge-cells" | "unmerge-cells" => self.merge_cells(id == "merge-cells", tx),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
                 self.move_command(id, tx)
             }
@@ -1564,6 +1567,10 @@ impl Canvas {
         let tables = self.styled_tables().to_vec();
         let p = self.project_mut();
         let on = tables.iter().all(|&i| get(&p.tables[i]));
+        if !on && tables.iter().any(|&i| p.tables[i].header_cuts(id)) {
+            self.notice = Some(super::merges::HALF);
+            return;
+        }
         if id == "footer" {
             if let Err(why) = p.set_footers(&tables, !on) {
                 self.notice = Some(why);

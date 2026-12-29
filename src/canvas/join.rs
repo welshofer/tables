@@ -61,8 +61,14 @@ impl Canvas {
         let total = t.total_row(&p.results, i);
         let mut skipped = 0;
         let mut rows = vec![];
+        // The new column would go through a cell that spans this one and the next.
+        let across = |r| t.area(Pos::new(range.max.col, r)).max.col > range.max.col;
         for r in (range.min.row..=range.max.row).filter(|&r| {
-            t.row_visible(r) && !(t.sheet.header && r == 0) && !t.is_footer(r) && Some(r) != total
+            !across(r)
+                && t.row_visible(r)
+                && !(t.sheet.header && r == 0)
+                && !t.is_footer(r)
+                && Some(r) != total
         }) {
             let mut parts = vec![];
             let mut bad = false;
@@ -109,8 +115,9 @@ impl Canvas {
         let t = &mut p.tables[i];
         t.cols += 1;
         t.dress_columns(column, 1);
-        if t.sheet.header {
-            t.sheet.enter(Pos::new(column, 0), "Joined");
+        let heading = Pos::new(column, 0);
+        if t.sheet.header && !t.is_covered(heading) {
+            t.sheet.enter(heading, "Joined");
         }
         for (r, value) in &rows {
             let mut cell = source

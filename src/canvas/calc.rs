@@ -44,8 +44,8 @@ impl Results {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
         let changed = self.prepare(tables);
-        self.rows(tables);
-        match changed {
+        let merged = self.rows(tables);
+        match changed.filter(|_| !merged) {
             Some(changed) => self.calc.update(&self.sheet, &changed, now_serial()),
             None => self.calc.run(&self.sheet, now_serial()),
         }
@@ -62,8 +62,8 @@ impl Results {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
         let changed = self.prepare(tables);
-        self.rows(tables);
-        match changed {
+        let merged = self.rows(tables);
+        match changed.filter(|_| !merged) {
             Some(changed) => self.calc.changed(&self.sheet, &changed, moment),
             None => self.calc.again(&self.sheet, moment),
         }
@@ -118,7 +118,21 @@ impl Results {
         stats
     }
 
-    fn rows(&mut self, tables: &[Table]) {
+    /// Takes over which rows are hidden and which cells are one. Returns whether the latter
+    /// changed, because results can fit then that didn't before, or the other way around.
+    fn rows(&mut self, tables: &[Table]) -> bool {
+        let merged = tables.iter().zip(&self.bands).flat_map(|(t, band)| {
+            let by = band.min.col;
+            t.merges.iter().map(move |Rect { min, max }| {
+                Rect::new(
+                    Pos::new(min.col + by, min.row),
+                    Pos::new(max.col + by, max.row),
+                )
+            })
+        });
+        let merged: Vec<_> = merged.collect();
+        let changed = merged != self.calc.references.merged;
+        self.calc.references.merged = merged;
         self.calc.references.rows = self
             .bands
             .iter()
@@ -134,6 +148,7 @@ impl Results {
                 )
             })
             .collect();
+        changed
     }
 
     pub(super) fn rows_match(&self, tables: &[Table]) -> bool {
@@ -346,6 +361,12 @@ impl Results {
         } else {
             self.calc.summary(r)
         }
+    }
+
+    /// Whether the result of an array formula goes into one of these cells.
+    pub(super) fn fills(&self, i: usize, r: Rect) -> bool {
+        let r = Rect::new(self.address(i, r.min), self.address(i, r.max));
+        self.calc.references.owners.keys().any(|at| r.contains(*at))
     }
 
     fn address(&self, i: usize, p: Pos) -> Pos {

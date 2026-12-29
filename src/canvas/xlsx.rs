@@ -499,6 +499,13 @@ impl Writer<'_> {
     fn cell(&mut self, i: usize, at: Pos, slot: u32) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
+        // All of a merged cell looks like its first, which alone has the content.
+        let (part, at) = (at, t.holder(at));
+        let slot = if part.row == at.row {
+            slot
+        } else {
+            t.row_slot(at.row)
+        };
         let value = if t.failed && at != Pos::new(0, 0) {
             Value::Empty
         } else {
@@ -535,6 +542,9 @@ impl Writer<'_> {
         let index = share(&mut self.paints, (style, fill.map(rgb), rgb(ink), code));
         if self.paints.len() > 60_000 {
             return Err(LARGE);
+        }
+        if part != at {
+            return cell(part, &Value::Empty, None, index, style.format);
         }
         let is_formula =
             !t.failed && t.pivot.is_none() && t.sheet.cell(at).is_some_and(|c| c.is_formula());
@@ -589,7 +599,17 @@ impl Writer<'_> {
             }
             out += "</row>";
         }
-        Ok(out + "</sheetData></worksheet>")
+        out += "</sheetData>";
+        let merged: Vec<_> = t.merges.iter().collect();
+        if !merged.is_empty() {
+            let count = merged.len();
+            append!(out => "<mergeCells count=\"{count}\">");
+            for area in merged {
+                append!(out => "<mergeCell ref=\"{area}\"/>");
+            }
+            out += "</mergeCells>";
+        }
+        Ok(out + "</worksheet>")
     }
 }
 pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {

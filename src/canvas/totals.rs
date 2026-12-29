@@ -107,6 +107,7 @@ impl Project {
         let (i, _) = self.active;
         let t = &self.tables[i];
         t.sheet.input(at).is_empty()
+            && !t.is_covered(at)
             && t.sheet.note(at).is_none()
             && (at.col >= t.cols || at.row >= t.rows || self.results.value(i, at) == Value::Empty)
     }
@@ -127,7 +128,13 @@ impl Project {
                 break;
             }
             cursor = prior;
-            if closed == Some(prior.row) {
+            // A merged cell along the way has its number in the first of its cells.
+            let holder = t.holder(prior);
+            let along = match across {
+                true => holder.row == prior.row,
+                false => holder.col == prior.col,
+            };
+            if closed == Some(prior.row) || holder != prior && along {
                 continue;
             }
             if !across
@@ -188,7 +195,7 @@ impl Project {
                         .filter(|source| source.iter().any(|at| self.total_number(at, closed)))
                 } else {
                     self.total_run(at, false)
-                        .or_else(|| r.is_single().then(|| self.total_run(at, true)).flatten())
+                        .or_else(|| self.one_cell().then(|| self.total_run(at, true)).flatten())
                 };
                 if let Some(source) = source {
                     let target = if source.cols() == 1 && source.min.col == at.col {
@@ -315,7 +322,8 @@ impl Project {
         let mut runs: Vec<Rect> = Vec::new();
         for at in source
             .iter()
-            .filter(|&at| t.visible(at) && closed != Some(at.row) && !(t.header_col && at.col == 0))
+            .filter(|&at| t.visible(t.holder(at)))
+            .filter(|at| closed != Some(at.row) && !(t.header_col && at.col == 0))
         {
             match runs.last_mut() {
                 Some(run)
@@ -454,9 +462,11 @@ impl Canvas {
         }
         let last = targets.last().unwrap().0;
         p.far = (targets.len() > 1
-            && Rect::new(p.active.1, last)
-                .iter()
-                .all(|at| targets.iter().any(|(target, _)| *target == at) || p.total_empty(at)))
+            && Rect::new(p.active.1, last).iter().all(|at| {
+                targets.iter().any(|(target, _)| *target == at)
+                    || p.total_empty(at)
+                    || p.tables[i].is_covered(at)
+            }))
         .then_some(last);
         let partial = targets.len() > 1 && p.far.is_none();
         let at = p.active.1;

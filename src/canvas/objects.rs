@@ -197,10 +197,16 @@ impl Project {
         let t = &self.tables[i];
         let rows = t.visible_rows().map(|r| {
             t.visible_cols()
-                .map(|c| self.results.display(i, Pos::new(c, r)))
+                .map(|c| self.shown_at(i, Pos::new(c, r)))
                 .collect()
         });
         delimited::write(rows, separator)
+    }
+
+    /// What is seen at a place in the grid. That of a merged cell is only at its first one.
+    pub(super) fn shown_at(&self, i: usize, at: Pos) -> String {
+        let cell = self.tables[i].seen_at(at);
+        cell.map_or_else(String::new, |at| self.results.display(i, at))
     }
 }
 

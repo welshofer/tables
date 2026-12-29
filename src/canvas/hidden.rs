@@ -32,8 +32,20 @@ impl Table {
         col < self.cols && !self.hidden_cols.contains(&col)
     }
 
-    pub(super) fn visible(&self, p: Pos) -> bool {
+    /// Whether the grid has a place for this cell, whatever is there.
+    pub(super) fn in_grid(&self, p: Pos) -> bool {
         self.col_visible(p.col) && self.row_visible(p.row)
+    }
+
+    /// Whether what a cell has can be seen. That of a merged one shows as long as a part of it does.
+    pub(super) fn visible(&self, p: Pos) -> bool {
+        let area = self.area(p);
+        if area.is_single() {
+            return self.in_grid(p);
+        }
+        p == area.min
+            && (area.min.col..=area.max.col).any(|col| self.col_visible(col))
+            && (area.min.row..=area.max.row).any(|row| self.row_visible(row))
     }
 
     pub(super) fn visible_cols(&self) -> impl DoubleEndedIterator<Item = u32> {

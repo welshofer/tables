@@ -14,6 +14,8 @@ mod chart_tools;
 mod formatting;
 #[path = "agent_inspect.rs"]
 mod inspect;
+#[path = "agent_merges.rs"]
+mod merging;
 #[path = "agent_organize.rs"]
 mod organize;
 #[path = "agent_plots.rs"]
@@ -144,7 +146,8 @@ fn all_tools() -> Vec<Json> {
             "read_table",
             "Read a table's cells. `rows` holds what each cell shows. `inputs` holds what was \
              entered, such as the formula, for cells where that differs. With a header row, \
-             headings names the whole table and range_headings names the returned columns.",
+             headings names the whole table and range_headings names the returned columns. \
+             `merged` lists cells that are one; what they hold is in the first of them.",
             true,
             &["table"],
             json!({
@@ -259,6 +262,7 @@ fn all_tools() -> Vec<Json> {
         ),
     ];
     tools.push(formatting::tool());
+    tools.push(merging::tool());
     tools.push(table_format::tool());
     tools.extend(chart_tools::tools());
     tools.push(plot_tools::tool());
@@ -347,6 +351,7 @@ pub(super) fn call(
         "write_cells"
             | "add_rows"
             | "format_cells"
+            | "merge_cells"
             | "format_table"
             | "edit_rows"
             | "edit_columns"
@@ -388,6 +393,7 @@ pub(super) fn call(
         "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
         "format_cells" => formatting::cells(s, from(args)?, &who, tx),
+        "merge_cells" => merging::call(s, from(args)?, &who, tx),
         "format_table" => table_format::apply(s, from(args)?, &who, tx),
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
         "create_plot" => plot_tools::create(s, from(args)?, &who, tx),
@@ -784,6 +790,9 @@ fn read(s: &Canvas, a: Read) -> Reply {
     }
     if !notes.is_empty() {
         out["notes"] = Json::Object(notes);
+    }
+    if t.merges.touching(r).next().is_some() {
+        out["merged"] = merging::merged(t, r);
     }
     hidden(t, r, &mut out);
     if r.max.row < last {
@@ -1261,6 +1270,7 @@ fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
             t.rows, t.name
         ));
     }
+    merging::writable(t, start, &a.rows, t.rows)?;
     let before = s.project().active;
     s.record();
     let what = count(filled(&a.rows), "cell");
@@ -1383,7 +1393,8 @@ fn end(t: &Table, body: u32) -> u32 {
     let cells = t.sheet.cells().iter();
     let cells =
         cells.filter(|(at, cell)| at.row < body && at.col < t.cols && !cell.input.is_empty());
-    let filled = cells.map(|(at, _)| at.row + 1).max().unwrap_or(0);
+    let filled = cells.map(|(at, _)| t.area(*at).max.row + 1);
+    let filled = filled.max().unwrap_or(0);
     filled.max(u32::from(t.sheet.header)).min(body)
 }
 
@@ -1404,6 +1415,7 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
     if wrote.max.col >= limit.0 || t.rows.saturating_add(added) > limit.1 {
         return Err(beyond(t, limit));
     }
+    merging::writable(t, start, &a.rows, body)?;
     let before = s.project().active;
     s.record();
     let project = &mut s.projects[p];

@@ -1,6 +1,7 @@
 //! Continues the selected cells over more cells: by the dot at the selection's corner, or with
 //! Fill Down and Fill Right.
 
+use super::merges::inside;
 use super::view::{CELL_H, GUTTER, HEAD};
 use super::{Canvas, Table, commands::Target, layout::DRAG_THRESHOLD, names};
 use crate::engine::{Pos, Rect};
@@ -85,7 +86,8 @@ impl Table {
     /// As far down as the visible column beside these cells goes on.
     pub(super) fn alongside(&self, from: Rect) -> Rect {
         let body = |row| self.row_visible(row) && !self.is_footer(row);
-        let full = |col, row| body(row) && !self.sheet.input(Pos::new(col, row)).is_empty();
+        let input = |col, row| self.sheet.input(self.holder(Pos::new(col, row)));
+        let full = |col, row| body(row) && !input(col, row).is_empty();
         let mut to = from;
         let cols = [
             self.next_col(from.min.col, -1),
@@ -99,6 +101,93 @@ impl Table {
             }
         }
         to
+    }
+}
+
+/// The part of `to` that is beyond `from`, on the one side to which it goes, and whether that is
+/// above or below.
+fn beyond(from: Rect, to: Rect) -> Option<(Rect, bool)> {
+    let mut rest = to;
+    let down = to.min.row < from.min.row || to.max.row > from.max.row;
+    if to.max.row > from.max.row {
+        rest.min.row = from.max.row + 1;
+    } else if to.min.row < from.min.row {
+        rest.max.row = from.min.row - 1;
+    } else if to.max.col > from.max.col {
+        rest.min.col = from.max.col + 1;
+    } else if to.min.col < from.min.col {
+        rest.max.col = from.min.col - 1;
+    } else {
+        return None;
+    }
+    Some((rest, down))
+}
+
+impl Table {
+    /// A merged cell that lies along the way is only repeated as a whole, and so are the cells
+    /// beside it.
+    fn in_whole_steps(&self, from: Rect, mut to: Rect) -> Rect {
+        let Some((rest, down)) = beyond(from, to) else {
+            return to;
+        };
+        let long = |area: Rect| if down { area.rows() } else { area.cols() } > 1;
+        if !self.merges.touching(from).any(long) {
+            return to;
+        }
+        let (n, step) = match down {
+            true => (rest.rows(), from.rows()),
+            false => (rest.cols(), from.cols()),
+        };
+        let less = n % step;
+        match down {
+            true if rest.min.row > from.max.row => to.max.row -= less,
+            true => to.min.row += less,
+            false if rest.min.col > from.max.col => to.max.col -= less,
+            false => to.min.col += less,
+        }
+        to
+    }
+
+    /// Merged cells are repeated like others. A single row or column fills those that are there.
+    fn fill_merged(&mut self, from: Rect, to: Rect, series: bool) -> Result<(), &'static str> {
+        let Some((rest, down)) = beyond(from, to) else {
+            return Ok(());
+        };
+        let list = |low, high| (low..=high).collect::<Vec<u32>>();
+        let cols = list(rest.min.col, rest.max.col);
+        let rows = list(rest.min.row, rest.max.row);
+        let block = [&cols[..], &rows[..]];
+        let (step, length) = match down {
+            true => (from.rows(), rest.rows()),
+            false => (from.cols(), rest.cols()),
+        };
+        let on = rest.min.row > from.max.row || rest.min.col > from.max.col;
+        // An area of the source `n` times further on, or back.
+        let again = |area: Rect, n: u32| {
+            let go = |at: u32| match on {
+                true => Some(at + n * step),
+                false => at.checked_sub(n * step),
+            };
+            let at = |p: Pos| match down {
+                true => Some(Pos::new(p.col, go(p.row)?)),
+                false => Some(Pos::new(go(p.col)?, p.row)),
+            };
+            let place = Rect::new(at(area.min)?, at(area.max)?);
+            inside(rest, place).then_some(place)
+        };
+        let own: Vec<_> = self.merges.touching(from).collect();
+        let times = 1..=length.div_ceil(step);
+        let new: Vec<_> = times
+            .flat_map(|n| own.iter().filter_map(move |area| again(*area, n)))
+            .collect();
+        let mut merges = self.merges.replaced(block, &new)?;
+        if own.is_empty() && step == 1 {
+            merges = self.merges.clone();
+        }
+        let skip = |at: Pos| merges.area(at).min != at;
+        self.sheet.fill_with(from, to, series, skip, names::shifted);
+        self.adopt(merges, block);
+        Ok(())
     }
 }
 
@@ -119,23 +208,34 @@ impl Canvas {
 
     pub(super) fn can_fill_selection(&self, right: bool) -> bool {
         let p = self.project();
-        let cells = source(p.range(), right);
+        let cells = self.fill_source(right);
         self.can_fill() && cells.is_some_and(|(_, to)| !p.tables[p.active.0].hides(to))
     }
 
+    fn fill_source(&self, right: bool) -> Option<(Rect, Rect)> {
+        let p = self.project();
+        let table = &p.tables[p.active.0];
+        let (from, to) = source(p.range(), right)?;
+        let from = table.merges.grown(from);
+        let to = table.in_whole_steps(from, to);
+        (inside(to, from) && to != from).then_some((from, to))
+    }
+
     pub(super) fn fill_selection(&mut self, right: bool, tx: &mut Tx) {
-        if let Some((from, to)) = source(self.project().range(), right) {
-            self.fill(from, to, false);
+        if let Some((from, to)) = self.fill_source(right) {
+            self.fill(from, to, false, tx);
             tx.instant();
         }
     }
 
-    fn fill(&mut self, from: Rect, to: Rect, series: bool) {
+    fn fill(&mut self, from: Rect, to: Rect, series: bool, tx: &mut Tx) -> bool {
         let p = self.project_mut();
-        p.tables[p.active.0]
-            .sheet
-            .fill_with(from, to, series, names::shifted);
+        let done = p.tables[p.active.0].fill_merged(from, to, series);
         p.recalculate();
+        if let Err(message) = done {
+            self.refuse(message, tx);
+        }
+        done.is_ok()
     }
 
     /// Where the dot that is being pulled is drawn, from the window's corner on, in canvas points.
@@ -155,7 +255,7 @@ impl Canvas {
             false if pull.twice => t.alongside(from),
             false => from,
         };
-        Some(t.in_sight(from, to))
+        Some(t.in_whole_steps(from, t.in_sight(from, to)))
     }
 
     fn drag_fill(&mut self, d: &mut Drag, tx: &mut Tx) {
@@ -177,8 +277,9 @@ impl Canvas {
         if d.phase == Phase::Up {
             let to = self.filling().filter(|&to| to != from && !d.cancelled());
             self.pull = None;
-            if let Some(to) = to {
-                self.fill(from, to, true);
+            if let Some(to) = to
+                && self.fill(from, to, true, tx)
+            {
                 let p = self.project_mut();
                 p.active.1 = to.min;
                 p.far = Some(to.max);

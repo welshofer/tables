@@ -81,15 +81,25 @@ impl Draft {
                     count(self.skipped, "row")
                 ));
             }
+            if self.merged() {
+                found.push_str(" Unmerge the cells that span several rows before deleting them.");
+            }
             found
         }
+    }
+
+    /// Whether a merged cell goes through one of the rows that were found.
+    fn merged(&self) -> bool {
+        let areas = self.before.merges.iter().filter(|area| area.rows() > 1);
+        let mut rows = areas.map(|area| area.min.row..=area.max.row);
+        rows.any(|rows| self.rows.iter().any(|row| rows.contains(row)))
     }
 
     fn refresh(&mut self) {
         self.rows.clear();
         self.skipped = 0;
         if self.empty {
-            let filled: BTreeSet<_> = self
+            let mut filled: BTreeSet<_> = self
                 .before
                 .sheet
                 .cells()
@@ -99,6 +109,9 @@ impl Draft {
                 })
                 .map(|(at, _)| at.row)
                 .collect();
+            for area in self.before.merges.iter().filter(|area| area.rows() > 1) {
+                filled.extend(area.min.row..=area.max.row);
+            }
             self.rows = self
                 .values
                 .iter()
@@ -304,7 +317,7 @@ impl Canvas {
             self.refuse_tidy_cut(tx);
             return;
         }
-        let Some(draft) = self.duplicates.take() else {
+        let Some(draft) = self.duplicates.take_if(|draft| !draft.merged()) else {
             return;
         };
         let p = self.project();
@@ -412,7 +425,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     };
     let found = draft.found();
     let detail = if draft.empty {
-        "Only visible body rows with no typed values or notes are removed. Formatting is ignored. One visible body row stays if all are empty."
+        "Only visible body rows with no typed values or notes are removed. Formatting is ignored. Rows that share a merged cell stay, and one visible body row if all are empty."
     } else {
         "Compare the checked columns’ values, not formatting. Only visible body rows with a checked value are compared; all columns includes hidden columns. Whole duplicate rows and their notes are deleted."
     };
@@ -447,7 +460,8 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                     .key("duplicates-count")
                     .role("status")
                     .font(font(13.0, 450.0))
-                    .color(t.text),
+                    .color(t.text)
+                    .max_lines(3),
             )
             .child(
                 text(detail)
@@ -501,7 +515,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                             "Delete Rows",
                             Canvas::delete_duplicates,
                         )
-                        .disabled(draft.rows.is_empty()),
+                        .disabled(draft.rows.is_empty() || draft.merged()),
                     ),
             ),
     )

@@ -67,10 +67,20 @@ impl Project {
         let t = &self.tables[i];
         let paper = theme(false, false);
         let mut out = String::from("<table style=\"border-collapse:collapse\"><tbody>");
-        for &r in rows {
+        for (n, &r) in rows.iter().enumerate() {
             out.push_str("<tr>");
-            for &c in columns {
-                let at = Pos::new(c, r);
+            for (k, &c) in columns.iter().enumerate() {
+                let area = t.area(Pos::new(c, r));
+                let go_on = |list: &[u32], last| list.iter().take_while(|n| **n <= last).count();
+                let before = |list: &[u32], n: usize, first| n > 0 && list[n - 1] >= first;
+                if before(columns, k, area.min.col) || before(rows, n, area.min.row) {
+                    continue;
+                }
+                let spans = [
+                    ("colspan", go_on(&columns[k..], area.max.col)),
+                    ("rowspan", go_on(&rows[n..], area.max.row)),
+                ];
+                let at = area.min;
                 let s = t.sheet.style(at);
                 let heading = (t.sheet.header && r == 0) || (t.header_col && c == 0);
                 let tag = if heading { "th" } else { "td" };
@@ -115,8 +125,12 @@ impl Project {
                 if let Some(fill) = s.fill {
                     write!(out, ";background-color:{}", color(paper.fill(fill))).ok()?;
                 }
-                out.push_str("\">");
-                escape(&mut out, &self.results.display(i, at))?;
+                out.push('"');
+                for (name, n) in spans.into_iter().filter(|(_, n)| *n > 1) {
+                    write!(out, " {name}=\"{n}\"").ok()?;
+                }
+                out.push('>');
+                escape(&mut out, &self.shown_at(i, Pos::new(c, r)))?;
                 write!(out, "</{tag}>").ok()?;
                 if out.len() > rune::clipboard::MAX_FORMAT_BYTES {
                     return None;

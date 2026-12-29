@@ -80,7 +80,7 @@ impl Canvas {
             }
             let drag = [local[0] - view::GUTTER - pin[0], local[1] - top - pin[1]];
             let at = Target::Cell(Pos::new(0, 0)).endpoints(t, pan, Some(drag)).1;
-            return t.visible(at).then_some((i, at));
+            return t.in_grid(at).then_some((i, at));
         }
         None
     }
@@ -94,6 +94,10 @@ impl Canvas {
         let (i, mut at) =
             self.cell_under([c.pointer[0] + c.offset[0], c.pointer[1] + c.offset[1]])?;
         let t = &self.project().tables[i];
+        if c.size == [1, 1] {
+            // A merged cell takes a single one as it is.
+            return Some((i, t.area(at)));
+        }
         at.col = t.next_col(at.col, -(c.grab.col as i32));
         at.row = t.next_row(at.row, -(c.grab.row as i32));
         let cols = t.landing(at.col, MAX_TABLE_COLS, c.size[0], true);

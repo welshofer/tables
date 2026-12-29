@@ -67,6 +67,7 @@ static BOOL valid_ops(id ops, NSUInteger pictures) {
                 image.unsignedIntegerValue >= pictures || ![opacity isKindOfClass:NSNumber.class] ||
                 !(opacity.doubleValue >= 0 && opacity.doubleValue <= 1)) return NO;
         }
+        if (op[@"center"] && ![op[@"center"] isKindOfClass:NSNumber.class]) return NO;
         if (op[@"rgba"]) {
             if (![op[@"rgba"] isKindOfClass:NSString.class] ||
                 ![op[@"width"] isKindOfClass:NSNumber.class] ||
@@ -134,7 +135,8 @@ static BOOL draw_table(CGContextRef context, NSArray *ops, TablesPictures *pictu
         NSRect text = NSMakeRect(r.origin.x + pad, r.origin.y + pad,
             MAX(0, r.size.width - pad * 2), MAX(0, r.size.height - pad * 2));
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
-        paragraph.alignment = [op[@"right"] boolValue] ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        paragraph.alignment = [op[@"right"] boolValue] ? NSTextAlignmentRight :
+            [op[@"center"] boolValue] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
         NSMutableDictionary *attributes = [@{
             NSFontAttributeName: [NSFont systemFontOfSize:[op[@"size"] doubleValue]
                 weight:[op[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightRegular],

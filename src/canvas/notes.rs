@@ -34,8 +34,8 @@ impl Canvas {
             return;
         }
         let p = self.project_mut();
+        p.select_cell();
         let (i, at) = p.active;
-        p.far = None;
         let table = &p.tables[i];
         let mut text = TextEdit::new(table.sheet.note(at).unwrap_or_default().to_owned());
         text.set_caret(text.text.len());
@@ -152,7 +152,7 @@ pub(super) fn card(s: &Canvas, t: &Theme) -> Option<El> {
     let height = HEIGHT.min((s.viewport[1] - 16.0).max(1.0));
     let size = [width, height].map(|v| v / p.zoom);
     let gap = 6.0 / p.zoom;
-    let beside = x + table.sheet.width(at.col) + gap;
+    let beside = x + table.cell_size(*at)[0] + gap;
     let x = match pan[0] + left + beside + size[0] + 8.0 / p.zoom <= room[0] {
         true => beside,
         false => x - size[0] - gap,

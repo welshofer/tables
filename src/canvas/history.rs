@@ -27,6 +27,7 @@ pub(super) struct Place {
     order: Vec<usize>,
     active: (usize, Pos),
     far: Option<Pos>,
+    headed: bool,
     selected: Vec<usize>,
     mixed: Vec<super::layers::Layer>,
     chart: Option<usize>,
@@ -258,6 +259,7 @@ impl Place {
     pub(super) fn restore_selection(&self, p: &mut Project) {
         p.active = self.active;
         p.far = self.far;
+        p.keep_heading(self.headed);
         p.selected.clone_from(&self.selected);
         p.chart = self.chart;
         p.mixed.clone_from(&self.mixed);
@@ -267,6 +269,7 @@ impl Place {
             order: p.order.clone(),
             active: p.active,
             far: p.far,
+            headed: p.by_heading(),
             selected: p.selected.clone(),
             mixed: p.mixed.clone(),
             chart: p.chart,

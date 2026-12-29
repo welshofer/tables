@@ -226,6 +226,18 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
             )
         })
         .collect::<Result<Vec<_>, String>>()?;
+    // The look of a merged cell is that of its first one, also when a range begins within it.
+    let merges = &s.projects[p].tables[i].merges;
+    let firsts = |r: &Rect| {
+        let (r, areas) = (*r, merges.touching(*r));
+        let firsts = areas
+            .map(|area| area.min)
+            .filter(move |at| !r.contains(*at));
+        firsts.map(Rect::cell).collect::<Vec<_>>()
+    };
+    let firsts: Vec<_> = ranges.iter().flat_map(firsts).collect();
+    let asked = ranges.len();
+    let ranges = [ranges, firsts].concat();
     let changing_format = a.look.format.is_some();
     let change = a.look.prepare()?;
     let t = &s.projects[p].tables[i];
@@ -286,6 +298,7 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
         let mut preview = Project::bare(project.id, project.name.clone(), project.tables.clone());
         preview.active = project.active;
         preview.far = project.far;
+        preview.keep_heading(project.by_heading());
         preview.selected = project.selected.clone();
         preview.charts = project.charts.clone();
         preview.chart = project.chart;
@@ -341,10 +354,7 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
     let name = project.tables[i].name.clone();
     done(
         s,
-        format!(
-            "{who} formatted {} in “{name}”.",
-            count(ranges.len(), "range")
-        ),
+        format!("{who} formatted {} in “{name}”.", count(asked, "range")),
         before,
         tx,
     );

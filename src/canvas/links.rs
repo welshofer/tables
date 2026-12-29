@@ -158,16 +158,16 @@ impl Canvas {
             || self.link_draft
             || self.renaming.is_some()
             || !p.cells_selected()
-            || !p.range().is_single()
+            || !p.one_cell()
         {
             return None;
         }
-        p.cell_link(p.active.0, p.active.1)
+        p.cell_link(p.active.0, p.cell())
     }
 
     pub(super) fn link_action(&mut self, id: &str, tx: &mut Tx) {
         let p = self.project();
-        let link = p.link_at(p.active.0, p.active.1);
+        let link = p.link_at(p.active.0, p.cell());
         self.use_link(link.as_ref(), id, tx);
     }
 

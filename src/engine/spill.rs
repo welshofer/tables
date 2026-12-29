@@ -190,9 +190,15 @@ impl Calc {
 
     /// The first cell that is in the way of a result.
     fn blocker(&self, p: Pos, r: Rect, sheet: &Sheet) -> Option<Pos> {
+        let merged: Vec<_> = (self.references.merged.iter())
+            .filter(|m| {
+                m.min.col.max(r.min.col) <= m.max.col.min(r.max.col)
+                    && m.min.row.max(r.min.row) <= m.max.row.min(r.max.row)
+            })
+            .collect();
         r.iter()
             .filter(|q| *q != p)
-            .find(|q| self.occupied(sheet, *q))
+            .find(|q| self.occupied(sheet, *q) || merged.iter().any(|m| m.contains(*q)))
     }
 
     /// Others can have come or gone since the result was kept from filling its cells.

@@ -415,7 +415,7 @@ impl Canvas {
         self.chart_data = None;
         let p = self.project();
         let table = p.selected.first().copied().unwrap_or(p.active.0);
-        let range = if p.range().is_single() || !p.selected.is_empty() {
+        let range = if p.one_cell() || !p.selected.is_empty() {
             default_range(&p.tables[table])
         } else {
             p.range()
@@ -488,21 +488,14 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn pick_chart_data(
-        &mut self,
-        i: usize,
-        start: Pos,
-        end: Pos,
-        d: Press,
-        tx: &mut Tx,
-    ) -> bool {
+    pub(super) fn pick_chart_data(&mut self, i: usize, range: Rect, d: Press, tx: &mut Tx) -> bool {
         if self.chart_data.is_none() {
             if d.phase == Phase::Down {
                 self.deselect_chart(tx);
             }
             return false;
         }
-        self.chart_data = (!d.cancelled).then(|| (i, Rect::new(start, end)));
+        self.chart_data = (!d.cancelled).then_some((i, range));
         self.changed();
         tx.instant();
         true

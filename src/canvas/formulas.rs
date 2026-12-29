@@ -38,7 +38,7 @@ impl<'a> Links<'a> {
         if !input.starts_with('=')
             || !p.cells_selected()
             || !p.active_visible()
-            || !p.range().is_single()
+            || !p.one_cell()
             || p.style().format == Format::Text
         {
             return links;

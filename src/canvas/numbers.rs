@@ -112,7 +112,7 @@ impl Canvas {
             return false;
         }
         let p = self.project();
-        let (i, at) = p.active;
+        let (i, at) = (p.active.0, p.cell());
         let id = p.tables[i].id;
         if !p.cells_selected()
             || !p.active_visible()
@@ -132,7 +132,7 @@ impl Canvas {
                 if ev.key == Key::Enter || matches!(&ev.key, Key::Text(v) if v == " ") =>
             {
                 self.project_mut().leave_overview();
-                self.project_mut().far = None;
+                self.project_mut().select_cell();
                 self.reveal_cell(i, at);
                 self.number_open = (!open).then_some((self.project().id, id, at));
                 tx.blur();

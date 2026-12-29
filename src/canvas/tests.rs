@@ -72,6 +72,8 @@ mod rules_tests;
 mod spoken_tests;
 #[path = "suggest_tests.rs"]
 mod suggest_tests;
+#[path = "templates_tests.rs"]
+mod templates_tests;
 #[path = "words_tests.rs"]
 mod words_tests;
 #[path = "zoom_tests.rs"]

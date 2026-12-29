@@ -151,6 +151,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     let before = s.project().active;
     s.record();
     let project = &mut s.projects[p];
+    let kept = command == "delete-rows" && selected(project, i, r, |p| p.whole_body(r));
     if changes_cells {
         selected(project, i, r, |p| {
             if !cols && a.action == "delete" && names::same(&a.range, "header") {
@@ -191,6 +192,10 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     let mut out = report(s, p, i, None, &[]);
     out["action"] = json!(a.action);
     out["range"] = json!(a.range);
+    if kept {
+        out["note"] =
+            json!("One empty row with the shared formulas stays, so that the totals keep working.");
+    }
     if !deleted.is_empty() {
         out["deleted"] = json!(
             deleted

@@ -294,20 +294,40 @@ pub(super) fn shifted(input: &str, dc: i64, dr: i64) -> String {
 /// Ranges in the formula's own `table` that begin above row `below` and end above the `count` new
 /// rows from `first` on, or among them, go on to the last of these.
 pub(super) fn stretched(input: &str, table: &str, below: u32, first: u32, count: u32) -> String {
+    with_rows(input, table, |high, low, _| {
+        if *high < below && (first..first + count).contains(&(*low + 1)) {
+            *low = first + count - 1;
+        }
+    })
+}
+
+/// Ranges in the formula's own `table` that cover all rows down to `last` take in the `count` new
+/// ones that came in from `first` on, above all others.
+pub(super) fn stretched_up(input: &str, table: &str, first: u32, count: u32, last: u32) -> String {
+    with_rows(input, table, |high, low, one_column| {
+        // With a single row, one that goes across is about that row.
+        if *high == first + count && *low == last && (one_column || high != low) {
+            *high = first;
+        }
+    })
+}
+
+/// Lets `change` move the upper and the lower row of each range in the formula's own `table`, and
+/// tells it whether the range has a single column.
+fn with_rows(input: &str, table: &str, change: impl Fn(&mut u32, &mut u32, bool)) -> String {
     rewrite(input, |r| {
         let mut to = r.reference;
         let own = r.name.as_ref().is_none_or(|name| same(name, table));
+        let columns = [Some(to.start), to.end].map(|end| end.and_then(|end| end.col.map(|c| c.at)));
         let end = to.end.as_mut().filter(|_| own);
         let end = end.and_then(|end| end.row.as_mut());
         if let (Some(start), Some(end)) = (&mut to.start.row, end) {
             // B9:B2 ends with row 9 as well.
             let (high, low) = match start.at > end.at {
-                true => (end.at, start),
-                false => (start.at, end),
+                true => (end, start),
+                false => (start, end),
             };
-            if high < below && (first..first + count).contains(&(low.at + 1)) {
-                low.at = first + count - 1;
-            }
+            change(&mut high.at, &mut low.at, columns[0] == columns[1]);
         }
         Some(to)
     })

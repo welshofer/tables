@@ -36,6 +36,7 @@ const BAR: &[(&str, &[Row])] = &[
         "File",
         &[
             Do("New Canvas", "new", "cmd+n"),
+            Do("New from Template…", "new-template", ""),
             Do("Duplicate Canvas", "duplicate-canvas", ""),
             Do("Rename Canvas…", "rename-canvas", ""),
             Do("Delete Canvas", "delete-canvas", ""),
@@ -998,7 +999,7 @@ impl Canvas {
     }
 
     pub(super) fn available(&self, id: &str) -> bool {
-        if self.script_guide.is_some() {
+        if self.script_guide.is_some() || self.templates.is_some() {
             return false;
         }
         if !self.project().mixed.is_empty() && id == "delete" && self.menus.text_focused {
@@ -1024,6 +1025,7 @@ impl Canvas {
                     | "quick"
                     | "duplicate-canvas"
                     | "new"
+                    | "new-template"
                     | "copy"
                     | "cut"
                     | "paste"
@@ -1178,11 +1180,11 @@ impl Canvas {
                     && (id != "paste-formats" || self.clip.is_some())
             }
             "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
-            "new" | "duplicate-canvas" | "rename-canvas" | "delete-canvas" | "google" | "find"
-            | "find-replace" | "find-next" | "find-previous" | "gather" | "reset" | "sidebar"
-            | "inspector" | "focus-inspector" | "quick" | "zoom-reset" | "fit" | "help"
-            | "open" | "import" | "add-text" | "settings" | "add-plot" | "shortcuts"
-            | "scripting-guide" => true,
+            "new" | "new-template" | "duplicate-canvas" | "rename-canvas" | "delete-canvas"
+            | "google" | "find" | "find-replace" | "find-next" | "find-previous" | "gather"
+            | "reset" | "sidebar" | "inspector" | "focus-inspector" | "quick" | "zoom-reset"
+            | "fit" | "help" | "open" | "import" | "add-text" | "settings" | "add-plot"
+            | "shortcuts" | "scripting-guide" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1414,6 +1416,7 @@ impl Canvas {
             "open-link" | "copy-link" => self.link_action(id, tx),
             "undo" | "redo" => self.undo(id == "redo", tx),
             "new" => self.new_project(tx),
+            "new-template" => self.show_templates(tx),
             "duplicate-canvas" => self.canvas_action("duplicate", tx),
             "delete-canvas" => self.canvas_action("delete", tx),
             "rename-canvas" => {

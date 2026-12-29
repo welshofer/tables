@@ -1,0 +1,472 @@
+//! Canvases to start from: tables with example entries and working totals, and a chart of them.
+
+use super::charts::{Chart, ChartKind};
+use super::layout::{EDGE, GAP};
+use super::rules::{Rule, Test};
+use super::table_styles::Design;
+use super::{Canvas, Project, Table, names};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
+use crate::theme::{Theme, font};
+use crate::ui;
+use rune::{El, Key, KeyEvent, LiveRegion, Tx, col, el, row, text};
+
+struct Template {
+    name: &'static str,
+    about: &'static str,
+    parts: &'static [Part],
+    /// Shows the last table: what kind, its title, its last column and the one of a donut.
+    chart: Option<(ChartKind, &'static str, u32, Option<u32>)>,
+}
+
+struct Part {
+    name: &'static str,
+    design: Design,
+    footer: bool,
+    /// Rows of cells with a tab between them. The first has the headings.
+    rows: &'static str,
+    looks: &'static [(Look, [u32; 4])],
+}
+
+/// How cells look from the first to the last of two columns and two rows.
+enum Look {
+    Money,
+    Percent,
+    Checkbox,
+    Centered,
+    Wide,
+    /// Red if less than nothing.
+    Loss,
+    /// Orange if more than nothing.
+    Need,
+}
+
+const END: u32 = u32::MAX;
+const BELOW: [u32; 2] = [1, END];
+
+const fn cols(first: u32, last: u32) -> [u32; 4] {
+    [first, last, BELOW[0], BELOW[1]]
+}
+
+const ALL: [Template; 8] = [
+    Template {
+        name: "Budget",
+        about: "Compare planned and actual spending",
+        parts: &[Part {
+            name: "Budget",
+            design: Design::Green,
+            footer: true,
+            rows: "Category\tPlanned\tActual\tLeft\n\
+                Rent\t1200\t1200\t=B2-C2\n\
+                Groceries\t350\t325\t=B3-C3\n\
+                Transport\t180\t160\t=B4-C4\n\
+                Fun\t150\t185\t=B5-C5\n\
+                Total\t=SUM(B2:B5)\t=SUM(C2:C5)\t=SUM(D2:D5)",
+            looks: &[(Look::Money, cols(1, 3)), (Look::Loss, cols(3, 3))],
+        }],
+        chart: Some((ChartKind::Column, "Spending", 2, None)),
+    },
+    Template {
+        name: "Invoice",
+        about: "Multiply quantities by prices and total them",
+        parts: &[Part {
+            name: "Invoice",
+            design: Design::Blue,
+            footer: true,
+            rows: "Item\tQuantity\tUnit Price\tAmount\n\
+                Consulting\t4\t75\t=B2*C2\n\
+                Materials\t1\t40\t=B3*C3\n\
+                Delivery\t1\t15\t=B4*C4\n\
+                Total\t\t\t=SUM(D2:D4)",
+            looks: &[(Look::Money, cols(2, 3))],
+        }],
+        chart: Some((ChartKind::Donut, "Amounts", 3, Some(3))),
+    },
+    Template {
+        name: "Checklist",
+        about: "Check off tasks and see how far you are",
+        parts: &[Part {
+            name: "Checklist",
+            design: Design::Orange,
+            footer: true,
+            rows: "Done\tTask\tNote\n\
+                TRUE\tBook the venue\tConfirmed by phone\n\
+                TRUE\tSend invitations\n\
+                FALSE\tOrder food\tAsk about allergies\n\
+                FALSE\tMake a playlist\n\
+                FALSE\tDecorate\n\
+                =IFERROR(COUNTIF(A2:A6,TRUE)/COUNTA(B2:B6),0)\tdone so far",
+            looks: &[
+                (Look::Checkbox, [0, 0, 1, 5]),
+                (Look::Percent, [0, 0, 6, 6]),
+                (Look::Centered, [0, 0, 0, 6]),
+                (Look::Wide, cols(1, 2)),
+            ],
+        }],
+        chart: None,
+    },
+    Template {
+        name: "Planner",
+        about: "Plan a week and add up its hours",
+        parts: &[Part {
+            name: "Week",
+            design: Design::Teal,
+            footer: true,
+            rows: "Day\tHours\tPlan\n\
+                Monday\t3\tPlanning\n\
+                Tuesday\t4\tDeep work\n\
+                Wednesday\t2\tTeam meeting\n\
+                Thursday\t4\tDeep work\n\
+                Friday\t3\tReview\n\
+                Saturday\t0\tRest\n\
+                Sunday\t0\tRest\n\
+                Total\t=SUM(B2:B8)",
+            looks: &[(Look::Wide, cols(2, 2))],
+        }],
+        chart: Some((ChartKind::Bar, "Hours", 1, None)),
+    },
+    Template {
+        name: "Grades",
+        about: "Turn scores into percentages and an average",
+        parts: &[Part {
+            name: "Grades",
+            design: Design::Purple,
+            footer: true,
+            rows: "Assignment\tScore\tPossible\tPercent\n\
+                Quiz\t18\t20\t=IFERROR(B2/C2,\"\")\n\
+                Essay\t42\t50\t=IFERROR(B3/C3,\"\")\n\
+                Project\t88\t100\t=IFERROR(B4/C4,\"\")\n\
+                Exam\t27\t30\t=IFERROR(B5/C5,\"\")\n\
+                Average\t\t\t=IFERROR(AVERAGE(D2:D5),\"\")",
+            looks: &[(Look::Percent, cols(3, 3))],
+        }],
+        chart: Some((ChartKind::Bar, "Scores", 2, None)),
+    },
+    Template {
+        name: "Trip",
+        about: "Compare what a trip costs with your budget",
+        parts: &[Part {
+            name: "Trip",
+            design: Design::Red,
+            footer: true,
+            rows: "Stop\tPlanned\tActual\tLeft\n\
+                Train\t120\t112\t=B2-C2\n\
+                Hotel\t260\t260\t=B3-C3\n\
+                Museum\t40\t35\t=B4-C4\n\
+                Boat tour\t80\t95\t=B5-C5\n\
+                Total\t=SUM(B2:B5)\t=SUM(C2:C5)\t=SUM(D2:D5)",
+            looks: &[(Look::Money, cols(1, 3)), (Look::Loss, cols(3, 3))],
+        }],
+        chart: Some((ChartKind::Bar, "Travel Costs", 2, None)),
+    },
+    Template {
+        name: "Loan",
+        about: "Find a monthly payment and see what is left each year",
+        parts: &[
+            Part {
+                name: "Loan",
+                design: Design::Basic,
+                footer: false,
+                rows: "Detail\tValue\n\
+                    Amount\t250000\n\
+                    Annual rate\t5.5%\n\
+                    Years\t30\n\
+                    Monthly payment\t=-PMT(B3/12,B4*12,B2)\n\
+                    Total interest\t=B5*B4*12-B2",
+                looks: &[
+                    (Look::Money, [1, 1, 1, 1]),
+                    (Look::Money, [1, 1, 4, 5]),
+                    (Look::Wide, cols(0, 0)),
+                ],
+            },
+            Part {
+                name: "Balance",
+                design: Design::Basic,
+                footer: false,
+                rows: "Year\tLeft to Pay\n\
+                    Start\t=Loan::B2\n\
+                    =\"Year \"&ROUND(Loan::B4*1/5,1)\t=ROUND(-FV(Loan::B3/12,Loan::B4*12*1/5,-Loan::B5,Loan::B2),2)\n\
+                    =\"Year \"&ROUND(Loan::B4*2/5,1)\t=ROUND(-FV(Loan::B3/12,Loan::B4*12*2/5,-Loan::B5,Loan::B2),2)\n\
+                    =\"Year \"&ROUND(Loan::B4*3/5,1)\t=ROUND(-FV(Loan::B3/12,Loan::B4*12*3/5,-Loan::B5,Loan::B2),2)\n\
+                    =\"Year \"&ROUND(Loan::B4*4/5,1)\t=ROUND(-FV(Loan::B3/12,Loan::B4*12*4/5,-Loan::B5,Loan::B2),2)\n\
+                    =\"Year \"&Loan::B4\t=ROUND(-FV(Loan::B3/12,Loan::B4*12*5/5,-Loan::B5,Loan::B2),2)",
+                looks: &[(Look::Money, cols(1, 1))],
+            },
+        ],
+        chart: Some((ChartKind::Area, "Left to Pay", 1, None)),
+    },
+    Template {
+        name: "Inventory",
+        about: "Track stock and see what to order",
+        parts: &[Part {
+            name: "Inventory",
+            design: Design::Gray,
+            footer: true,
+            rows: "Item\tIn Stock\tMinimum\tTo Order\n\
+                Notebooks\t12\t20\t=MAX(C2-B2,0)\n\
+                Pens\t30\t20\t=MAX(C3-B3,0)\n\
+                Folders\t5\t10\t=MAX(C4-B4,0)\n\
+                Total\t=SUM(B2:B4)\t=SUM(C2:C4)\t=SUM(D2:D4)",
+            looks: &[(Look::Need, cols(3, 3))],
+        }],
+        chart: Some((ChartKind::Column, "Stock", 2, None)),
+    },
+];
+
+/// Where the keyboard was before the templates came up.
+pub(super) struct Panel(Option<(String, bool)>);
+
+impl Part {
+    fn table(&self, money: Format) -> Table {
+        let lines: Vec<Vec<&str>> = self.rows.lines().map(|l| l.split('\t').collect()).collect();
+        let (cols, rows) = (lines[0].len() as u32, lines.len() as u32);
+        let mut sheet = Sheet::default();
+        sheet.header = true;
+        for (r, line) in lines.iter().enumerate() {
+            for (c, input) in line.iter().enumerate().filter(|(_, v)| !v.is_empty()) {
+                sheet.enter(Pos::new(c as u32, r as u32), input);
+            }
+        }
+        for col in 0..cols {
+            let number = |input: &&str| input.starts_with('=') || input.parse::<f64>().is_ok();
+            if lines[1].get(col as usize).is_some_and(number) {
+                let heading = Rect::cell(Pos::new(col, 0));
+                sheet.restyle(heading, |style| style.align = Some(HAlign::Right));
+            }
+        }
+        let mut bold = |row| {
+            let whole = Rect::new(Pos::new(0, row), Pos::new(cols - 1, row));
+            sheet.restyle(whole, |style| style.bold = true);
+        };
+        bold(0);
+        if self.footer {
+            bold(rows - 1);
+        }
+        let mut rules = vec![];
+        for (look, [left, right, top, bottom]) in self.looks {
+            let bottom = (*bottom).min(rows - 1);
+            let area = Rect::new(Pos::new(*left, *top), Pos::new(*right, bottom));
+            let mut format = |format| sheet.restyle(area, |style| style.format = format);
+            let mut color = |test, tint| {
+                rules.push(Rule {
+                    area: [*left, *right, *top, bottom],
+                    test,
+                    values: vec!["0".into()],
+                    fill: None,
+                    color: Some(tint),
+                    bold: false,
+                });
+            };
+            match look {
+                Look::Money => format(money),
+                Look::Percent => format(Format::Percent),
+                Look::Checkbox => format(Format::Checkbox),
+                Look::Centered => sheet.restyle(area, |style| style.align = Some(HAlign::Center)),
+                Look::Wide => (*left..=*right).for_each(|col| sheet.set_width(col, 150.0)),
+                Look::Loss => color(Test::Less, Tint::Red),
+                Look::Need => color(Test::More, Tint::Orange),
+            }
+        }
+        let mut table = Table::new(self.name, sheet);
+        (table.cols, table.rows, table.footer, table.rules) = (cols, rows, self.footer, rules);
+        table.wear(self.design);
+        table
+    }
+}
+
+impl Template {
+    /// Its tables stand below each other, and the chart to their right.
+    fn canvas(&self, name: String, money: Format) -> Project {
+        let tables: Vec<_> = self.parts.iter().map(|part| part.table(money)).collect();
+        let (mut right, mut down) = (0.0_f32, 0.0);
+        for table in &tables {
+            let [w, h] = table.size();
+            table.position.set([0.0, down]);
+            (right, down) = (right.max(w + GAP), down + h + GAP);
+        }
+        let mut project = Project::new(name, tables);
+        if let Some((kind, title, last, series)) = self.chart {
+            let i = project.tables.len() - 1;
+            let end = Pos::new(last, project.tables[i].rows - 1);
+            let mut chart = Chart::new(i, Rect::new(Pos::new(0, 0), end), [right, 0.0]);
+            (chart.kind, chart.series, chart.title) = (kind, series, Some(title.into()));
+            project.charts.push(chart);
+        }
+        project.active = (0, Pos::new(0, 1));
+        project.pan_to([EDGE; 2]);
+        project
+    }
+}
+
+impl Canvas {
+    pub(super) fn show_templates(&mut self, tx: &mut Tx) {
+        let focus = tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
+        self.templates = Some(Panel(focus));
+        tx.focus("template-0", true);
+        tx.instant();
+    }
+
+    fn start_from(&mut self, template: &Template, tx: &mut Tx) {
+        self.templates = None;
+        let base = template.name;
+        let name = std::iter::once(base.to_owned())
+            .chain((2..).map(|n| format!("{base} {n}")))
+            .find(|name| !self.projects.iter().any(|p| names::same(&p.name, name)))
+            .unwrap();
+        let mut money = Style::default();
+        let command = self.settings.values.currency_command();
+        if let Some(change) = crate::actions::style_change(&command, money, String::new) {
+            change(&mut money);
+        }
+        let said = format!("Created “{name}”.");
+        self.open_new(template.canvas(name, money.format), tx);
+        tx.announce(said, LiveRegion::Polite);
+    }
+}
+
+fn close(s: &mut Canvas, tx: &mut Tx) {
+    match s.templates.take() {
+        Some(Panel(Some((key, ring)))) => tx.focus(key, ring),
+        _ => tx.blur(),
+    }
+    tx.instant();
+}
+
+pub(super) fn key(s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape {
+        close(s, tx);
+        return true;
+    }
+    false
+}
+
+/// A table and a chart in miniature.
+fn picture(t: &Theme, template: &Template) -> El {
+    let table = template.parts[0].table(Format::Auto);
+    let ink = t.ink(table.tint);
+    let checks = matches!(template.parts[0].looks[0].0, Look::Checkbox);
+    let line = |i: u32| {
+        let start = if checks {
+            let done = if i < 3 { ink } else { ink.alpha(0.25) };
+            el().size(6.0, 6.0).radius(1.5).fill(done)
+        } else {
+            el().size(12.0, 3.0).radius(1.5).fill(t.muted.alpha(0.5))
+        };
+        let end = if checks { 34.0 } else { 8.0 };
+        let cells = el().size(end, 3.0).radius(1.5).fill(t.muted.alpha(0.3));
+        let more = el().size(8.0, 3.0).radius(1.5).fill(t.muted.alpha(0.3));
+        row()
+            .w_full()
+            .px(5.0)
+            .gap(5.0)
+            .items_center()
+            .child(start)
+            .child(el().grow(if checks { 0.0 } else { 1.0 }))
+            .child(cells)
+            .children((!checks).then_some(more))
+    };
+    let paper = |width: f32| {
+        el().w(width)
+            .h_full()
+            .radius(4.0)
+            .fill(t.bg)
+            .border(0.5, t.edge)
+    };
+    let sheet = paper(if template.chart.is_some() { 56.0 } else { 76.0 }).child(
+        col()
+            .w_full()
+            .h_full()
+            .gap(4.5)
+            .child(
+                el().w_full()
+                    .h(9.0)
+                    .corners([4.0, 4.0, 0.0, 0.0])
+                    .fill(ink.alpha(0.55)),
+            )
+            .children((1..if checks { 4 } else { 5 }).map(line)),
+    );
+    let bars = |heights: [f32; 4]| {
+        let bar = |h: f32| el().size(6.0, h).radius(1.0).fill(ink);
+        row().gap(3.0).items_end().children(heights.map(bar))
+    };
+    let chart = template.chart.as_ref().map(|(kind, ..)| {
+        let drawing = match kind {
+            ChartKind::Donut => el().size(26.0, 26.0).radius(13.0).border(7.0, ink),
+            ChartKind::Bar => col()
+                .gap(3.0)
+                .children([26.0, 16.0, 21.0, 9.0].map(|w| el().size(w, 5.0).radius(1.0).fill(ink))),
+            ChartKind::Area => bars([28.0, 23.0, 16.0, 7.0]),
+            _ => bars([12.0, 26.0, 18.0, 22.0]),
+        };
+        paper(44.0).center().child(drawing)
+    });
+    row()
+        .h(48.0)
+        .gap(6.0)
+        .child(sheet)
+        .children(chart)
+        .a11y_hidden()
+}
+
+fn card(t: &Theme, i: usize) -> El {
+    let template = &ALL[i];
+    ui::button(t, &format!("template-{i}"), template.name)
+        .label(format!("{}. {}.", template.name, template.about))
+        .help(template.about)
+        .tab_always(true)
+        .press_on_return()
+        .h(94.0)
+        .grow(1.0)
+        .flex_basis(0.0)
+        .center()
+        .radius(8.0)
+        .fill(t.field)
+        .child(
+            col()
+                .items_center()
+                .gap(8.0)
+                .child(picture(t, template))
+                .child(text(template.name).font(font(13.0, 500.0)).color(t.text)),
+        )
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| s.start_from(&ALL[i], tx))
+}
+
+pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El> {
+    s.templates.as_ref()?;
+    let cards = [0, 4].map(|first| {
+        row()
+            .w_full()
+            .gap(10.0)
+            .children((first..first + 4).map(|i| card(t, i)))
+    });
+    let cancel = ui::button(t, "templates-cancel", "Cancel")
+        .tab_always(true)
+        .press_on_return()
+        .px(10.0)
+        .min_w(72.0)
+        .fill(t.field)
+        .child(text("Cancel").font(font(13.0, 400.0)).color(t.text))
+        .on_press(close);
+    let body = col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            text("Choose a Template")
+                .font(font(15.0, 600.0))
+                .color(t.text),
+        )
+        .child(col().w_full().gap(10.0).directional_focus().children(cards))
+        .child(row().w_full().justify_end().child(cancel));
+    Some(
+        el().absolute(0.0, 0.0).size(width, height).center().child(
+            ui::panel(t)
+                .key("templates-panel")
+                .role("dialog")
+                .label("Choose a Template")
+                .w(600.0_f32.min(width - 24.0))
+                .padding(16.0)
+                .modal_tx(true, close)
+                .on_key(key)
+                .child(body),
+        ),
+    )
+}

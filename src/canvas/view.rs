@@ -337,6 +337,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(super::notices::panel(s, &t, w, h));
     root = root.children(super::shortcuts::view(s, &t, w, h));
     root = root.children(super::script_guide::view(s, &t, w, h));
+    root = root.children(super::templates::view(s, &t, w, h));
     root = root.children(super::settings::view(s, &t, w, h));
     #[cfg(target_os = "macos")]
     {

@@ -93,6 +93,7 @@ mod structure;
 mod suggest;
 mod table_controls;
 mod table_styles;
+mod templates;
 #[cfg(test)]
 mod tests;
 mod totals;
@@ -613,6 +614,7 @@ struct Canvas {
     quick_focus: Option<(String, bool)>,
     shortcuts: Option<shortcuts::Panel>,
     script_guide: Option<script_guide::Panel>,
+    templates: Option<templates::Panel>,
     #[cfg(target_os = "macos")]
     printing: Option<printing::Panel>,
     /// The next choice for a cell with a menu.
@@ -766,6 +768,7 @@ impl Canvas {
             quick_focus: None,
             shortcuts: None,
             script_guide: None,
+            templates: None,
             #[cfg(target_os = "macos")]
             printing: None,
             choice: TextEdit::new(""),
@@ -948,13 +951,15 @@ impl Canvas {
     }
 
     fn add_project(&mut self, name: String, tx: &mut Tx) {
-        self.search.clear();
-        self.projects.push(Project::new(
-            name,
-            vec![self.settings.values.blank("Table1")],
-        ));
-        self.switch_project(self.projects.len() - 1, tx);
+        let table = self.settings.values.blank("Table1");
+        self.open_new(Project::new(name, vec![table]), tx);
         self.reset_layout();
+    }
+
+    fn open_new(&mut self, project: Project, tx: &mut Tx) {
+        self.search.clear();
+        self.projects.push(project);
+        self.switch_project(self.projects.len() - 1, tx);
         self.sidebar = true;
         tx.scroll_key_to(format!("project-{}", self.current), 0.0);
     }
@@ -1285,6 +1290,7 @@ impl Canvas {
             || self.quick.is_some()
             || self.shortcuts.is_some()
             || self.script_guide.is_some()
+            || self.templates.is_some()
             || !self.drag_origins.is_empty()
             || self.drilling.is_some()
             || self.field_drag.is_some()
@@ -1293,6 +1299,9 @@ impl Canvas {
     fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if self.script_guide.is_some() {
             return script_guide::key(self, ev, tx);
+        }
+        if self.templates.is_some() {
+            return templates::key(self, ev, tx);
         }
         if self.splitting.is_some() {
             return false;

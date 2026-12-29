@@ -31,6 +31,7 @@ mod reference_ranges;
 pub mod refs;
 mod regex;
 mod search;
+mod series;
 pub(crate) mod shape_arrays;
 pub mod sheet;
 mod statistics;

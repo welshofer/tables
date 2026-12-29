@@ -729,3 +729,84 @@ fn times_go_on_by_the_hour_and_dates_are_edited_as_dates() {
     w.enter("A2", "14:05");
     assert_eq!(w.shown("A2:A2"), ["14:05"]);
 }
+
+#[test]
+fn autofill_continues_into_the_empty_cells_that_are_selected() {
+    let mut w = Window::open();
+    w.column(&["Month", "Jan", "Feb"]);
+    w.enter("B2", "INV-009");
+    w.select("A2", "B5");
+    w.choose("autofill-down");
+    assert_eq!(w.shown("A1:A6"), ["Month", "Jan", "Feb", "Mar", "Apr", ""]);
+    // Each column has its own series, and an empty cell in it is part of that.
+    assert_eq!(w.shown("B2:B5"), ["INV-009", "", "INV-009", ""]);
+    assert_eq!(w.rt.state.project().range().to_string(), "A2:B5");
+    w.shortcut('z');
+    assert_eq!(w.shown("A2:B4"), ["Jan", "INV-009", "Feb", "", "", ""]);
+
+    // The heading of a column that is selected as a whole doesn't count, nor does its total.
+    w.rt.update(|s, tx| s.act("footer", tx));
+    w.enter("A6", "Total");
+    w.rt.click("table-2-col-0");
+    w.choose("autofill-down");
+    let all = ["Month", "Jan", "Feb", "Mar", "Apr", "Total"];
+    assert_eq!(w.shown("A1:A6"), all);
+
+    // Up, right and left.
+    w.enter("C5", "10");
+    w.enter("C4", "20");
+    w.select("C2", "C5");
+    w.choose("autofill-up");
+    assert_eq!(w.shown("C1:C5"), ["", "40", "30", "20", "10"]);
+    w.enter("B1", "Q4 2026");
+    w.select("B1", "D1");
+    w.choose("autofill-right");
+    assert_eq!(w.shown("B1:D1"), ["Q4 2026", "Q1 2027", "Q2 2027"]);
+    w.enter("D3", "Wed");
+    w.rt.click("table-2-D3");
+    assert!(!w.rt.state.available("autofill-left"), "C3 is taken");
+    w.rt.click("table-2-C3");
+    w.press(Key::Delete);
+    w.select("B3", "D3");
+    w.choose("autofill-left");
+    assert_eq!(w.shown("B3:D3"), ["Mon", "Tue", "Wed"]);
+}
+
+#[test]
+fn autofill_finds_out_how_far_to_go_by_itself() {
+    let mut w = Window::open();
+    w.column(&["Day", "a", "b", "c"]);
+    // As far as the column beside it, like a double click on the dot.
+    w.enter("B2", "Mon");
+    w.rt.click("table-2-B2");
+    w.choose("autofill-down");
+    assert_eq!(w.shown("B1:B6"), ["", "Mon", "Tue", "Wed", "", ""]);
+    assert_eq!(w.rt.state.project().range().to_string(), "B2:B4");
+    // Without one beside it, until something is in the way or the table ends.
+    w.enter("D4", "1");
+    w.enter("D5", "3");
+    w.select("D4", "D5");
+    w.choose("autofill-up");
+    assert_eq!(w.shown("D1:D6"), ["", "-3", "-1", "1", "3", ""]);
+    w.choose("autofill-down");
+    assert_eq!(w.shown("D5:D6"), ["3", "5"]);
+    w.enter("A5", "Week 1");
+    w.rt.click("table-2-A5");
+    w.choose("autofill-right");
+    assert_eq!(w.shown("A5:D5"), ["Week 1", "Week 2", "Week 3", "3"]);
+    // There is nothing to go on from, or nowhere to go.
+    w.rt.click("table-2-C2");
+    for id in ["down", "right", "up", "left"] {
+        assert!(!w.rt.state.available(&format!("autofill-{id}")), "{id}");
+    }
+    w.rt.click("table-2-D6");
+    assert!(!w.rt.state.available("autofill-down"));
+    // What is there already stays, also if the column beside it goes on.
+    w.rt.click("table-2-A2");
+    assert!(!w.rt.state.available("autofill-down"));
+    // A locked table stays as it is.
+    w.rt.click("table-2-B5");
+    assert!(w.rt.state.available("autofill-down"));
+    w.rt.update(|s, _| s.project_mut().tables[2].locked = true);
+    assert!(!w.rt.state.available("autofill-down"));
+}

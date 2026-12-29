@@ -221,6 +221,23 @@ pub fn hours_only(pat: &str) -> bool {
     !has("dy") && (has("hs") || parts.iter().any(|p| matches!(p, Part::Whole(..))))
 }
 
+/// How many months go by until a pattern that shows no day shows something else: one, or twelve
+/// if it is only the year.
+pub fn months_apart(pat: &str) -> Option<i64> {
+    let parts = parts(super::pattern::meaningful_section(pat));
+    let has = |codes: &str| {
+        let code =
+            |p: &Part| matches!(p, Part::Code(c, _) | Part::Whole(c, _) if codes.contains(*c));
+        parts.iter().any(code)
+    };
+    match (has("m"), has("y")) {
+        _ if has("dhs") => None,
+        (true, _) => Some(1),
+        (false, true) => Some(12),
+        _ => None,
+    }
+}
+
 /// Whether a pattern shows a length of time, such as `[h]:mm`.
 pub fn elapsed(pat: &str) -> bool {
     parts(super::pattern::meaningful_section(pat))

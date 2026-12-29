@@ -2013,6 +2013,17 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     w.choose("unmerge-cells");
     assert!(w.rt.state.notice.is_none());
     assert!(missed.remove("unmerge-cells"));
+    // The other tables have no empty cells to go on into.
+    for way in ["down", "left", "right", "up"] {
+        let mut w = Window::selecting("cells");
+        w.choose("add-table");
+        w.rt.click("table-2-B3");
+        w.rt.update(|s, _| s.write("Mon"));
+        let id = format!("autofill-{way}");
+        w.choose(&id);
+        assert!(w.rt.state.notice.is_none());
+        assert!(missed.remove(&id));
+    }
     let missed: Vec<_> = missed.iter().map(String::as_str).collect();
     let linked = [
         "google",

@@ -248,9 +248,8 @@ impl Canvas {
             })
             .collect();
         let selected = if p.cells_selected() && p.active.0 == i {
-            t.visible_cols()
-                .filter(|c| (p.range().min.col..=p.range().max.col).contains(c))
-                .collect()
+            let taken = p.taken(true);
+            t.visible_cols().filter(|&c| taken(c)).collect()
         } else {
             BTreeSet::new()
         };

@@ -58,18 +58,26 @@ impl Project {
 
 impl Canvas {
     pub(super) fn fit_columns(&mut self) {
-        let i = self.project().active.0;
-        let range = self.project().range();
-        for col in range.min.col..=range.max.col {
-            if !self.project().tables[i].col_visible(col) {
+        let p = self.project();
+        let (i, taken) = (p.active.0, p.taken(true));
+        let cols = p.tables[i].visible_cols().filter(|&c| taken(c));
+        let cols: Vec<_> = cols.collect();
+        self.set_widths(i, &cols, |p, col| p.fitted_width(i, col));
+    }
+
+    /// Gives columns another width. One of a pivot table then keeps it.
+    fn set_widths(&mut self, i: usize, cols: &[u32], width: impl Fn(&Project, u32) -> f32) {
+        if cols.is_empty() {
+            return;
+        }
+        for &col in cols {
+            let width = column_width(width(self.project(), col));
+            let table = &mut self.project_mut().tables[i];
+            if table.sheet.width(col) == width {
                 continue;
             }
-            let width = column_width(self.project().fitted_width(i, col));
-            if self.project().tables[i].sheet.width(col) == width {
-                continue;
-            }
-            self.project_mut().tables[i].sheet.set_width(col, width);
-            if let Some(p) = &mut self.project_mut().tables[i].pivot {
+            table.sheet.set_width(col, width);
+            if let Some(p) = &mut table.pivot {
                 p.auto_widths.remove(&col);
             }
         }
@@ -93,10 +101,12 @@ impl Canvas {
             tx.instant();
             return;
         }
-        let width = column_width(match pulled(d, d.dx) {
+        let by = pulled(d, d.dx);
+        let fits = by.is_none() && d.clicks == 2 && d.phase == Phase::Up;
+        let width = column_width(match by {
             _ if d.cancelled() => d.data,
             Some(by) => d.data + by / self.project().zoom,
-            None if d.clicks == 2 && d.phase == Phase::Up => self.project().fitted_width(i, c),
+            None if fits => self.project().fitted_width(i, c),
             None => d.data,
         });
         // As wide as before, it is also as if nobody had touched it.
@@ -119,6 +129,17 @@ impl Canvas {
                 None => sheet.reset_width(c),
             }
             self.project_mut().fit_rows();
+        }
+        let pulled = by.is_some_and(|by| by != 0.0);
+        if d.phase == Phase::Up && !d.cancelled() && (fits || pulled) {
+            // With this column, all selected ones get as wide, or each as wide as it needs.
+            let mut cols = self.sized_with(i, true, c);
+            cols.retain(|&col| col != c);
+            let width = self.project().tables[i].sheet.width(c);
+            self.set_widths(i, &cols, |p, col| match fits {
+                true => p.fitted_width(i, col),
+                false => width,
+            });
         }
         tx.instant();
     }

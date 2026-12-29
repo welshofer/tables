@@ -147,8 +147,18 @@ impl Table {
 impl Project {
     /// Whether something else can still be seen without the selected rows or columns.
     pub(super) fn can_hide(&self, cols: bool) -> bool {
-        let (t, r) = (&self.tables[self.active.0], self.structure_range());
-        self.cells_selected() && t.can_hide_range(cols, r)
+        let (t, parts) = (&self.tables[self.active.0], self.structure_ranges());
+        let stays = |n: u32| {
+            !parts.iter().any(|r| match cols {
+                true => (r.min.col..=r.max.col).contains(&n),
+                false => (r.min.row..=r.max.row).contains(&n),
+            })
+        };
+        self.cells_selected()
+            && match cols {
+                true => t.visible_cols().any(stays),
+                false => t.shown_rows().any(stays),
+            }
     }
 
     pub(super) fn has_hidden(&self, cols: bool) -> bool {
@@ -162,20 +172,29 @@ impl Project {
 
     /// Hides the selected rows or columns and selects what comes next.
     pub(super) fn hide(&mut self, cols: bool) {
-        self.hide_range(cols, self.structure_range());
+        self.hide_parts(cols, &self.structure_ranges());
     }
 
     pub(super) fn hide_range(&mut self, cols: bool, r: Rect) {
+        self.hide_parts(cols, &[r]);
+    }
+
+    fn hide_parts(&mut self, cols: bool, parts: &[Rect]) {
         let (i, mut at) = self.active;
         let t = &mut self.tables[i];
+        for r in parts {
+            match cols {
+                true => t.hidden_cols.extend(r.min.col..=r.max.col),
+                false => t.hidden_rows.extend(r.min.row..=r.max.row),
+            }
+        }
+        let Some(&r) = parts.first() else { return };
         if cols {
-            t.hidden_cols.extend(r.min.col..=r.max.col);
             at.col = t.next_col(r.max.col, 1);
             if !t.col_visible(at.col) {
                 at.col = t.next_col(r.min.col, -1);
             }
         } else {
-            t.hidden_rows.extend(r.min.row..=r.max.row);
             at.row = t.next_row(r.max.row, 1);
             if !t.row_visible(at.row) {
                 at.row = t.next_row(r.min.row, -1);

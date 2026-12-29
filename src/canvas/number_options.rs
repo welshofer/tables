@@ -9,14 +9,14 @@ use uuid::Uuid;
 pub(super) struct Draft {
     project: Uuid,
     table: Uuid,
-    range: Rect,
+    parts: Vec<Rect>,
     shape: (u32, u32, u64),
     field: usize,
     initial: String,
 }
 
 pub(super) struct Cache {
-    range: Rect,
+    parts: Vec<Rect>,
     table: Table,
     values: Option<[Option<f64>; 3]>,
 }
@@ -26,17 +26,17 @@ impl Project {
         if !self.cells_selected() {
             return None;
         }
-        let (range, table) = (self.range(), &self.tables[self.active.0]);
+        let (parts, table) = (self.ranges(), &self.tables[self.active.0]);
         let mut cache = self.number_cache.borrow_mut();
         if let Some(c) = cache
             .as_ref()
-            .filter(|c| c.range == range && c.table.alike(table))
+            .filter(|c| c.parts == parts && c.table.alike(table))
         {
             return c.values;
         }
         let mut values: Option<[Option<f64>; 3]> = None;
         for (&at, cell) in table.sheet.cells() {
-            if !(range.contains(at) && table.visible(at)) {
+            if !(parts.iter().any(|r| r.contains(at)) && table.visible(at)) {
                 continue;
             }
             let Some(control) = cell.style.control else {
@@ -55,7 +55,7 @@ impl Project {
             }
         }
         *cache = Some(Cache {
-            range,
+            parts,
             table: table.clone(),
             values,
         });
@@ -78,7 +78,7 @@ impl Canvas {
         let draft = Draft {
             project: p.id,
             table: t.id,
-            range: p.range(),
+            parts: p.ranges(),
             shape: (t.cols, t.rows, p.reshaped),
             field,
             initial: initial.clone(),
@@ -106,14 +106,15 @@ impl Canvas {
         let result = (|| {
             if p.id != d.project
                 || t.id != d.table
-                || p.range() != d.range
+                || p.ranges() != d.parts
                 || (t.cols, t.rows, p.reshaped) != d.shape
             {
                 return Err("The selection changed. Enter the setting again.");
             }
             let n = input.trim().parse::<f64>().map_err(|_| "Enter a number.")?;
             let mut changes = Vec::new();
-            for at in d.range.iter().filter(|&at| t.visible(at)) {
+            let cells = d.parts.iter().flat_map(Rect::iter);
+            for at in cells.filter(|&at| t.visible(at)) {
                 if let Some(control) = t.sheet.style(at).control {
                     let next = control.changed(d.field, n)?;
                     if next != control {

@@ -110,6 +110,8 @@ pub(super) struct Chart {
     pub(super) axis_titles: [Option<String>; 2],
     pub(super) colors: BTreeMap<u32, Tint>,
     pub(super) line_series: BTreeSet<u32>,
+    /// Columns within the range that it doesn’t show.
+    pub(super) left_out: BTreeSet<u32>,
     pub(super) trend: bool,
     pub(super) trend_details: bool,
     /// Every mark has its value beside it.
@@ -145,6 +147,7 @@ impl Chart {
             axis_titles: [None, None],
             colors: BTreeMap::new(),
             line_series: BTreeSet::new(),
+            left_out: BTreeSet::new(),
             trend: false,
             trend_details: false,
             values: false,
@@ -161,6 +164,7 @@ impl Chart {
         self.pivot_labels = None;
         self.colors.clear();
         self.line_series.clear();
+        self.left_out.clear();
         self.table = 0;
         self.range = Rect::cell(Pos::new(0, 0));
     }
@@ -192,6 +196,7 @@ impl Chart {
             axis_titles,
             colors,
             line_series,
+            left_out,
             trend,
             trend_details,
             values,
@@ -215,6 +220,7 @@ impl Chart {
             && *axis_titles == other.axis_titles
             && *colors == other.colors
             && *line_series == other.line_series
+            && *left_out == other.left_out
             && *legend_position == other.legend_position
             && (*trend, *trend_details) == (other.trend, other.trend_details)
     }
@@ -251,6 +257,7 @@ impl Chart {
     pub(super) fn set_source(&mut self, table: usize, range: Rect, whole: [bool; 2]) {
         if (self.table, self.range) != (table, range) {
             self.pivot_labels = None;
+            self.left_out.clear();
         }
         self.series = self.series_in(table, range);
         self.colors
@@ -260,10 +267,32 @@ impl Chart {
         (self.table, self.range, self.whole, self.unlinked) = (table, range, whole, false);
     }
 
-    fn labels_for(&self, table: usize, range: Rect) -> Option<&[u32]> {
-        ((self.table, self.range) == (table, range))
-            .then(|| self.pivot_labels.as_deref())
-            .flatten()
+    /// How it reads these cells, as far as that is about the ones it has now.
+    fn reads(&self, table: usize, range: Rect) -> Reads<'_> {
+        match (self.table, self.range) == (table, range) {
+            true => Reads {
+                labels: self.pivot_labels.as_deref(),
+                left_out: Some(&self.left_out),
+            },
+            false => Reads::default(),
+        }
+    }
+
+    /// Its cells as someone would write them: `A1:A6, D1:D6` if it leaves out those between them.
+    pub(super) fn address(&self, table: usize, range: Rect) -> String {
+        let reads = self.reads(table, range);
+        let cols: Vec<_> = (range.min.col..=range.max.col)
+            .filter(|&col| reads.shows(col))
+            .collect();
+        let parts = cols.chunk_by(|a, b| a + 1 == *b).map(|part| {
+            let (first, last) = (part[0], part[part.len() - 1]);
+            Rect::new(
+                Pos::new(first, range.min.row),
+                Pos::new(last, range.max.row),
+            )
+            .to_string()
+        });
+        parts.collect::<Vec<_>>().join(", ")
     }
 
     pub(super) fn color(
@@ -292,6 +321,7 @@ impl Clone for Chart {
             pivot_labels: self.pivot_labels.clone(),
             colors: self.colors.clone(),
             line_series: self.line_series.clone(),
+            left_out: self.left_out.clone(),
             ..*self
         }
     }
@@ -369,10 +399,10 @@ impl Project {
                         .into_iter()
                         .filter_map(|(col, tint)| edit.moved(col).map(|col| (col, tint)))
                         .collect();
-                    chart.line_series = std::mem::take(&mut chart.line_series)
-                        .into_iter()
-                        .filter_map(|col| edit.moved(col))
-                        .collect();
+                    for cols in [&mut chart.line_series, &mut chart.left_out] {
+                        let moved = std::mem::take(cols).into_iter();
+                        *cols = moved.filter_map(|col| edit.moved(col)).collect();
+                    }
                 }
             } else {
                 chart.unlink();
@@ -414,11 +444,24 @@ impl Canvas {
         self.notice = None;
         self.chart_data = None;
         let p = self.project();
+        let (parts, taken) = (p.ranges(), p.taken(true));
+        // It has one range, and can leave out columns of it.
+        let hull = Rect::new(parts[0].min, parts[parts.len() - 1].max);
+        let cols = hull.min.col..=hull.max.col;
+        let left_out: BTreeSet<_> = cols.filter(|col| !taken(*col)).collect();
+        if parts.len() > 1 && (left_out.is_empty() || p.in_pivot()) {
+            let why = "Only columns of an ordinary table can be apart in a chart.";
+            return self.refuse(why, tx);
+        }
         let table = p.selected.first().copied().unwrap_or(p.active.0);
+        let left_out = match p.selected.is_empty() {
+            true => left_out,
+            false => BTreeSet::new(),
+        };
         let range = if p.one_cell() || !p.selected.is_empty() {
             default_range(&p.tables[table])
         } else {
-            p.range()
+            hull
         };
         // The inspector opens and takes some of the room.
         let [w, h] = self.world_viewport();
@@ -432,6 +475,7 @@ impl Canvas {
         p.far = None;
         let mut chart = Chart::new(table, range, [0.0; 2]);
         chart.whole = p.tables[table].covered(range);
+        chart.left_out = left_out;
         p.chart = Some(p.place_chart(chart, [w - lost, h]));
         self.inspector = true;
         tx.blur();
@@ -523,8 +567,10 @@ impl Canvas {
     }
 
     pub(super) fn add_chart_of(&mut self, kind: ChartKind, tx: &mut Tx) {
+        let before = self.project().charts.len();
         self.add_chart(tx);
-        if let Some(chart) = self.project_mut().charts.last_mut() {
+        let added = self.project_mut().charts.get_mut(before);
+        if let Some(chart) = added {
             chart.kind = kind;
         }
     }
@@ -621,14 +667,19 @@ pub(super) fn highlights<'a>(
         if !chart.kind.radial() {
             return None;
         }
-        let plot = Plot::for_kind(p, i, range, chart.kind, chart.labels_for(i, range));
+        let plot = Plot::for_kind(p, i, range, chart.kind, chart.reads(i, range));
         let column = plot.radial_column(chart)?;
         let labels = !plot.series.contains(&range.min.col) || plot.date_labels;
         Some((column, labels, plot.slice_colors(column, t)))
     });
+    let chart = p.chart.and_then(|i| p.charts.get(i));
+    let reads = chart
+        .zip(source)
+        .map(|(chart, (_, range))| chart.reads(i, range));
+    let reads = reads.unwrap_or_default();
     move |at: Pos| {
         let (_, range) = source?;
-        if !range.contains(at) || !p.tables[i].row_visible(at.row) {
+        if !range.contains(at) || !p.tables[i].row_visible(at.row) || !reads.shows(at.col) {
             return None;
         }
         if let Some((column, labels, colors)) = &slices {
@@ -637,10 +688,23 @@ pub(super) fn highlights<'a>(
             }
             return None;
         }
-        Some(p.chart.and_then(|i| p.charts.get(i)).map_or_else(
+        Some(chart.map_or_else(
             || color(t, range, at.col),
             |chart| chart.color(t, p, i, range, at.col),
         ))
+    }
+}
+
+/// What the numbers in a range don’t say about how a chart shows them.
+#[derive(Clone, Copy, Default)]
+struct Reads<'a> {
+    labels: Option<&'a [u32]>,
+    left_out: Option<&'a BTreeSet<u32>>,
+}
+
+impl Reads<'_> {
+    fn shows(&self, col: u32) -> bool {
+        self.left_out.is_none_or(|out| !out.contains(&col))
     }
 }
 
@@ -665,16 +729,15 @@ struct Plot<'a> {
 
 pub(super) fn numeric_series(p: &Project, c: &Chart) -> Vec<u32> {
     // Explicit Values choices include temporal columns, too.
-    let labels = c.pivot_labels.as_deref();
-    Plot::for_kind(p, c.table, c.range, ChartKind::Pie, labels).series
+    Plot::of(p, c, ChartKind::Pie).series
 }
 
 pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
-    Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref()).radial_column(c)
+    Plot::of(p, c, c.kind).radial_column(c)
 }
 
 pub(super) fn has_numbers(p: &Project, c: &Chart) -> bool {
-    let plot = Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref());
+    let plot = Plot::of(p, c, c.kind);
     if matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {
         let Some(col) = plot.radial_column(c) else {
             return false;
@@ -700,7 +763,7 @@ pub(super) fn plotted(p: &Project, table: usize, range: Rect) -> Vec<u32> {
 #[cfg(test)]
 pub(super) fn categories(p: &Project, i: usize) -> Vec<String> {
     let c = &p.charts[i];
-    let plot = Plot::for_kind(p, c.table, c.range, c.kind, c.pivot_labels.as_deref());
+    let plot = Plot::of(p, c, c.kind);
     plot.rows.iter().map(|&row| plot.category(row)).collect()
 }
 
@@ -726,7 +789,11 @@ pub(super) fn spans(
 impl<'a> Plot<'a> {
     #[cfg(test)]
     fn new(p: &'a Project, table: usize, range: Rect) -> Self {
-        Self::for_kind(p, table, range, ChartKind::Column, None)
+        Self::for_kind(p, table, range, ChartKind::Column, Reads::default())
+    }
+
+    fn of(p: &'a Project, c: &'a Chart, kind: ChartKind) -> Self {
+        Self::for_kind(p, c.table, c.range, kind, c.reads(c.table, c.range))
     }
 
     fn for_kind(
@@ -734,9 +801,11 @@ impl<'a> Plot<'a> {
         table: usize,
         range: Rect,
         kind: ChartKind,
-        labels: Option<&'a [u32]>,
+        reads: Reads<'a>,
     ) -> Self {
         let t = &p.tables[table];
+        let labels = reads.labels;
+        let shows = |col: u32| t.col_visible(col) && reads.shows(col);
         let mut plot = Self {
             p,
             table,
@@ -804,14 +873,14 @@ impl<'a> Plot<'a> {
                 })
                 && (first..=range.max.row).filter(shown).any(|row| {
                     (range.min.col + 1..=range.max.col)
-                        .filter(|&col| t.col_visible(col))
+                        .filter(|&col| shows(col))
                         .any(|col| plot.number(Pos::new(col, row)).is_some())
                 });
         }
         if kind != ChartKind::Scatter && !kind.radial() {
             plot.dates = !(first..=range.max.row).filter(shown).any(|row| {
                 (range.min.col..=range.max.col)
-                    .filter(|&col| t.col_visible(col))
+                    .filter(|&col| shows(col))
                     .any(|col| {
                         let at = Pos::new(col, row);
                         p.results.format(table, at).kind() != Format::Date
@@ -821,7 +890,7 @@ impl<'a> Plot<'a> {
         }
         if kind == ChartKind::Scatter {
             plot.x = (range.min.col..=range.max.col).find(|&col| {
-                t.col_visible(col)
+                shows(col)
                     && (first..=range.max.row).filter(shown).any(|row| {
                         let at = Pos::new(col, row);
                         matches!(p.results.value(table, at), Value::Num(n) if n.is_finite())
@@ -839,7 +908,7 @@ impl<'a> Plot<'a> {
                 continue;
             }
             let mut any = false;
-            for col in (range.min.col..=range.max.col).filter(|&col| t.col_visible(col)) {
+            for col in (range.min.col..=range.max.col).filter(|&col| shows(col)) {
                 if plot.x.is_some_and(|x| col <= x) {
                     continue;
                 }
@@ -1119,8 +1188,7 @@ pub(super) fn views_matching(
             let card = match (&plot, source) {
                 (Some(plot), _) => curves::draw(card, t, chart.size, plot, i),
                 (_, Some((table, r))) => {
-                    Plot::for_kind(p, table, r, chart.kind, chart.labels_for(table, r))
-                        .draw(card, t, i)
+                    Plot::for_kind(p, table, r, chart.kind, chart.reads(table, r)).draw(card, t, i)
                 }
                 _ => message(
                     card,
@@ -1183,7 +1251,10 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
         || {
             source(s, p.chart.unwrap()).map_or_else(
                 || image.map_or("Choose a new data range".to_owned(), images::Image::about),
-                |(i, r)| format!("{}{r}", names::qualifier(&p.tables[i].name)),
+                |(i, r)| {
+                    let cells = p.charts[p.chart.unwrap()].address(i, r);
+                    format!("{}{cells}", names::qualifier(&p.tables[i].name))
+                },
             )
         },
         |plot| plot.title(),
@@ -1283,7 +1354,7 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         });
     }
     if let Some((table, r)) = source(s, p.chart.unwrap()) {
-        let plot = Plot::for_kind(p, table, r, chart.kind, chart.labels_for(table, r));
+        let plot = Plot::for_kind(p, table, r, chart.kind, chart.reads(table, r));
         section = section
             .child(el().w_full().h(1.0).my(6.0).fill(t.edge))
             .child(picker::series(&plot, chart, s.chart_data.is_some(), t))

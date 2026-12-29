@@ -82,6 +82,8 @@ mod rows_tests;
 mod rules_tests;
 #[path = "sandbox_tests.rs"]
 mod sandbox_tests;
+#[path = "several_tests.rs"]
+mod several_tests;
 #[path = "spoken_tests.rs"]
 mod spoken_tests;
 #[path = "suggest_tests.rs"]

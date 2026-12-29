@@ -270,7 +270,7 @@ impl Canvas {
             let names: Vec<_> = p.selected.iter().map(table).collect();
             format!("the table {}", names.join(" and "))
         } else {
-            format!("{} in the table {}", p.range(), table(&p.active.0))
+            format!("{} in the table {}", p.address(), table(&p.active.0))
         };
         let tables = p
             .tables

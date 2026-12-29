@@ -104,11 +104,11 @@ pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool
     let format = ui::format_button(t, p.results.format(i, pos), compact).on_press(
         |s: &mut Canvas, tx: &mut Tx| {
             let p = s.project();
-            let target = (p.id, p.tables[p.active.0].id, p.range());
+            let target = (p.id, p.tables[p.active.0].id, p.ranges());
             tx.popup_menu(formats::menu(s), "format", move |s: &mut Canvas, id, tx| {
                 if let Some(id) = id {
                     let p = s.project();
-                    if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                    if target != (p.id, p.tables[p.active.0].id, p.ranges()) {
                         s.refuse("The selection changed. Choose the format again.", tx);
                         return;
                     }
@@ -197,7 +197,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
             "Chart",
             charts::source(s, j).map_or_else(
                 || "Choose a data range".to_owned(),
-                |(i, range)| format!("{}  ·  {range}", p.tables[i].name),
+                |(i, range)| {
+                    let cells = p.charts[j].address(i, range);
+                    format!("{}  ·  {cells}", p.tables[i].name)
+                },
             ),
             charts::controls(s, t),
         )

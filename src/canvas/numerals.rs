@@ -43,7 +43,7 @@ pub(super) fn panel(format: Format, t: &Theme) -> Option<El> {
             .on_press(move |s: &mut Canvas, tx: &mut Tx| {
                 s.finish(true, tx);
                 let p = s.project();
-                let target = (p.id, p.tables[p.active.0].id, p.range());
+                let target = (p.id, p.tables[p.active.0].id, p.ranges());
                 let mut menu = PopupMenu::new();
                 match field {
                     "base" => {
@@ -86,7 +86,7 @@ pub(super) fn panel(format: Format, t: &Theme) -> Option<El> {
                 tx.popup_menu(menu, key, move |s: &mut Canvas, id, tx| {
                     if let Some(id) = id {
                         let p = s.project();
-                        if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                        if target != (p.id, p.tables[p.active.0].id, p.ranges()) {
                             s.notice =
                                 Some("The selection changed. Choose the number system again.");
                             tx.announce(s.notice.unwrap(), rune::LiveRegion::Assertive);

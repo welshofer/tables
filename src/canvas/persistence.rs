@@ -69,7 +69,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 47 rows could not be grouped by categories.
 // Before 48 pivot tables had no subtotals and always read all rows, and those of Google Sheets came
 // as values.
-pub(super) const VERSION: u32 = 48;
+// Before 49 a chart showed all columns of its range.
+pub(super) const VERSION: u32 = 49;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -176,6 +177,8 @@ struct SavedChart {
     colors: BTreeMap<u32, crate::engine::Tint>,
     #[serde(default)]
     line_series: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    left_out: BTreeSet<u32>,
     #[serde(default)]
     trend: bool,
     #[serde(default)]
@@ -402,6 +405,7 @@ impl SavedProject {
                     axis_titles: c.axis_titles.clone(),
                     colors: c.colors.clone(),
                     line_series: c.line_series.clone(),
+                    left_out: c.left_out.clone(),
                     trend: c.trend,
                     trend_details: c.trend_details,
                     values: c.values,
@@ -612,11 +616,9 @@ impl SavedProject {
                 .into_iter()
                 .filter(|(col, _)| !c.unlinked && (range.min.col..=range.max.col).contains(col))
                 .collect();
-            chart.line_series = c
-                .line_series
-                .into_iter()
-                .filter(|col| !c.unlinked && (range.min.col..=range.max.col).contains(col))
-                .collect();
+            let inside = |col: &u32| !c.unlinked && (range.min.col..=range.max.col).contains(col);
+            chart.line_series = c.line_series.into_iter().filter(inside).collect();
+            chart.left_out = c.left_out.into_iter().filter(inside).collect();
             chart.trend = c.trend;
             chart.trend_details = c.trend_details;
             chart.whole = c.whole;

@@ -56,7 +56,13 @@ fn range(t: &Table, name: &str, cols: bool) -> Result<Rect, String> {
 }
 
 fn selected<R>(p: &mut Project, i: usize, r: Rect, f: impl FnOnce(&mut Project) -> R) -> R {
-    let old = (p.active, p.far, p.headed, p.selected.clone(), p.chart);
+    let old = (
+        p.active,
+        p.far,
+        p.headed.take(),
+        p.selected.clone(),
+        p.chart,
+    );
     (p.active, p.far) = ((i, r.min), Some(r.max));
     p.selected.clear();
     p.chart = None;

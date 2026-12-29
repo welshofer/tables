@@ -1,7 +1,7 @@
 //! Widths and heights of the selected visible columns and rows.
 
 use super::{Canvas, Table};
-use crate::engine::{Pos, Rect};
+use crate::engine::Rect;
 use crate::theme::{Theme, font};
 use rune::{Align, El, Key, TextEdit, Tx, col, el, row, text, text_input};
 use uuid::Uuid;
@@ -32,19 +32,11 @@ impl Canvas {
         }
         let i = p.selected.first().copied().unwrap_or(p.active.0);
         let t = &p.tables[i];
-        let r = if p.selected.is_empty() {
-            p.structure_range()
-        } else {
-            Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1))
-        };
+        let (all, taken) = (!p.selected.is_empty(), p.taken(cols));
         let axes: Vec<_> = if cols {
-            t.visible_cols()
-                .filter(|c| (r.min.col..=r.max.col).contains(c))
-                .collect()
+            t.visible_cols().filter(|&c| all || taken(c)).collect()
         } else {
-            t.visible_rows()
-                .filter(|r0| (r.min.row..=r.max.row).contains(r0))
-                .collect()
+            t.visible_rows().filter(|&r| all || taken(r)).collect()
         };
         (!axes.is_empty()).then_some((i, axes))
     }

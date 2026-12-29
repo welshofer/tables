@@ -21,9 +21,9 @@ impl Canvas {
         }
         self.finish(true, tx);
         let p = self.project_mut();
-        let (i, range) = (p.active.0, p.range());
+        let (i, cells) = (p.active.0, p.picked());
         let t = &mut p.tables[i];
-        for at in range.iter().filter(|&at| t.visible(at)).collect::<Vec<_>>() {
+        for at in cells.filter(|&at| t.visible(at)).collect::<Vec<_>>() {
             if t.sheet.style(at).format == Format::Text && !t.sheet.input(at).is_empty() {
                 let mut cell = t.sheet.cell(at).cloned().unwrap_or_default();
                 cell.input = value::literal_text(&cell.input).into();

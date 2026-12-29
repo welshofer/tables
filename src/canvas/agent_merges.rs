@@ -38,7 +38,7 @@ pub(super) fn call(s: &mut Canvas, a: Args, who: &str, tx: &mut Tx) -> Reply {
     let project = &mut s.projects[p];
     let range = project.tables[i].merges.grown(range);
     let said = match a.unmerge {
-        true => project.unmerge(i, range),
+        true => project.unmerge(i, &[range]),
         false => project.merge(i, range),
     }?;
     let name = project.tables[i].name.clone();

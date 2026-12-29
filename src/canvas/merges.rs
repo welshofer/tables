@@ -557,26 +557,8 @@ impl Stand {
 }
 
 impl Project {
-    /// Whether rows or columns are selected that someone chose by their headings, or that a
-    /// command took along. They are taken as they are, also where they go through a merged cell.
-    pub(super) fn by_heading(&self) -> bool {
-        self.headed == Some((self.active, self.far))
-    }
-
-    pub(super) fn keep_heading(&mut self, on: bool) {
-        self.headed = on.then_some((self.active, self.far));
-    }
-
-    /// Changes the ends of a selection. What was chosen by headings stays that.
-    pub(super) fn following(&mut self, change: impl FnOnce(&mut Self)) {
-        let headed = self.by_heading();
-        change(self);
-        if headed {
-            self.keep_heading(true);
-        }
-    }
-
-    /// The selected cells, with all of every merged one.
+    /// The selected cells, with all of every merged one. Of rows or columns with others between
+    /// them, only those chosen last. [`Self::ranges`] has all.
     pub(super) fn range(&self) -> Rect {
         let raw = Rect::new(self.active.1, self.far.unwrap_or(self.active.1));
         let table = self.tables.get(self.active.0);
@@ -598,13 +580,16 @@ impl Project {
     pub(super) fn address(&self) -> String {
         match self.one_cell() {
             true => self.cell().to_string(),
-            false => self.range().to_string(),
+            false => {
+                let parts = self.ranges().into_iter().map(|r| r.to_string());
+                parts.collect::<Vec<_>>().join(", ")
+            }
         }
     }
 
     /// Whether nothing but one cell is selected, which may be a merged one.
     pub(super) fn one_cell(&self) -> bool {
-        self.range() == self.tables[self.active.0].area(self.active.1)
+        self.range() == self.tables[self.active.0].area(self.active.1) && !self.several()
     }
 
     /// The cell that stands for the selection. A column that is chosen by its heading can begin
@@ -765,13 +750,19 @@ impl Project {
         }
     }
 
-    /// Takes the merged cells that `r` has a part of apart and says so.
-    pub(super) fn unmerge(&mut self, i: usize, r: Rect) -> Result<String, &'static str> {
+    /// Takes the merged cells that these have a part of apart and says so.
+    pub(super) fn unmerge(&mut self, i: usize, parts: &[Rect]) -> Result<String, &'static str> {
         let table = &mut self.tables[i];
         if table.locked {
             return Err(locks::LOCKED);
         }
-        let areas: Vec<_> = table.merges.touching(r).collect();
+        let mut areas: Vec<_> = parts
+            .iter()
+            .flat_map(|r| table.merges.touching(*r))
+            .collect();
+        // One can go through several of them.
+        areas.sort_unstable_by_key(|area| (area.min.row, area.min.col));
+        areas.dedup();
         if areas.is_empty() {
             return Err(NONE);
         }
@@ -876,6 +867,7 @@ impl Canvas {
     pub(super) fn merge_cells(&mut self, on: bool, tx: &mut Tx) {
         let p = self.project();
         let (i, range, headed) = (p.active.0, p.range(), p.by_heading());
+        let parts = p.ranges();
         if on && headed {
             return self.refuse(WHOLE, tx);
         }
@@ -889,7 +881,7 @@ impl Canvas {
         }
         let done = match on {
             true => p.merge(i, range),
-            false => p.unmerge(i, range),
+            false => p.unmerge(i, &parts),
         };
         match done {
             Ok(mut said) => {

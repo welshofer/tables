@@ -122,13 +122,13 @@ pub(super) fn button(s: &Canvas, t: &Theme) -> El {
 
 fn show(s: &Canvas, menu: PopupMenu, anchor: &'static str, tx: &mut Tx) {
     let p = s.project();
-    let target = (p.id, p.tables[p.active.0].id, p.range());
+    let target = (p.id, p.tables[p.active.0].id, p.ranges());
     tx.popup_menu(menu, anchor, move |s: &mut Canvas, id, tx| {
         let Some(id) = id else {
             return;
         };
         let p = s.project();
-        if target != (p.id, p.tables[p.active.0].id, p.range()) {
+        if target != (p.id, p.tables[p.active.0].id, p.ranges()) {
             s.notice = Some("The selection changed. Choose the format again.");
             tx.announce(s.notice.unwrap(), LiveRegion::Assertive);
             return;

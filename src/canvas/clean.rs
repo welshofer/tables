@@ -32,12 +32,11 @@ impl Canvas {
             );
             return;
         }
-        let range = p.range();
+        let parts = p.ranges();
         let mut formulas = 0;
         let mut changed = vec![];
         for (&at, cell) in t.sheet.cells() {
-            if !(range.min.col..=range.max.col).contains(&at.col)
-                || !(range.min.row..=range.max.row).contains(&at.row)
+            if !parts.iter().any(|r| r.contains(at))
                 || !t.visible(at)
                 || (t.sheet.header && at.row == 0)
                 || (t.header_col && at.col == 0)

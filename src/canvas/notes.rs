@@ -63,10 +63,12 @@ impl Canvas {
     pub(super) fn delete_notes(&mut self, tx: &mut Tx) {
         self.noting = None;
         let p = self.project_mut();
-        let (range, i) = (p.range(), p.active.0);
-        for at in p.tables[i].sheet.noted(range) {
-            if p.tables[i].visible(at) {
-                p.tables[i].sheet.set_note(at, None);
+        let (parts, i) = (p.ranges(), p.active.0);
+        for range in parts {
+            for at in p.tables[i].sheet.noted(range) {
+                if p.tables[i].visible(at) {
+                    p.tables[i].sheet.set_note(at, None);
+                }
             }
         }
         self.changed();

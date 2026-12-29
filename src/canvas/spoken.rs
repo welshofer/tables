@@ -85,6 +85,11 @@ impl Project {
                 self.object_selection().len()
             ));
         }
+        if self.cells_selected()
+            && let Some(parts) = self.parts_name()
+        {
+            return Some(format!("{parts} selected"));
+        }
         let range = self.range();
         let mut cells = u64::from(range.rows()) * u64::from(range.cols());
         for area in self.tables[self.active.0].merges.touching(range) {

@@ -23,12 +23,14 @@ impl Canvas {
         let p = self.project();
         let i = p.active.0;
         let t = &p.tables[i];
-        let range = p.range();
+        let (mut range, taken) = (p.range(), p.taken(true));
         let columns: Vec<_> = t
             .visible_cols()
-            .filter(|&c| !(t.header_col && c == 0))
-            .filter(|c| (range.min.col..=range.max.col).contains(c))
+            .filter(|&c| !(t.header_col && c == 0) && taken(c))
             .collect();
+        if let Some(&last) = columns.last().filter(|_| p.several()) {
+            range.max.col = last;
+        }
         if !p.cells_selected() || columns.len() < 2 {
             self.refuse(
                 "Select cells in at least two visible data columns to join.",

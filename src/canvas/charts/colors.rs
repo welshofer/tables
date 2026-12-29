@@ -65,7 +65,9 @@ impl Canvas {
                     source.0,
                     source.1,
                     kind,
-                    chart.and_then(|c| c.labels_for(source.0, source.1)),
+                    chart
+                        .map(|c| c.reads(source.0, source.1))
+                        .unwrap_or_default(),
                 )
                 .series
                 .contains(&column)

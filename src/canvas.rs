@@ -89,6 +89,7 @@ mod script_run;
 mod scripts;
 mod selection_table;
 mod settings;
+mod several;
 mod shapes;
 mod sharing;
 mod shortcuts;
@@ -488,7 +489,7 @@ struct Project {
     active: (usize, Pos),
     far: Option<Pos>,
     /// What of these came from the headings.
-    headed: Option<((usize, Pos), Option<Pos>)>,
+    headed: Option<several::Headed>,
     grown: std::cell::RefCell<Option<merges::Grown>>,
     stand: std::cell::RefCell<Option<merges::Stand>>,
     // Empty when working with cells. Otherwise these are whole tables.
@@ -551,7 +552,8 @@ impl Project {
 
     fn summary(&self) -> crate::engine::sheet::Summary {
         let i = self.active.0;
-        self.results.summary(i, &self.tables[i], self.range())
+        let parts = self.ranges();
+        self.results.summaries(i, &self.tables[i], &parts)
     }
 
     fn style(&self) -> Style {
@@ -730,6 +732,8 @@ struct Canvas {
     /// The dot at the selection's corner while it is being pulled.
     pull: Option<fill::Pull>,
     moving: Option<moving::Heading>,
+    stuck: Option<moving::Stuck>,
+    choosing: Option<several::Choosing>,
     carrying: Option<carrying::Cells>,
     renaming: Option<Rename>,
     title: TextEdit,
@@ -880,6 +884,8 @@ impl Canvas {
             put_away: (vec![], (0, Pos::new(0, 0)), None),
             pull: None,
             moving: None,
+            stuck: None,
+            choosing: None,
             carrying: None,
             renaming: None,
             title: TextEdit::new(""),
@@ -1249,12 +1255,14 @@ impl Canvas {
     }
 
     fn write_in(project: &mut Project, text: &str) {
-        let (i, p, range) = (project.active.0, project.cell(), project.range());
+        let (i, p, ranges) = (project.active.0, project.cell(), project.ranges());
         let table = &mut project.tables[i];
         if text.is_empty() {
-            for at in table.sheet.filled(range) {
-                if table.visible(at) {
-                    table.sheet.clear(Rect::cell(at));
+            for range in ranges {
+                for at in table.sheet.filled(range) {
+                    if table.visible(at) {
+                        table.sheet.clear(Rect::cell(at));
+                    }
                 }
             }
         } else if table.visible(p) {
@@ -1583,7 +1591,7 @@ impl Canvas {
             let (i, at) = p.active;
             let target = match p.whole() {
                 _ if p.one_cell() && !p.range().is_single() => commands::Target::Cell(at),
-                _ if p.range().is_single()
+                _ if p.one_cell()
                     && p.cell_link(i, at).is_some()
                     && tx
                         .focused()
@@ -1702,6 +1710,7 @@ impl Canvas {
             let p = self.project_mut();
             p.selected.clear();
             p.far = None;
+            p.keep_heading(false);
             return true;
         }
         if !self.project().selected.is_empty() {

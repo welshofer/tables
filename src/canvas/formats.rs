@@ -31,11 +31,10 @@ impl Project {
         }
         // A whole fractional column is scanned once, not on every frame.
         let found = self
-            .range()
-            .iter()
+            .picked()
             .find(|&pos| numeric(pos))
             .or_else(|| {
-                self.range().iter().find(|&pos| {
+                self.picked().find(|&pos| {
                     eligible(pos)
                         && matches!(
                             self.results.format(i, pos).kind(),
@@ -43,7 +42,7 @@ impl Project {
                         )
                 })
             })
-            .or_else(|| self.range().iter().find(|&pos| eligible(pos)));
+            .or_else(|| self.picked().find(|&pos| eligible(pos)));
         self.decimal_cache.set(Some((self.active, self.far, found)));
         found
     }
@@ -217,7 +216,7 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
                     return;
                 }
                 let p = s.project();
-                let target = (p.id, p.tables[p.active.0].id, p.range());
+                let target = (p.id, p.tables[p.active.0].id, p.ranges());
                 let menu = rows.iter().fold(PopupMenu::new(), |menu, row| match *row {
                     Do(title, id, _) => {
                         menu.item(PopupItem::new(id, title).checked(if id == "currency" {
@@ -231,7 +230,7 @@ pub(super) fn style(format: Format, t: &Theme) -> Option<El> {
                 tx.popup_menu(menu, "format-style", move |s: &mut Canvas, id, tx| {
                     if let Some(id) = id {
                         let p = s.project();
-                        if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                        if target != (p.id, p.tables[p.active.0].id, p.ranges()) {
                             s.refuse("The selection changed. Choose the format again.", tx);
                             return;
                         }

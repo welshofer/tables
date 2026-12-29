@@ -36,6 +36,8 @@ pub(in crate::canvas) struct Basis {
     cols: Vec<Option<Vec<Key>>>,
     left: usize,
     each: usize,
+    /// How many groups are around each value, down and across.
+    depth: [usize; 2],
     fields: Vec<Option<Column>>,
 }
 
@@ -65,13 +67,13 @@ impl Basis {
         cols: Vec<Option<Vec<Key>>>,
         left: usize,
         each: usize,
-        groups: &[Group],
+        [down, across]: [&[Group]; 2],
         values: &[&Measure],
     ) -> Self {
         let mut fields = vec![None; left];
         for key in &cols {
             let group = key.as_ref().map(|keys| {
-                groups
+                across
                     .iter()
                     .zip(keys)
                     .map(|(g, key)| (g.col, g.every, key.clone()))
@@ -89,8 +91,91 @@ impl Basis {
             cols,
             left,
             each,
+            depth: [down.len(), across.len()],
             fields,
         }
+    }
+
+    pub(super) fn subtotal(&self, row: u32) -> Option<usize> {
+        let key = self.rows.get(row.checked_sub(1)? as usize)?.as_ref()?;
+        (key.len() < self.depth[0]).then(|| key.len() - 1)
+    }
+
+    /// Where rows are once `follow` moved them, which knows nothing of the subtotals among them.
+    /// None if they were nothing but a subtotal that is gone.
+    pub(super) fn rows(
+        &self,
+        before: &Self,
+        (from, to): (u32, u32),
+        follow: impl Fn([u32; 2], (u32, u32)) -> (u32, u32),
+    ) -> Option<(u32, u32)> {
+        let last = |basis: &Self| basis.rows.len() as u32 + 1;
+        let above = |basis: &Self, row: u32| {
+            let rows = (1..row).filter(|row| basis.subtotal(*row).is_some());
+            rows.count() as u32
+        };
+        let own = u32::from(before.subtotal(to).is_some());
+        let (first, end) = (from - above(before, from), to - above(before, to));
+        if first + own > end {
+            let key = before.rows.get(from.checked_sub(1)? as usize)?;
+            let same = self.rows.iter().position(|other| other == key)?;
+            return Some((same as u32 + 1, same as u32 + 1));
+        }
+        let left_out = [before, self].map(|basis| above(basis, last(basis)));
+        let (first, end) = follow(left_out, (first, end - own));
+        let shown = |row: u32| {
+            let mut rows = (1..last(self)).filter(|row| self.subtotal(*row).is_none());
+            row.checked_sub(1).map_or(Some(0), |n| rows.nth(n as usize))
+        };
+        Some((shown(first)?, shown(end)?))
+    }
+
+    /// Whether a pivot table with these fields has a group, or a total. This one has all totals.
+    #[cfg(target_os = "macos")]
+    fn shows(key: &Option<Vec<Key>>, fields: &[Group], total: bool) -> bool {
+        match key {
+            Some(key) if key.len() < fields.len() => fields[key.len() - 1].subtotals,
+            Some(_) => true,
+            None => total || fields.is_empty(),
+        }
+    }
+
+    /// Whether a value is that of a single group, or the only one there is, and whether a pivot
+    /// table with these fields shows it.
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_shown(&self, at: Pos, pivot: &Pivot) -> [bool; 2] {
+        let Some((row, col)) = self.at(at) else {
+            return [false; 2];
+        };
+        let whole = |key: &Option<Vec<Key>>, depth: usize| {
+            key.as_ref().map_or(depth == 0, |key| key.len() == depth)
+        };
+        let [side, below] = pivot.layout.grand_totals;
+        [
+            whole(row, self.depth[0]) && whole(col, self.depth[1]),
+            Self::shows(row, &pivot.rows, below) && Self::shows(col, &pivot.cols, side),
+        ]
+    }
+
+    /// How many groups such a pivot table has to the right and down, with its totals.
+    #[cfg(target_os = "macos")]
+    pub(super) fn size(&self, pivot: &Pivot) -> [u32; 2] {
+        let count = |keys: &[Option<Vec<Key>>], fields: &[Group], total: bool| {
+            let keys = keys.iter().filter(|key| Self::shows(key, fields, total));
+            keys.count() as u32
+        };
+        let [side, below] = pivot.layout.grand_totals;
+        [
+            count(&self.cols, &pivot.cols, side),
+            count(&self.rows, &pivot.rows, below),
+        ]
+    }
+
+    pub(super) fn is_subtotal(&self, col: u32) -> bool {
+        let stack = (col as usize).checked_sub(self.left);
+        let stack = stack.and_then(|n| n.checked_div(self.each));
+        let key = stack.and_then(|n| self.cols.get(n)?.as_ref());
+        key.is_some_and(|key| key.len() < self.depth[1])
     }
 
     pub(in crate::canvas) fn follow(&mut self, mut to: impl FnMut(u32) -> Option<u32>) {
@@ -189,8 +274,9 @@ impl Basis {
             })
             .collect();
         let (first, last) = (*mapped.first()?, *mapped.last()?);
+        let known = |col| (col as usize) < self.left || mapped.contains(&col);
         (first..=last)
-            .all(|col| (col as usize) < self.left || mapped.contains(&col))
+            .all(|col| known(col) || self.is_subtotal(col))
             .then_some((first, last))
     }
 
@@ -277,6 +363,7 @@ impl Canvas {
             i: source,
             results: &p.results,
             cols: fields,
+            span: recipe.span,
         };
         let values: Vec<_> = recipe.values.iter().collect();
         let records = recipe.selected(&source, [&recipe.rows, &recipe.cols], &values);
@@ -323,17 +410,18 @@ impl Canvas {
         let name = format!("{}: {}", t.name, labels.join(", "));
         let highlight = t.highlighter(&p.results, source.i);
         let mut sheet = Sheet::default();
+        let headed = t.sheet.header || source.span.is_some();
         for col in 0..t.cols {
-            let mut style = if t.sheet.header {
-                t.sheet.style(Pos::new(col, 0))
+            let at = Pos::new(col, source.head());
+            let mut style = if headed {
+                t.sheet.style(at)
             } else {
                 Style {
                     bold: true,
                     ..Style::default()
                 }
             };
-            let at = Pos::new(col, 0);
-            if t.sheet.header {
+            if headed {
                 style.format = p.results.format(source.i, at);
                 highlight(
                     at,
@@ -342,12 +430,7 @@ impl Canvas {
                     &mut style,
                 );
             }
-            let cell = copied(
-                Value::text(t.field(&p.results, source.i, col)),
-                style,
-                &t.sheet,
-                Pos::new(col, 0),
-            );
+            let cell = copied(Value::text(source.field(col)), style, &t.sheet, at);
             sheet.put(Pos::new(col, 0), cell);
             sheet.set_width(col, t.sheet.width(col));
         }

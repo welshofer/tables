@@ -861,6 +861,7 @@ pub(super) fn duplicate(source: &Project) -> Project {
     for pivot in tables.iter_mut().filter_map(|t| t.pivot.as_mut()) {
         let new = ids.iter().find(|(old, _)| *old == pivot.source);
         pivot.source = new.map_or(pivot.source, |(_, new)| *new);
+        pivot.origin = None;
     }
     let name = format!("{} copy", source.name);
     let mut copy = Project::bare(uuid::Uuid::new_v4(), name, tables);

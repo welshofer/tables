@@ -36,10 +36,8 @@ impl Data {
         calculated: &Calculations,
     ) -> Self {
         let name = |col| {
-            calculated.get(&col).map_or_else(
-                || source.t.field(source.results, source.i, col),
-                |c| c.name.clone(),
-            )
+            let calculated = calculated.get(&col);
+            calculated.map_or_else(|| source.field(col), |c| c.name.clone())
         };
         let cols = values.iter().map(|m| m.col).collect();
         let fields = fields.map(|fields| {

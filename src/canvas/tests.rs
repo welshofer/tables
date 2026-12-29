@@ -69,6 +69,8 @@ mod pivot_drill_tests;
 mod pivot_idea_tests;
 #[path = "pivot_plain_tests.rs"]
 mod pivot_plain_tests;
+#[path = "pivot_subtotal_tests.rs"]
+mod pivot_subtotal_tests;
 #[cfg(unix)]
 #[path = "pivot_tests.rs"]
 mod pivot_tests;

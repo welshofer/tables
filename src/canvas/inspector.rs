@@ -223,6 +223,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
             table_controls::controls(s, t),
         )
     };
+    #[cfg(target_os = "macos")]
+    let notes = super::google::pivot_notes(s, t);
+    #[cfg(not(target_os = "macos"))]
+    let notes: Vec<El> = vec![];
     let controls = if inspector_pages::arranging(s) {
         inspector_pages::arrange(s, t)
     } else if p.locked_selection() {
@@ -260,6 +264,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                         .mt(4.0)
                         .mb(20.0),
                 )
+                .children(notes)
                 .child(controls)
                 .scroll(ScrollSpec {
                     stick_bottom: false,

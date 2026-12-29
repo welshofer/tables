@@ -1,6 +1,7 @@
 //! A Google file becomes a separate canvas. Decode and validate every tab
 //! before changing the workspace or publishing a new local baseline.
 
+use super::pivots::{self, Found};
 use super::{
     Auto, Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, agree, formula, grid, names,
 };
@@ -18,6 +19,7 @@ pub(super) struct Import {
     pub(super) account_id: String,
     pub(super) tabs: Vec<Tab>,
     pub(super) notes: Vec<grid::Notes>,
+    pub(super) pivots: Vec<Found>,
     /// When Google's answer was here.
     pub(super) read_ms: u64,
 }
@@ -99,13 +101,23 @@ impl Import {
         let notes = sheets.iter().zip(&tabs).map(|(s, tab)| grid::notes(s, tab));
         let mut notes: Vec<_> = notes.collect();
         agree::agree(&mut tabs, &mut notes);
+        let pivots = sheets.iter().zip(&file.sheet_ids);
+        let pivots = pivots.flat_map(|(sheet, &id)| pivots::find(sheet, id));
         Ok(Self {
+            pivots: pivots.collect(),
             file,
             account_id,
             tabs,
             notes,
             read_ms: now_ms(),
         })
+    }
+
+    /// All that Google has on a canvas of its own.
+    pub(super) fn canvas(&self) -> Project {
+        let tabs = self.tabs.iter().cloned().zip(&self.notes).enumerate();
+        let tables = tabs.map(|(i, (tab, notes))| table(tab, notes, i)).collect();
+        Project::new(self.file.name.clone(), tables)
     }
 
     fn project(self, name: String) -> Result<Project> {
@@ -134,6 +146,7 @@ impl Import {
             }),
             live: Auto::Off,
             adding: vec![],
+            twins: vec![],
             undone: 0,
         };
         if !link.valid_for(project.id) {
@@ -162,7 +175,7 @@ impl Canvas {
         tx.scroll_key_to(format!("project-{index}"), 0.0);
     }
 
-    pub(super) fn google_import(&mut self, import: Import, tx: &mut Tx) -> Result<()> {
+    pub(super) fn google_import(&mut self, mut import: Import, tx: &mut Tx) -> Result<()> {
         // Undoing what the script did would take the canvas along.
         if self.history.grouped() {
             return Err("A script is running. Open the spreadsheet again when it is done.");
@@ -176,7 +189,9 @@ impl Canvas {
         let name = unique(&import.file.name, |s| {
             self.projects.iter().any(|p| names::same(&p.name, s))
         });
-        let project = import.project(name)?;
+        let pivots = std::mem::take(&mut import.pivots);
+        let mut project = import.project(name)?;
+        let news = project.google_pivots(&pivots, || None);
         self.finish(true, tx);
         self.projects.push(project);
         self.google_show(self.projects.len() - 1, tx);
@@ -184,6 +199,9 @@ impl Canvas {
             self.gather(tx);
         } else {
             self.reset_layout();
+        }
+        if let Some(news) = news.message() {
+            self.say(news, tx);
         }
         Ok(())
     }

@@ -349,7 +349,7 @@ impl Project {
             return Err("This move could change a formula’s result. Adjust its ranges first.");
         }
         let (t, headed) = (&self.tables[i], self.by_heading());
-        let (name, id) = (t.name.clone(), t.id);
+        let name = t.name.clone();
         self.tables[i].put_cells(joins);
         self.tables[i].sheet.reorder(cols, |n| order.axis(n));
         for (owner, t) in self.tables.iter_mut().enumerate() {
@@ -363,13 +363,8 @@ impl Project {
                 })
             };
             names::rewrite_in(&mut t.sheet, |input| names::rewrite(input, change));
-            if cols && let Some(p) = t.pivot.as_mut().filter(|p| p.source == id) {
-                p.follow(|n| Some(order.axis(n)));
-                if let Some(basis) = &mut t.basis {
-                    basis.follow(|n| Some(order.axis(n)));
-                }
-            }
         }
+        self.reorder_pivots(i, cols, |n| order.axis(n), |rows| order.rect(rows));
         let t = &mut self.tables[i];
         let hidden = match cols {
             true => &mut t.hidden_cols,

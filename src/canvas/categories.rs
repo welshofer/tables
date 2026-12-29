@@ -370,6 +370,7 @@ impl Project {
             i,
             results: &self.results,
             cols: vec![col],
+            span: None,
         }
     }
 

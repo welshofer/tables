@@ -299,10 +299,9 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
     let p = s.project();
     let known = p.google.as_ref().and_then(|link| link.baseline.as_ref());
     let known = known.map_or(&[][..], |base| &base.snapshot.tables);
-    let only = p
-        .tables
-        .iter()
-        .filter(|t| !known.iter().any(|tab| tab.id == t.id));
+    // The cells of a pivot table are worked out here and never go there.
+    let only = p.tables.iter().filter(|t| t.pivot.is_none());
+    let only = only.filter(|t| !known.iter().any(|tab| tab.id == t.id));
     let only: Vec<_> = only.map(|t| format!("“{}”", t.name)).collect();
     let intro = match only.len() {
         0 => intro,

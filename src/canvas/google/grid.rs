@@ -41,7 +41,7 @@ fn index(v: &Value) -> Result<u32> {
 
 // An ExtendedValue with no field set represents a blank. It must not
 // overshadow an effective value (e.g. the output of a pivot or array).
-fn has_value(value: &Value) -> bool {
+pub(super) fn has_value(value: &Value) -> bool {
     !value.is_null() && !value.as_object().is_some_and(|v| v.is_empty())
 }
 
@@ -185,50 +185,51 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
     })
 }
 
+/// What Google tests a cell for, if this app can do that too.
+pub(super) fn condition(condition: &Value) -> Option<(Test, Vec<String>)> {
+    let kind = condition["type"].as_str()?;
+    let test = match kind {
+        "NUMBER_GREATER" | "DATE_AFTER" => Test::More,
+        "NUMBER_GREATER_THAN_EQ" | "DATE_ON_OR_AFTER" => Test::AtLeast,
+        "NUMBER_LESS" | "DATE_BEFORE" => Test::Less,
+        "NUMBER_LESS_THAN_EQ" | "DATE_ON_OR_BEFORE" => Test::AtMost,
+        "NUMBER_EQ" | "TEXT_EQ" | "DATE_EQ" => Test::Is,
+        "NUMBER_NOT_EQ" | "TEXT_NOT_EQ" | "DATE_NOT_EQ" => Test::IsNot,
+        "NUMBER_BETWEEN" | "DATE_BETWEEN" => Test::Between,
+        "NUMBER_NOT_BETWEEN" | "DATE_NOT_BETWEEN" => Test::Outside,
+        "TEXT_CONTAINS" => Test::Contains,
+        "TEXT_NOT_CONTAINS" => Test::Lacks,
+        "TEXT_STARTS_WITH" => Test::Starts,
+        "TEXT_ENDS_WITH" => Test::Ends,
+        "BLANK" => Test::Empty,
+        "NOT_BLANK" => Test::Filled,
+        _ => return None,
+    };
+    let values = condition["values"].as_array().into_iter().flatten();
+    let values: Option<Vec<_>> = values.map(|v| v["userEnteredValue"].as_str()).collect();
+    // A formula or a relative day such as today isn't known here.
+    let formula = |v: &str| {
+        let number = matches!(parse_literal(v).0, CellValue::Num(_));
+        v.starts_with('=') || (v.starts_with('+') && !number)
+    };
+    let known = |v: &Vec<&str>| v.len() == test.values() && !v.iter().any(|v| formula(v));
+    // Text is exactly 5 isn't about the number 5.
+    let exact = kind.starts_with("TEXT_") && matches!(test, Test::Is | Test::IsNot);
+    let value = |v: &&str| match exact && !v.starts_with('\'') && !words(v) {
+        true => format!("'{v}"),
+        false => (*v).to_owned(),
+    };
+    Some((test, values.filter(known)?.iter().map(value).collect()))
+}
+
 /// The rules this app has too. Those with a formula of their own or a color scale are left out.
 fn rules(all: &Value, [cols, rows]: [u32; 2], colors: &mut HashMap<[u8; 3], Tint>) -> Vec<Rule> {
     let mut out = Vec::new();
     for rule in all.as_array().into_iter().flatten() {
-        let (condition, format) = (
-            &rule["booleanRule"]["condition"],
-            &rule["booleanRule"]["format"],
-        );
-        let test = match condition["type"].as_str() {
-            Some("NUMBER_GREATER" | "DATE_AFTER") => Test::More,
-            Some("NUMBER_GREATER_THAN_EQ" | "DATE_ON_OR_AFTER") => Test::AtLeast,
-            Some("NUMBER_LESS" | "DATE_BEFORE") => Test::Less,
-            Some("NUMBER_LESS_THAN_EQ" | "DATE_ON_OR_BEFORE") => Test::AtMost,
-            Some("NUMBER_EQ" | "TEXT_EQ" | "DATE_EQ") => Test::Is,
-            Some("NUMBER_NOT_EQ" | "TEXT_NOT_EQ" | "DATE_NOT_EQ") => Test::IsNot,
-            Some("NUMBER_BETWEEN" | "DATE_BETWEEN") => Test::Between,
-            Some("NUMBER_NOT_BETWEEN" | "DATE_NOT_BETWEEN") => Test::Outside,
-            Some("TEXT_CONTAINS") => Test::Contains,
-            Some("TEXT_NOT_CONTAINS") => Test::Lacks,
-            Some("TEXT_STARTS_WITH") => Test::Starts,
-            Some("TEXT_ENDS_WITH") => Test::Ends,
-            Some("BLANK") => Test::Empty,
-            Some("NOT_BLANK") => Test::Filled,
-            _ => continue,
-        };
-        let values = condition["values"].as_array().into_iter().flatten();
-        let values: Option<Vec<_>> = values.map(|v| v["userEnteredValue"].as_str()).collect();
-        // A formula or a relative day such as today isn't known here.
-        let formula = |v: &str| {
-            let number = matches!(parse_literal(v).0, CellValue::Num(_));
-            v.starts_with('=') || (v.starts_with('+') && !number)
-        };
-        let known = |v: &Vec<&str>| v.len() == test.values() && !v.iter().any(|v| formula(v));
-        let Some(values) = values.filter(known) else {
+        let Some((test, values)) = condition(&rule["booleanRule"]["condition"]) else {
             continue;
         };
-        // Text is exactly 5 isn't about the number 5.
-        let kind = condition["type"].as_str().unwrap_or_default();
-        let exact = kind.starts_with("TEXT_") && matches!(test, Test::Is | Test::IsNot);
-        let value = |v: &&str| match exact && !v.starts_with('\'') && !words(v) {
-            true => format!("'{v}"),
-            false => (*v).to_owned(),
-        };
-        let values: Vec<_> = values.iter().map(value).collect();
+        let format = &rule["booleanRule"]["format"];
         let text = &format["textFormat"];
         for range in rule["ranges"].as_array().into_iter().flatten() {
             let edge = |key: &str, most: u32| {

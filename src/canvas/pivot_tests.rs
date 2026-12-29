@@ -275,7 +275,7 @@ impl Window {
     }
 
     /// What the last table shows, row by row.
-    fn pivoted(&self) -> Vec<Vec<String>> {
+    pub(super) fn pivoted(&self) -> Vec<Vec<String>> {
         let p = self.rt.state.project();
         let i = p.tables.len() - 1;
         let row = |row| {
@@ -287,7 +287,7 @@ impl Window {
     }
 
     /// Changes what the last table shows as a pivot table.
-    fn pivot(&mut self, change: impl Fn(&mut Pivot)) {
+    pub(super) fn pivot(&mut self, change: impl Fn(&mut Pivot)) {
         self.rt.update(|s, _| {
             let p = s.project_mut();
             change(p.tables.last_mut().unwrap().pivot.as_mut().unwrap());
@@ -297,7 +297,7 @@ impl Window {
     }
 
     /// The rows of a summary, each with its cells in one line.
-    fn summary(&mut self, args: Json) -> Vec<String> {
+    pub(super) fn summary(&mut self, args: Json) -> Vec<String> {
         let all = self.agent("summarize_table", args).unwrap();
         let text = |cell: &Json| cell.as_str().map_or(cell.to_string(), str::to_owned);
         let rows = all["rows"].as_array().unwrap().iter();

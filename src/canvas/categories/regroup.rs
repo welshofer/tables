@@ -1,7 +1,7 @@
 //! Rows go to their groups for real, as they do when someone sorts them: with their formulas, their
 //! heights and what else belongs to them.
 
-use super::super::{Canvas, Project, Table, names};
+use super::super::{Canvas, Project, Table, names, pivot::OPEN};
 use super::Path;
 use crate::engine::refs::{Axis, Corner, Reference};
 use crate::engine::{Cell, Pos, Rect};
@@ -22,6 +22,8 @@ const CHART: &str = "Moving rows to their groups would pull apart the rows of a 
                      chart’s data first.";
 const RULE: &str = "Moving rows to their groups would pull apart the rows of a highlighting rule. \
                     Remove the rule first.";
+const PIVOT: &str = "Moving rows to their groups would pull apart the source rows of a pivot table. \
+                     Change its Source Rows first.";
 const TOTAL: &str = "Moving rows to their groups would change which row counts as the total.";
 
 /// How long a script in another app or in Terminal has to be quiet before rows go to their groups.
@@ -259,6 +261,19 @@ impl Project {
             Some([r.min.col, r.max.col, r.min.row, r.max.row])
         });
         let rules = rules.collect::<Option<Vec<_>>>().ok_or(RULE)?;
+        let spans = self.tables.iter().map(|other| {
+            let pivot = other.pivot.as_ref().filter(|pivot| pivot.source == t.id);
+            let Some([head, last]) = pivot.and_then(|pivot| pivot.span) else {
+                return Some(None);
+            };
+            // The row with the headings can only stay where it is.
+            let records = Rect::new(Pos::new(0, head + 1), Pos::new(0, last));
+            let records = follow(records, area, &rows, free);
+            let records = records.filter(|_| !rows.contains_key(&head))?;
+            let last = if last == OPEN { OPEN } else { records.max.row };
+            Some(Some([head, last]))
+        });
+        let spans = spans.collect::<Option<Vec<_>>>().ok_or(PIVOT)?;
         if !self.put_rows(i, area, &rows, formulas) {
             return Err(TOTAL);
         }
@@ -271,6 +286,11 @@ impl Project {
         }
         for (chart, range) in self.charts.iter_mut().zip(charts) {
             chart.range = range;
+        }
+        for (t, span) in self.tables.iter_mut().zip(spans) {
+            if let Some((pivot, span)) = t.pivot.as_mut().zip(span) {
+                pivot.span = Some(span);
+            }
         }
         self.shifts.push((self.tables[i].id, rows));
         Ok(())

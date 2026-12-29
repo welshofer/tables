@@ -4,10 +4,13 @@
 mod atomic;
 pub(super) mod copies;
 mod recovery;
+mod sandbox;
 mod save;
 
 #[cfg(test)]
 pub(super) use atomic::{Barrier, fail_sync, store as store_with, sync as sync_barrier};
+#[cfg(test)]
+pub(super) use sandbox::bring;
 
 use super::charts::{self, Chart, ChartKind, curves::Curves};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
@@ -29,6 +32,7 @@ use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 pub(super) mod document;
+pub(super) use sandbox::sandboxed;
 
 // Keep the same library as Tables Canvas v4, independent of classic document preferences.
 pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
@@ -1034,11 +1038,29 @@ pub(super) fn write_over(
     atomic::store(path, |file| file.write_all(bytes), ready, atomic::sync)
 }
 
+/// The same for a file that someone chose. In a sandbox only the system can write beside it.
+pub(super) fn write_chosen(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match write_over(path, bytes, || Ok(())) {
+        #[cfg(target_os = "macos")]
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            tables_macos_auth::file::write(path, bytes)
+        }
+        written => written,
+    }
+}
+
 /// Where agents reach the app while it runs. The system takes no more than 103 bytes, which a long
-/// account name nearly fills, so this one is short.
+/// account name nearly fills, so this one is short. The library's folder in a sandbox is too long
+/// for anyone.
 #[cfg(unix)]
 pub(super) fn socket() -> Option<PathBuf> {
-    Some(rune::dirs::AppDirs::new(CANVAS_ID)?.data().join("mcp"))
+    let dirs = rune::dirs::AppDirs::new(CANVAS_ID)?;
+    let folder = if sandboxed() {
+        dirs.home()?
+    } else {
+        dirs.data()
+    };
+    Some(folder.join("mcp"))
 }
 
 fn decode(bytes: &[u8]) -> io::Result<(Canvas, Option<u32>, bool, String)> {
@@ -1084,6 +1106,10 @@ impl Canvas {
         let dirs = rune::dirs::AppDirs::new(CANVAS_ID)
             .ok_or_else(|| Error::other("Couldn’t locate your application data directory."))?;
         let path = dirs.data().join("canvases.json");
+        let brought = match dirs.home() {
+            Some(home) if sandboxed() => sandbox::bring(&path, home),
+            _ => Ok(false),
+        };
         let mut s = Self::open_for_launch(path.clone(), SystemTime::now(), super::behind(), |copy, when| {
             MessageDialog::new("Your library couldn’t be read.")
                 .detail(format!("You can open the last good copy from {when}. The damaged file will be kept beside your library.\n{}", copy.path.display()))
@@ -1092,6 +1118,14 @@ impl Canvas {
                 .try_show().clicked() == Some(1)
         })
             .map_err(|e| Error::new(e.kind(), format!("{}\n{}", path.display(), e)))?;
+        let brought = match brought {
+            Ok(false) => None,
+            Ok(true) => Some("These are copies of the canvases in the other Tables Canvas on this Mac. What you change here stays here.".into()),
+            Err(why) => Some(format!("The canvases in the other Tables Canvas on this Mac couldn’t be copied: {why}")),
+        };
+        if let (Some(storage), Some(brought)) = (&mut s.storage, brought) {
+            storage.notice.get_or_insert(brought);
+        }
         s.settings =
             super::settings::State::load(rune::prefs::Prefs::open(CANVAS_ID), s.autocompleting);
         s.autocompleting = s.settings.values.complete;

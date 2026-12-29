@@ -165,6 +165,10 @@ pub(super) fn open(s: &mut Canvas) {
             if !headless {
                 apps.push("/Applications".into());
             }
+            // In a sandbox, the settings of other apps are out of reach.
+            if super::persistence::sandboxed() {
+                apps.clear();
+            }
             s.connections = Some(Connections::new(home, apps, exe.to_string_lossy().into()));
         }
     } else if let Some(c) = &mut s.connections {
@@ -246,7 +250,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
     Some(col().gap(6.0)
         .child(text("Connect an Assistant").font(font(13.0, 650.0)).color(t.text))
         .children(rows)
-        .child(text("For other assistants, copy this command into their local MCP setup. Restart an assistant after changing its connection.")
+        .child(text(if c.assistants.is_empty() {
+            "Copy this command into your assistant’s local MCP setup, then restart the assistant."
+        } else {
+            "For other assistants, copy this command into their local MCP setup. Restart an assistant after changing its connection."
+        })
             .font(font(12.0, 400.0)).color(t.muted).max_lines(2))
         .child(row().child(panel_controls::button(t, "agents-copy-command", "Copy Command", false)
             .on_press(|s: &mut Canvas, tx: &mut Tx| {

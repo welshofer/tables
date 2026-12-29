@@ -10,7 +10,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/image.m");
     println!("cargo:rerun-if-changed=src/spelling.m");
     println!("cargo:rerun-if-changed=src/applescript.m");
-    cc::Build::new()
+    println!("cargo:rerun-if-changed=src/file.m");
+    let mut build = cc::Build::new();
+    if std::env::var_os("CARGO_FEATURE_STORE").is_some() {
+        build.define("TABLES_STORE", None);
+    }
+    build
         .file("src/app.m")
         .file("src/session.m")
         .file("src/scrolling.m")
@@ -19,6 +24,7 @@ fn main() {
         .file("src/image.m")
         .file("src/spelling.m")
         .file("src/applescript.m")
+        .file("src/file.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");

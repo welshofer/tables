@@ -1,7 +1,7 @@
 //! CSV tables and Excel workbooks, opened or exported through native dialogs.
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::persistence::{document, write_over};
+use super::persistence::{document, write_chosen};
 use super::{Canvas, Table, rows};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
@@ -259,7 +259,7 @@ impl Canvas {
             ..Default::default()
         };
         tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
-            Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => {
+            Ok(Some(path)) if write_chosen(&path, &bytes).is_ok() => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 s.say(format!("Exported {tables} to {name}.{limits}"), tx);
             }
@@ -304,7 +304,7 @@ impl Canvas {
             ..Default::default()
         };
         tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
-            Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => s.say(
+            Ok(Some(path)) if write_chosen(&path, &bytes).is_ok() => s.say(
                 format!(
                     "Exported {}.{missing}",
                     path.file_name().unwrap_or_default().to_string_lossy()
@@ -423,7 +423,7 @@ impl Canvas {
             ..Default::default()
         };
         tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
-            Ok(Some(path)) if write_over(&path, contents.as_bytes(), || Ok(())).is_ok() => {
+            Ok(Some(path)) if write_chosen(&path, contents.as_bytes()).is_ok() => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 s.say(format!("Exported {name}."), tx);
             }

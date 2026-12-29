@@ -9,6 +9,7 @@ use std::{collections::HashSet, sync::LazyLock, time::Duration};
 use ureq::{
     Agent, Body,
     http::{HeaderValue, Response},
+    tls::{RootCerts, TlsConfig, TlsProvider},
 };
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -35,6 +36,14 @@ static HTTP: LazyLock<Agent> = LazyLock::new(|| {
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(15)))
+        // The Mac encrypts, and trusts what someone trusts in Keychain. An app without encryption
+        // of its own has nothing to declare for export.
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .new_agent()
 });

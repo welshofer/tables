@@ -95,6 +95,24 @@ impl Files {
         }
     }
 
+    /// Copies the images beside another library to this one.
+    pub(in crate::canvas) fn bring(from: &Path, library: &Path) -> io::Result<()> {
+        let (from, to) = (Self::beside(from), Self::beside(library));
+        for entry in from
+            .folder
+            .iter()
+            .flat_map(fs::read_dir)
+            .flatten()
+            .flatten()
+        {
+            let hash = Digest::read(&entry.file_name().to_string_lossy());
+            if let Some(bytes) = hash.and_then(|hash| from.read(hash)) {
+                to.store(bytes)?;
+            }
+        }
+        Ok(())
+    }
+
     fn fresh(&self) -> MutexGuard<'_, HashMap<Digest, Arc<[u8]>>> {
         self.fresh.lock().unwrap_or_else(|held| held.into_inner())
     }

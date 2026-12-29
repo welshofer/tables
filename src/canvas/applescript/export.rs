@@ -4,7 +4,7 @@ use super::finder::Thing;
 use super::{Answer, Event, Failure, Result, WHO, number, word};
 use crate::canvas::files::left_out;
 use crate::canvas::images::Store;
-use crate::canvas::persistence::{document, write_over};
+use crate::canvas::persistence::{document, write_chosen};
 use crate::canvas::{Canvas, Project, printing, xlsx};
 use rune::{PrintMargins, PrintOptions, Tx};
 use serde_json::Value as Json;
@@ -55,7 +55,7 @@ pub(super) fn export(s: &mut Canvas, event: &Event, tx: &mut Tx) -> Answer {
             ));
         }
     };
-    write_over(&path, &bytes, || Ok(())).map_err(|why| {
+    write_chosen(&path, &bytes).map_err(|why| {
         let number = match why.kind() {
             ErrorKind::NotFound => number::NO_SUCH_FILE,
             ErrorKind::PermissionDenied => number::NO_PERMISSION,

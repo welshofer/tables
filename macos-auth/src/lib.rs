@@ -4,6 +4,8 @@
 
 #[cfg(target_os = "macos")]
 pub mod completion;
+#[cfg(target_os = "macos")]
+pub mod script_process;
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
@@ -55,6 +57,30 @@ pub mod pdf {
         let result = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length) }.to_vec();
         unsafe { free(bytes.as_ptr().cast()) };
         Ok(result)
+    }
+}
+
+/// Files that someone chose. In a sandbox the app may write those, but nothing beside them.
+#[cfg(target_os = "macos")]
+pub mod file {
+    use super::*;
+    use std::io::{self, ErrorKind};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    unsafe extern "C" {
+        fn tables_file_write(path: *const c_char, bytes: *const u8, length: usize) -> c_int;
+    }
+
+    /// Writes the whole file or leaves the old one.
+    pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let path =
+            CString::new(path.as_os_str().as_bytes()).map_err(|_| ErrorKind::InvalidInput)?;
+        // SAFETY: both are only borrowed during the call.
+        match unsafe { tables_file_write(path.as_ptr(), bytes.as_ptr(), bytes.len()) } {
+            0 => Ok(()),
+            code => Err(io::Error::from_raw_os_error(code)),
+        }
     }
 }
 
@@ -250,6 +276,22 @@ pub mod javascript {
             message
         };
         Err((line, message))
+    }
+
+    /// The same for scripts that run in the app, where someone can stop them.
+    pub fn run_in_app<F: FnMut(&str, &str) -> Result<String, String>, G: Fn() -> bool>(
+        setup: &str,
+        source: &str,
+        call: F,
+        stop: G,
+        wanted: bool,
+    ) -> Result<Option<String>, (u32, String)> {
+        #[cfg(feature = "store")]
+        let program = crate::script_process::program();
+        #[cfg(feature = "store")]
+        return crate::script_process::run(&program, setup, source, call, stop, wanted);
+        #[cfg(not(feature = "store"))]
+        run_for_result(setup, source, call, stop, wanted)
     }
 }
 

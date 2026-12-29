@@ -275,6 +275,18 @@ fn edits_beside_reads_that_are_not_written_match_a_full_calculation() {
             "B2",
             Value::Empty,
         ),
+        // D2 only needs D6, but it names itself. Without that, C3 and D5 would keep each other from
+        // filling cells, or not, depending on which of them came first.
+        (
+            &[
+                ("C3", "3"),
+                ("D2", "=INDEX(D1:D9,6)&INDEX(C1:C9,5)"),
+                ("D5", "=IF(C4=\"\",SEQUENCE(2),0)"),
+            ],
+            ("C3", "=IF(INDIRECT(\"D\"&2)=\"\",SEQUENCE(2),3)"),
+            "D2",
+            Value::Err(value::ErrorKind::Circular),
+        ),
         // One that is no longer there, or gives one value, leaves nothing behind.
         (
             &[("A1", "=SEQUENCE(1)")],

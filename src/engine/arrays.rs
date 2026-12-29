@@ -104,6 +104,8 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             }
             let from = match arg {
                 Arg::Range(area) => {
+                    // All of it counts as read, not only the part that is passed on. Otherwise
+                    // the result of a circle would depend on where the calculation began.
                     env.read(area);
                     Ok(area)
                 }

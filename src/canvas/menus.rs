@@ -351,6 +351,8 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Show Sidebar", "sidebar", "cmd+\\"),
             Do("Show Inspector", "inspector", "cmd+alt+i"),
             Do("Focus Inspector", "focus-inspector", ""),
+            #[cfg(target_os = "macos")]
+            Do("Show Assistant", "assistant", "cmd+alt+a"),
             Do("Show References", "show-references", ""),
             Do("Show Formulas", "show-formulas", "ctrl+`"),
             Line,
@@ -458,7 +460,7 @@ pub(super) struct Bar {
 
 pub(super) fn while_typing(id: &str) -> bool {
     match id {
-        "open" | "settings" | "sidebar" | "inspector" | "focus-inspector" => true,
+        "open" | "settings" | "sidebar" | "inspector" | "focus-inspector" | "assistant" => true,
         "fit" | "gather" | "reset" | "zoom-in" | "zoom-out" | "zoom-reset" => true,
         "help" | "shortcuts" | "scripting-guide" | "quick" | "find" | "find-replace" => true,
         "find-next" | "find-previous" | "spelling" | "spelling-next" | "autocomplete" => true,
@@ -570,6 +572,24 @@ fn items(looks: Vec<Look>, native: bool, scripts: Vec<(Action, bool)>) -> Vec<Me
         }
     }
     out.extend(super::script_menu::items(scripts));
+    out
+}
+
+/// Every command with the way to it and its shortcut, whether or not it applies right now.
+pub(super) fn listed() -> Vec<(String, String)> {
+    fn add(path: &str, rows: &[Row], out: &mut Vec<(String, String)>) {
+        for row in rows {
+            match row {
+                Do(title, _, keys) => out.push((format!("{path} > {title}"), keycaps(keys))),
+                More(title, rows) => add(&format!("{path} > {title}"), rows, out),
+                Line => {}
+            }
+        }
+    }
+    let mut out = vec![];
+    for (menu, rows) in BAR {
+        add(menu, rows, &mut out);
+    }
     out
 }
 
@@ -830,6 +850,8 @@ impl Canvas {
             _ if categories::named(id) => return self.category_command_title(id),
             "sidebar" if self.sidebar => "Hide Sidebar".into(),
             "inspector" if self.inspector => "Hide Inspector".into(),
+            #[cfg(target_os = "macos")]
+            "assistant" if self.assistant_shown() => "Hide Assistant".into(),
             "delete-rows" => count("Delete", r.rows(), "Row", "Rows"),
             "delete-cols" => count("Delete", r.cols(), "Column", "Columns"),
             "row-above" => format!("{} Above", count("Add", r.rows(), "Row", "Rows")),
@@ -1054,6 +1076,7 @@ impl Canvas {
                     | "sidebar"
                     | "inspector"
                     | "focus-inspector"
+                    | "assistant"
                     | "help"
                     | "scripting-guide"
                     | "quick"
@@ -1218,9 +1241,9 @@ impl Canvas {
             "more-decimals" | "fewer-decimals" => cells && p.decimal_cell().is_some(),
             "new" | "new-template" | "duplicate-canvas" | "rename-canvas" | "delete-canvas"
             | "google" | "find" | "find-replace" | "find-next" | "find-previous" | "gather"
-            | "reset" | "sidebar" | "inspector" | "focus-inspector" | "quick" | "zoom-reset"
-            | "fit" | "help" | "open" | "import" | "add-text" | "add-image" | "settings"
-            | "add-plot" | "shortcuts" | "scripting-guide" => true,
+            | "reset" | "sidebar" | "inspector" | "focus-inspector" | "assistant" | "quick"
+            | "zoom-reset" | "fit" | "help" | "open" | "import" | "add-text" | "add-image"
+            | "settings" | "add-plot" | "shortcuts" | "scripting-guide" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1385,6 +1408,7 @@ impl Canvas {
                 | "sidebar"
                 | "inspector"
                 | "focus-inspector"
+                | "assistant"
                 | "gather"
                 | "reset"
                 | "fit"
@@ -1527,6 +1551,8 @@ impl Canvas {
             }
             "sidebar" => self.toggle_sidebar(tx),
             "inspector" => self.toggle_inspector(tx),
+            #[cfg(target_os = "macos")]
+            "assistant" => self.toggle_assistant(tx),
             "focus-inspector" => self.focus_inspector(tx),
             "highlight" => self.show_rules(tx),
             "filter-more" => self.show_filter(None, tx),

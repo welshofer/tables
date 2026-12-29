@@ -101,8 +101,8 @@ const D5: Pos = Pos::new(3, 4);
 const TOTAL: &str = "=SUM(Revenue::B2:B5)";
 const FRAME: f64 = 1.0 / 60.0;
 
-struct Window {
-    rt: Runtime<Canvas>,
+pub(super) struct Window {
+    pub(super) rt: Runtime<Canvas>,
 }
 
 impl Window {
@@ -440,7 +440,7 @@ fn edge_handles_follow_hover_selection_keyboard_and_voiceover_but_not_pivots() {
 }
 
 impl Window {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
         let mut rt = build().headless_runtime((1330.0, 740.0), Env::new(false, 2.0));
         rt.use_clipboard(&rune::clipboard::memory());
         rt.frame(FRAME);
@@ -478,12 +478,12 @@ impl Window {
         rt.frame(FRAME);
     }
 
-    fn press(&mut self, key: Key) {
+    pub(super) fn press(&mut self, key: Key) {
         self.rt.key(key.into());
         self.rt.frame(FRAME);
     }
 
-    fn shortcut(&mut self, c: char) {
+    pub(super) fn shortcut(&mut self, c: char) {
         let mut ev = rune::KeyEvent::from(Key::Command(c));
         ev.mods.cmd = true;
         self.rt.key(ev);
@@ -492,7 +492,7 @@ impl Window {
         self.rt.frame(FRAME);
     }
 
-    fn keys(&mut self, text: &str) {
+    pub(super) fn keys(&mut self, text: &str) {
         for c in text.chars() {
             let key = match c {
                 '\n' => Key::Enter,

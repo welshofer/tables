@@ -8,12 +8,22 @@ pub(super) fn tools() -> Vec<Json> {
         "text": {"type": "string", "description": "Words in the text box."},
         "title": {"type": "string", "description": "The same words; give either text or title, not both."},
         "size": {"type": "integer", "minimum": 6, "maximum": 96, "description": "Text size in points. Default: 20."},
-        "bold": {"type": "boolean", "description": "Bold text. Default: false."}
+        "bold": {"type": "boolean", "description": "Bold text. Default: false."},
+        "x": {"type": "number", "minimum": 0, "description": "Its place in points from the left. Default: the nearest free place."},
+        "y": {"type": "number", "minimum": 0, "description": "From the top."},
+        "width": {"type": "number", "minimum": 40, "maximum": 4000, "description": "Longer text breaks into lines. Its height follows."}
     });
-    [("create_text", "Add a text box for a heading or explanation without moving the person’s view, selection or inspector.", "", "canvas text title size bold"),
-     ("change_text", "Change a text box by id. Omitted fields stay as they are; no change is an error. Use change_chart for charts.", "text_box", "text_box text title size bold")]
+    [("create_text", "Add a text box for a heading or explanation without moving the person’s view, selection or inspector.", "", "canvas text title size bold x y width"),
+     ("change_text", "Change a text box by id. Omitted fields stay as they are; no change is an error. Use change_chart for charts.", "text_box", "text_box text title size bold width")]
         .into_iter().map(|(name, description, required, keys)| {
-            let properties = keys.split_whitespace().map(|key| (key.into(), fields[key].clone())).collect::<Map<_, _>>();
+            let field = |key: &str| {
+                let mut field = fields[key].clone();
+                if name == "change_text" && let Some(text) = field["description"].as_str() {
+                    field["description"] = json!(text.split(" Default").next());
+                }
+                field
+            };
+            let properties = keys.split_whitespace().map(|key| (key.into(), field(key))).collect::<Map<_, _>>();
             let required: Vec<_> = (!required.is_empty()).then_some(required).into_iter().collect();
             mcp::tool(name, description, false, &required, Json::Object(properties))
         }).collect()
@@ -33,6 +43,9 @@ pub(super) struct Args {
     size: Option<u8>,
     #[serde(default, deserialize_with = "given")]
     bold: Option<bool>,
+    x: Option<f32>,
+    y: Option<f32>,
+    width: Option<f32>,
 }
 
 pub(super) fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -93,8 +106,11 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     if let Some(bold) = a.bold {
         c.style.bold = bold;
     }
+    if let Some(width) = a.width {
+        c.size[0] = width.clamp(40.0, 4_000.0);
+    }
     if target.is_some_and(|i| c.same(&s.projects[p].charts[i])) {
-        return Err("Nothing changed. Choose text, size or bold.".into());
+        return Err("Nothing changed. Choose text, size, bold or width.".into());
     }
     c.fit();
     let before = s.project().active;
@@ -106,6 +122,12 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         Some(i) => {
             project.charts[i] = c;
             i
+        }
+        None if a.x.is_some() || a.y.is_some() => {
+            c.position
+                .set([a.x.unwrap_or(0.0), a.y.unwrap_or(0.0)].map(|v| v.max(0.0)));
+            project.push_chart(c);
+            project.charts.len() - 1
         }
         None => project.place_chart(c, viewport),
     };

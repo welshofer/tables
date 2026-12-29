@@ -114,6 +114,22 @@ impl State {
         self.persist()
     }
 
+    /// What the assistant keeps: which service and model it uses, never a key.
+    #[cfg(target_os = "macos")]
+    pub(super) fn assistant<T: serde::de::DeserializeOwned + Default>(&self) -> T {
+        let kept = self.store.get::<String>("assistant");
+        kept.and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn remember_assistant(&mut self, kept: &impl Serialize) -> Result<(), &'static str> {
+        let text = serde_json::to_string(kept).map_err(|_| "Couldn’t prepare Settings.")?;
+        self.store
+            .set("assistant", &text)
+            .map_err(|_| "Couldn’t save Settings. Check available space.")
+    }
+
     fn persist(&mut self) -> Result<(), &'static str> {
         let value =
             serde_json::to_string(&self.values).map_err(|_| "Couldn’t prepare Settings.")?;

@@ -225,7 +225,18 @@ impl Canvas {
         if self.is_typing() || self.renaming.is_some() || tx.text_focused() {
             actions.retain(|a| !matches!(a.id.as_ref(), "delete" | "undo" | "redo"));
         }
-        self.quick = Some(Quick::new(actions, Box::new(go)));
+        let quick = Quick::new(actions, Box::new(go));
+        #[cfg(target_os = "macos")]
+        let quick = quick.or_else(Box::new(|words: &str| {
+            // One word is a command that isn't there right now, or a place.
+            let asks = words.split_whitespace().nth(1).is_some() && !words.contains("::");
+            asks.then(|| Action {
+                title: format!("Ask the Assistant: “{words}”").into(),
+                id: format!("ask:{words}").into(),
+                ..Action::default()
+            })
+        }));
+        self.quick = Some(quick);
         tx.focus("quick-query", false);
     }
 
@@ -243,6 +254,8 @@ impl Canvas {
         }
         match id.split_once(':') {
             Some(("go", address)) => self.go_to_place(address, tx),
+            #[cfg(target_os = "macos")]
+            Some(("ask", words)) => self.ask_assistant(words.into(), tx),
             Some((kind @ ("table" | "chart"), ids)) => {
                 let ids = ids
                     .split_once(':')

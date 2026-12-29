@@ -10,6 +10,8 @@ mod agent_picture;
 mod agent_settings;
 #[cfg(target_os = "macos")]
 mod applescript;
+#[cfg(target_os = "macos")]
+mod assistant;
 mod borders;
 mod calc;
 mod canvas_order;
@@ -371,7 +373,7 @@ pub(super) fn run() {
             let app = app(s.window);
             let s = s.with_menus(app.handle());
             #[cfg(target_os = "macos")]
-            let s = s.with_google(app.handle());
+            let s = s.with_google(app.handle()).with_assistant(app.handle());
             #[cfg(target_os = "macos")]
             {
                 tables_macos_auth::scrolling::watch();
@@ -630,6 +632,8 @@ struct Canvas {
     storage: Option<persistence::Autosave>,
     #[cfg(target_os = "macos")]
     google: google::State,
+    #[cfg(target_os = "macos")]
+    assistant: assistant::State,
     window: (f32, f32),
     initial_layout: bool,
     projects: Vec<Project>,
@@ -794,6 +798,8 @@ impl Canvas {
             storage: None,
             #[cfg(target_os = "macos")]
             google: google::State::default(),
+            #[cfg(target_os = "macos")]
+            assistant: Default::default(),
             window: WINDOW,
             initial_layout: true,
             projects,
@@ -1490,6 +1496,8 @@ impl Canvas {
             // Option gives a letter another meaning.
             let id = match c {
                 'i' => "inspector",
+                #[cfg(target_os = "macos")]
+                'a' => "assistant",
                 'f' => "find-replace",
                 'm' => "note",
                 'c' => "copy-style",

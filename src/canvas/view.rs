@@ -81,7 +81,12 @@ static ADD_ROW: Icon = Icon::svg(
 
 pub(super) fn viewport(s: &Canvas, (w, h): (f32, f32)) -> [f32; 2] {
     let left = if s.sidebar { sidebar::WIDTH } else { 0.0 };
-    let right = if s.inspector { inspector::WIDTH } else { 0.0 };
+    let right = match s.inspector {
+        true => inspector::WIDTH,
+        #[cfg(target_os = "macos")]
+        false if s.assistant_shown() => super::assistant::WIDTH,
+        false => 0.0,
+    };
     [w - left - right, h - BAR - FORMULA - FOOT - 3.0]
 }
 
@@ -286,6 +291,10 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     let mut content = row().w_full().grow(1.0).min_h(0.0).child(stage);
     if s.inspector {
         content = content.child(inspector::panel(s, &t));
+    }
+    #[cfg(target_os = "macos")]
+    if s.assistant_shown() {
+        content = content.child(super::assistant::view(s, &t));
     }
     let rule = || el().w_full().h(1.0).fill(t.edge);
     let lights = cx.titlebar_inset();
@@ -742,7 +751,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
     let formatting = p.cells_selected() && p.active_visible();
     // The buttons lose their labels before the canvas loses its name.
     let space = width - lights;
-    let compact = space < if formatting { 1030.0 } else { 710.0 };
+    let compact = space < if formatting { 1070.0 } else { 750.0 };
     let mut bar = row()
         .key("toolbar")
         .role("toolbar")
@@ -818,6 +827,13 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
         }
         button
     };
+    #[cfg(target_os = "macos")]
+    let assistant = {
+        let named = space >= if formatting { 1150.0 } else { 830.0 };
+        Some(super::assistant::toggle(s, t, !named))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let assistant: Option<El> = None;
     bar.child(if p.free_columns() >= s.settings.values.cols {
         add.on_press(|s: &mut Canvas, tx: &mut Tx| s.act("add-table", tx))
             .cursor(Cursor::Pointer)
@@ -838,6 +854,7 @@ fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> E
             .on_press(|s: &mut Canvas, tx: &mut Tx| s.toolbar_menu("More", tx)),
     )
     .child(el().size(1.0, 18.0).fill(t.edge))
+    .children(assistant)
     .child(inspector::toggle(s, t, compact))
 }
 

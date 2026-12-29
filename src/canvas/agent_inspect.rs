@@ -134,6 +134,38 @@ pub(super) fn check(s: &Canvas, a: Formula) -> Reply {
                 "table": tables[source].id, "name": tables[source].name, "cell": cell.to_string()
             });
         }
+        let unknown = unknown_functions(&a.formula);
+        if !unknown.is_empty() {
+            out["error"]["unknown_functions"] = json!(unknown);
+        }
+    }
+    // Totals leave out text without a word, so a number that is text makes them wrong.
+    let mut text = vec![];
+    for r in names::references(&a.formula) {
+        let Some((i, range)) = r.target(&tables, i) else {
+            continue;
+        };
+        let first = u32::from(tables[i].sheet.header).max(range.min.row);
+        let rows = Rect::new(Pos::new(range.min.col, first), range.max);
+        let cells: Vec<_> = tables[i]
+            .sheet
+            .cells()
+            .range(rows.min..=rows.max)
+            .map(|(at, _)| *at)
+            .filter(|at| rows.contains(*at))
+            .take(5_000)
+            .collect();
+        let number = |at: &Pos| matches!(results.value(i, *at), Value::Num(_));
+        if first <= range.max.row && cells.iter().any(number) {
+            let words = cells
+                .iter()
+                .filter(|at| matches!(results.value(i, **at), Value::Text(t) if !t.is_empty()));
+            text.extend(words.map(|at| names::qualifier(&tables[i].name) + &at.to_string()));
+        }
+    }
+    if !text.is_empty() {
+        text.truncate(20);
+        out["text_among_numbers"] = json!(text);
     }
     if was_text {
         out["warning"] = json!(
@@ -141,6 +173,28 @@ pub(super) fn check(s: &Canvas, a: Formula) -> Reply {
         );
     }
     Ok(out)
+}
+
+/// Names before a bracket that are no function of the app, such as SUMM.
+fn unknown_functions(formula: &str) -> Vec<String> {
+    let mut out = vec![];
+    // Every other part is inside quotation marks.
+    for part in formula.split('"').step_by(2) {
+        for (i, _) in part.match_indices('(') {
+            let name: String = part[..i]
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+                .collect();
+            let name: String = name.chars().rev().collect::<String>().to_uppercase();
+            let known = calc::functions().any(|f| f.name == name);
+            if name.starts_with(|c: char| c.is_ascii_alphabetic()) && !known && !out.contains(&name)
+            {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
 #[derive(Deserialize, Default, PartialEq)]

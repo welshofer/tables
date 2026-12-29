@@ -10,6 +10,42 @@ pub mod script_process;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
+/// Reads what web pages and PDFs say.
+#[cfg(target_os = "macos")]
+pub mod page {
+    use super::*;
+    use std::ffi::CStr;
+
+    unsafe extern "C" {
+        fn tables_page_text(address: *const c_char, seconds: f64) -> *mut c_char;
+        fn tables_pdf_text(bytes: *const u8, length: usize) -> *mut c_char;
+        fn free(ptr: *mut c_void);
+    }
+
+    fn owned(text: *mut c_char) -> Option<String> {
+        let text = NonNull::new(text)?;
+        // SAFETY: both functions return a malloc-owned string that ends with a zero, or nothing.
+        let copy = unsafe { CStr::from_ptr(text.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { free(text.as_ptr().cast()) };
+        Some(copy)
+    }
+
+    /// The title and the text of a page, loaded by WebKit without running its scripts. It waits
+    /// for the page, and never finds anything on the thread that draws the window.
+    pub fn text(address: &str, seconds: f64) -> Option<String> {
+        let address = CString::new(address).ok()?;
+        // SAFETY: the address is copied before the function returns.
+        owned(unsafe { tables_page_text(address.as_ptr(), seconds) })
+    }
+
+    pub fn pdf(bytes: &[u8]) -> Option<String> {
+        // SAFETY: the bytes are copied before the function returns.
+        owned(unsafe { tables_pdf_text(bytes.as_ptr(), bytes.len()) })
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub mod pdf {
     use super::*;

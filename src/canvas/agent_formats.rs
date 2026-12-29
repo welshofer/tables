@@ -19,7 +19,7 @@ pub(super) fn tool() -> Json {
     let mut fields = json!({
         "table": {"type": "string", "description": "Table id or name from list_canvases."},
         "range": {"type": ["string", "array"], "items": {"type": "string"}, "description": "A range such as B2:D5 or B:B, or several ranges as one undo step. Hidden cells are left alone."},
-        "format": {"oneOf": [{"enum": ["Auto", "Automatic", "Number", "Currency", "Percent", "Date", "Time", "Duration", "Text", "Plain Text", "Numeral System"]}, {"type": "object", "properties": {"Custom": {"type": "string"}}, "required": ["Custom"], "additionalProperties": false}], "description": "A number or text Style format from read_table, or a friendly format name. Checkbox, Star Rating and Pop-Up Menu cannot be set; existing controls keep their format."},
+        "format": {"oneOf": [{"enum": ["Auto", "Automatic", "Number", "Currency", "Percent", "Date", "Time", "Duration", "Text", "Plain Text", "Numeral System"]}, {"type": "object", "properties": {"Custom": {"type": "string", "description": "A pattern as in Excel: 0.0, #,##0, \"about \"0, yyyy-mm-dd. Words in it also show in formula cells that take over the format."}}, "required": ["Custom"], "additionalProperties": false}], "description": "A number or text Style format from read_table, or a friendly format name. Checkbox, Star Rating and Pop-Up Menu cannot be set; existing controls keep their format."},
         "base": {"type": "integer", "minimum": 2, "maximum": 36, "description": "Base for Numeral System. Default: 2."},
         "places": {"type": "integer", "minimum": 0, "maximum": 64, "description": "Minimum places for Numeral System. Default: 0."},
         "negative": {"enum": ["Minus Sign", "Two’s Complement"], "description": "Negative numbers in Numeral System. Two’s Complement requires base 2, 8 or 16."},
@@ -368,7 +368,21 @@ pub(super) fn cells(s: &mut Canvas, a: Cells, who: &str, tx: &mut Tx) -> Reply {
         before,
         tx,
     );
-    Ok(report(s, p, i, None, &[]))
+    let mut reply = report(s, p, i, None, &[]);
+    // A look at the result saves reading the table again.
+    let project = &s.projects[p];
+    let cells = ranges.iter().flat_map(|r| r.iter());
+    let shown = cells.filter(|at| {
+        project.tables[i]
+            .sheet
+            .cell(*at)
+            .is_some_and(|c| !c.input.is_empty())
+    });
+    let shown = shown
+        .take(12)
+        .map(|at| (at.to_string(), json!(project.results.display(i, at))));
+    reply["now_shows"] = Json::Object(shown.collect());
+    Ok(reply)
 }
 
 fn restyle(p: &mut Project, i: usize, range: Rect, change: &impl Fn(&mut Style)) {

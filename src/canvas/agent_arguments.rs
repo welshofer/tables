@@ -1,6 +1,6 @@
 //! Plain, located explanations for options in agent requests.
 
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 fn choices(values: &[Json]) -> String {
     values
@@ -140,6 +140,21 @@ fn check(value: &Json, schema: &Json, path: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The same with choices such as “yellow” in the case that the tool has them in.
+pub(super) fn spelled(mut args: Json, fields: &Map<String, Json>) -> Json {
+    for (key, value) in args.as_object_mut().into_iter().flatten() {
+        let choices = fields.get(key).and_then(|field| field["enum"].as_array());
+        let same = |choice: &&Json| {
+            let pair = choice.as_str().zip(value.as_str());
+            pair.is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        };
+        if let Some(choice) = choices.into_iter().flatten().find(same) {
+            *value = choice.clone();
+        }
+    }
+    args
 }
 
 pub(super) fn pivot(args: &Json, spec: &Json) -> Result<(), String> {

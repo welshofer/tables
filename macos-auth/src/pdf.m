@@ -45,6 +45,29 @@ static BOOL rect(id value, CGRect *out) {
     return out->size.width >= 0 && out->size.height >= 0;
 }
 
+static BOOL number(id value) {
+    return [value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]);
+}
+
+// A color is one number with its red, green and blue, or null for none.
+static BOOL maybe(id value) { return !value || value == NSNull.null || number(value); }
+
+static CGFloat part(NSNumber *color, int shift) {
+    return (color.unsignedIntegerValue >> shift & 255) / 255.0;
+}
+
+// The lines around a cell from the top on, clockwise: each its width, whether it is dashed, and its color.
+static BOOL valid_borders(id sides) {
+    if (!sides) return YES;
+    if (![sides isKindOfClass:NSArray.class] || [sides count] != 4) return NO;
+    for (id side in sides) {
+        if (side == NSNull.null) continue;
+        if (![side isKindOfClass:NSArray.class] || [side count] != 3) return NO;
+        for (id value in side) if (!number(value)) return NO;
+    }
+    return YES;
+}
+
 static BOOL valid_ops(id ops, NSUInteger pictures) {
     if (![ops isKindOfClass:NSArray.class]) return NO;
     for (id op in ops) {
@@ -56,8 +79,13 @@ static BOOL valid_ops(id ops, NSUInteger pictures) {
             ![op[@"pad"] isKindOfClass:NSNumber.class] ||
             ![op[@"bold"] isKindOfClass:NSNumber.class] ||
             ![op[@"right"] isKindOfClass:NSNumber.class]) return NO;
-        id shade = op[@"shade"];
-        if (shade != NSNull.null && ![shade isKindOfClass:NSNumber.class]) return NO;
+        // The line around a cell: its width and its color.
+        id line = op[@"line"];
+        if (line && line != NSNull.null && (![line isKindOfClass:NSArray.class] || [line count] != 2 ||
+            !number(line[0]) || !number(line[1]))) return NO;
+        if (!maybe(op[@"fill"]) || !maybe(op[@"color"]) ||
+            !maybe(op[@"valign"]) || !maybe(op[@"italic"]) || !maybe(op[@"underline"]) ||
+            !maybe(op[@"cut"]) || !valid_borders(op[@"borders"])) return NO;
         if (op[@"text_r"] && !rect(op[@"text_r"], &r)) return NO;
         if (op[@"table"] && ![op[@"table"] isKindOfClass:NSNumber.class]) return NO;
         if (op[@"strike"] && ![op[@"strike"] isKindOfClass:NSNumber.class]) return NO;
@@ -90,18 +118,52 @@ static void place(CGContextRef context, CGRect r, CGImageRef image, CGFloat opac
     CGContextRestoreGState(context);
 }
 
+static void draw_borders(CGContextRef context, CGRect r, NSArray *sides) {
+    CGFloat right = CGRectGetMaxX(r), bottom = CGRectGetMaxY(r);
+    CGPoint ends[4][2] = {
+        {{r.origin.x, r.origin.y}, {right, r.origin.y}},
+        {{right, r.origin.y}, {right, bottom}},
+        {{r.origin.x, bottom}, {right, bottom}},
+        {{r.origin.x, r.origin.y}, {r.origin.x, bottom}},
+    };
+    for (NSUInteger i = 0; i < 4; i++) {
+        NSArray *side = sides[i];
+        if ((id)side == NSNull.null) continue;
+        CGFloat width = [side[0] doubleValue], dashes[2] = {width * 6, width * 4};
+        CGContextSaveGState(context);
+        CGContextSetRGBStrokeColor(context, part(side[2], 16), part(side[2], 8), part(side[2], 0), 1);
+        CGContextSetLineWidth(context, width);
+        if ([side[1] boolValue]) CGContextSetLineDash(context, 0, dashes, 2);
+        CGContextStrokeLineSegments(context, ends[i], 2);
+        CGContextRestoreGState(context);
+    }
+}
+
 static BOOL draw_table(CGContextRef context, NSArray *ops, TablesPictures *pictures) {
     for (NSDictionary *op in ops) {
         CGRect r;
         rect(op[@"r"], &r);
-        if (op[@"shade"] != NSNull.null) {
-            CGFloat shade = [op[@"shade"] doubleValue];
-            CGContextSetRGBFillColor(context, shade, shade, shade, 1);
-            CGContextFillRect(context, r);
-            CGContextSetRGBStrokeColor(context, .75, .75, .75, 1);
-            CGContextSetLineWidth(context, .4);
-            CGContextStrokeRect(context, r);
-        }
+        NSNumber *fill = op[@"fill"];
+        if (!number(fill)) continue;
+        CGContextSetRGBFillColor(context, part(fill, 16), part(fill, 8), part(fill, 0), 1);
+        // A little under the next cell, or a gap would shine through between them.
+        if (op[@"table"]) r = CGRectMake(r.origin.x, r.origin.y, r.size.width + .3, r.size.height + .3);
+        CGContextFillRect(context, r);
+    }
+    // Lines come after all fills, which would cover half of them.
+    for (NSDictionary *op in ops) {
+        CGRect r;
+        rect(op[@"r"], &r);
+        NSArray *line = op[@"line"];
+        if (!line || (id)line == NSNull.null) continue;
+        CGContextSetRGBStrokeColor(context, part(line[1], 16), part(line[1], 8), part(line[1], 0), 1);
+        CGContextSetLineWidth(context, [line[0] doubleValue]);
+        CGContextStrokeRect(context, r);
+    }
+    for (NSDictionary *op in ops) {
+        CGRect r;
+        rect(op[@"r"], &r);
+        if (op[@"borders"]) draw_borders(context, r, op[@"borders"]);
     }
     for (NSDictionary *op in ops) {
         CGRect r;
@@ -137,13 +199,37 @@ static BOOL draw_table(CGContextRef context, NSArray *ops, TablesPictures *pictu
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
         paragraph.alignment = [op[@"right"] boolValue] ? NSTextAlignmentRight :
             [op[@"center"] boolValue] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
+        BOOL cut = number(op[@"cut"]) && [op[@"cut"] boolValue];
+        if (cut) paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+        CGFloat size = [op[@"size"] doubleValue];
+        NSFont *font = [NSFont systemFontOfSize:size
+            weight:[op[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightRegular];
+        if (number(op[@"italic"]) && [op[@"italic"] boolValue]) {
+            NSFontDescriptor *upright = font.fontDescriptor;
+            NSFontDescriptorSymbolicTraits traits = upright.symbolicTraits | NSFontDescriptorTraitItalic;
+            font = [NSFont fontWithDescriptor:[upright fontDescriptorWithSymbolicTraits:traits] size:size] ?: font;
+        }
+        NSNumber *color = number(op[@"color"]) ? op[@"color"] : @0;
         NSMutableDictionary *attributes = [@{
-            NSFontAttributeName: [NSFont systemFontOfSize:[op[@"size"] doubleValue]
-                weight:[op[@"bold"] boolValue] ? NSFontWeightBold : NSFontWeightRegular],
-            NSForegroundColorAttributeName: NSColor.blackColor,
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: [NSColor colorWithDeviceRed:part(color, 16)
+                green:part(color, 8) blue:part(color, 0) alpha:1],
             NSParagraphStyleAttributeName: paragraph,
         } mutableCopy];
         if ([op[@"strike"] boolValue]) attributes[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+        if (number(op[@"underline"]) && [op[@"underline"] boolValue]) {
+            attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+        }
+        if (number(op[@"valign"])) {
+            // The part of the room that is left over goes above the text.
+            CGFloat needed = ceil([op[@"text"] boundingRectWithSize:NSMakeSize(text.size.width, CGFLOAT_MAX)
+                options:NSStringDrawingUsesLineFragmentOrigin attributes:attributes].size.height);
+            CGFloat free = text.size.height - needed;
+            if (free > 0 || cut) {
+                text.origin.y += free * [op[@"valign"] doubleValue];
+                text.size.height = needed;
+            }
+        }
         [op[@"text"] drawInRect:text withAttributes:attributes];
     }
     return YES;

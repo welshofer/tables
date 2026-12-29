@@ -3086,6 +3086,14 @@ fn fa5_unknown_colors_offer_short_nearby_choices() {
         error.contains("Blue") && error.contains("Try") && error.len() < 250,
         "{error}"
     );
+    // Only its case isn't a reason to ask again.
+    let look = json!({"table":"Revenue","range":"B2","fill":"blue","format":"currency"});
+    w.agent("format_cells", look).unwrap();
+    let style = w.rt.state.project().tables[0].sheet.style(B2);
+    assert_eq!(
+        (style.fill, style.format),
+        (Some(Tint::Blue), Format::Currency)
+    );
 }
 
 #[test]

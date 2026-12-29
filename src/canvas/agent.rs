@@ -327,6 +327,7 @@ fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &m
     let fields = spec["inputSchema"]["properties"]
         .as_object()
         .expect("tool fields");
+    let args = arguments::spelled(args, fields);
     for (key, value) in args
         .as_object()
         .ok_or("Give the arguments as a JSON object.")?

@@ -62,7 +62,7 @@ pub(in crate::canvas) struct Printed {
     pub(in crate::canvas) room: f32,
     pub(in crate::canvas) text: String,
     pub(in crate::canvas) right: bool,
-    pub(in crate::canvas) shade: f32,
+    pub(in crate::canvas) level: usize,
 }
 
 impl Table {
@@ -94,7 +94,7 @@ impl Table {
                     _ => String::new(),
                 },
                 right: sum.is_some_and(|sum| alignment(align, &sum.value) == HAlign::Right),
-                shade: [0.88, 0.93, 0.97][group.level.min(2)],
+                level: group.level,
             }
         };
         columns.iter().enumerate().map(part).collect()

@@ -4,17 +4,19 @@ mod options;
 pub(super) use options::{Panel, view};
 
 use super::{
-    Canvas, Project, Table,
+    Canvas, Project, Table, borders,
     categories::Part,
-    charts::{Chart, ChartKind},
+    charts::{Chart, ChartKind, words},
     controls,
     images::{Digest, Files},
     layers::Layer,
     overflow,
     persistence::write_over,
     view,
+    xlsx::rgb,
 };
-use crate::engine::{HAlign, Pos, Value};
+use crate::engine::{Format, HAlign, Pos, Style, VAlign, Value, borders::Line};
+use crate::theme::theme;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{FileDialogOptions, PrintJob, PrintMargins, PrintOptions, PrintOutcome, Tx};
 use serde_json::{Value as Json, json};
@@ -24,6 +26,8 @@ const SHARP: f32 = 300.0 / 72.0;
 
 fn chart_view(s: &Canvas, _: &mut rune::Cx<Canvas>) -> rune::El {
     let c = &s.project().charts[0];
+    // What is behind a shape shows around it.
+    let a = if c.shape.is_some() { 0.0 } else { 1.0 };
     rune::el()
         .key("print-chart")
         .size(c.size[0], c.size[1])
@@ -31,10 +35,10 @@ fn chart_view(s: &Canvas, _: &mut rune::Cx<Canvas>) -> rune::El {
             r: 1.0,
             g: 1.0,
             b: 1.0,
-            a: 1.0,
+            a,
         })
         .children(
-            super::charts::views(s, &crate::theme::theme(false, false))
+            super::charts::views(s, &theme(false, false))
                 .into_iter()
                 .map(|(_, card)| card),
         )
@@ -59,16 +63,41 @@ pub(super) fn chart_pixels(p: &Project, c: &Chart) -> Result<rune::Pixels, &'sta
         .map_err(|_| "Couldn’t draw a chart for PDF. Nothing was exported.")
 }
 
+/// Text in a part of the page, or only that part in a color.
 fn ink(
     r: [f32; 4],
     text: String,
     size: f32,
     bold: bool,
-    shade: Option<f32>,
+    fill: Option<rune::Color>,
     right: bool,
     pad: f32,
 ) -> Json {
-    json!({"r":r,"text":text,"size":size,"bold":bold,"shade":shade,"right":right,"pad":pad})
+    let fill = fill.map(rgb);
+    json!({"r":r,"text":text,"size":size,"bold":bold,"fill":fill,"right":right,"pad":pad})
+}
+
+/// Gives text the rest of its look.
+fn dress(op: &mut Json, style: &Style, color: rune::Color) {
+    op["color"] = json!(rgb(color));
+    op["italic"] = json!(style.italic);
+    op["underline"] = json!(style.underline);
+    op["strike"] = json!(style.strike);
+}
+
+/// What a control shows, as signs that can be printed.
+fn signs(format: Format, value: &Value) -> Option<String> {
+    let stars = |n: f64| {
+        let full = n.round().clamp(0.0, 5.0) as usize;
+        "★".repeat(full) + &"☆".repeat(5 - full)
+    };
+    match (format, value) {
+        (Format::Checkbox, Value::Bool(true)) => Some("☑".into()),
+        (Format::Checkbox, Value::Bool(false) | Value::Empty) => Some("☐".into()),
+        (Format::Rating, Value::Num(n)) => Some(stars(*n)),
+        (Format::Rating, Value::Empty) => Some(stars(0.0)),
+        _ => None,
+    }
 }
 
 /// What a page break shouldn't go through, from top to bottom.
@@ -109,7 +138,8 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
         .charts
         .iter()
         .map(|c| {
-            if c.kind == ChartKind::Text || c.image.is_some() {
+            let words = c.kind == ChartKind::Text && c.shape.is_none();
+            if words || c.image.is_some() {
                 return Ok(None);
             }
             let (w, h, rgba) = chart_pixels(p, c)?
@@ -203,6 +233,7 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
             Layer::Chart(id) => Some((false, p.charts.iter().position(|c| c.id == id)?)),
         })
         .collect();
+    let light = theme(false, false);
     let mut pages = Vec::new();
     let mut start = top;
     while start < bottom - 0.01 {
@@ -270,22 +301,26 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                     op["opacity"] = json!(f64::from(image.opacity) / 100.0);
                     return Some(op);
                 }
+                let style = &c.style;
                 let mut op = ink(
                     place,
                     c.title.clone().unwrap_or_default(),
-                    f32::from(c.style.points()) * scale,
-                    c.style.bold,
-                    None,
-                    false,
-                    0.0,
+                    f32::from(style.points()) * scale,
+                    style.bold,
+                    style.fill.map(|f| light.fill(f)),
+                    style.align == Some(HAlign::Right),
+                    words::EDGE * scale,
                 );
+                let color = style.color.map(|c| light.ink(c));
+                dress(&mut op, style, color.unwrap_or(light.text_on(style.fill)));
+                op["center"] = json!(style.align == Some(HAlign::Center));
                 if let Some((w, h, picture)) = &pictures[i] {
+                    op["fill"] = Json::Null;
                     op["text"] = json!("");
                     op["rgba"] = json!(picture);
                     op["width"] = json!(w);
                     op["height"] = json!(h);
                 }
-                op["strike"] = json!(c.style.strike);
                 Some(op)
             };
             for &(table, i) in &layers {
@@ -295,19 +330,43 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                 }
                 let t = &p.tables[i];
                 let [tx, ty] = t.position.get();
-                let cells = |row: u32, above: Option<u32>, y: f32, h: f32, into: &mut Vec<Json>| {
+                let palette = t.design.palette(&light, t.tint);
+                let line = t.gridlines.then(|| (0.5 * scale, rgb(palette.lines)));
+                let neighbors = borders::neighbors(t);
+                let highlight = t.highlighter(&p.results, i);
+                // `slot` is how many rows are above it.
+                type Row = (u32, usize);
+                let cells = |(row, slot): Row, above, y: f32, h: f32, into: &mut Vec<Json>| {
                     let mut left = None;
                     for col in t.visible_cols() {
                         let place = [tx + view::GUTTER + t.x(col), 0.0, t.width(col), h];
                         let before = [left.replace(col), above];
                         let at = Pos::new(col, row);
+                        let sides = borders::resolved(t, at, &neighbors);
+                        let sides = sides.map(|b| b.filter(|b| b.line != Line::None));
+                        if sides.iter().any(Option::is_some)
+                            && place[0] < x + printable / scale
+                            && place[0] + place[2] > x
+                        {
+                            let [cx, _, w, h] = place;
+                            let r = [(cx - x) * scale + 36.0, y, w * scale, h * scale];
+                            let mut op = ink(r, String::new(), 1.0, false, None, false, 0.0);
+                            op["borders"] = json!(sides.map(|b| b.map(|b| {
+                                let width = if b.line == Line::Thick { 3.0 } else { 1.0 };
+                                let color = rgb(light.ink(b.color));
+                                (width * scale, b.line == Line::Dashed, color)
+                            })));
+                            op["table"] = json!(i);
+                            into.push(op);
+                        }
                         let Some(drawn) = t.drawn(at, before, [0, 0], place) else {
                             continue;
                         };
                         let (at, [cx, top, w, h]) = (drawn.at, drawn.place());
-                        let (row, y) = (at.row, y + top * scale);
-                        let style = t.sheet.style(at);
+                        let y = y + top * scale;
                         let value = p.results.value(i, at);
+                        let mut style = t.sheet.style(at);
+                        highlight(at, &value, &p.results.display(i, at), &mut style);
                         let mut shown = if t.failed && at != Pos::new(0, 0) {
                             String::new()
                         } else {
@@ -331,45 +390,81 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                             }
                             _ => (0.0, w),
                         };
+                        let mut size = f32::from(style.points());
+                        if let Some(signs) = signs(style.format, &value) {
+                            shown = signs;
+                            // As large as the box on the screen.
+                            size = if style.format == Format::Checkbox {
+                                19.0
+                            } else {
+                                15.0
+                            };
+                        }
                         if cx + offset + room <= x || cx + offset >= x + printable / scale {
                             continue;
                         }
-                        let heading = row == 0 && t.sheet.header || t.is_footer(row);
-                        let right = style.align == Some(HAlign::Right)
-                            || style.align.is_none()
-                                && matches!(p.results.value(i, at), Value::Num(_));
+                        let align = match style.format {
+                            Format::Checkbox if style.align.is_none() => HAlign::Center,
+                            Format::Rating if style.align.is_none() => HAlign::Left,
+                            _ => view::alignment(style.align, &value),
+                        };
                         let mut op = ink(
                             [(cx - x) * scale + 36.0, y, w * scale, h * scale],
                             shown,
-                            f32::from(style.points()) * scale,
-                            style.bold || heading,
-                            Some(if heading { 0.94 } else { 1.0 }),
-                            right,
-                            3.0 * scale,
+                            size * scale,
+                            style.bold,
+                            Some(palette.paint(&light, t, at, slot - drawn.above, &style)),
+                            align == HAlign::Right,
+                            2.0 * scale,
                         );
-                        op["text_r"] =
-                            json!([(cx + offset - x) * scale + 36.0, y, room * scale, h * scale]);
+                        let linked = p.cell_link(i, at).is_some();
+                        let color = match (&value, style.color) {
+                            (Value::Err(_), _) => light.danger,
+                            (_, Some(tint)) => light.ink(tint),
+                            _ if linked && style.fill.is_none() => light.accent,
+                            _ => light.text_on(style.fill),
+                        };
+                        dress(&mut op, &style, color);
+                        op["underline"] = json!(style.underline || linked);
+                        // As far from the sides as on the screen.
+                        op["text_r"] = json!([
+                            (cx + offset + 7.0 - x) * scale + 36.0,
+                            y,
+                            (room - 14.0).max(1.0) * scale,
+                            h * scale
+                        ]);
+                        op["line"] = json!(line);
                         op["table"] = json!(i);
-                        op["strike"] = json!(style.strike);
-                        op["center"] = json!(style.align == Some(HAlign::Center));
+                        op["center"] = json!(align == HAlign::Center);
+                        op["cut"] = json!(!wraps);
+                        op["valign"] = json!(match style.valign {
+                            Some(VAlign::Top) => 0.0,
+                            Some(VAlign::Bottom) => 1.0,
+                            _ => 0.5,
+                        });
                         into.push(op);
                     }
                 };
-                if t.show_title && ty + t.title_height() > start && ty < end {
-                    body.push(ink(
+                // Paper has no letters over the columns, so the title takes their room.
+                let title = t.title_height() + view::HEAD;
+                if t.show_title && ty + title > start && ty < end {
+                    let mut op = ink(
                         [
-                            (tx - x) * scale + 36.0,
+                            (tx + view::GUTTER - x) * scale + 36.0,
                             (ty - start) * scale + body_y,
-                            t.size()[0] * scale,
-                            t.title_height() * scale,
+                            (t.size()[0] - view::GUTTER) * scale,
+                            title * scale,
                         ],
                         t.name.clone(),
-                        14.0 * scale,
+                        15.0 * scale,
                         true,
-                        Some(1.0),
+                        None,
                         false,
-                        0.0,
-                    ));
+                        8.0 * scale,
+                    );
+                    op["cut"] = json!(true);
+                    op["valign"] = json!(1.0);
+                    body.push(op);
                 }
                 let summary = |n: usize, y: f32, h: f32, into: &mut Vec<Json>| {
                     for cell in t.printed_summary(n) {
@@ -382,46 +477,50 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                             cell.text,
                             13.0 * scale,
                             true,
-                            Some(cell.shade),
+                            Some(palette.summary(&light, cell.level)),
                             cell.right,
-                            3.0 * scale,
+                            2.0 * scale,
                         );
                         op["text_r"] = json!([
-                            (cx + cell.inset - x) * scale + 36.0,
+                            (cx + cell.inset + 7.0 - x) * scale + 36.0,
                             y,
-                            (cell.room - cell.inset) * scale,
+                            (cell.room - cell.inset - 14.0).max(1.0) * scale,
                             h * scale
                         ]);
                         op["table"] = json!(i);
-                        op["strike"] = json!(false);
+                        op["cut"] = json!(true);
+                        op["valign"] = json!(0.5);
                         into.push(op);
                     }
                 };
-                let mut above = None;
+                let (mut above, mut slot) = (None, 0);
                 for &(part, y, h) in &lines[i] {
                     if y + h > start && y < end {
                         let y = (y - start) * scale + body_y;
                         match part {
-                            Part::Row(row) => cells(row, above.replace(row), y, h, &mut body),
+                            Part::Row(row) => {
+                                cells((row, slot), above.replace(row), y, h, &mut body);
+                            }
                             Part::Summary(n, _) => {
                                 above = None;
                                 summary(n, y, h, &mut body);
                             }
                         }
                     }
+                    slot += usize::from(matches!(part, Part::Row(_)));
                 }
                 if let Some((_, h)) = repeated.iter().find(|(table, _)| *table == i) {
-                    cells(0, None, 64.0, *h, &mut header);
+                    cells((0, 0), None, 64.0, *h, &mut header);
                 }
                 let y = lines[i]
                     .last()
                     .map_or(ty + t.size()[1] - t.caption_height(), |&(_, y, h)| y + h);
                 if t.show_caption && y + t.caption_height() > start && y < end {
-                    body.push(ink(
+                    let mut op = ink(
                         [
-                            (tx - x) * scale + 36.0,
+                            (tx + view::GUTTER - x) * scale + 36.0,
                             (y - start) * scale + body_y,
-                            t.size()[0] * scale,
+                            (t.size()[0] - view::GUTTER) * scale,
                             t.caption_height() * scale,
                         ],
                         t.caption.clone(),
@@ -429,8 +528,10 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         false,
                         None,
                         false,
-                        0.0,
-                    ));
+                        8.0 * scale,
+                    );
+                    op["valign"] = json!(0.5);
+                    body.push(op);
                 }
             }
             pages.push(json!({"clip":clip,"header":header,"body":body}));

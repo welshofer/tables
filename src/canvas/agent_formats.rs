@@ -93,6 +93,12 @@ fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 fn format(value: Json, currency: Option<&str>) -> Result<Format, String> {
+    let names = "Automatic|Auto|Number|Currency|Percent|Date|Time|Duration|Plain Text|Text|Checkbox|Rating|Star Rating|Pop-Up Menu|Menu|Stepper|Slider";
+    let named = |name: &str| names.split('|').find(|n| n.eq_ignore_ascii_case(name));
+    let value = value
+        .as_str()
+        .and_then(named)
+        .map_or(value.clone(), Json::from);
     if matches!(
         value.as_str(),
         Some("Checkbox" | "Rating" | "Star Rating" | "Pop-Up Menu" | "Menu" | "Stepper" | "Slider")

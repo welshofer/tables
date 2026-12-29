@@ -1,7 +1,7 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 
-const EDITS: [&str; 15] = [
+const EDITS: [&str; 16] = [
     "write_cells",
     "add_rows",
     "create_table",
@@ -17,6 +17,7 @@ const EDITS: [&str; 15] = [
     "edit_columns",
     "sort_table",
     "filter_table",
+    "group_table",
 ];
 
 pub(super) fn tool() -> Json {
@@ -115,6 +116,7 @@ pub(super) fn run(s: &mut Canvas, a: Batch, who: &str, tx: &mut Tx) -> Reply {
     }
     let before = s.project().active;
     s.record();
+    let since: Vec<_> = s.projects.iter().map(|p| p.shifts.len()).collect();
     for (p, next) in s.projects.iter_mut().zip(staged.projects) {
         if same(p, &next) {
             continue;
@@ -129,11 +131,20 @@ pub(super) fn run(s: &mut Canvas, a: Batch, who: &str, tx: &mut Tx) -> Reply {
         (p.active, p.far, p.selected, p.chart) = (next.active, next.far, next.selected, next.chart);
         p.decimal_cache.set(None);
     }
-    done(
-        s,
-        format!("{who} applied a batch of {} edits.", results.len()),
-        before,
-        tx,
-    );
-    Ok(json!({"results": results}))
+    let said = format!("{who} applied a batch of {} edits.", results.len());
+    let stay = done(s, said, before, tx);
+    let mut out = json!({"results": results});
+    // The rows of a batch go to their groups once all of it is there.
+    for (p, since) in s.projects.iter().zip(since) {
+        for t in &p.tables {
+            let rows = moved(p, t, since);
+            if !rows.is_empty() {
+                out["moved_rows"][&t.name] = Json::Object(rows);
+            }
+        }
+    }
+    if let Some(why) = stay {
+        out["rows_stay"] = json!(why);
+    }
+    Ok(out)
 }

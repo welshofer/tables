@@ -209,7 +209,10 @@ pub(super) fn take(s: &mut Canvas, event: &str, answer: mpsc::Sender<Answer>, tx
         EXPORT => export::export(s, &event, tx),
         // AppKit would leave this without an answer, and the script waiting.
         PRINT => Err("Scripts can’t print. Export a PDF file instead.".into()),
-        _ => changes::change(s, &event, tx),
+        _ => {
+            s.hold_rows(tx);
+            changes::change(s, &event, tx)
+        }
     };
     answer.send(result).ok();
     ![GET, COUNT, EXISTS].contains(&event.event.as_str())

@@ -1,9 +1,10 @@
 //! Row and column edits live on the canvas because other tables can refer to them.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project, Table, names};
+use super::{Canvas, Project, Table, categories::Categories, names};
 use crate::engine::{Cell, Pos, Rect, Splice, Value};
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
 
 impl Canvas {
     pub(super) fn structure(&mut self, id: &str) {
@@ -43,7 +44,7 @@ impl Table {
     }
 
     fn sortable(&self, region: Rect) -> impl Iterator<Item = u32> {
-        (region.min.row..=region.max.row).filter(|&r| self.row_visible(r) && !self.is_footer(r))
+        (region.min.row..=region.max.row).filter(|&r| self.row_shown(r) && !self.is_footer(r))
     }
 }
 
@@ -125,8 +126,11 @@ impl Project {
         if count < 0 && hidden.is_some() {
             return Err("Show what is hidden before deleting a range that contains it.");
         }
-        if !cols && count < 0 && (r.min.row..=r.max.row).any(|row| !table.row_visible(row)) {
+        if !cols && count < 0 && (r.min.row..=r.max.row).any(|row| !table.row_shown(row)) {
             return Err("Clear the filter before deleting a range containing hidden rows.");
+        }
+        if !cols && count < 0 && table.folds(r) {
+            return Err("Expand the groups in the selection before deleting its rows.");
         }
         let new_length = i64::from(if cols { table.cols } else { table.rows }) + count;
         if new_length < 1 {
@@ -171,6 +175,16 @@ impl Project {
             true => (Some(r.min.row), self.emptied(r)),
             false => (None, vec![]),
         };
+        // New rows are in the same group as the selected one.
+        let body = table.body();
+        let beside = if id == "row-below" && r.max.row < body.start {
+            body.start
+        } else if id == "row-below" {
+            r.max.row
+        } else {
+            r.min.row
+        };
+        let beside = Some(beside).filter(|row| !cols && count > 0 && body.contains(row));
         // The row or column that takes the place of a deleted one is an ordinary one.
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
@@ -201,7 +215,12 @@ impl Project {
             });
         }
         if !cols && count > 0 {
-            self.go_on(self.active.0, at, count as u32);
+            let count = count as u32;
+            self.go_on(self.active.0, at, count);
+            if let Some(beside) = beside {
+                let beside = beside + if beside >= at { count } else { 0 };
+                self.tables[self.active.0].join_group(at..at + count, beside);
+            }
         }
         let table = &mut self.tables[self.active.0];
         if cols && count > 0 {
@@ -326,6 +345,7 @@ impl Project {
             let heights = std::mem::take(&mut self.tables[target].heights).into_iter();
             let moved = heights.filter_map(|(row, h)| Some((edit.moved(row)?, h)));
             self.tables[target].heights = moved.collect();
+            self.tables[target].carry_groups(|row| edit.moved(row));
         }
         if edit.cols {
             let table = &mut self.tables[target];
@@ -333,6 +353,7 @@ impl Project {
             let sort = std::mem::take(&mut table.sort).into_iter();
             let moved = sort.filter_map(|(col, down)| Some((edit.moved(col)?, down)));
             table.sort = moved.collect();
+            table.categories.moved(|col| edit.moved(col));
             self.splice_pivots(target, edit);
         }
         let Table {
@@ -438,8 +459,24 @@ impl Project {
     }
 
     fn sort_rows(&mut self, col: u32, descending: bool) -> Result<(), &'static str> {
+        let by = [(col, descending)];
+        let i = self.active.0;
+        if self.tables[i].categorized() && self.category_of(i, col).is_some() {
+            return self.sort_groups(i, &by);
+        }
         let region = self.sorted_rows(col)?;
-        self.reorder(region, &[(col, descending)])
+        self.reorder(region, &by)
+    }
+
+    /// Sorts the rows inside their groups. Where a column is also a category, its groups turn.
+    fn sort_groups(&mut self, i: usize, by: &[(u32, bool)]) -> Result<(), &'static str> {
+        let turn = |c: &mut Categories| {
+            for (col, descending) in by {
+                let levels = c.levels.iter_mut().filter(|level| level.col == *col);
+                levels.for_each(|level| level.descending = *descending);
+            }
+        };
+        self.categorize_by(i, turn, by)
     }
 
     /// The cells below the header that a sort of the whole table puts in order.
@@ -460,6 +497,9 @@ impl Project {
             .collect();
         let region = self.all_rows();
         let region = region.ok_or("There are no two rows of data to sort.")?;
+        if self.tables[self.active.0].categorized() {
+            return self.sort_groups(self.active.0, &by);
+        }
         self.reorder(region, &by)
     }
 
@@ -471,25 +511,40 @@ impl Project {
         }
         let table = &self.tables[i];
         table.can_sort(region)?;
-        let sheet = &table.sheet;
-        // Sort on the calculated values before moving any cells. Keep ties
-        // stable and blanks last in either direction.
+        // Sort on the calculated values before moving any cells.
         let visible: Vec<_> = table.sortable(region).collect();
-        let mut order: Vec<_> = visible
-            .iter()
-            .map(|&row| {
-                let values = by.iter().map(|(col, _)| Pos::new(*col, row));
-                (
-                    row,
-                    values
-                        .map(|at| self.results.value(i, at))
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect();
-        order.sort_by(|(_, a), (_, b)| {
+        let mut order = visible.clone();
+        self.sort_by(i, &mut order, by);
+        if table.categorized() {
+            // Only among the rows of its group.
+            order.sort_by_key(|row| table.group_of(*row).map(|group| group.rows.start));
+        }
+        let mapping: BTreeMap<_, _> = order.into_iter().zip(visible).collect();
+        let changes = self.rewritten(i, |input, local| {
+            names::reordered(input, &table.name, local, table.cols, region, &mapping)
+        });
+        let changes = changes.ok_or(
+            "Sorting could separate a formula’s ranges. Select a different range to sort.",
+        )?;
+        if !self.put_rows(i, region, &mapping, changes) {
+            return Err("Sorting would change which rows count as data. Choose a different order.");
+        }
+        self.recalculate();
+        Ok(())
+    }
+
+    /// Puts rows in order by the values of some columns, the first one first. Ties stay as they are,
+    /// and blanks come last in either direction.
+    pub(super) fn sort_by(&self, i: usize, rows: &mut [u32], by: &[(u32, bool)]) {
+        let values = |row: &u32| {
+            let cells = by.iter().map(|(col, _)| Pos::new(*col, *row));
+            let values = cells.map(|at| self.results.value(i, at));
+            (*row, values.collect::<Vec<_>>())
+        };
+        let values: BTreeMap<_, _> = rows.iter().map(values).collect();
+        rows.sort_by(|a, b| {
             let empty = |v: &Value| *v == Value::Empty;
-            let each = by.iter().zip(a.iter().zip(b));
+            let each = by.iter().zip(values[a].iter().zip(&values[b]));
             let each = each.map(|((_, descending), (a, b))| {
                 empty(a).cmp(&empty(b)).then_with(|| match descending {
                     true => b.compare(a),
@@ -498,37 +553,44 @@ impl Project {
             });
             each.fold(Ordering::Equal, Ordering::then)
         });
-        let mapping: BTreeMap<_, _> = visible
-            .iter()
-            .zip(&order)
-            .map(|(to, (from, _))| (*from, *to))
-            .collect();
-        let changes: Option<Vec<_>> = self
-            .tables
-            .iter()
-            .enumerate()
-            .map(|(j, other)| {
-                other.sheet.rewritten_formulas(|input| {
-                    names::reordered(input, &table.name, j == i, table.cols, region, &mapping)
-                })
-            })
-            .collect();
-        let changes = changes.ok_or(
-            "Sorting could separate a formula’s ranges. Select a different range to sort.",
-        )?;
-        let before = sheet.clone();
+    }
+
+    /// The formulas of each table that change when cells of table `i` do, or none if one of them
+    /// can't follow. `rewrite` gets a formula, and whether it is in that table itself.
+    pub(super) fn rewritten(
+        &self,
+        i: usize,
+        rewrite: impl Fn(&str, bool) -> Option<String>,
+    ) -> Option<Vec<HashMap<Pos, String>>> {
+        let tables = self.tables.iter().enumerate();
+        let changes = tables.map(|(j, other)| {
+            let sheet = &other.sheet;
+            sheet.rewritten_formulas(|input| rewrite(input, i == j))
+        });
+        changes.collect()
+    }
+
+    /// Moves the rows of a region to where `mapping` says, with the formulas that follow them. The
+    /// canvas has to be recalculated afterwards. False, and nothing changes, if a row of totals
+    /// would no longer close the table, or another one would.
+    pub(super) fn put_rows(
+        &mut self,
+        i: usize,
+        region: Rect,
+        mapping: &BTreeMap<u32, u32>,
+        changes: Vec<HashMap<Pos, String>>,
+    ) -> bool {
+        let table = &self.tables[i];
+        let before = table.sheet.clone();
         // Nothing of these rows stays behind.
         let rows = Rect::new(
             Pos::new(0, region.min.row),
             Pos::new(table.cols - 1, region.max.row),
         );
-        let whole = sheet.filled(rows).iter().all(|at| region.contains(*at));
+        let whole = before.filled(rows).iter().all(|at| region.contains(*at));
         let heights = table.heights.clone();
         let mut next = table.clone();
-        for (to, (from, _)) in visible.into_iter().zip(order) {
-            if from == to {
-                continue;
-            }
+        for (&from, &to) in mapping.iter().filter(|(from, to)| from != to) {
             // A row that moves as a whole keeps its height.
             if whole {
                 match heights.get(&from) {
@@ -561,8 +623,9 @@ impl Project {
                 next.sheet.put(*at, cell);
             }
         }
-        if table.closing_row() != next.closing_row() {
-            return Err("Sorting would change which rows count as data. Choose a different order.");
+        let closing = table.closing_row();
+        if closing.map(|row| *mapping.get(&row).unwrap_or(&row)) != next.closing_row() {
+            return false;
         }
         let mut moved = mapping
             .iter()
@@ -577,6 +640,7 @@ impl Project {
             self.moves
                 .push((next.id, super::clipboard::CellMove::Sorted(area)));
         }
+        next.carry_groups(|row| Some(*mapping.get(&row).unwrap_or(&row)));
         self.tables[i] = next;
         for (j, changes) in changes.into_iter().enumerate().filter(|(j, _)| *j != i) {
             for (at, input) in changes {
@@ -586,8 +650,7 @@ impl Project {
                 sheet.put(at, cell);
             }
         }
-        self.recalculate();
-        Ok(())
+        true
     }
 }
 

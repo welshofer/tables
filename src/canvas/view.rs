@@ -1,6 +1,8 @@
 use super::overflow::{self, Fit};
 use super::{
-    Canvas, Rename, captions, carrying, charts,
+    Canvas, Rename, captions, carrying,
+    categories::{Part, summary},
+    charts,
     commands::Target,
     controls, files, fill, find, formulas, guides, hidden, inspector,
     layout::{GRID_ZOOM, Zoom},
@@ -699,9 +701,12 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
     }
     if !p.active_visible() {
         return base.child(
-            text("No rows are visible. Clear the filter to edit this table.")
-                .font(font(13.0, 450.0))
-                .color(t.muted),
+            text(match p.tables[p.active.0].has_folded() {
+                true => "No rows are visible. Expand a group to edit this table.",
+                false => "No rows are visible. Clear the filter to edit this table.",
+            })
+            .font(font(13.0, 450.0))
+            .color(t.muted),
         );
     }
     let address = format!(
@@ -1235,10 +1240,22 @@ fn table(
         (s.editing == Some(Place::Cell) && project.active.0 == i).then_some(project.active.1);
     // The formula bar shows its text in the cell, too.
     let busy = (s.editing.is_some() && project.active.0 == i).then_some(project.active.1);
-    let mut bottom = top;
     let mut rows = Vec::new();
-    for (slot, r) in table.visible_rows().enumerate() {
-        let (y, h) = (bottom, table.height(r));
+    let mut summaries = Vec::new();
+    let mut slot = 0;
+    for (part, y, h) in table.parts() {
+        let y = top + y;
+        let r = match part {
+            Part::Row(r) => r,
+            Part::Summary(group, row) => {
+                if visible(0.0, y, width, h) {
+                    summaries.push(summary::Line { group, row, y });
+                }
+                // Each group begins with the same band.
+                slot = 0;
+                continue;
+            }
+        };
         let shown = y + if r == 0 { dy } else { 0.0 };
         if visible(0.0, shown, width, h)
             || editing.is_some_and(|p| p.row == r)
@@ -1246,8 +1263,9 @@ fn table(
         {
             rows.push(Line { slot, r, y, h });
         }
-        bottom += h;
+        slot += 1;
     }
+    let last_row = table.visible_rows().next_back();
     let mut x = GUTTER;
     let mut columns = Vec::new();
     for c in table.visible_cols() {
@@ -1489,9 +1507,16 @@ fn table(
                 heads,
             ));
         }
+        let above = summaries.iter().filter(|line| lines.contains(&line.row));
+        let mut above = above.peekable();
+        let summary = |line| summary::row(s, i, t, line, &columns, cols.clone());
         for (&Line { r, y, h, .. }, cells) in lined().zip(cells) {
+            while let Some(line) = above.next_if(|line| line.y < y) {
+                body = body.child(summary(line));
+            }
             body = body.child(together(format!("table-{i}-line-{r}"), y, h, cells));
         }
+        body = body.children(above.map(summary));
         body = body.children(over);
         if let Some(line) = rows
             .last()
@@ -1528,7 +1553,7 @@ fn table(
                                 .group_opacity(0.0, 1.0),
                         ),
                 );
-                let (edges, last) = ([y, y + h], y + h == bottom);
+                let (edges, last) = ([y, y + h], last_row == Some(r));
                 body = body.children(hidden::marks(t, i, table, false, r, edges, last));
             }
         }
@@ -1570,7 +1595,7 @@ fn table(
         let overlay = |rect: Rect| {
             let x = table.x(rect.min.col);
             let y = table.y(rect.min.row);
-            let h = table.y(rect.max.row + 1) - y;
+            let h = table.bottom(rect.max.row) - y;
             el().absolute(GUTTER + x, top + y)
                 .size(table.x(rect.max.col + 1) - x, h)
                 .inert()
@@ -1696,7 +1721,7 @@ fn table(
             x + if m.cols { by[0] } else { 0.0 },
             y + if m.cols { 0.0 } else { by[1] },
             table.x(r.max.col + 1) - table.x(r.min.col),
-            table.y(r.max.row + 1) - table.y(r.min.row),
+            table.bottom(r.max.row) - table.y(r.min.row),
         ];
         let line = if m.cols {
             [GUTTER + edge - 1.5, TITLE, 3.0, height - TITLE]
@@ -1717,7 +1742,7 @@ fn table(
             );
         }
     }
-    if rows.is_empty() && table.visible_rows().next().is_none() {
+    if rows.is_empty() && last_row.is_none() && table.heads().next().is_none() {
         body = body.child(
             text("No rows match.")
                 .key(format!("table-{i}-empty-filter"))

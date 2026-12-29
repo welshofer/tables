@@ -90,10 +90,11 @@ impl Table {
         new: &[Rect],
     ) -> Result<Merges, &'static str> {
         let rows = block[1].last().map_or(0, |last| last + 1);
-        let parts = self.parts(rows);
+        let parts = self.kinds(rows);
         if !new.iter().all(|area| parts.keep(*area)) {
             return Err(MIXED);
         }
+        self.lets_rows_part(new)?;
         let hit = |area: Rect| places(block, area).is_some();
         let whole = |area| bounds(block).is_some_and(|all| inside(all, area));
         if merges.around(block).any(|area| hit(area) && !whole(area)) {

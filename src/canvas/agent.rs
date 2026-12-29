@@ -154,7 +154,9 @@ fn all_tools() -> Vec<Json> {
             "Read a table's cells. `rows` holds what each cell shows. `inputs` holds what was \
              entered, such as the formula, for cells where that differs. With a header row, \
              headings names the whole table and range_headings names the returned columns. \
-             `merged` lists cells that are one; what they hold is in the first of them.",
+             `merged` lists cells that are one; what they hold is in the first of them. If rows \
+             are grouped, categories has the columns they are grouped by, and the groups with their \
+             rows and summaries. hidden_rows includes those of collapsed groups.",
             true,
             &["table"],
             json!({
@@ -230,7 +232,9 @@ fn all_tools() -> Vec<Json> {
         tool(
             "write_cells",
             "Write a block of cells. Cells beyond the last row or column make the table larger. Returns where it wrote, what the formulas there come \
-             to, and the errors now on the canvas, up to 100 of each and how many more there are.",
+             to, and the errors now on the canvas, up to 100 of each and how many more there are. \
+             If the table has categories, rows go to their groups then. moved_rows says from where \
+             to where, for each row of the table that moved, and rows_stay why some can’t.",
             false,
             &["table", "start", "rows"],
             json!({
@@ -296,6 +300,14 @@ pub(super) fn call(
 ) -> Reply {
     let spec = spec(tool)?;
     s.agents.check(&spec)?;
+    let reads = spec["annotations"]["readOnlyHint"] == true;
+    if client != Some(super::cli::CLIENT) || tool.contains("script") {
+        // An agent hears where rows went, and a script in the app keeps them in place by itself.
+        s.release_rows(false, tx);
+    } else if !reads {
+        // What someone does next in Terminal can be about the same row.
+        s.hold_rows(tx);
+    }
     perform(s, &spec, args, client, tx)
 }
 
@@ -377,6 +389,7 @@ fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &m
             | "edit_columns"
             | "sort_table"
             | "filter_table"
+            | "group_table"
     ) && let Some(table) = args["table"].as_str()
     {
         let (p, i) = find(s, table)?;
@@ -421,6 +434,7 @@ fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &m
         "edit_rows" | "edit_columns" => structural::call(s, tool, from(args)?, &who, tx),
         "sort_table" => organize::sort(s, from(args)?, &who, tx),
         "filter_table" => organize::filter(s, from(args)?, &who, tx),
+        "group_table" => organize::group(s, from(args)?, &who, tx),
         "check_formula" => inspect::check(s, from(args)?),
         "find_cells" => inspect::search(s, from(args)?),
         "describe_functions" => inspect::describe(from(args)?),
@@ -815,6 +829,9 @@ fn read(s: &Canvas, a: Read) -> Reply {
         out["merged"] = merging::merged(t, r);
     }
     hidden(t, r, &mut out);
+    if let Some(categories) = organize::categories(project, i, r) {
+        out["categories"] = categories;
+    }
     if r.max.row < last {
         let rest = Rect::new(
             Pos::new(r.min.col, r.max.row + 1),
@@ -1348,8 +1365,43 @@ fn put(
     }
     let said = said(&s.projects[p].tables[i].name);
     s.projects[p].recalculate();
-    done(s, said, before, tx);
-    report(s, p, i, Some(wrote), &formulas)
+    let since = s.projects[p].shifts.len();
+    let stay = done(s, said, before, tx);
+    let project = &s.projects[p];
+    let follow = |at: &Pos| project.followed(i, *at, since);
+    let formulas: Vec<_> = formulas.iter().map(follow).collect();
+    let now: Vec<_> = (wrote.min.row..=wrote.max.row)
+        .map(|row| follow(&Pos::new(wrote.min.col, row)).row)
+        .collect();
+    let together = now.windows(2).all(|pair| pair[0] + 1 == pair[1]);
+    let place = match together {
+        true => Rect::new(
+            Pos::new(wrote.min.col, now[0]),
+            Pos::new(wrote.max.col, now[now.len() - 1]),
+        ),
+        false => wrote,
+    };
+    let mut out = report(s, p, i, Some(place), &formulas);
+    let moved = moved(project, &project.tables[i], since);
+    if !moved.is_empty() {
+        out["moved_rows"] = Json::Object(moved);
+    }
+    if let Some(why) = stay {
+        out["rows_stay"] = json!(why);
+    }
+    out
+}
+
+/// Which rows of a table went to another place since then, by their numbers, and where they are
+/// now.
+fn moved(p: &Project, t: &Table, since: usize) -> Map<String, Json> {
+    let i = p.tables.iter().position(|other| other.id == t.id);
+    let i = i.expect("a table of this canvas");
+    let now = (0..t.rows).map(|row| (row, p.followed(i, Pos::new(0, row), since).row));
+    let moved = now.filter(|(row, now)| row != now);
+    moved
+        .map(|(row, now)| ((row + 1).to_string(), json!(now + 1)))
+        .collect()
 }
 
 fn enter_block(project: &mut Project, i: usize, wrote: Rect, rows: &Rows, exact: bool) -> Vec<Pos> {
@@ -1478,18 +1530,31 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
     ))
 }
 
-/// Ends what is one step to undo. `before` is what was selected when it began.
-pub(super) fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
+/// Ends what is one step to undo. `before` is what was selected when it began. The answer is why
+/// some rows didn't go to their group, if any had to and couldn't.
+pub(super) fn done(
+    s: &mut Canvas,
+    said: String,
+    before: (usize, Pos),
+    tx: &mut Tx,
+) -> Option<&'static str> {
     if s.agent_staging {
-        return;
+        return None;
     }
     s.changed();
+    // What didn't work a while ago would hide who did this.
+    s.notice = None;
+    // The rows of a script go to their groups once it is done.
+    if !s.history.grouped() {
+        s.regroup(false);
+    }
+    let stay = s.notice;
     s.record();
     s.look_again(s.project().active != before);
-    // What didn't work a while ago would hide who did this.
     s.notice = None;
     s.say(said, tx);
     tx.instant();
+    stay
 }
 
 #[derive(Deserialize)]

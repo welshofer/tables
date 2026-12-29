@@ -25,6 +25,7 @@ pub(super) fn describe(mut tools: Vec<Json>) -> Vec<Json> {
                 name.as_str(),
                 "format_cells"
                     | "merge_cells"
+                    | "group_table"
                     | "change_chart"
                     | "change_text"
                     | "rename_canvas"
@@ -85,28 +86,44 @@ fn schema(name: &str) -> Option<Json> {
             );
             object(&["canvases"], json!({"canvases":array(canvas)}))
         }
-        "read_table" => object(
-            &[
-                "id",
-                "name",
-                "canvas",
-                "size",
-                "used",
-                "header_row",
-                "header_column",
-                "footer_row",
-                "rows",
-            ],
-            json!({"id":id,"name":text,"canvas":text,"size":text,"used":nullable_text,
+        "read_table" => {
+            let sums = json!({"type":"object","additionalProperties":text});
+            let level = object(
+                &["column", "heading", "descending", "summaries"],
+                json!({"column":text,"heading":text,"descending":boolean,"every":text,"summaries":sums}),
+            );
+            let group = object(
+                &["name", "rows", "count", "collapsed", "summaries"],
+                json!({"name":array(text.clone()),"rows":text,"count":integer,"collapsed":boolean,
+                    "summaries":sums}),
+            );
+            let categories = object(
+                &["on", "by", "groups"],
+                json!({"on":boolean,"by":array(level),"groups":array(group),"more_groups":integer}),
+            );
+            object(
+                &[
+                    "id",
+                    "name",
+                    "canvas",
+                    "size",
+                    "used",
+                    "header_row",
+                    "header_column",
+                    "footer_row",
+                    "rows",
+                ],
+                json!({"id":id,"name":text,"canvas":text,"size":text,"used":nullable_text,
                 "header_row":boolean,"header_column":boolean,"footer_row":boolean,"rows":rows,
                 "headings":array(text.clone()),"range":text,"range_headings":array(text.clone()),"more":text,
                 "inputs":{"type":"object","additionalProperties":{"type":"string"}},
                 "styles":{"type":"object","description":"Sparse serialized Style objects, unchanged from the app.",
                     "additionalProperties":{"type":"object"}},
                 "notes":{"type":"object","additionalProperties":{"type":"string"}},
-                "merged":array(text.clone()),
+                "merged":array(text.clone()),"categories":categories,
                 "hidden_rows":array(integer),"hidden_columns":array(text.clone())}),
-        ),
+            )
+        }
         "summarize_table" => object(
             &["id", "name", "rows", "left_out_total_row"],
             json!({"id":id,"name":text,"rows":rows,"left_out_total_row":{"type":["integer","null"]}}),

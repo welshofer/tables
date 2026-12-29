@@ -1,9 +1,10 @@
 //! Table names are a canvas convention. The engine still parses each A1 reference.
 
-use std::{collections::HashSet, ops::Range};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Range;
 
 use super::{Project, Table};
-use crate::engine::parse::{self, Tok};
+use crate::engine::parse::{self, Expr, Tok};
 use crate::engine::refs::{Rect, Reference, Splice};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Cell, Sheet};
@@ -158,7 +159,7 @@ pub(super) fn references(input: &str) -> Vec<ReferenceSpan> {
     out
 }
 
-pub(super) fn local_expression(input: &str, table: &str) -> Option<parse::Expr> {
+pub(super) fn local_expression(input: &str, table: &str) -> Option<Expr> {
     let mut local = input.to_owned();
     for r in references(input).into_iter().rev() {
         if let Some(name) = r.name {
@@ -178,12 +179,107 @@ pub(super) fn reordered(
     local: bool,
     width: u32,
     area: Rect,
-    rows: &std::collections::BTreeMap<u32, u32>,
+    rows: &BTreeMap<u32, u32>,
 ) -> Option<String> {
     let refs = references(input);
+    let ordered = vec![true; refs.len()];
+    let follow = |r: Reference| r.reordered(area, rows);
+    follow_rows(
+        input,
+        refs,
+        &ordered,
+        (table, local, width),
+        (area, rows),
+        follow,
+    )
+}
+
+/// The same for rows that go to their groups. Ranges take in the `free` ones that come between
+/// their rows, and a formula may add up several ranges, also of other tables.
+pub(super) fn regrouped(
+    input: &str,
+    table: &str,
+    local: bool,
+    width: u32,
+    area: Rect,
+    (rows, free): (&BTreeMap<u32, u32>, &BTreeSet<u32>),
+) -> Option<String> {
+    let refs = references(input);
+    let ordered = ordered(input, &refs);
+    let follow = |r: Reference| r.regrouped(area, rows, free);
+    follow_rows(
+        input,
+        refs,
+        &ordered,
+        (table, local, width),
+        (area, rows),
+        follow,
+    )
+}
+
+/// Whether it matters which cell of a reference is beside which, unlike in SUM(B2:B9).
+fn ordered(input: &str, refs: &[ReferenceSpan]) -> Vec<bool> {
+    const ANY_ORDER: [&str; 12] = [
+        "SUM",
+        "AVERAGE",
+        "MIN",
+        "MAX",
+        "COUNT",
+        "COUNTA",
+        "COUNTBLANK",
+        "PRODUCT",
+        "MEDIAN",
+        "STDEV",
+        "VAR",
+        "SUBTOTAL",
+    ];
+    fn visit(expr: &Expr, found: &mut impl FnMut(&Reference)) {
+        match expr {
+            Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => visit(a, found),
+            Expr::Binary(_, a, b) => {
+                visit(a, found);
+                visit(b, found);
+            }
+            Expr::Call(name, args) => {
+                for arg in args {
+                    match arg {
+                        Expr::Ref(r) if ANY_ORDER.contains(&name.as_str()) => found(r),
+                        arg => visit(arg, found),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut ordered = vec![true; refs.len()];
+    if let Ok(expr) = parse::parse(&marked(input, refs)) {
+        visit(&expr, &mut |r| {
+            ordered[r.rect().min.row as usize] = false;
+        });
+    }
+    ordered
+}
+
+/// The formula with a cell of its own for each reference, so that the parser can tell them apart.
+fn marked(input: &str, refs: &[ReferenceSpan]) -> String {
+    let mut marked = input.to_owned();
+    for (i, r) in refs.iter().enumerate().rev() {
+        marked.replace_range(r.span.clone(), &format!("A{}", i + 1));
+    }
+    marked.strip_prefix('=').unwrap_or(&marked).to_owned()
+}
+
+fn follow_rows(
+    input: &str,
+    refs: Vec<ReferenceSpan>,
+    ordered: &[bool],
+    (table, local, width): (&str, bool, u32),
+    (area, rows): (Rect, &BTreeMap<u32, u32>),
+    follow: impl Fn(Reference) -> Option<Reference>,
+) -> Option<String> {
     let (mut inside, mut outside) = (false, false);
     let mut out = input.to_owned();
-    for r in refs.into_iter().rev() {
+    for (r, &ordered) in refs.into_iter().zip(ordered).rev() {
         if r.name.as_ref().map_or(local, |name| same(name, table)) {
             let mut bounded = r.reference;
             if bounded.start.col.is_none() {
@@ -198,7 +294,7 @@ pub(super) fn reordered(
                 });
             }
             let span = bounded.rect();
-            if span.rows() > 1 {
+            if ordered && span.rows() > 1 {
                 if rows
                     .range(span.min.row..=span.max.row)
                     .any(|(from, to)| from != to)
@@ -209,7 +305,7 @@ pub(super) fn reordered(
                     outside = true;
                 }
             }
-            let mut next = bounded.reordered(area, rows)?;
+            let mut next = follow(bounded)?;
             next.start.col = r.reference.start.col;
             if let (Some(end), Some(old)) = (&mut next.end, r.reference.end) {
                 end.col = old.col;
@@ -217,7 +313,7 @@ pub(super) fn reordered(
             if next != r.reference {
                 out.replace_range(r.cell_start..r.span.end, &next.to_string());
             }
-        } else if r.reference.rect().rows() > 1 {
+        } else if ordered && r.reference.rect().rows() > 1 {
             outside = true;
         }
     }
@@ -244,11 +340,7 @@ pub(super) fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Ref
 /// Keep each reference identifiable while the parser decides whether its value is read.
 pub(super) fn value_references(input: &str) -> Vec<ReferenceSpan> {
     let refs = references(input);
-    let mut marked = input.to_owned();
-    for (i, r) in refs.iter().enumerate().rev() {
-        marked.replace_range(r.span.clone(), &format!("A{}", i + 1));
-    }
-    let Ok(expr) = parse::parse(marked.strip_prefix('=').unwrap_or(&marked)) else {
+    let Ok(expr) = parse::parse(&marked(input, &refs)) else {
         return refs;
     };
     let mut read = HashSet::new();

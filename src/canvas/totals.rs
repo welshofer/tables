@@ -1,7 +1,7 @@
 //! Totals are ordinary formulas, entered together without replacing data.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Canvas, Project};
+use super::{Canvas, Project, Table};
 use crate::engine::parse::Expr;
 use crate::engine::{Format, Pos, Rect, Value};
 use rune::{LiveRegion, Tx};
@@ -11,6 +11,16 @@ const NO_NUMBERS: &str =
 const NO_ROOM: &str = "There’s no room for an empty total cell in this table.";
 const FOOTER_FULL: &str =
     "This cell already has something in it. Clear it or choose another column.";
+
+impl Table {
+    /// Whether a cell can be seen, or could be if no group was collapsed. Totals don't change then.
+    fn counts(&self, at: Pos) -> bool {
+        let area = self.area(at);
+        at == area.min
+            && (area.min.col..=area.max.col).any(|col| self.col_visible(col))
+            && (area.min.row..=area.max.row).any(|row| self.row_shown(row))
+    }
+}
 
 impl Project {
     fn subtotal(&self, at: Pos) -> bool {
@@ -95,7 +105,7 @@ impl Project {
     fn total_number(&self, at: Pos, closed: Option<u32>) -> bool {
         let (i, _) = self.active;
         let t = &self.tables[i];
-        t.visible(at)
+        t.counts(at)
             && !(t.sheet.header && at.row == 0)
             && !(t.header_col && at.col == 0)
             && !t.is_footer(at.row)
@@ -122,7 +132,8 @@ impl Project {
             } else if t.filter.is_some() {
                 Pos::new(cursor.col, cursor.row.saturating_sub(1))
             } else {
-                Pos::new(cursor.col, t.next_row(cursor.row, -1))
+                let above = (0..cursor.row).rev().find(|&row| t.row_shown(row));
+                Pos::new(cursor.col, above.unwrap_or(cursor.row))
             };
             if prior == cursor {
                 break;
@@ -139,7 +150,7 @@ impl Project {
             }
             if !across
                 && t.filter.is_some()
-                && !t.row_visible(prior.row)
+                && !t.row_shown(prior.row)
                 && !(t.sheet.header && prior.row == 0)
             {
                 first = prior;
@@ -174,7 +185,7 @@ impl Project {
         let r = self.structure_range();
         let closed = t.total_row(&self.results, i);
         let empty = r.iter().all(|at| {
-            !t.visible(at)
+            !t.counts(at)
                 || self.total_empty(at)
                 || (closed == Some(at.row)
                     && (self.repeatable_total(at)
@@ -322,7 +333,7 @@ impl Project {
         let mut runs: Vec<Rect> = Vec::new();
         for at in source
             .iter()
-            .filter(|&at| t.visible(t.holder(at)))
+            .filter(|&at| t.counts(t.holder(at)))
             .filter(|at| closed != Some(at.row) && !(t.header_col && at.col == 0))
         {
             match runs.last_mut() {
@@ -469,6 +480,10 @@ impl Canvas {
             }))
         .then_some(last);
         let partial = targets.len() > 1 && p.far.is_none();
+        if p.tables[i].categorized() {
+            // Below it no group could go on. Where it can't be the footer, it is a total anyway.
+            _ = p.close_total(i);
+        }
         let at = p.active.1;
         self.keep_in_view(i, at);
         self.changed();

@@ -195,7 +195,7 @@ impl Project {
 
     pub(super) fn table_text(&self, i: usize, separator: char) -> String {
         let t = &self.tables[i];
-        let rows = t.visible_rows().map(|r| {
+        let rows = t.shown_rows().map(|r| {
             t.visible_cols()
                 .map(|c| self.shown_at(i, Pos::new(c, r)))
                 .collect()

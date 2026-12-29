@@ -22,6 +22,8 @@ pub(super) struct Find {
     hits: Option<(String, Vec<Hit>)>,
     /// Looking for the same words again goes on from the current cell instead of staying on it.
     last: Option<String>,
+    /// The cells where Replace was. It leaves them alone should their new text have the words, too.
+    done: Vec<Hit>,
 }
 
 impl Default for Find {
@@ -33,11 +35,27 @@ impl Default for Find {
             replacement: TextEdit::new(""),
             hits: None,
             last: None,
+            done: vec![],
         }
     }
 }
 
 impl Find {
+    /// Knows the cells again where Replace was after rows went to other places.
+    pub(super) fn follow(&mut self, to: impl Fn(usize, Pos) -> Pos) {
+        for (table, at) in &mut self.done {
+            *at = to(*table, *at);
+        }
+    }
+
+    /// The cells that Replace has yet to come to.
+    fn left(&self) -> Vec<Hit> {
+        let hits = self.hits.iter().flat_map(|(_, hits)| hits);
+        hits.filter(|hit| !self.done.contains(hit))
+            .copied()
+            .collect()
+    }
+
     /// Whether to mark a cell while the bar is open.
     pub(super) fn marks(&self, table: usize, at: Pos) -> bool {
         let hits = self
@@ -91,6 +109,7 @@ impl Canvas {
         self.find.replacing = replacing;
         self.find.hits = None;
         self.find.last = None;
+        self.find.done.clear();
         // A field that was in use when the bar closed would take the words back.
         self.find.replacement.focused = false;
         tx.focus("find-query", false);
@@ -107,8 +126,14 @@ impl Canvas {
     /// After something else than the bar has changed the tables, and maybe the selection. Then
     /// what is selected isn't what was found.
     pub(super) fn look_again(&mut self, moved: bool) {
-        self.find.hits = None;
         self.find.last.take_if(|_| moved);
+        self.find.done.clear();
+        self.look_anew();
+    }
+
+    /// The same after rows went to other places, and the selection with them.
+    pub(super) fn look_anew(&mut self) {
+        self.find.hits = None;
         if self.find.visible {
             self.look();
         }
@@ -137,22 +162,25 @@ impl Canvas {
     }
 
     pub(super) fn find_next(&mut self, back: bool, tx: &mut Tx) {
-        self.find_from(self.project().active, back, tx);
-    }
-
-    fn find_from(&mut self, from: Hit, back: bool, tx: &mut Tx) {
         if self.find.query.text.is_empty() {
             return self.show_find(self.find.replacing, tx);
         }
         self.look();
+        let hits = self.find.hits.as_ref().map(|(_, hits)| hits.clone());
+        let hits = hits.unwrap_or_default();
+        if hits.is_empty() && !self.find.visible {
+            let words = &self.find.query.text;
+            self.say(format!("“{words}” isn’t in any table on this canvas."), tx);
+        }
+        self.find_from(self.project().active, &hits, back, tx);
+    }
+
+    /// Goes from a cell to the next of these.
+    fn find_from(&mut self, from: Hit, hits: &[Hit], back: bool, tx: &mut Tx) {
         let words = self.find.query.text.clone();
         let again = self.find.last.as_ref() == Some(&words);
-        let hits = self.find.hits.as_ref().map_or(&[][..], |(_, hits)| hits);
         let n = hits.len();
         if n == 0 {
-            if !self.find.visible {
-                self.say(format!("“{words}” isn’t in any table on this canvas."), tx);
-            }
             return;
         }
         let i = match hits.binary_search_by_key(&place(&from), place) {
@@ -192,29 +220,37 @@ impl Canvas {
 
     /// Replaces the words in the current cell and goes on to the next.
     fn replace_one(&mut self, tx: &mut Tx) {
+        if self.find.query.text.is_empty() {
+            return self.show_find(self.find.replacing, tx);
+        }
         self.notice = None;
         self.look();
         let here = self.project().active;
-        let hits = self.find.hits.as_ref().map_or(&[][..], |(_, hits)| hits);
-        let on = hits.contains(&here) && self.find.last.as_ref() == Some(&self.find.query.text);
-        if on {
+        if self.find.last.as_ref() != Some(&self.find.query.text) {
+            self.find.done.clear();
+        } else if self.find.left().contains(&here) {
             match self.replacement(here) {
                 Some(cell) => self.replace(vec![(here, cell)]),
                 None => _ = self.is_fixed(tx),
             }
         }
+        self.look();
+        let left = self.find.left();
+        if left.is_empty() && !self.find.done.is_empty() {
+            self.say("Every match has been replaced.".into(), tx);
+        }
         // A filter may have hidden the cell and moved the selection.
-        self.find_from(here, false, tx);
+        self.find_from(here, &left, false, tx);
     }
 
     fn replace_all(&mut self, tx: &mut Tx) {
         self.notice = None;
         self.look();
-        let hits = self.find.hits.as_ref();
-        let Some((_, hits)) = hits.filter(|(_, hits)| !hits.is_empty()).cloned() else {
+        let hits = self.find.left();
+        if hits.is_empty() {
             // The bar says that there are no matches.
             return;
-        };
+        }
         let cells = hits
             .iter()
             .filter_map(|&hit| Some((hit, self.replacement(hit)?)));
@@ -236,6 +272,7 @@ impl Canvas {
         if cells.is_empty() {
             return;
         }
+        self.find.done.extend(cells.iter().map(|(hit, _)| *hit));
         let p = self.project_mut();
         for ((table, at), cell) in cells {
             p.tables[table].sheet.put(at, cell);

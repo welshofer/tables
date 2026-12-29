@@ -170,6 +170,8 @@
             return data.rows.slice(data.header_row ? 1 : 0, data.footer_row ? -1 : undefined)
                 .map(row => Object.fromEntries(keys.map((key, i) => [key, row[i] ?? null])));
         }
+        // What its rows are grouped by, and the groups with their rows and summaries, or null.
+        get categories() { return tool("read_table", {table: this.id, all: true}).categories ?? null; }
         add(rows) {
             if (!Array.isArray(rows)) {
                 if (!rows || typeof rows !== "object") throw new Error("Give a row by its headings, or a list of rows.");

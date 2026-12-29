@@ -257,6 +257,9 @@ impl Project {
         for (col, _) in target.filter.iter().flat_map(|filter| filter.columns()) {
             cols = cols.max(col + 1);
         }
+        for level in &target.categories.levels {
+            cols = cols.max(level.col + 1);
+        }
         for chart in self.charts.iter().filter(|c| c.table == i && !c.unlinked) {
             cols = cols.max(chart.range.max.col + 1);
             if let Some(col) = chart.pivot_labels.as_ref().and_then(|c| c.iter().max()) {
@@ -328,11 +331,16 @@ impl Canvas {
     }
 
     pub(super) fn keep_box(&self, i: usize, pos: Pos, size: [f32; 2]) {
+        let (at, covered) = self.cell_place(i, pos);
+        self.keep_place(at, covered, size);
+    }
+
+    /// Pans just enough to show what is there in the window, clear of what covers its edges.
+    fn keep_place(&self, at: [f32; 2], covered: [f32; 2], size: [f32; 2]) {
         let p = self.project();
         if p.zoom < GRID_ZOOM {
             return;
         }
-        let (at, covered) = self.cell_place(i, pos);
         let room = self.world_viewport();
         let mut pan = p.pan.get();
         for axis in 0..2 {
@@ -345,6 +353,29 @@ impl Canvas {
         if pan != p.pan.get() {
             p.pan_to(pan);
         }
+    }
+
+    /// The same for the summary row of a group.
+    pub(super) fn keep_summary_in_view(&self, i: usize, n: usize) {
+        let t = &self.project().tables[i];
+        let Some(row) = t
+            .heads()
+            .find(|(_, other, _)| *other == n)
+            .map(|(row, ..)| row)
+        else {
+            return;
+        };
+        let below = t
+            .heads()
+            .filter(|(first, other, _)| *first == row && *other >= n);
+        let ([x, y], [_, top]) = self.cell_place(i, Pos::new(t.first_col(), row));
+        let y = y - below.count() as f32 * CELL_H;
+        // A frozen column stays where it is.
+        let (x, width) = match t.freeze_col {
+            true => (self.world_viewport()[0] / 2.0, 0.0),
+            false => (x, t.width(t.first_col())),
+        };
+        self.keep_place([x, y], [0.0, top], [width, CELL_H]);
     }
 
     pub(super) fn reveal_cell(&self, i: usize, pos: Pos) {
@@ -708,7 +739,7 @@ impl Canvas {
             let t = &p.tables[i];
             self.put_away = (hidden.collect(), p.active, Some(t.clone()));
             d.data = t.x(t.cols);
-            d.data_xy = [0.0, (0..t.rows).map(|r| t.height(r)).sum()];
+            d.data_xy = [0.0, (0..t.rows).map(|r| t.span(r)).sum()];
             let (cols, rows) = self.project().minimum_size(i);
             d.data_rect = [t.cols as f32, t.rows as f32, cols as f32, rows as f32];
             tx.instant();
@@ -805,6 +836,10 @@ impl Canvas {
             p.results.again(&p.tables);
             p.refresh_filters();
             p.fit_rows();
+            if let Some(source) = self.put_away.2.as_ref().filter(|_| footer) {
+                // The footer still stands among the rows, and is no group of its own.
+                p.tables[i].sections = source.sections.clone();
+            }
         } else if d.phase != Phase::Up {
             tx.live_only();
         }

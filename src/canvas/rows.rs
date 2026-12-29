@@ -1,5 +1,6 @@
 //! Row geometry in table-local points, starting just below the column letters. A row is as high as
-//! someone made it, or else as its wrapped text needs. Hidden rows take no room.
+//! someone made it, or else as its wrapped text needs. Hidden rows take no room, and the summary
+//! rows of categories take room above the first row of their group.
 
 use super::view::CELL_H;
 use super::{Canvas, Project, Table, layout::pulled};
@@ -73,16 +74,33 @@ impl Table {
         let unusual = self.heights.keys().chain(fitted).copied();
         let unusual = unusual.filter(|&r| r < row && self.row_visible(r));
         let more: f32 = unusual.map(|r| self.height(r) - CELL_H).sum();
-        self.row_slot(row) as f32 * CELL_H + more
+        self.row_slot(row) as f32 * CELL_H + self.summaries(row) + more
+    }
+
+    /// The bottom of a row, or where it would be if it can't be seen. The next row is further down
+    /// if a group begins with it.
+    pub(super) fn bottom(&self, row: u32) -> f32 {
+        let height = match self.row_visible(row) {
+            true => self.height(row),
+            false => 0.0,
+        };
+        self.y(row) + height
     }
 
     /// The row at this height, or the nearest one.
     pub(super) fn row_at(&self, y: f32) -> u32 {
-        let mut bottom = 0.0;
-        let mut last = 0;
+        let (mut last, mut bottom, mut before) = (0, f32::NEG_INFINITY, 0.0);
+        let mut rows = 0.0;
         for row in self.visible_rows() {
-            bottom += self.height(row);
-            last = row;
+            let summaries = self.summaries(row);
+            let top = rows + summaries;
+            // Each half of a summary row belongs to the row next to it.
+            if summaries > before && y < (bottom + top) / 2.0 {
+                break;
+            }
+            (last, before) = (row, summaries);
+            rows += self.height(row);
+            bottom = rows + summaries;
             if y < bottom {
                 break;
             }
@@ -90,11 +108,23 @@ impl Table {
         last
     }
 
+    /// How much a row adds to the height of the table, with the summary rows it comes with.
+    pub(super) fn span(&self, row: u32) -> f32 {
+        let above = row
+            .checked_sub(1)
+            .map_or(0.0, |above| self.summaries(above));
+        let new = match row == self.rows {
+            true => self.blank_summaries(),
+            false => 0.0,
+        };
+        self.height(row) + self.summaries(row) - above + new
+    }
+
     // The corner handle snaps to the nearest row line, also of rows that a filter hides.
     pub(super) fn rows_for_height(&self, height: f32, limit: u32) -> u32 {
-        let mut bottom = self.height(0);
+        let mut bottom = self.span(0);
         for row in 1..limit {
-            let more = self.height(row);
+            let more = self.span(row);
             if height < bottom + more / 2.0 {
                 return row;
             }
@@ -165,13 +195,21 @@ impl Canvas {
         if d.phase == Phase::Down {
             self.deselect_chart(tx);
             self.end_rename(true);
+            let since = self.project().shifts.len();
             self.finish(true, tx);
             self.raise(i);
+            if self.project().shifts.len() > since {
+                // Another row is under the pointer now.
+                return tx.instant();
+            }
             self.resizing = Some(i);
             let table = &self.project().tables[i];
             d.data = table.height(row);
             d.data_rect[0] = f32::from(u8::from(table.heights.contains_key(&row)));
             tx.instant();
+            return;
+        }
+        if self.resizing != Some(i) {
             return;
         }
         let height = match pulled(d, d.dy) {

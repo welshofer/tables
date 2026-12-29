@@ -350,6 +350,8 @@ impl Writer<'_> {
             append!(out => "<col min=\"{col}\" max=\"{col}\" width=\"{width}\" customWidth=\"1\" hidden=\"{hidden}\"/>");
         }
         out += "</cols><sheetData>";
+        // Rows of collapsed groups are there like the others.
+        let mut slot = 0;
         for r in 0..t.rows {
             let row = r + 1;
             let height = t.heights.get(&r).or(t.fitted.get(&r)).copied().unwrap_or(h);
@@ -358,12 +360,12 @@ impl Writer<'_> {
                     "Excel supports row heights up to 409 points. Make these rows shorter.",
                 );
             }
-            let slot = t.row_slot(r);
-            let hidden = u8::from(!t.row_visible(r));
+            let hidden = u8::from(!t.row_shown(r));
             append!(out => "<row r=\"{row}\" ht=\"{height}\" customHeight=\"1\" hidden=\"{hidden}\">");
             for c in 0..t.cols {
                 out += &self.cell(i, Pos::new(c, r), slot)?;
             }
+            slot += u32::from(t.row_shown(r));
             out += "</row>";
         }
         out += "</sheetData>";

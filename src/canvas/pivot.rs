@@ -112,7 +112,7 @@ impl Every {
         Self::Hour,
     ];
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Unique => "Unique Dates",
             Self::Day => "Day",
@@ -146,7 +146,7 @@ impl Every {
         })
     }
 
-    fn label(self, key: &Key) -> Option<String> {
+    pub(super) fn label(self, key: &Key) -> Option<String> {
         if self == Self::Hour
             && let Key(Value::Text(hour), true) = key
         {
@@ -292,10 +292,10 @@ impl How {
 
 /// Text ignores case, blanks come last, and the flag separates grouped numbers.
 #[derive(Clone, Debug)]
-struct Key(Value, bool);
+pub(super) struct Key(Value, bool);
 
 impl Key {
-    fn new(value: Value) -> Self {
+    pub(super) fn new(value: Value) -> Self {
         let value = match value {
             // 0.1 + 0.2 is 0.3, but whole numbers are exact, like those of an account.
             Value::Num(n) if n.fract() != 0.0 => {
@@ -306,6 +306,21 @@ impl Key {
             value => value,
         };
         Self(value, false)
+    }
+
+    pub(super) fn is_blank(&self) -> bool {
+        self.0 == Value::Empty
+    }
+
+    /// Tells it from other ones in a file.
+    pub(super) fn id(&self) -> String {
+        match &self.0 {
+            Value::Num(n) => format!("n{n}"),
+            Value::Text(text) => format!("t{text}"),
+            Value::Bool(on) => format!("b{on}"),
+            Value::Err(e) => format!("e{}", e.text()),
+            Value::Empty | Value::Spark(_) => String::new(),
+        }
     }
 
     /// Numbers, then text, then the rest, as in a sorted column.
@@ -349,7 +364,7 @@ impl Eq for Key {}
 
 /// The values of one group, for all ways to summarize them.
 #[derive(Clone, Default, Debug, PartialEq)]
-struct Tally {
+pub(super) struct Tally {
     all: u32,
     numbers: u32,
     sum: f64,
@@ -421,7 +436,7 @@ impl Tally {
         self.unique.extend(other.unique.iter().cloned());
     }
 
-    fn add(&mut self, value: &Value, how: How) {
+    pub(super) fn add(&mut self, value: &Value, how: How) {
         self.cached.take();
         match value {
             Value::Empty => return,
@@ -462,7 +477,7 @@ impl Tally {
         self.all += 1;
     }
 
-    fn result(&self, how: How) -> Value {
+    pub(super) fn result(&self, how: How) -> Value {
         self.cached.get_or_init(|| self.calculate(how)).clone()
     }
 
@@ -798,7 +813,7 @@ pub(super) struct Source<'a> {
 }
 
 impl Source<'_> {
-    fn value(&self, col: u32, row: u32) -> Value {
+    pub(super) fn value(&self, col: u32, row: u32) -> Value {
         match self.results.value(self.i, Pos::new(col, row)) {
             Value::Text(text) if text.trim().is_empty() => Value::Empty,
             Value::Spark(_) => Value::Empty,
@@ -837,7 +852,7 @@ impl Source<'_> {
     }
 
     /// How the numbers of a column show: as the first one does.
-    fn numbers(&self, col: u32) -> Style {
+    pub(super) fn numbers(&self, col: u32) -> Style {
         let mut rows = self.rows();
         let first = rows.find(|row| matches!(self.value(col, *row), Value::Num(_)));
         first.map_or_else(Style::default, |row| self.look(Pos::new(col, row)))
@@ -858,7 +873,7 @@ impl Source<'_> {
         }
     }
 
-    fn dates(&self, col: u32) -> impl Iterator<Item = f64> + '_ {
+    pub(super) fn dates(&self, col: u32) -> impl Iterator<Item = f64> + '_ {
         self.rows()
             .filter_map(move |row| match self.value(col, row) {
                 Value::Num(n)
@@ -871,7 +886,7 @@ impl Source<'_> {
             })
     }
 
-    fn usual(&self, col: u32) -> Every {
+    pub(super) fn usual(&self, col: u32) -> Every {
         let mut dates = self.dates(col);
         let Some(first) = dates.next() else {
             return Every::Unique;
@@ -911,20 +926,24 @@ impl Source<'_> {
     }
 
     fn key(&self, g: Group, row: u32) -> Key {
-        let value = self.value(g.col, row);
-        let clock = self.clock_kind(g.col, row);
-        if g.every == Every::Hour
+        self.key_every(g.col, g.every, row)
+    }
+
+    pub(super) fn key_every(&self, col: u32, every: Every, row: u32) -> Key {
+        let value = self.value(col, row);
+        let clock = self.clock_kind(col, row);
+        if every == Every::Hour
             && clock == 1
             && let Value::Num(n) = value
-            && let Some(hour) = g.every.bucket(n.rem_euclid(1.0))
+            && let Some(hour) = every.bucket(n.rem_euclid(1.0))
         {
             return Key(Value::text(format!("{hour:02.0}")), true);
         }
         if let Value::Num(n) = value
-            && (matches!(g.every, Every::Range(_))
+            && (matches!(every, Every::Range(_))
                 || clock == 0
-                    && self.results.format(self.i, Pos::new(g.col, row)).kind() == Format::Date)
-            && let Some(n) = g.every.bucket(n)
+                    && self.results.format(self.i, Pos::new(col, row)).kind() == Format::Date)
+            && let Some(n) = every.bucket(n)
         {
             return Key(Value::Num(n + 0.0), true);
         }
@@ -1918,6 +1937,7 @@ impl Project {
         let t = &mut self.tables[i];
         // Rows come and go, so what someone did to one would soon be about another.
         (t.filter, t.sort) = (None, vec![]);
+        t.categories = Default::default();
         t.heights.retain(|row, _| *row < t.rows);
         let t = &self.tables[i];
         let new = t.groups();

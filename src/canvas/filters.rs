@@ -170,6 +170,11 @@ impl Filter {
 
 impl Table {
     pub(super) fn row_visible(&self, row: u32) -> bool {
+        self.row_shown(row) && !self.folded(row)
+    }
+
+    /// Whether a row shows as soon as no group around it is collapsed.
+    pub(super) fn row_shown(&self, row: u32) -> bool {
         row < self.rows
             && !self.hidden_rows.contains(&row)
             && !self
@@ -189,12 +194,17 @@ impl Table {
         (0..self.rows).filter(|&r| self.row_visible(r))
     }
 
+    /// The same with those of collapsed groups, for what is about the whole table.
+    pub(super) fn shown_rows(&self) -> impl DoubleEndedIterator<Item = u32> {
+        (0..self.rows).filter(|&r| self.row_shown(r))
+    }
+
     pub(super) fn first_row(&self) -> u32 {
         self.visible_rows().next().unwrap_or(0)
     }
 
     pub(super) fn row_slot(&self, row: u32) -> u32 {
-        if self.filter.is_none() && self.hidden_rows.is_empty() {
+        if self.filter.is_none() && self.hidden_rows.is_empty() && !self.has_folded() {
             return row;
         }
         self.visible_rows().take_while(|&r| r < row).count() as u32
@@ -303,6 +313,7 @@ impl Project {
     }
 
     pub(super) fn refresh_filters(&mut self) {
+        let columns = self.whole_columns();
         for _ in 0..=self.tables.len() {
             self.following(Self::filter_pass);
             if !self.results.ready() || self.results.rows_match(&self.tables) {
@@ -310,11 +321,12 @@ impl Project {
             }
             self.results.again(&self.tables);
         }
+        self.refresh_sections();
+        self.select_visible(columns);
     }
 
     fn filter_pass(&mut self) {
         self.decimal_cache.set(None);
-        let columns = self.whole_columns();
         for (i, t) in self.tables.iter_mut().enumerate() {
             t.keep_some();
             let cols = t.cols;
@@ -362,11 +374,15 @@ impl Project {
                 filter.hidden.push(!kept && !keep);
             }
             drop(criteria);
-            if t.visible_rows().next().is_none() {
+            if t.shown_rows().next().is_none() {
                 // The header is always there, unless it was all that someone hid.
                 t.hidden_rows.clear();
             }
         }
+    }
+
+    /// Takes the selection to cells that can be seen.
+    pub(super) fn select_visible(&mut self, columns: bool) {
         let t = &self.tables[self.active.0];
         // One of the cells of a merged one may be hidden while others aren't.
         let at = t.holder(self.active.1);
@@ -375,12 +391,25 @@ impl Project {
             self.active.1.col = t.first_col();
             self.far = None;
         }
-        if t.filter.is_none() && t.hidden_rows.is_empty() {
+        if t.filter.is_none() && t.hidden_rows.is_empty() && !t.has_folded() {
             return;
         }
+        let row = self.active.1.row.min(t.rows - 1);
         if columns {
             self.active.1.row = t.first_row();
-        } else if !t.row_visible(self.active.1.row.min(t.rows - 1)) && !shows {
+        } else if t.row_shown(row) && t.folded(row) {
+            if t.sections.opens() && !t.locked {
+                // It takes the selection along to its group.
+                return;
+            }
+            // Next to the group it was in.
+            let above = t.next_row(row, -1);
+            self.active.1.row = match t.row_visible(above) {
+                true => above,
+                false => t.next_row(row, 1),
+            };
+            self.far = None;
+        } else if !t.row_visible(row) && !shows {
             self.active.1.row = t.first_row();
             self.far = None;
         } else if self.far.is_some_and(|p| !t.row_visible(p.row)) {

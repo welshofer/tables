@@ -38,6 +38,14 @@ impl Table {
     }
 }
 
+/// Where rows or columns go.
+#[derive(Clone, Copy)]
+pub(super) struct Place {
+    at: u32,
+    /// The one they are dropped on. Rows join its group.
+    beside: u32,
+}
+
 pub(super) struct Heading {
     pub(super) table: usize,
     pub(super) cols: bool,
@@ -59,7 +67,7 @@ impl Heading {
         (self.table, self.cols, self.heading) == (i, cols, n)
     }
 
-    pub(super) fn position(&self, t: &Table, pan: [f32; 2]) -> Option<(u32, f32, [f32; 2])> {
+    pub(super) fn position(&self, t: &Table, pan: [f32; 2]) -> Option<(Place, f32, [f32; 2])> {
         let (low, high) = body(t, self.cols);
         if low >= high {
             return None;
@@ -82,7 +90,12 @@ impl Heading {
         let (edge, size) = t.axis_at(self.cols, n);
         let edge = edge + if n == 0 { shift } else { 0.0 };
         let at = (n + u32::from(point >= edge + size / 2.0)).clamp(low, high);
-        let line = t.axis_at(self.cols, at).0;
+        let beside = n.clamp(low, high - 1);
+        // Below a row, not below the summary row of the next group.
+        let line = match at > beside && !self.cols {
+            true => t.bottom(at - 1),
+            false => t.axis_at(self.cols, at).0,
+        };
         let line = if frozen {
             if at == 0 {
                 shift
@@ -92,7 +105,7 @@ impl Heading {
         } else {
             line
         };
-        Some((at, line, by))
+        Some((Place { at, beside }, line, by))
     }
 }
 
@@ -208,11 +221,14 @@ impl Project {
         if low >= high || first < low || last >= high {
             return Err("Header rows, header columns, and footer rows stay in place.");
         }
+        if !cols && t.folds(r) {
+            return Err("Expand the groups in the selection before moving its rows.");
+        }
         r.min.col = if cols { r.min.col } else { 0 };
         Ok(r)
     }
 
-    pub(super) fn move_destination(&self, id: &str) -> Result<(bool, u32), &'static str> {
+    pub(super) fn move_destination(&self, id: &str) -> Result<(bool, Place), &'static str> {
         let cols = id.starts_with("move-cols-");
         let (r, t) = (self.moving_range(cols)?, &self.tables[self.active.0]);
         let forward = id.ends_with("right") || id.ends_with("down");
@@ -227,7 +243,13 @@ impl Project {
         if next < low || next >= high || next == from {
             return Err("The selection is already at the edge of the table’s body.");
         }
-        Ok((cols, next + u32::from(forward)))
+        // On its way into another group a row only passes the summary row.
+        let enters = !cols && !t.same_group(from, next);
+        let place = Place {
+            at: next + u32::from(forward != enters),
+            beside: next,
+        };
+        Ok((cols, place))
     }
 
     fn keeps_move_results(&self, source: usize, order: &Order) -> bool {
@@ -284,14 +306,23 @@ impl Project {
         })
     }
 
-    fn move_to(&mut self, cols: bool, at: u32) -> Result<bool, &'static str> {
+    fn move_to(&mut self, cols: bool, to: Place) -> Result<bool, &'static str> {
         let (i, r) = (self.active.0, self.moving_range(cols)?);
         let t = &self.tables[i];
         let (first, last) = span(r, cols);
         let (low, high) = body(t, cols);
-        let at = at.clamp(low, high);
+        let at = to.at.clamp(low, high);
+        let joins = match cols {
+            true => vec![],
+            false => t.joining(first..last + 1, to.beside)?,
+        };
         if (first..=last + 1).contains(&at) {
-            return Ok(false);
+            let joined = !joins.is_empty();
+            if joined {
+                self.tables[i].put_cells(joins);
+                self.recalculate();
+            }
+            return Ok(joined);
         }
         let count = last - first + 1;
         let to = if at > last { at - count } else { at };
@@ -319,6 +350,7 @@ impl Project {
         }
         let (t, headed) = (&self.tables[i], self.by_heading());
         let (name, id) = (t.name.clone(), t.id);
+        self.tables[i].put_cells(joins);
         self.tables[i].sheet.reorder(cols, |n| order.axis(n));
         for (owner, t) in self.tables.iter_mut().enumerate() {
             let local = owner == i;
@@ -349,9 +381,11 @@ impl Project {
             for (col, _) in &mut t.sort {
                 *col = order.axis(*col);
             }
+            t.categories.moved(|col| Some(order.axis(col)));
         } else {
             let heights = t.heights.iter().map(|(&n, &h)| (order.axis(n), h));
             t.heights = heights.collect();
+            t.carry_groups(|n| Some(order.axis(n)));
         }
         for rule in &mut t.rules {
             let [a, b, c, d] = rule.area;
@@ -384,7 +418,7 @@ impl Project {
         let r = order.rect(r);
         let anchor = Pos::new(
             (r.min.col..=r.max.col).find(|&c| t.col_visible(c)).unwrap(),
-            (r.min.row..=r.max.row).find(|&r| t.row_visible(r)).unwrap(),
+            (r.min.row..=r.max.row).find(|&r| t.row_shown(r)).unwrap(),
         );
         (self.active, self.far) = ((i, anchor), Some(r.max));
         self.keep_heading(headed);
@@ -487,20 +521,28 @@ impl Canvas {
         }
     }
 
-    fn move_heading(&mut self, cols: bool, at: u32, tx: &mut Tx) {
+    fn move_heading(&mut self, cols: bool, to: Place, tx: &mut Tx) {
         self.record();
         let (first, last) = span(self.project().structure_range(), cols);
-        match self.project_mut().move_to(cols, at) {
+        let at = to.at;
+        let before = self.project().selected_group();
+        match self.project_mut().move_to(cols, to) {
             Ok(true) => {
                 self.invalidate_move(cols, [first.min(at), last.max(at.saturating_sub(1))]);
                 self.history.reorder = true;
                 self.record();
                 let p = self.project();
+                let group = p.selected_group().filter(|_| !cols);
+                let joined = group.filter(|group| before.as_ref() != Some(group));
+                if let Some((_, name)) = joined {
+                    self.say(format!("Moved to “{name}”."), tx);
+                }
+                let p = self.project();
                 let ((i, at), r) = (p.active, p.range());
                 let t = &p.tables[i];
                 let size = match cols {
                     true => [t.x(r.max.col + 1) - t.x(at.col), t.height(at.row)],
-                    false => [t.width(at.col), t.y(r.max.row + 1) - t.y(at.row)],
+                    false => [t.width(at.col), t.bottom(r.max.row) - t.y(at.row)],
                 };
                 self.keep_box(i, at, size);
             }

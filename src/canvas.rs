@@ -15,6 +15,7 @@ mod calc;
 mod canvas_order;
 mod captions;
 mod carrying;
+mod categories;
 mod charts;
 mod clean;
 #[cfg(unix)]
@@ -159,6 +160,9 @@ struct Table {
     rules: Vec<rules::Rule>,
     /// The columns its rows are sorted by, the first one first, and whether from Z to A.
     sort: Vec<(u32, bool)>,
+    categories: categories::Categories,
+    /// The groups its rows are in, found again with every change.
+    sections: std::rc::Rc<categories::Sections>,
     /// Rows that someone gave a height.
     heights: BTreeMap<u32, f32>,
     /// Rows and columns that someone hid.
@@ -217,6 +221,8 @@ impl Table {
             filter: None,
             rules: vec![],
             sort: vec![],
+            categories: categories::Categories::default(),
+            sections: Default::default(),
             heights: BTreeMap::new(),
             hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
@@ -270,6 +276,8 @@ impl Table {
             filter,
             rules,
             sort,
+            categories,
+            sections: _,
             heights,
             hidden_rows,
             hidden_cols,
@@ -298,6 +306,7 @@ impl Table {
             && *filter == other.filter
             && *rules == other.rules
             && *sort == other.sort
+            && *categories == other.categories
             && *heights == other.heights
             && (hidden_rows, hidden_cols) == (&other.hidden_rows, &other.hidden_cols)
             && *merges == other.merges
@@ -331,6 +340,8 @@ impl Clone for Table {
             filter: self.filter.clone(),
             rules: self.rules.clone(),
             sort: self.sort.clone(),
+            categories: self.categories.clone(),
+            sections: self.sections.clone(),
             heights: self.heights.clone(),
             hidden_rows: self.hidden_rows.clone(),
             hidden_cols: self.hidden_cols.clone(),
@@ -463,6 +474,8 @@ struct Project {
     number_cache: std::cell::RefCell<Option<number_options::Cache>>,
     /// Rows and columns that changed places lately, for cells that someone has cut.
     moves: Vec<(Uuid, clipboard::CellMove)>,
+    /// Rows that went to their groups since the last event was over.
+    shifts: Vec<categories::Shift>,
     /// How often columns may have moved, to tell that a number of one is out of date.
     reshaped: u64,
     zoom: f32,
@@ -508,6 +521,7 @@ impl Project {
             decimal_cache: Cell::new(None),
             number_cache: Default::default(),
             moves: vec![],
+            shifts: vec![],
             reshaped: 0,
             zoom: 1.0,
             pan: Live::new([0.0; 2]),
@@ -692,8 +706,10 @@ struct Canvas {
     drag_origins: Vec<(usize, [f32; 2])>,
     /// Whether the canvas itself is being dragged.
     panning: bool,
-    /// Whether the pointer is down on a cell or a heading.
+    /// Whether the pointer is down on a cell or a heading, and whether that went elsewhere because
+    /// rows moved to their groups. Then the rest of the gesture is about nothing there.
     pressing: bool,
+    displaced: bool,
     drilling: Option<pivot::drill::Target>,
     /// Where zooming began, for as long as nothing else happens.
     anchor: Option<layout::Anchor>,
@@ -731,6 +747,8 @@ struct Canvas {
     picking: Option<(usize, Rect, usize)>,
     tab_run: Option<keys::TabRun>,
     entry: Option<keys::Entry>,
+    /// Until when rows stay where they are for a script in another app.
+    rows_held: Option<f64>,
 }
 
 impl Canvas {
@@ -845,6 +863,7 @@ impl Canvas {
             drag_origins: vec![],
             panning: false,
             pressing: false,
+            displaced: false,
             drilling: None,
             anchor: None,
             touched: None,
@@ -871,6 +890,7 @@ impl Canvas {
             chart_data: None,
             picking: None,
             tab_run: None,
+            rows_held: None,
             entry: None,
         }
     }
@@ -1703,6 +1723,8 @@ impl Canvas {
                 }
             }
             Key::Tab => self.tab(ev.mods.shift, tx),
+            Key::Up | Key::Down
+                if !ev.mods.shift && self.step_to_summary(ev.key == Key::Down, tx) => {}
             _ => match grid::arrow(&ev.key) {
                 Some(delta) => self.step(delta, ev.mods.shift),
                 None => return false,
@@ -1720,8 +1742,10 @@ impl Canvas {
         }
         let entry = self.fresh && !self.input.text.starts_with('=');
         if let Some(delta) = grid::arrow(&ev.key).filter(|_| entry && ev.mods == Mods::default()) {
-            self.finish(true, tx);
-            self.step(delta, false);
+            // Not on from a row that went to its group, to one that isn't meant.
+            if !self.finish_in_group(tx) || delta.1 == 0 {
+                self.step(delta, false);
+            }
             return true;
         }
         match ev.key {

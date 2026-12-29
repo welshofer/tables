@@ -13,11 +13,11 @@ use uuid::Uuid;
 pub(super) const WIDTH: f32 = 208.0;
 const ROW_HEIGHT: f32 = 28.0;
 
-static COLLAPSED: Icon = Icon::svg(
+pub(super) static COLLAPSED: Icon = Icon::svg(
     "project-collapsed",
     r#"<svg viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.5L10 6L3 10.5Z"/></svg>"#,
 );
-static EXPANDED: Icon = Icon::svg(
+pub(super) static EXPANDED: Icon = Icon::svg(
     "project-expanded",
     r#"<svg viewBox="0 0 12 12" fill="currentColor"><path d="M1.5 3L6 10L10.5 3Z"/></svg>"#,
 );

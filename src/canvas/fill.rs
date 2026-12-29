@@ -301,7 +301,7 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> ([f32; 2], bool) {
     let ([width, height], top) = (t.size(), t.title_height() + HEAD);
     let height = height - t.caption_height();
     let right = GUTTER + t.x(end.col + 1);
-    let bottom = top + t.y(end.row + 1);
+    let bottom = top + t.bottom(end.row);
     let first = [GUTTER + t.width(0), top + t.height(0)];
     let (x, beside) = along(right, t.freeze_col, end.col, first[0], shift[0]);
     let (y, below) = along(bottom, t.freeze_row, end.row, first[1], shift[1]);

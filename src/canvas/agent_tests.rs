@@ -5809,7 +5809,7 @@ fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
     let mut w = Window::open();
     let clipboard = rune::clipboard::memory();
     w.rt.use_clipboard(&clipboard);
-    for i in 0..10 {
+    for i in 0..11 {
         let before = w.rt.state.project().tables.clone();
         if i == 0 {
             w.shortcut('k');
@@ -5848,11 +5848,9 @@ fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
         w.choose("script-edit");
         w.shortcut('r');
         w.finish_script();
-        assert!(
-            w.rt.state.scripts.editor.as_ref().unwrap().error.is_none(),
-            "{code}"
-        );
-        if i == 9 {
+        let error = &w.rt.state.scripts.editor.as_ref().unwrap().error;
+        assert!(error.is_none(), "{error:?} {code}");
+        if i == 10 {
             let output = &w.rt.state.scripts.editor.as_ref().unwrap().output;
             assert!(output.trim_start().starts_with('['), "{output}");
         }

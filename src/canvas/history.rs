@@ -163,6 +163,23 @@ impl History {
         }
     }
 
+    /// Makes one step of all that an agent did after some step, as far as nobody else did anything
+    /// in between.
+    #[cfg(target_os = "macos")]
+    pub(super) fn join_agent(&mut self, who: &str, since: Option<u64>) {
+        let own = |step: &Step| {
+            step.agent.as_deref() == Some(who) && since.is_none_or(|since| step.serial > since)
+        };
+        while self.undo.len() > 1 && self.undo.iter().rev().take(2).all(own) {
+            let last = self.undo.pop_back().expect("the last step");
+            let step = self.undo.back_mut().expect("the step before it");
+            step.after = last.after;
+            step.at = last.at;
+            step.reorder |= last.reorder;
+            step.moves.extend(last.moves);
+        }
+    }
+
     pub(super) fn grouped(&self) -> bool {
         self.group.is_some()
     }

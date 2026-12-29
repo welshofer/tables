@@ -15,6 +15,7 @@ pub(super) fn describe(mut tools: Vec<Json>) -> Vec<Json> {
                     | "create_chart"
                     | "create_plot"
                     | "create_text"
+                    | "create_shape"
                     | "create_canvas"
                     | "duplicate_canvas"
                     | "open_canvas"
@@ -28,6 +29,8 @@ pub(super) fn describe(mut tools: Vec<Json>) -> Vec<Json> {
                     | "group_table"
                     | "change_chart"
                     | "change_text"
+                    | "change_object"
+                    | "arrange_objects"
                     | "rename_canvas"
                     | "open_canvas"
                     | "delete_canvas"
@@ -63,13 +66,18 @@ fn schema(name: &str) -> Option<Json> {
     let error = object(&["line", "message"], json!({"line":integer,"message":text}));
     Some(match name {
         "list_canvases" => {
+            let n = json!({"type":"number"});
+            let frame = object(
+                &["x", "y", "width", "height"],
+                json!({"x":n,"y":n,"width":n,"height":n}),
+            );
             let table = object(
-                &["id", "name", "locked", "size", "used", "pivot_of"],
-                json!({"id":id,"name":text,"locked":boolean,"size":text,"used":nullable_text,"pivot_of":nullable_text}),
+                &["id", "name", "locked", "size", "used", "pivot_of", "frame"],
+                json!({"id":id,"name":text,"locked":boolean,"size":text,"used":nullable_text,"pivot_of":nullable_text,"frame":frame}),
             );
             let item = object(
-                &["id", "kind", "title", "summary"],
-                json!({"id":id,"kind":text,"title":text,"summary":text,"table":id,"range":text,
+                &["id", "kind", "title", "summary", "frame"],
+                json!({"id":id,"kind":text,"title":text,"summary":text,"frame":frame,"shape":text,"table":id,"range":text,
                     "series":nullable_text,"text":text,"size":{"type":["number","array"]},"bold":boolean,
                     "stacked":boolean,"values":boolean,"legend":boolean,"functions":array(text.clone()),
                     "x_range":array(json!({"type":"number"})),

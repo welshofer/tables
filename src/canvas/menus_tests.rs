@@ -208,7 +208,7 @@ fn fc2_all_menu_commands_respect_the_active_text_field() {
             let reading = match id {
                 "delete" | "undo" | "redo" | "open" | "settings" | "export-canvas" => true,
                 "share" => true,
-                "sidebar" | "inspector" | "focus-inspector" | "fit" => true,
+                "sidebar" | "inspector" | "focus-inspector" | "assistant" | "fit" => true,
                 "gather" | "reset" | "help" | "shortcuts" | "scripting-guide" | "quick" => true,
                 "find" | "find-replace" | "find-next" | "find-previous" => true,
                 "notices" | "agents" | "spelling" | "spelling-next" | "autocomplete" => true,
@@ -2590,7 +2590,18 @@ fn toolbar_arrows_reach_menus_without_full_keyboard_access_and_keep_shortcuts() 
     w.rt.click("table-0-B2");
     w.rt.set_full_keyboard_access(false);
     w.rt.update(|_, tx| tx.focus("add-table", true));
-    for key in ["insert", "arrange", "share", "quick", "inspector-toggle"] {
+    for key in [
+        "insert",
+        "arrange",
+        "share",
+        "quick",
+        "assistant-toggle",
+        "inspector-toggle",
+    ] {
+        // Only Macs have the assistant.
+        if key == "assistant-toggle" && !cfg!(target_os = "macos") {
+            continue;
+        }
         w.press(Key::Right);
         w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(key)));
     }

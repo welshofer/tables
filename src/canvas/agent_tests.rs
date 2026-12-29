@@ -7471,3 +7471,263 @@ fn an_agent_works_out_a_function_of_x() {
         assert!(error.contains(says), "{error}");
     }
 }
+
+/// The frame of an object as an agent reads it.
+fn frame(w: &mut Window, id: &str) -> [f64; 4] {
+    let all = w.agent("list_canvases", json!({})).unwrap();
+    let canvas = &all["canvases"][0];
+    let items = canvas["tables"].as_array().unwrap().iter();
+    let items = items.chain(canvas["objects"].as_array().unwrap());
+    let found = items
+        .clone()
+        .find(|item| item["id"] == id || item["name"] == id);
+    let frame = &found.unwrap()["frame"];
+    ["x", "y", "width", "height"].map(|key| frame[key].as_f64().unwrap())
+}
+
+#[test]
+fn an_agent_arranges_what_is_on_the_canvas() {
+    let mut w = Window::open();
+    let chart = w
+        .agent("create_chart", json!({"table": "Revenue"}))
+        .unwrap();
+    let words = w
+        .agent("create_text", json!({"text": "Sales this year"}))
+        .unwrap();
+    let (chart, words) = (chart["id"].as_str().unwrap(), words["id"].as_str().unwrap());
+    let mut arrange = |args: Json| w.agent("arrange_objects", args);
+    // First the size, then the place beside another object.
+    arrange(json!({"objects": [chart], "width": 500, "height": 300, "next_to": "Summary", "side": "below"})).unwrap();
+    arrange(json!({"objects": [words], "x": 10, "y": 700})).unwrap();
+    let [x, y, _, tall] = frame(&mut w, "Summary");
+    assert_eq!(frame(&mut w, chart), [x, y + tall + 32.0, 500.0, 300.0]);
+    assert_eq!(frame(&mut w, words)[..2], [10.0, 700.0]);
+    // One undo step each.
+    w.shortcut('z');
+    assert_ne!(frame(&mut w, words)[..2], [10.0, 700.0]);
+
+    let tidy = json!({"objects": [chart, "Revenue", "Summary"], "tidy": true, "x": 0, "y": 0});
+    w.agent("arrange_objects", tidy).unwrap();
+    assert_eq!(frame(&mut w, chart)[..2], [0.0, 0.0]);
+    assert_eq!(frame(&mut w, "Revenue")[..2], [532.0, 0.0]);
+    let same = json!({"objects": ["Revenue", "Summary"], "align": "left"});
+    w.agent("arrange_objects", same.clone()).unwrap();
+    assert_eq!(frame(&mut w, "Revenue")[0], frame(&mut w, "Summary")[0]);
+
+    for (args, says) in [
+        (same, "Nothing changed"),
+        (
+            json!({"objects": ["Revenue"], "width": 900}),
+            "as large as its cells",
+        ),
+        (
+            json!({"objects": ["Revenue"], "next_to": "Revenue"}),
+            "another object",
+        ),
+        (
+            json!({"objects": ["Nowhere"], "x": 1}),
+            "There is no object",
+        ),
+    ] {
+        let error = w.agent("arrange_objects", args).unwrap_err();
+        assert!(error.contains(says), "{error}");
+    }
+    w.agent(
+        "arrange_objects",
+        json!({"objects": [chart], "locked": true, "layer": "back"}),
+    )
+    .unwrap();
+    let error = w
+        .agent("arrange_objects", json!({"objects": [chart], "x": 9}))
+        .unwrap_err();
+    assert!(error.contains("locked"), "{error}");
+    w.agent(
+        "arrange_objects",
+        json!({"objects": [chart], "locked": false, "x": 9}),
+    )
+    .unwrap();
+    assert_eq!(frame(&mut w, chart)[0], 9.0);
+}
+
+#[test]
+fn an_agent_adds_shapes_changes_their_look_and_deletes_objects() {
+    let mut w = Window::open();
+    let oval = json!({"kind": "oval", "text": "Goal", "fill": "Green", "x": 40, "y": 600, "width": 120, "height": 80});
+    let oval = w.agent("create_shape", oval).unwrap();
+    assert_eq!(
+        (&oval["shape"], &oval["text"]),
+        (&json!("Oval"), &json!("Goal"))
+    );
+    let error = w
+        .agent("create_shape", json!({"kind": "arrow", "text": "No"}))
+        .unwrap_err();
+    assert!(error.contains("no text"), "{error}");
+    let id = oval["id"].as_str().unwrap();
+    w.agent(
+        "change_object",
+        json!({"object": id, "no_fill": true, "line": "Red", "line_width": 4}),
+    )
+    .unwrap();
+    let c = w.rt.state.project().charts[0].clone();
+    let spec = c.shape.unwrap();
+    assert_eq!(
+        (c.style.fill, spec.stroke, spec.width),
+        (None, Some(Tint::Red), 4)
+    );
+    let error = w
+        .agent("change_object", json!({"object": id, "opacity": 50}))
+        .unwrap_err();
+    assert!(error.contains("no description or opacity"), "{error}");
+
+    let reply = w
+        .agent("delete_objects", json!({"objects": [id, "Revenue"]}))
+        .unwrap();
+    assert_eq!(reply["deleted"], 2);
+    assert!(
+        reply["details"]
+            .as_str()
+            .unwrap()
+            .contains("formulas still read it"),
+        "{reply}"
+    );
+    let p = w.rt.state.project();
+    assert_eq!((p.tables.len(), p.charts.len()), (1, 0));
+    w.shortcut('z');
+    let p = w.rt.state.project();
+    assert_eq!((p.tables.len(), p.charts.len()), (2, 1));
+    // In a batch as well.
+    let calls = json!([{"tool": "create_shape", "arguments": {"kind": "line"}},
+        {"tool": "delete_objects", "arguments": {"objects": ["Summary"]}}]);
+    w.agent("edit", json!({"calls": calls})).unwrap();
+    let p = w.rt.state.project();
+    assert_eq!((p.tables.len(), p.charts.len()), (1, 2));
+}
+
+#[test]
+fn the_guide_answers_with_the_command_and_its_shortcut() {
+    let mut w = Window::open();
+    for (question, command, shortcut) in [
+        ("How do I merge cells?", "Table > Merge Cells", "⌃⌘M"),
+        ("freeze the first row", "Table > Freeze First Row", "none"),
+        ("export to Excel", "File > Export to Excel…", "none"),
+        ("hide the inspector", "View > Show Inspector", "⌥⌘I"),
+    ] {
+        let reply = w.agent("app_help", json!({"question": question})).unwrap();
+        let commands = reply["commands"].as_array().unwrap();
+        let first: Vec<_> = commands.iter().take(3).collect();
+        let found = first.iter().find(|c| c["command"] == command);
+        let found = found.unwrap_or_else(|| panic!("{question}: {first:?}"));
+        assert_eq!(found["shortcut"], shortcut);
+        assert!(!reply["guide"].as_array().unwrap().is_empty(), "{question}");
+    }
+    let error = w
+        .agent("app_help", json!({"question": "how do I"}))
+        .unwrap_err();
+    assert!(error.contains("what the question is about"), "{error}");
+}
+
+#[test]
+fn an_agent_learns_what_is_wrong_and_what_a_change_looks_like() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Item", "Total"],
+        ["Hotel", 900],
+        ["Food", "about 300"],
+        ["Sum", "=SUMM(B2:B3)"]
+    ]);
+    w.agent(
+        "create_table",
+        json!({"name": "Trip", "rows": rows, "header_row": true}),
+    )
+    .unwrap();
+    let mut check = |formula: &str| {
+        w.agent(
+            "check_formula",
+            json!({"table": "Trip", "cell": "B4", "formula": formula}),
+        )
+        .unwrap()
+    };
+    let wrong = check("=SUMM(B2:B3)");
+    assert_eq!(wrong["error"]["unknown_functions"], json!(["SUMM"]));
+    // The heading is text as well, but not among the numbers.
+    let total = check("=SUM(B1:B3)");
+    assert_eq!(
+        (&total["value"], &total["text_among_numbers"]),
+        (&json!(900), &json!(["Trip::B3"]))
+    );
+    assert!(check("=LEN(\"SUMM(\")").get("text_among_numbers").is_none());
+
+    let look = json!({"table": "Trip", "range": "B2:B3", "format": "Currency", "currency": "EUR", "decimals": 0});
+    let reply = w.agent("format_cells", look).unwrap();
+    assert_eq!(reply["now_shows"], json!({"B2": "€900", "B3": "about 300"}));
+    let reply = w
+        .agent("format_table", json!({"table": "Trip", "freeze_row": true}))
+        .unwrap();
+    assert_eq!(
+        (&reply["now"]["freeze_row"], &reply["now"]["header_row"]),
+        (&json!(true), &json!(true))
+    );
+    let empty = json!({"table": "Trip", "filters": [{"column": "Total", "test": "Filled"}]});
+    w.agent("filter_table", empty).unwrap();
+}
+
+#[test]
+fn an_agent_makes_charts_with_room_for_every_name_and_places_words() {
+    let mut w = Window::open();
+    let rows: Vec<_> = (0..11)
+        .map(|n| {
+            if n == 0 {
+                json!(["Country", "People"])
+            } else {
+                json!([format!("Country {n}"), n])
+            }
+        })
+        .collect();
+    w.agent(
+        "create_table",
+        json!({"name": "People", "rows": rows, "header_row": true}),
+    )
+    .unwrap();
+    let bars = w
+        .agent("create_chart", json!({"table": "People", "kind": "Bar"}))
+        .unwrap();
+    assert_eq!(
+        (&bars["frame"]["width"], &bars["frame"]["height"]),
+        (&json!(520.0), &json!(390.0))
+    );
+    let id = bars["id"].as_str().unwrap();
+    // A change of something else keeps the size.
+    let same = w
+        .agent("change_chart", json!({"chart": id, "title": "Ten"}))
+        .unwrap();
+    assert_eq!(same["frame"], bars["frame"]);
+    let wide = w
+        .agent("change_chart", json!({"chart": id, "width": 700}))
+        .unwrap();
+    assert_eq!(
+        (&wide["frame"]["width"], &wide["frame"]["height"]),
+        (&json!(700.0), &json!(390.0))
+    );
+    let words = w
+        .agent(
+            "create_text",
+            json!({"text": "Q1 Review", "size": 40, "x": 12, "y": 900, "width": 400}),
+        )
+        .unwrap();
+    let frame = &words["frame"];
+    assert_eq!(
+        (&frame["x"], &frame["y"], &frame["width"]),
+        (&json!(12.0), &json!(900.0), &json!(400.0))
+    );
+
+    let two = json!({"objects": ["Revenue", "Summary", "People"], "tidy": true, "columns": 2, "x": 0, "y": 0});
+    let placed = w.agent("arrange_objects", two).unwrap();
+    let at = |i: usize| {
+        (
+            placed["objects"][i]["frame"]["x"].as_f64().unwrap(),
+            placed["objects"][i]["frame"]["y"].as_f64().unwrap(),
+        )
+    };
+    assert_eq!((at(0), at(1).1, at(2).0), ((0.0, 0.0), 0.0, 0.0));
+    assert!(at(1).0 > 400.0 && at(2).1 > 200.0);
+}

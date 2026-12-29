@@ -53,6 +53,7 @@ pub struct Quick {
     cursor: Option<(String, usize)>,
     actions: Vec<Action>,
     typed: Typed,
+    otherwise: Typed,
 }
 
 impl Default for Quick {
@@ -74,7 +75,15 @@ impl Quick {
             cursor: None,
             actions,
             typed,
+            otherwise: Box::new(|_| None),
         }
+    }
+
+    /// What to do with words that are no command.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn or_else(mut self, otherwise: Typed) -> Self {
+        self.otherwise = otherwise;
+        self
     }
 
     fn pick(&self) -> usize {
@@ -94,8 +103,13 @@ impl Quick {
         if !query.is_empty() {
             matches.sort_by_key(|a| !a.title.to_lowercase().starts_with(query.trim()));
         }
-        let typed = (self.typed)(self.query.text.trim());
-        typed.into_iter().chain(matches).collect()
+        let words = self.query.text.trim();
+        let typed = (self.typed)(words);
+        // Longer sentences rarely mean a command, even if all their words are in one.
+        let other = (typed.is_none() && (matches.is_empty() || words.split(' ').count() > 2))
+            .then(|| (self.otherwise)(words))
+            .flatten();
+        typed.into_iter().chain(matches).chain(other).collect()
     }
 }
 

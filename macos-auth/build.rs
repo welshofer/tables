@@ -11,6 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/spelling.m");
     println!("cargo:rerun-if-changed=src/applescript.m");
     println!("cargo:rerun-if-changed=src/file.m");
+    println!("cargo:rerun-if-changed=src/page.m");
     let mut build = cc::Build::new();
     if std::env::var_os("CARGO_FEATURE_STORE").is_some() {
         build.define("TABLES_STORE", None);
@@ -25,6 +26,7 @@ fn main() {
         .file("src/spelling.m")
         .file("src/applescript.m")
         .file("src/file.m")
+        .file("src/page.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");
@@ -33,4 +35,6 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=AuthenticationServices");
     println!("cargo:rustc-link-lib=framework=JavaScriptCore");
+    println!("cargo:rustc-link-lib=framework=PDFKit");
+    println!("cargo:rustc-link-lib=framework=WebKit");
 }

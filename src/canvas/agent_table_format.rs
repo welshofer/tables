@@ -155,6 +155,10 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
         tx,
     );
     let mut reply = report(s, p, i, None, &[]);
+    let t = &s.projects[p].tables[i];
+    reply["now"] = json!({"header_row": t.sheet.header, "header_column": t.header_col, "footer_row": t.footer,
+        "freeze_row": t.freeze_row, "freeze_column": t.freeze_col, "alternating_rows": t.banded,
+        "gridlines": t.gridlines, "color": t.tint.name()});
     if !hidden.is_empty() {
         reply["hidden_columns"] = json!(hidden);
     }

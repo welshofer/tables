@@ -12,10 +12,14 @@ mod canvases;
 mod chart_tools;
 #[path = "agent_formats.rs"]
 mod formatting;
+#[path = "agent_help.rs"]
+mod help;
 #[path = "agent_inspect.rs"]
 mod inspect;
 #[path = "agent_merges.rs"]
 mod merging;
+#[path = "agent_objects.rs"]
+mod objects;
 #[path = "agent_organize.rs"]
 mod organize;
 #[path = "agent_plots.rs"]
@@ -61,6 +65,7 @@ const READ_LIMIT: u32 = 5_000;
 /// The most results or errors one edit reports.
 const REPORT_LIMIT: usize = 100;
 const BUSY: &str = "The person is in the middle of something in Tables. Try again in a moment.";
+const TYPING: &str = "The person is typing in ";
 /// The columns of a new table are as wide as their contents, up to this.
 const WIDE: f32 = 320.0;
 
@@ -280,16 +285,53 @@ fn all_tools() -> Vec<Json> {
     tools.extend(chart_tools::tools());
     tools.push(plot_tools::tool());
     tools.extend(text_tools::tools());
+    tools.extend(objects::tools());
     tools.extend(structural::tools());
     tools.extend(organize::tools());
     #[cfg(target_os = "macos")]
     tools.extend(script_tools::tools());
     tools.extend(inspect::tools());
+    tools.push(help::tool());
     tools.push(batch::tool());
     tools.extend(canvases::tools());
     #[cfg(target_os = "macos")]
     tools.push(super::agent_picture::tool());
     protocol::describe(tools)
+}
+
+/// The tools that the assistant in the app has as well. Scripts could reach beyond the canvases.
+#[cfg(target_os = "macos")]
+pub(super) fn own_tools() -> Vec<Json> {
+    let script = |t: &Json| {
+        t["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("script"))
+    };
+    let mut tools: Vec<_> = all_tools().into_iter().filter(|t| !script(t)).collect();
+    for tool in &mut tools {
+        for field in tool["inputSchema"]["properties"]
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|f| f.values_mut())
+        {
+            // A list of all shades would be paid for with every request. The app names the nearest
+            // ones when there is no such color.
+            if field["enum"].as_array().is_some_and(|all| all.len() > 60) {
+                let about = field["description"].as_str().unwrap_or_default();
+                let about = format!(
+                    "{about} Such as Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Gray, Black or White."
+                );
+                *field = json!({"type": ["string", "null"], "description": about});
+            }
+        }
+    }
+    tools
+}
+
+/// Whether a tool only failed because someone is in the middle of something.
+#[cfg(target_os = "macos")]
+pub(super) fn in_use(why: &str) -> bool {
+    why == BUSY || why.starts_with(TYPING)
 }
 
 /// Runs one tool for an agent, if this Mac lets it.
@@ -434,6 +476,10 @@ fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &m
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
         "create_plot" => plot_tools::create(s, from(args)?, &who, tx),
         "create_text" | "change_text" => text_tools::call(s, tool, from(args)?, &who, tx),
+        "arrange_objects" | "create_shape" | "change_object" | "delete_objects" => {
+            objects::call(s, tool, from(args)?, &who, tx)
+        }
+        "app_help" => help::find(from(args)?),
         "edit_rows" | "edit_columns" => structural::call(s, tool, from(args)?, &who, tx),
         "sort_table" => organize::sort(s, from(args)?, &who, tx),
         "filter_table" => organize::filter(s, from(args)?, &who, tx),
@@ -511,7 +557,7 @@ pub(super) fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
         let (i, at) = s.project().active;
         let name = &s.project().tables[i].name;
         return Err(format!(
-            "The person is typing in {at} of “{name}”. Try again in a moment, or ask them to press \
+            "{TYPING}{at} of “{name}”. Try again in a moment, or ask them to press \
              Return or Escape there."
         ));
     }
@@ -519,9 +565,10 @@ pub(super) fn free(s: &Canvas, p: usize, tx: &Tx) -> Result<(), String> {
     if s.scripts.calling && !s.panning && !s.pressing && s.pull.is_none() {
         return Ok(());
     }
-    // A rule for the selected cells, say. What is found is looked up again.
-    let find = tx.focused().is_some_and(|key| key.starts_with("find-"));
-    let typing = s.is_typing() || (tx.text_focused() && !find);
+    // A rule for the selected cells, say. What is found is looked up again, and what someone says to
+    // the assistant isn't about to change anything.
+    let apart = |key: &str| key.starts_with("find-") || key.starts_with("assistant-");
+    let typing = s.is_typing() || (tx.text_focused() && !tx.focused().is_some_and(apart));
     match typing || s.busy() || s.panning || s.chart_data.is_some() {
         false => Ok(()),
         true => Err(BUSY.into()),
@@ -635,6 +682,7 @@ fn list(s: &Canvas) -> Json {
                 "size": all(t).to_string(),
                 "used": used(t).map(|r| r.to_string()),
                 "pivot_of": project.pivot_source(i).map(|i| &project.tables[i].name),
+                "frame": objects::describe(project, super::layers::Layer::Table(t.id)),
             })
         });
         json!({

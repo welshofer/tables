@@ -1,5 +1,5 @@
 use super::*;
-use crate::canvas::charts::{self, Chart, ChartKind};
+use crate::canvas::charts::{self, Chart, ChartKind, MIN_SIZE};
 
 pub(super) const IMAGE: &str =
     "That id belongs to an image. The person can change it in the inspector.";
@@ -8,19 +8,35 @@ pub(super) fn tools() -> Vec<Json> {
     let fields = json!({
         "table": {"type": "string", "description": "Table id or name from list_canvases."},
         "chart": {"type": "string", "description": "Chart id from list_canvases objects."},
-        "range": {"type": "string", "description": "Cells such as A1:D5 or B:B. Default for a new chart: the whole table without a closing total."},
+        "range": {"type": "string", "description": "One block of cells with the headings, such as A1:D5. Text in its first column names the categories, and every other column with numbers is a series. Default for a new chart: the whole table without a closing total."},
         "kind": {"enum": ["Column", "Bar", "Line", "Area", "Pie", "Donut"], "description": "Default: Column."},
         "stacked": {"type": "boolean", "description": "Column, Bar and Area only. Default: false."},
         "values": {"type": "boolean", "description": "Values beside marks on Column, Bar, Line and Area only. Default: false."},
         "legend": {"type": "boolean", "description": "Column, Bar, Line and Area only. Default: true."},
         "series": {"type": "string", "description": "Numeric column by heading or letter, for pie and donut. Use column:B if a heading conflicts with a letter; reported identifiers can be passed back unchanged. Default: the first visible numeric column."},
         "logarithmic": {"type": "boolean", "description": "Column, Bar, Line and Area only. Equal ratios take equal room on the value axis; values of zero and below aren't shown. Turns stacking off. Default: false."},
-        "title": {"type": "string", "description": "Own title; empty uses the table’s name again."}
+        "title": {"type": "string", "description": "Own title; empty uses the table’s name again."},
+        "width": {"type": "number", "minimum": MIN_SIZE[0], "maximum": 2000, "description": "In points. Default: enough room for the names of all categories."},
+        "height": {"type": "number", "minimum": MIN_SIZE[1], "maximum": 2000}
     });
-    [("create_chart", "Add a linked chart in the nearest free place without moving your view or selection.", "table", "table range kind stacked logarithmic values legend series title"),
-     ("change_chart", "Change a chart by id. Omitted fields stay as they are. A chart without a source needs table to get data again.", "chart", "chart table range kind stacked logarithmic values legend series title")]
+    // A default is only for a new chart. A change leaves everything else as it is.
+    let kept = |mut field: Json| {
+        let text = field["description"].as_str().unwrap_or_default();
+        let text = text.split(" Default").next().unwrap_or_default().to_owned();
+        match text.is_empty() || text.starts_with("Default") {
+            true => _ = field.as_object_mut().unwrap().remove("description"),
+            false => field["description"] = json!(text),
+        }
+        field
+    };
+    [("create_chart", "Add a linked chart in the nearest free place without moving your view or selection.", "table", "table range kind stacked logarithmic values legend series title width height"),
+     ("change_chart", "Change a chart by id. Omitted fields stay as they are. A chart without a source needs table to get data again.", "chart", "chart table range kind stacked logarithmic values legend series title width height")]
         .into_iter().map(|(name, description, required, keys)| {
-            let properties = keys.split_whitespace().map(|key| (key.into(), fields[key].clone())).collect::<Map<_, _>>();
+            let field = |key: &str| match name == "change_chart" {
+                true => kept(fields[key].clone()),
+                false => fields[key].clone(),
+            };
+            let properties = keys.split_whitespace().map(|key| (key.into(), field(key))).collect::<Map<_, _>>();
             mcp::tool(name, description, false, &[required], Json::Object(properties))
         }).collect()
 }
@@ -43,6 +59,19 @@ pub(super) struct Args {
     series: Option<String>,
     #[serde(default, deserialize_with = "text")]
     title: Option<String>,
+    width: Option<f32>,
+    height: Option<f32>,
+}
+
+/// A size at which every category can have its name.
+fn roomy(kind: ChartKind, categories: u32) -> [f32; 2] {
+    let [w, h] = charts::SIZE;
+    let n = categories as f32;
+    match kind {
+        ChartKind::Bar => [w.max(520.0), (n * 30.0 + 90.0).clamp(h, 900.0)],
+        ChartKind::Pie | ChartKind::Donut => [w, h],
+        _ => [(n * 48.0 + 90.0).clamp(w, 1000.0), h.max(300.0)],
+    }
 }
 
 fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -100,6 +129,8 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         out["unlinked"] = json!(true);
     }
     out["locked"] = json!(c.locked);
+    let layer = crate::canvas::layers::Layer::Chart(c.id);
+    out["frame"] = super::objects::describe(p, layer);
     if let Some(shape) = c.shape {
         out["shape"] = json!(shape.kind.title());
     }
@@ -250,6 +281,12 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     }
     if let Some(title) = a.title {
         c.title = Some(title).filter(|s| !s.trim().is_empty());
+    }
+    if target.is_none() {
+        c.size = roomy(c.kind, c.range.rows().saturating_sub(1));
+    }
+    if a.width.is_some() || a.height.is_some() {
+        c.size = [a.width.unwrap_or(c.size[0]), a.height.unwrap_or(c.size[1])];
     }
     if changing_data && !c.unlinked && !charts::has_numbers(&s.projects[p], &c) {
         return Err(if matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {

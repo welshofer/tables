@@ -232,6 +232,7 @@ impl Canvas {
                         every,
                         sort: Default::default(),
                         top: None,
+                        subtotals: false,
                     });
                     match to {
                         Part::Rows => next.rows.insert(at, group),
@@ -246,7 +247,7 @@ impl Canvas {
         let name = next
             .calculated
             .get(&col)
-            .map_or_else(|| p.field_name(source.i, col), |c| c.name.clone());
+            .map_or_else(|| source.field_name(col), |c| c.name.clone());
         self.change_pivot(
             i,
             move |pivot| {

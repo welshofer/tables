@@ -63,7 +63,9 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 45 there were no images.
 // Before 46 tables had no merged cells.
 // Before 47 rows could not be grouped by categories.
-pub(super) const VERSION: u32 = 47;
+// Before 48 pivot tables had no subtotals and always read all rows, and those of Google Sheets came
+// as values.
+pub(super) const VERSION: u32 = 48;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -535,7 +537,7 @@ impl SavedProject {
                 categories,
                 sections: Default::default(),
                 fitted: BTreeMap::new(),
-                pivot: t.pivot,
+                pivot: t.pivot.map(pivot::Pivot::sound),
                 failed: false,
                 grouped,
                 basis: None,

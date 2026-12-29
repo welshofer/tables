@@ -38,6 +38,8 @@ mod oauth;
 #[cfg(target_os = "macos")]
 pub(super) mod panel;
 #[cfg(target_os = "macos")]
+mod pivots;
+#[cfg(target_os = "macos")]
 mod review;
 #[cfg(target_os = "macos")]
 mod send;
@@ -46,6 +48,8 @@ mod send;
 pub(super) use account::{Action, Client, File, Spreadsheet, State};
 #[cfg(target_os = "macos")]
 pub(super) use grid::nearest;
+#[cfg(target_os = "macos")]
+pub(super) use pivots::notes as pivot_notes;
 #[cfg(target_os = "macos")]
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 #[cfg(target_os = "macos")]
@@ -62,6 +66,8 @@ pub(super) struct Link {
     pub live: Auto,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adding: Vec<Adding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub twins: Vec<Twin>,
     /// How many updates from Google were undone here. Sending waits until they are redone.
     #[serde(skip)]
     pub undone: usize,
@@ -96,6 +102,25 @@ pub(super) struct Adding {
     /// When an update first missed the tab after that.
     #[serde(default)]
     pub missed_ms: Option<u64>,
+}
+
+/// A pivot table of the spreadsheet, and the one that shows the same here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Twin {
+    /// Its tab there, and the column and row where it begins.
+    pub tab: i32,
+    pub at: (u32, u32),
+    /// Google’s description of it, to see when it is another one.
+    pub known: serde_json::Value,
+    /// The table here, also if someone deleted or changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<Uuid>,
+    /// What Google has now never came to this table, which was deleted or changed by then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missed: bool,
+    /// Why there can’t be one that shows the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -225,9 +250,16 @@ impl Tab {
 
 impl Link {
     pub(super) fn has_local_changes(&self, project: &Project) -> bool {
-        self.baseline
-            .as_ref()
-            .is_none_or(|b| b.snapshot != Snapshot::capture(project))
+        self.baseline.as_ref().is_none_or(|b| {
+            let mut here = Snapshot::capture(project);
+            // What is worked out here never goes to Google.
+            let own = |tab: &Tab| {
+                let mut tables = project.tables.iter();
+                tables.any(|t| t.id == tab.id && t.pivot.is_some() && t.sheet_id.is_none())
+            };
+            here.tables.retain(|tab| !own(tab));
+            b.snapshot != here
+        })
     }
 
     // A table or tab may be new or deleted. Neither half of an agreed pair

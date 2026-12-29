@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(super) use super::xlsx_formulas::formula;
 use super::xlsx_formulas::{Formula, formula_at};
-use super::{Project, Table, names, view};
+use super::{Project, Table, names, table_styles::summary, view};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
@@ -282,6 +282,8 @@ impl Writer<'_> {
                 Some(theme.fill(t.tint))
             } else if t.is_footer(at.row) {
                 Some(theme.bg.mix(theme.fill(t.tint), 0.6))
+            } else if let Some(level) = t.subtotal(at.row) {
+                Some(summary(&theme, theme.fill(t.tint), level + 1))
             } else if t.banded && slot % 2 == 0 {
                 Some(theme.bg.mix(theme.fill(t.tint), 0.42))
             } else {

@@ -23,8 +23,9 @@ pub(super) struct Tables {
     project: Uuid,
     // A paste beside the originals steps clear of them. Cut tables go back where they were.
     step: f32,
-    /// The headings of what the pivot tables among them read, at this time.
-    sources: Vec<(Uuid, Vec<String>)>,
+    /// The headings of what the pivot tables among them read, and how many rows it has, at this
+    /// time.
+    sources: Vec<(Uuid, Vec<String>, u32)>,
     reshaped: u64,
     values: Option<clipboard::Clipboard>,
     charts: Vec<group::ChartCopy>,
@@ -70,6 +71,7 @@ impl Tables {
 impl Project {
     /// Returns the names of the pivot tables that read one of them.
     fn remove_tables(&mut self, gone: &[usize], blank: Table) -> Vec<String> {
+        self.drop_subtotals(gone);
         let mut next = 0;
         let moved: Vec<_> = (0..self.tables.len())
             .map(|i| {
@@ -174,10 +176,16 @@ impl Project {
             names.push((t.name.clone(), name.clone()));
             let id = Uuid::new_v4();
             ids.push((t.id, id));
+            let mut pivot = t.pivot;
+            if let Some(pivot) = &mut pivot {
+                // Only the original follows Google Sheets.
+                pivot.origin = None;
+            }
             self.push_table(Table {
                 id,
                 sheet_id: None,
                 name,
+                pivot,
                 ..t
             });
             self.order.push(i);
@@ -346,7 +354,10 @@ impl Canvas {
         let tables = selected.iter().map(|&i| p.tables[i].clone()).collect();
         let sources = selected.iter().filter_map(|&i| p.pivot_source(i));
         let sources: BTreeSet<_> = sources.collect();
-        let sources = sources.iter().map(|&i| (p.tables[i].id, p.headings(i)));
+        let sources = sources.iter().map(|&i| {
+            let t = &p.tables[i];
+            (t.id, p.headings(i), t.rows)
+        });
         let sources = sources.collect();
         let (project, reshaped) = (p.id, p.reshaped);
         let values = (p.selected.len() == 1 && p.tables[p.selected[0]].pivot.is_some())
@@ -432,8 +443,26 @@ impl Canvas {
         }
         let placed = tables.clone();
         let p = self.project();
+        // Where rows came or went since, the original has followed that if it is still around.
+        let steps = clip.sources.iter().filter(|(id, _, rows)| {
+            let mut now = p.tables.iter();
+            now.any(|t| t.id == *id && t.rows != *rows)
+        });
+        for (id, ..) in steps {
+            for t in &mut tables {
+                let same = p.tables.iter().find(|other| other.id == t.id);
+                let same = same.and_then(|other| other.pivot.as_ref());
+                if let (Some(pivot), Some(same)) = (&mut t.pivot, same)
+                    && pivot.source == *id
+                    && same.source == *id
+                    && pivot.span.is_some()
+                {
+                    pivot.span = same.span.or(pivot.span);
+                }
+            }
+        }
         let moved = clip.reshaped != p.reshaped;
-        for (id, old) in clip.sources.iter().filter(|_| moved) {
+        for (id, old, _) in clip.sources.iter().filter(|_| moved) {
             let source = p.tables.iter().position(|t| t.id == *id);
             let together = tables.iter().any(|t| t.id == *id);
             let Some(source) = source.filter(|_| !together) else {

@@ -748,7 +748,13 @@ impl Project {
         }
         if self.tables.iter().map(|t| t.cols).sum::<u32>() > MAX_COLS {
             self.tables = before;
-            return Err("The spreadsheet no longer fits on one canvas. Nothing changed.");
+            let own = |t: &Table| t.pivot.is_some() && t.sheet_id.is_none();
+            return Err(match self.tables.iter().any(own) {
+                true => {
+                    "The spreadsheet no longer fits on one canvas. Nothing changed. Delete pivot tables that are only here to make room, and update again."
+                }
+                false => "The spreadsheet no longer fits on one canvas. Nothing changed.",
+            });
         }
         // A new table goes to the right of everything, as a new tab does in Google.
         let old = self.tables[..before.len()].iter();
@@ -789,6 +795,7 @@ impl Canvas {
         self.google.updating = false;
         self.changed();
         self.google.review = None;
+        let pivots = self.google_follow_pivots(i, import);
         let adding = self.projects[i].google.iter().flat_map(|link| &link.adding);
         let waiting = adding.map(|sent| sent.tab.name.as_str()).next();
         let said = match (&out.joined[..], waiting) {
@@ -798,7 +805,7 @@ impl Canvas {
             }
             _ => sent.map_or_else(|| out.message(), Sent::message),
         };
-        self.say(said, tx);
+        self.say(said + &pivots, tx);
         if !out.clashes.is_empty() || sent == Some(Sent::Stale) {
             self.google_compare(&out.clashes, tx);
             self.google_mark_calculated(import);
@@ -833,6 +840,7 @@ impl Canvas {
             self.chart_data = None;
             self.tab_run = None;
         }
+        let pivots = self.google_follow_pivots(i, import);
         if self.projects[i].google_pause(&out, None) {
             let cells = count(out.clashes.len(), "cell");
             let said = format!(
@@ -840,9 +848,11 @@ impl Canvas {
             );
             self.say(said, tx);
         } else if let Some(Sent::Done { sent: 1.., .. } | Sent::Done { differ: 1.., .. }) = sent {
-            self.say(sent.map_or_else(String::new, Sent::message), tx);
+            self.say(sent.map_or_else(String::new, Sent::message) + &pivots, tx);
         } else if out.changed || !out.clashes.is_empty() {
-            self.say(out.message(), tx);
+            self.say(out.message() + &pivots, tx);
+        } else if !pivots.is_empty() {
+            self.say(pivots.trim_start().into(), tx);
         }
         Ok(())
     }

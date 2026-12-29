@@ -95,11 +95,15 @@ pub(super) struct Palette {
     pub(super) outline: Color,
 }
 
+/// The summary row of a group in a table with this header, fainter the deeper it is.
+pub(super) fn summary(t: &Theme, header: Color, level: usize) -> Color {
+    let shares = [0.62, 0.4, 0.22];
+    t.bg.mix(header, shares[level.min(shares.len() - 1)])
+}
+
 impl Palette {
-    /// The summary row of a group, fainter the deeper it is.
     pub(super) fn summary(&self, t: &Theme, level: usize) -> Color {
-        let shares = [0.62, 0.4, 0.22];
-        t.bg.mix(self.header, shares[level.min(shares.len() - 1)])
+        summary(t, self.header, level)
     }
 
     pub(super) fn paint(
@@ -118,6 +122,8 @@ impl Palette {
             self.side
         } else if table.is_footer(p.row) {
             self.footer
+        } else if let Some(level) = table.subtotal(p.row) {
+            self.summary(t, level + 1)
         } else if table.banded && slot % 2 == 0 {
             self.stripe
         } else {

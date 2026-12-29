@@ -39,6 +39,9 @@ pub(super) const FIXED: &str =
 pub(super) struct Pivot {
     /// The table whose rows it groups.
     pub(super) source: Uuid,
+    /// Which of these rows count, from the one with the headings to the last. None is all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) span: Option<[u32; 2]>,
     /// The columns whose values become its rows, and those whose values become its columns.
     pub(super) rows: Vec<Group>,
     pub(super) cols: Vec<Group>,
@@ -53,7 +56,29 @@ pub(super) struct Pivot {
     pub(super) auto_widths: BTreeMap<u32, f32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) calculated: calculated::Calculations,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) origin: Option<Origin>,
 }
+
+/// The one in Google Sheets that a pivot table follows, as it was the last time. Undo takes this
+/// along, so that it is always known whether someone changed the fields since. That makes no
+/// difference between two pivot tables.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Origin {
+    /// Google’s description of it.
+    pub(super) known: serde_json::Value,
+    /// What that was here.
+    pub(super) made: Box<Pivot>,
+}
+
+impl PartialEq for Origin {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The last of the source rows if all that follow count, up to a total that closes the table.
+pub(super) const OPEN: u32 = MAX_TABLE_ROWS - 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Group {
@@ -64,6 +89,9 @@ pub(super) struct Group {
     pub(super) sort: Order,
     #[serde(default)]
     pub(super) top: Option<Top>,
+    /// Whether each of its groups has a total of those within it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) subtotals: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -96,12 +124,17 @@ pub(super) enum Every {
     Year,
     Weekday,
     Hour,
+    /// All years together.
+    #[serde(rename = "month_of_year")]
+    MonthOfYear,
+    #[serde(rename = "quarter_of_year")]
+    QuarterOfYear,
     #[serde(untagged)]
     Range(f64),
 }
 
 impl Every {
-    const DATES: [Self; 8] = [
+    const DATES: [Self; 10] = [
         Self::Unique,
         Self::Day,
         Self::Week,
@@ -109,6 +142,8 @@ impl Every {
         Self::Quarter,
         Self::Year,
         Self::Weekday,
+        Self::MonthOfYear,
+        Self::QuarterOfYear,
         Self::Hour,
     ];
 
@@ -122,6 +157,8 @@ impl Every {
             Self::Year => "Year",
             Self::Weekday => "Weekday",
             Self::Hour => "Hour",
+            Self::MonthOfYear => "Month of the Year",
+            Self::QuarterOfYear => "Quarter of the Year",
             Self::Range(_) => "Group Numbers by Range",
         }
     }
@@ -142,6 +179,8 @@ impl Every {
             Self::Quarter => date::serial(y, (m - 1) / 3 * 3 + 1, 1),
             Self::Year => date::serial(y, 1, 1),
             Self::Weekday => date::weekday(n) as f64,
+            Self::MonthOfYear => m as f64,
+            Self::QuarterOfYear => ((m - 1) / 3 + 1) as f64,
             Self::Hour => n.floor() * 24.0 + (n.rem_euclid(1.0) * 24.0 + 1e-9).floor().min(23.0),
         })
     }
@@ -163,6 +202,8 @@ impl Every {
             Self::Quarter => date::civil(*n).map(|(y, m, _)| format!("Q{} {y}", (m - 1) / 3 + 1)),
             Self::Year => date::civil(*n).map(|(y, _, _)| y.to_string()),
             Self::Weekday => date::pattern(n + 1.0, "dddd"),
+            Self::MonthOfYear => date::pattern(date::serial(2000, *n as i64, 1), "mmmm"),
+            Self::QuarterOfYear => Some(format!("Q{n}")),
             Self::Hour => date::pattern(n / 24.0, "mmm d, yyyy h am/pm"),
             Self::Range(size) => {
                 let number = |n: f64| match n.abs() >= 1e15 {
@@ -242,6 +283,7 @@ impl ShowAs {
 pub(super) enum How {
     Sum,
     Count,
+    Numbers,
     Unique,
     Average,
     Median,
@@ -253,9 +295,10 @@ pub(super) enum How {
 }
 
 impl How {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Sum,
         Self::Count,
+        Self::Numbers,
         Self::Unique,
         Self::Average,
         Self::Median,
@@ -270,6 +313,7 @@ impl How {
         match self {
             Self::Sum => "Sum",
             Self::Count => "Count",
+            Self::Numbers => "Count Numbers",
             Self::Unique => "Count Unique",
             Self::Average => "Average",
             Self::Median => "Median",
@@ -285,7 +329,7 @@ impl How {
     fn is_alike(self) -> bool {
         !matches!(
             self,
-            Self::Count | Self::Unique | Self::Product | Self::Variance
+            Self::Count | Self::Numbers | Self::Unique | Self::Product | Self::Variance
         )
     }
 }
@@ -503,6 +547,7 @@ impl Tally {
             .unwrap_or(self.sum + self.lost);
         match (how, self.error) {
             (How::Count, _) => Value::Num(self.all.into()),
+            (How::Numbers, _) => Value::Num(self.numbers.into()),
             (How::Unique, _) => Value::num(self.unique.len() as f64),
             (_, Some(e)) => Value::Err(e),
             _ if self.numbers == 0 => Value::Empty,
@@ -561,6 +606,34 @@ fn compare(
         _ => Ordering::Equal,
     };
     way.then(name)
+}
+
+/// The groups with the total of each one around them below it, or to the right.
+fn with_subtotals(keys: Vec<Vec<Key>>, fields: &[Group]) -> Vec<Vec<Key>> {
+    let outer = fields.len().saturating_sub(1);
+    let mut all = Vec::with_capacity(keys.len());
+    for (n, key) in keys.iter().enumerate() {
+        all.push(key.clone());
+        for (level, field) in fields[..outer].iter().enumerate().rev() {
+            let own = &key[..=level];
+            let ends = keys.get(n + 1).is_none_or(|next| !next.starts_with(own));
+            if field.subtotals && ends {
+                all.push(own.to_vec());
+            }
+        }
+    }
+    all
+}
+
+/// Where these are among the groups that running totals and ranks go through, which end with the
+/// total of all. A subtotal is none of them.
+fn steps<'a>(keys: impl Iterator<Item = Option<&'a Vec<Key>>>, depth: usize) -> Vec<Option<usize>> {
+    let mut next = 0..;
+    let step = |key: Option<&Vec<Key>>| match key {
+        Some(key) if key.len() < depth => None,
+        _ => next.next(),
+    };
+    keys.map(step).collect()
 }
 
 fn limited(
@@ -650,9 +723,11 @@ fn shown(
     siblings: &[Vec<Key>],
     axis: usize,
     total: bool,
-    (prepared, at, refused): (&mut Vec<Value>, usize, &mut bool),
+    (prepared, at, refused): (&mut Vec<Value>, Option<usize>, &mut bool),
 ) -> Value {
-    if !prepared.is_empty() {
+    if let Some(at) = at
+        && !prepared.is_empty()
+    {
         return prepared[at].clone();
     }
     let value = |place: &[Option<Vec<Key>>; 2]| {
@@ -673,13 +748,13 @@ fn shown(
         ShowAs::ParentGroup => {
             if siblings.first().is_some_and(|key| key.len() > 1) {
                 base = place.clone();
-                base[axis] = place[axis]
-                    .as_ref()
-                    .map(|key| key[..key.len() - 1].to_vec());
+                let parent = place[axis].as_ref().map(|key| &key[..key.len() - 1]);
+                let parent = parent.filter(|key| !key.is_empty());
+                base[axis] = parent.map(<[_]>::to_vec);
             }
         }
         _ => {
-            if total && measure.show_as != ShowAs::RunningTotal {
+            if (total || at.is_none()) && measure.show_as != ShowAs::RunningTotal {
                 return Value::Empty;
             }
             let key = place[axis].as_ref();
@@ -691,6 +766,15 @@ fn shown(
             if measure.show_as == ShowAs::RunningTotal && siblings.iter().all(Vec::is_empty) {
                 return raw;
             }
+            let Some(at) = at else {
+                // As far as it gets within these groups.
+                let own = |other: &&Vec<Key>| key.is_some_and(|key| other.starts_with(key));
+                let mut sum = Tally::default();
+                for other in siblings.iter().filter(own) {
+                    sum.add(&amount(other), How::Sum);
+                }
+                return sum.result(How::Sum);
+            };
             if matches!(measure.show_as, ShowAs::RunningTotal | ShowAs::Rank) {
                 if prepared.is_empty() {
                     *prepared = sequence(measure.show_as, siblings, amount);
@@ -760,6 +844,17 @@ pub(super) struct Made {
     data: Option<Rc<data::Data>>,
 }
 
+/// What a pivot table would show.
+#[cfg(target_os = "macos")]
+pub(super) struct Shown {
+    pub(super) cols: u32,
+    /// Its numbers without the names of groups. Each comes with whether it is that of a single
+    /// group, and whether it is among the totals that it has.
+    pub(super) numbers: Vec<(f64, [bool; 2])>,
+    /// How many groups there are to the right and down, with the totals that it has.
+    pub(super) size: [u32; 2],
+}
+
 impl Made {
     /// Only says why there is nothing in a table. It stays as large as it was, for what points at
     /// its cells, and what it held is missing for everyone who reads it.
@@ -810,6 +905,8 @@ pub(super) struct Source<'a> {
     pub(super) results: &'a Results,
     /// The columns that matter.
     pub(super) cols: Vec<u32>,
+    /// The rows that count, as `Pivot::span` has them.
+    pub(super) span: Option<[u32; 2]>,
 }
 
 impl Source<'_> {
@@ -823,19 +920,36 @@ impl Source<'_> {
 
     /// The rows with data: without headings, totals and rows that are empty in these columns.
     fn rows(&self) -> impl Iterator<Item = u32> {
-        let first = u32::from(self.t.sheet.header);
-        let end = if self.t.pivot.is_some() && !self.t.header_col {
-            self.t.rows
-        } else {
-            self.t
-                .total_row(self.results, self.i)
-                .unwrap_or(self.t.rows)
+        let rows = match self.span {
+            // Whoever names the last row wants all of them.
+            Some([head, last]) if last != OPEN => head + 1..self.t.rows.min(last + 1),
+            span => {
+                let first = span.map_or(u32::from(self.t.sheet.header), |[head, _]| head + 1);
+                let end = match self.t.pivot.is_some() && !self.t.header_col {
+                    true => None,
+                    false => self.t.total_row(self.results, self.i),
+                };
+                first..end.unwrap_or(self.t.rows)
+            }
         };
         let filled = |row: &u32| {
             let mut cols = self.cols.iter();
             cols.any(|col| self.value(*col, *row) != Value::Empty)
         };
-        (first..end).filter(filled)
+        let counts = |row: &u32| self.t.subtotal(*row).is_none();
+        rows.filter(counts).filter(filled)
+    }
+
+    /// The row with the headings.
+    fn head(&self) -> u32 {
+        self.span.map_or(0, |[head, _]| head)
+    }
+
+    /// What a column is called: by its heading, or by its letter.
+    pub(super) fn field(&self, col: u32) -> String {
+        let headed = self.span.is_some() || self.t.sheet.header;
+        let heading = headed.then(|| Pos::new(col, self.head()));
+        self.t.called(self.results, self.i, col, heading)
     }
 
     /// How a cell shows its number.
@@ -954,11 +1068,28 @@ impl Source<'_> {
 impl Table {
     /// What a column is called: by its heading, or by its letter.
     pub(super) fn field(&self, results: &Results, i: usize, col: u32) -> String {
-        let heading = results.display(i, Pos::new(col, 0));
-        match self.sheet.header && !heading.trim().is_empty() {
-            true => heading.split_whitespace().collect::<Vec<_>>().join(" "),
-            false => format!("Column {}", col_name(col)),
+        let heading = self.sheet.header.then(|| Pos::new(col, 0));
+        self.called(results, i, col, heading)
+    }
+
+    fn called(&self, results: &Results, i: usize, col: u32, heading: Option<Pos>) -> String {
+        let heading = heading.map(|at| results.display(i, at));
+        match heading.filter(|heading| !heading.trim().is_empty()) {
+            Some(heading) => heading.split_whitespace().collect::<Vec<_>>().join(" "),
+            None => format!("Column {}", col_name(col)),
         }
+    }
+
+    /// How many groups are around the one whose total a row of a pivot table is.
+    pub(super) fn subtotal(&self, row: u32) -> Option<usize> {
+        let basis = self.basis.as_ref().filter(|_| self.pivot.is_some());
+        basis.filter(|_| !self.failed)?.subtotal(row)
+    }
+
+    /// Whether a column of a pivot table has the totals of some of its groups.
+    pub(super) fn is_subtotal(&self, col: u32) -> bool {
+        let basis = self.basis.as_ref().filter(|_| self.pivot.is_some());
+        basis.is_some_and(|basis| !self.failed && basis.is_subtotal(col))
     }
 
     /// The footer, or a last row of nothing but totals and numbers that only depend on them. When in
@@ -1020,6 +1151,7 @@ impl Pivot {
             every: source.usual(col),
             sort: Order::default(),
             top: None,
+            subtotals: false,
         };
         values.retain(|m| m.col != group.col);
         values.truncate(3);
@@ -1032,6 +1164,7 @@ impl Pivot {
         }
         Self {
             source: source.t.id,
+            span: source.span,
             rows: vec![group],
             cols: vec![],
             values,
@@ -1040,6 +1173,7 @@ impl Pivot {
             layout: Layout::default(),
             auto_widths: BTreeMap::new(),
             calculated: BTreeMap::new(),
+            origin: None,
         }
     }
 
@@ -1122,6 +1256,25 @@ impl Pivot {
                 .filter(|keep| *keep)
                 .map(|_| kept[..n].iter().filter(|keep| **keep).count())
         });
+    }
+
+    /// Follows the rows that count. All that follow go on doing so.
+    pub(super) fn follow_rows(&mut self, moved: impl Fn(Rect) -> Rect) {
+        if let Some([head, last]) = &mut self.span {
+            let rows = moved(Rect::new(Pos::new(0, *head), Pos::new(0, *last)));
+            *head = rows.min.row;
+            if *last != OPEN {
+                *last = rows.max.row.min(OPEN - 1);
+            }
+        }
+    }
+
+    /// As it was saved, as far as that can be.
+    pub(super) fn sound(mut self) -> Self {
+        self.span = self
+            .span
+            .filter(|[head, last]| head <= last && *last <= OPEN);
+        self
     }
 
     /// Finds its columns by their headings, after some may have been added to the source or
@@ -1325,9 +1478,13 @@ impl Pivot {
             keys
         });
         let axis = usize::from(down.is_empty());
-        let siblings: Vec<_> = groups[axis].iter().cloned().collect();
+        let siblings = groups[axis].clone();
         let [lines, stacks] = groups;
-        let lines = if down.is_empty() { vec![] } else { lines };
+        let lines = match down.is_empty() {
+            true => vec![],
+            false => with_subtotals(lines, &down),
+        };
+        let stacks = with_subtotals(stacks, &across);
         let first = |n: usize, key: &Key| firsts[&(n, key.clone())];
         // One stack of values for each group across, and one for all of them.
         let stacks: Vec<_> = match across.is_empty() {
@@ -1365,10 +1522,8 @@ impl Pivot {
             ..Style::default()
         };
         let field = |col| {
-            self.calculated.get(&col).map_or_else(
-                || source.t.field(source.results, source.i, col),
-                |c| c.name.clone(),
-            )
+            let calculated = self.calculated.get(&col);
+            calculated.map_or_else(|| source.field(col), |c| c.name.clone())
         };
         for (n, g) in down.iter().enumerate() {
             put(n, 0, &Value::text(field(g.col)), bold);
@@ -1389,10 +1544,11 @@ impl Pivot {
                         .label(key)
                         .unwrap_or_else(|| source.text(g.col, first(down.len() + n, key)))
                 });
-                texts
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ")
+                let name = texts.filter(|s| !s.is_empty()).collect::<Vec<_>>();
+                match keys.len() < across.len() {
+                    true => format!("{} Total", name.join(" · ")),
+                    false => name.join(" · "),
+                }
             });
             let group = group.or_else(|| (!across.is_empty()).then(|| TOTAL.into()));
             for m in 0..each {
@@ -1438,15 +1594,28 @@ impl Pivot {
         let mut refused = false;
         let mut displayed = BTreeMap::new();
         let mut prepared = vec![vec![]; values.len() * stacks.len()];
-        let all = lines.iter().map(Some).chain(summary.then_some(None));
-        for (n, key) in all.enumerate() {
+        let all: Vec<_> = lines
+            .iter()
+            .map(Some)
+            .chain(summary.then_some(None))
+            .collect();
+        let across_steps = steps(stacks.iter().copied(), across.len());
+        let down_steps = steps(all.iter().copied(), down.len());
+        for (n, (key, step)) in all.into_iter().zip(down_steps).enumerate() {
             let line = n + 1;
+            let part = key.is_some_and(|key| key.len() < down.len());
             match key {
                 // A group within a group only says once which one that is.
                 Some(key) => {
-                    for (n, g) in down.iter().enumerate() {
-                        if self.layout.repeat_names || before.is_none_or(|b| b[..=n] != key[..=n]) {
-                            let at = Pos::new(g.col, first(n, &key[n]));
+                    for (n, g) in down.iter().enumerate().take(key.len()) {
+                        let at = Pos::new(g.col, first(n, &key[n]));
+                        if part && n + 1 == key.len() {
+                            let name = g.every.label(&key[n]);
+                            let name = name.unwrap_or_else(|| source.text(g.col, at.row));
+                            put(n, line, &Value::text(format!("{name} Total")), bold);
+                        } else if self.layout.repeat_names
+                            || before.is_none_or(|b| !b.starts_with(&key[..=n]))
+                        {
                             let label = g.every.label(&key[n]);
                             let value = label
                                 .map(Value::text)
@@ -1471,13 +1640,14 @@ impl Pivot {
                 let place = [key.cloned(), stack.cloned()];
                 for (m, v) in values.iter().enumerate() {
                     let mut style = Style {
-                        bold: key.is_none(),
+                        bold: key.is_none() || part,
                         ..looks[m]
                     };
                     let total = (!down.is_empty() && key.is_none())
+                        || (axis == 0 && across_steps[n].is_none())
                         || (!across.is_empty() && stack.is_none());
                     let slot = usize::from(axis == 0) * n * values.len() + m;
-                    let at = if axis == 0 { line - 1 } else { n };
+                    let at = if axis == 0 { step } else { across_steps[n] };
                     let state = (&mut prepared[slot], at, &mut refused);
                     let value = shown(v, m, place.clone(), &tallies, &siblings, axis, total, state);
                     let value =
@@ -1559,7 +1729,7 @@ impl Pivot {
                 stacks.iter().map(|stack| stack.cloned()).collect(),
                 left,
                 values.len(),
-                &across,
+                [&down, &across],
                 &values,
             )),
         })
@@ -1760,19 +1930,24 @@ impl Project {
         {
             formulas.clear();
         }
-        // The columns that a pivot table reads, without a footer.
+        // The columns that a pivot table reads, without a footer unless someone named its rows.
         let fields = |i: usize| {
             let from = sources[i].expect("a pivot table with a source");
             let t = &self.tables[from];
-            let last = t.rows - 1 - u32::from(t.is_footer(t.rows - 1));
-            let pivot = self.tables[i].pivot.iter();
-            pivot
-                .flat_map(Pivot::fields)
-                .filter(move |col| *col < t.cols)
-                .map(move |col| {
-                    let column = Rect::new(Pos::new(col, 0), Pos::new(col, last));
-                    (from, column)
-                })
+            let end = t.rows - 1;
+            let pivot = self.tables[i].pivot.as_ref().expect("a pivot table");
+            let [first, last] = match pivot.span {
+                Some([head, last]) if last != OPEN => [head, last.min(end)],
+                span => [
+                    span.map_or(0, |[head, _]| head),
+                    end - u32::from(t.is_footer(end)),
+                ],
+            };
+            let cols = pivot.fields().filter(move |col| *col < t.cols);
+            cols.filter(move |_| first <= last).map(move |col| {
+                let column = Rect::new(Pos::new(col, first), Pos::new(col, last));
+                (from, column)
+            })
         };
         let leads_back = |&pivot: &usize| {
             // Each formula is only looked at the first time something reads it.
@@ -1900,8 +2075,42 @@ impl Project {
             i: source,
             results,
             cols,
+            span: pivot.span,
         };
         pivot.make(&source, room, capture)
+    }
+
+    /// What a pivot table of this one would show, with all totals that it can have if there is room
+    /// for them, or else with its own.
+    #[cfg(target_os = "macos")]
+    pub(super) fn pivot_numbers(&self, i: usize, pivot: &Pivot) -> Result<Shown, String> {
+        let mut all = pivot.clone();
+        for group in all.rows.iter_mut().chain(&mut all.cols) {
+            group.subtotals = true;
+        }
+        let t = &self.tables[i];
+        let source = Source {
+            t,
+            i,
+            results: &self.results,
+            cols: pivot.data_fields().filter(|col| *col < t.cols).collect(),
+            span: pivot.span,
+        };
+        let make = |pivot: &Pivot| pivot.make(&source, MAX_TABLE_COLS, false);
+        let made = make(&all).or_else(|_| make(pivot))?;
+        let [[left, ..], [top, ..]] = made.grouped;
+        let basis = made.basis.expect("where its values are from");
+        let cells = made.cells.iter();
+        let cells = cells.filter(|(at, _)| at.col >= left && at.row >= top);
+        let numbers = cells.filter_map(|(at, cell)| {
+            let n: f64 = cell.input.parse().ok()?;
+            n.is_finite().then(|| (n, basis.is_shown(*at, pivot)))
+        });
+        Ok(Shown {
+            cols: made.cols,
+            numbers: numbers.collect(),
+            size: basis.size(pivot),
+        })
     }
 
     /// Lets what points at the cells of a pivot table follow them. That waits for the end, since it
@@ -1966,12 +2175,20 @@ impl Project {
             let data = |t: &Table, [start, end, total]: [u32; 3]| {
                 [start, if t.header_col { end } else { total }, total]
             };
-            let rows = follow(
-                (min.row, max.row),
-                chart.whole[1],
-                data(before, old[1]),
-                data(t, new[1]),
-            );
+            let (whole, old, new) = (chart.whole[1], data(before, old[1]), data(t, new[1]));
+            let rows = match before.basis.as_ref().zip(t.basis.as_ref()) {
+                Some((was, now)) if !whole => {
+                    let less = |[start, end, total]: [u32; 3], n| [start, end - n, total - n];
+                    now.rows(was, (min.row, max.row), |[a, b], rows| {
+                        follow(rows, false, less(old, a), less(new, b))
+                    })
+                }
+                _ => Some(follow((min.row, max.row), whole, old, new)),
+            };
+            let Some(rows) = rows else {
+                chart.unlink();
+                continue;
+            };
             let (min, max) = (Pos::new(cols.0, rows.0), Pos::new(cols.1, rows.1));
             chart.range = Rect::new(min, max);
             chart.series = selected.filter(|col| (min.col..=max.col).contains(col));
@@ -1988,19 +2205,94 @@ impl Project {
         }
     }
 
-    /// Pivot tables follow the columns of a table when it gets some or loses some.
-    pub(super) fn splice_pivots(&mut self, source: usize, edit: Splice) {
+    /// Changes the pivot tables of a table, also as they came from Google Sheets.
+    fn each_reading(
+        &mut self,
+        source: usize,
+        change: impl Fn(&mut Pivot, Option<&mut drill::Basis>),
+    ) {
         let id = self.tables[source].id;
         for t in &mut self.tables {
-            if let Some(p) = &mut t.pivot
-                && p.source == id
-            {
-                p.follow(|col| edit.moved(col));
-                if let Some(basis) = &mut t.basis {
-                    basis.follow(|col| edit.moved(col));
+            if let Some(pivot) = t.pivot.as_mut().filter(|pivot| pivot.source == id) {
+                change(pivot, t.basis.as_mut());
+                if let Some(origin) = &mut pivot.origin {
+                    change(&mut origin.made, None);
                 }
             }
         }
+    }
+
+    /// Pivot tables follow the columns of a table, and the rows that count, when it gets some or
+    /// loses some.
+    pub(super) fn splice_pivots(&mut self, source: usize, edit: Splice) {
+        self.each_reading(source, |pivot, basis| {
+            if edit.cols {
+                pivot.follow(|col| edit.moved(col));
+                if let Some(basis) = basis {
+                    basis.follow(|col| edit.moved(col));
+                }
+            } else {
+                // Without any of them there is nothing left to count.
+                let moved = |rows| super::charts::moved(rows, edit);
+                pivot.follow_rows(|rows| moved(rows).unwrap_or(Rect::cell(rows.min)));
+            }
+        });
+    }
+
+    /// The same when columns or rows of a table change places.
+    pub(super) fn reorder_pivots(
+        &mut self,
+        source: usize,
+        cols: bool,
+        col: impl Fn(u32) -> u32,
+        rows: impl Fn(Rect) -> Rect,
+    ) {
+        self.each_reading(source, |pivot, basis| {
+            if cols {
+                pivot.follow(|n| Some(col(n)));
+                if let Some(basis) = basis {
+                    basis.follow(|n| Some(col(n)));
+                }
+            } else {
+                pivot.follow_rows(&rows);
+            }
+        });
+    }
+
+    /// Takes the subtotals out of pivot tables that are about to become ordinary ones, if a chart
+    /// or another pivot table reads them, which would count these rows and columns as well then.
+    pub(super) fn drop_subtotals(&mut self, gone: &[usize]) {
+        let last = |i: usize| {
+            self.pivot_source(i)
+                .is_some_and(|source| gone.contains(&source))
+        };
+        let lost = |i: &usize| {
+            !gone.contains(i) && last(*i) && self.has_subtotals(*i) && self.is_summarized(*i, gone)
+        };
+        let lost: Vec<_> = (0..self.tables.len()).filter(lost).collect();
+        for i in &lost {
+            let pivot = self.tables[*i].pivot.as_mut().expect("a pivot table");
+            for group in pivot.rows.iter_mut().chain(&mut pivot.cols) {
+                group.subtotals = false;
+            }
+        }
+        if !lost.is_empty() {
+            self.recalculate();
+        }
+    }
+
+    pub(super) fn has_subtotals(&self, i: usize) -> bool {
+        let t = &self.tables[i];
+        (0..t.rows).any(|row| t.subtotal(row).is_some())
+            || (0..t.cols).any(|col| t.is_subtotal(col))
+    }
+
+    /// Whether a chart or a pivot table reads a table, apart from those that go.
+    pub(super) fn is_summarized(&self, i: usize, gone: &[usize]) -> bool {
+        let mut charts = self.charts.iter();
+        let mut pivots = (0..self.tables.len()).filter(|pivot| !gone.contains(pivot));
+        charts.any(|chart| !chart.unlinked && chart.table == i)
+            || pivots.any(|pivot| self.pivot_source(pivot) == Some(i))
     }
 
     /// Pivot tables whose source is gone keep what they show, as ordinary tables, and are named.
@@ -2017,7 +2309,7 @@ impl Project {
         let mut names = vec![];
         for i in 0..self.tables.len() {
             if self.tables[i].pivot.is_some() && self.pivot_source(i).is_none() {
-                self.tables[i].detach();
+                self.make_plain(i);
                 names.push(self.tables[i].name.clone());
             }
         }
@@ -2110,6 +2402,7 @@ impl Canvas {
             i,
             results,
             cols,
+            span: None,
         };
         if source.rows().next().is_none() {
             self.notice = Some("There is nothing in this table to summarize yet.");

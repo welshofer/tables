@@ -72,6 +72,7 @@ pub(super) fn linked(p: &mut Project) -> Link {
     p.tables[1].sheet_id = Some(42);
     let link = Link {
         adding: vec![],
+        twins: vec![],
         spreadsheet_id: "sales".into(),
         account_id: "test-account".into(),
         last_seen_version: Some(20),

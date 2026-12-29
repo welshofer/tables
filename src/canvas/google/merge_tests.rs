@@ -4,6 +4,8 @@ use crate::canvas::{Rename, Table, build};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, Tint, sheet::DEFAULT_COL_WIDTH};
 use serde_json::{Value, json};
 
+#[path = "pivots_tests.rs"]
+mod pivots_tests;
 #[path = "send_tests.rs"]
 mod send_tests;
 
@@ -613,6 +615,7 @@ fn polish_google_columns_keep_edits_notes_and_dependent_fields_with_their_headin
         every: Every::Unique,
         sort: Default::default(),
         top: None,
+        subtotals: false,
     }];
     pivot.values = vec![Measure {
         col: 2,

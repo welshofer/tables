@@ -192,7 +192,7 @@ impl Pivot {
                 next.calculated.get(&m.col).map_or_else(
                     || {
                         if m.col < source.t.cols {
-                            source.t.field(source.results, source.i, m.col)
+                            source.field(m.col)
                         } else {
                             String::new()
                         }
@@ -248,7 +248,7 @@ impl Pivot {
             };
             let label = match self.calculated.get(&m.col) {
                 Some(c) => c.name.clone(),
-                None if m.col < source.t.cols => source.t.field(source.results, source.i, m.col),
+                None if m.col < source.t.cols => source.field(m.col),
                 _ => continue,
             };
             expression.replace_range(token.span, &format!("\"{}\"", label.replace('"', "\"\"")));

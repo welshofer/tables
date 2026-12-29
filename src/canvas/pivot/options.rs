@@ -3,7 +3,7 @@
 
 pub(in crate::canvas) mod drag;
 
-use super::{Every, Group, How, Measure, Order, Pivot, ShowAs, Source, Top, changes_cells};
+use super::{Every, Group, How, Measure, OPEN, Order, Pivot, ShowAs, Source, Top, changes_cells};
 use crate::canvas::filters::Keep;
 use crate::canvas::rules::{remove, small};
 use crate::canvas::{Canvas, Project, names};
@@ -120,14 +120,32 @@ impl Pivot {
     }
 
     pub(in crate::canvas) fn same_definition(&self, was: &Self) -> bool {
+        // The innermost groups have nothing within them to add up.
+        let groups = |groups: &[Group]| {
+            let mut groups = groups.to_vec();
+            if let Some(inner) = groups.last_mut() {
+                inner.subtotals = false;
+            }
+            groups
+        };
         self.source == was.source
-            && self.rows == was.rows
-            && self.cols == was.cols
+            && groups(&self.rows) == groups(&was.rows)
+            && groups(&self.cols) == groups(&was.cols)
             && self.values == was.values
             && self.calculated == was.calculated
             && self.filter == was.filter
             && self.layout == was.layout
+            && self.span == was.span
     }
+
+    /// Whether every group around others has a total of its own, if there are any.
+    fn all_subtotals(&self) -> Option<bool> {
+        let outer = |groups: &[Group]| groups.len().saturating_sub(1);
+        let [rows, cols] = [&self.rows, &self.cols].map(|groups| &groups[..outer(groups)]);
+        let mut all = rows.iter().chain(cols).map(|g| g.subtotals).peekable();
+        all.peek().is_some().then(|| all.all(|on| on))
+    }
+
     fn groups(&mut self, part: Part) -> [&mut Vec<Group>; 2] {
         match part {
             Part::Cols => [&mut self.cols, &mut self.rows],
@@ -177,6 +195,8 @@ impl Pivot {
                     });
                 } else if id == "all" {
                     g.top = None;
+                } else if id == "subtotals" {
+                    g.subtotals = !g.subtotals;
                 } else if id == "other" {
                     if let Some(top) = &mut g.top {
                         top.other = !top.other;
@@ -192,6 +212,49 @@ impl Pivot {
     }
 }
 
+impl Source<'_> {
+    /// What a column is called here, with its letter if others are headed the same.
+    fn field_name(&self, col: u32) -> String {
+        let own = self.field(col);
+        let mut others = (0..self.t.cols).filter(|other| *other != col);
+        match others.any(|other| names::same(&self.field(other), &own)) {
+            true => format!("{own} ({})", col_name(col)),
+            false => own,
+        }
+    }
+}
+
+/// The rows that count as someone types them: all of them, or the one with the headings and the
+/// last one, such as 1-40 or 3-End.
+fn read_span(text: &str, rows: u32) -> Result<Option<[u32; 2]>, &'static str> {
+    const WRONG: &str =
+        "Type the row with the headings and the last row, such as 1-40, or All for every row.";
+    let text = text.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    let (head, last) = text.split_once(['-', '–', ':']).ok_or(WRONG)?;
+    let row = |text: &str| text.trim().parse::<u32>().ok()?.checked_sub(1);
+    let head = row(head).ok_or(WRONG)?;
+    let last = match last.trim() {
+        "" => OPEN,
+        last if last.eq_ignore_ascii_case("end") => OPEN,
+        last => row(last).ok_or(WRONG)?,
+    };
+    match head < last && head + 1 < rows {
+        true => Ok(Some([head, last.min(OPEN)])),
+        false => Err(WRONG),
+    }
+}
+
+fn shown_span(span: Option<[u32; 2]>) -> String {
+    match span {
+        None => "All".into(),
+        Some([head, OPEN]) => format!("{}–End", head + 1),
+        Some([head, last]) => format!("{}–{}", head + 1, last + 1),
+    }
+}
+
 impl Project {
     /// The pivot table that the inspector is about.
     pub(in crate::canvas) fn chosen_pivot(&self) -> Option<usize> {
@@ -202,18 +265,6 @@ impl Project {
             _ => return None,
         };
         self.tables[i].pivot.is_some().then_some(i)
-    }
-
-    /// What a column of the source is called here, with its letter if others are headed the same.
-    fn field_name(&self, source: usize, col: u32) -> String {
-        let t = &self.tables[source];
-        let name = |col| t.field(&self.results, source, col);
-        let own = name(col);
-        let mut others = (0..t.cols).filter(|other| *other != col);
-        match others.any(|other| names::same(&name(other), &own)) {
-            true => format!("{own} ({})", col_name(col)),
-            false => own,
-        }
     }
 
     /// The columns that can become a field of a part, with what they are called.
@@ -233,11 +284,11 @@ impl Project {
                     .all(|r| !matches!(source.value(col, r), Value::Num(_)))
         };
         let free = (0..source.t.cols).filter(|col| !used(*col));
-        free.map(|col| (col, self.field_name(source.i, col)))
-            .collect()
+        free.map(|col| (col, source.field_name(col))).collect()
     }
 
     pub(in crate::canvas) fn group_source(&self, i: usize) -> Option<Source<'_>> {
+        let span = self.tables[i].pivot.as_ref()?.span;
         let i = self.pivot_source(i)?;
         let t = &self.tables[i];
         Some(Source {
@@ -245,18 +296,18 @@ impl Project {
             i,
             results: &self.results,
             cols: (0..t.cols).collect(),
+            span,
         })
     }
 
     /// Adds up a column with numbers and counts any other.
     fn usual(&self, i: usize, col: u32) -> How {
-        let Some(source) = self.pivot_source(i) else {
+        let Some(source) = self.group_source(i) else {
             return How::Count;
         };
-        let first = u32::from(self.tables[source].sheet.header);
         let (mut numbers, mut others) = (0, 0);
-        for row in first..self.tables[source].rows {
-            match self.results.value(source, Pos::new(col, row)) {
+        for row in source.rows() {
+            match source.value(col, row) {
                 Value::Num(_) => numbers += 1,
                 Value::Empty => {}
                 _ => others += 1,
@@ -417,6 +468,7 @@ impl Canvas {
                     every,
                     sort: Order::default(),
                     top: None,
+                    subtotals: false,
                 }),
             };
             s.change_pivot(i, add, tx);
@@ -509,10 +561,9 @@ impl Canvas {
                         .get(index)
                         .is_some_and(|v| (v.col, v.how) == key)
                 };
-                let name = pivot.calculated.get(&value.col).map_or_else(
-                    || self.project().field_name(source.i, value.col),
-                    |c| c.name.clone(),
-                );
+                let calculated = pivot.calculated.get(&value.col);
+                let name =
+                    calculated.map_or_else(|| source.field_name(value.col), |c| c.name.clone());
                 let title = format!("By “{} of {name}”", value.how.name());
                 for (name, way) in [("Largest First", true), ("Smallest First", false)] {
                     let id = format!("sort:{m}:{way}");
@@ -549,6 +600,9 @@ impl Canvas {
                     .enabled(g.top.is_some_and(|t| t.other)),
             );
             menu = menu.submenu("Sort", sort).submenu("Show", show);
+            if n + 1 < count {
+                menu = checked(menu, "subtotals".into(), "Subtotals".into(), g.subtotals);
+            }
             menu = menu.separator();
         }
         menu = menu
@@ -628,7 +682,51 @@ impl Canvas {
         });
     }
 
+    /// Starts typing which rows of the source count.
+    fn type_span(&mut self, i: usize, tx: &mut Tx) {
+        if self.busy() || self.pressing {
+            return;
+        }
+        let Some(was) = self.opened(i) else { return };
+        let mut text = TextEdit::new(shown_span(was.pivot.span));
+        text.set_selection(0, text.text.len());
+        self.ranging = Some(Draft {
+            was,
+            // It is no filter field, but chooses rows as they do.
+            part: Part::Filter,
+            n: usize::MAX,
+            text,
+            top: None,
+        });
+        tx.focus("pivot-range", false);
+        tx.instant();
+    }
+
+    fn set_span(&mut self, tx: &mut Tx) {
+        let d = self.ranging.as_ref().unwrap();
+        let p = self.project();
+        let source = d.at(p).and_then(|i| p.group_source(i));
+        let rows = source.map_or(0, |source| source.t.rows);
+        match read_span(&d.text.text, rows) {
+            Err(why) if rows > 0 => return self.refuse(why, tx),
+            span => {
+                let d = self.ranging.take().unwrap();
+                if let Some(i) = self.still(&d.was, tx) {
+                    self.change_pivot(i, |p| p.span = span.unwrap_or(p.span), tx);
+                }
+            }
+        }
+        tx.blur();
+    }
+
     fn set_range(&mut self, tx: &mut Tx) {
+        if self
+            .ranging
+            .as_ref()
+            .is_some_and(|d| d.part == Part::Filter)
+        {
+            return self.set_span(tx);
+        }
         if let Some(top) = self.ranging.as_ref().and_then(|d| d.top) {
             let count = self
                 .ranging
@@ -835,8 +933,13 @@ fn layout(s: &Canvas, i: usize, t: &Theme) -> El {
         ),
         ("pivot-repeat", "Repeat Group Names", now.repeat_names),
         ("pivot-zero", "Blank Cells as 0", now.zero),
-    ]
-    .map(|(key, name, on)| {
+    ];
+    let subtotals = p
+        .all_subtotals()
+        .map(|on| ("pivot-subtotals", "Subtotals", on));
+    let [rows, cols, rest @ ..] = checks;
+    let checks = [rows, cols].into_iter().chain(subtotals).chain(rest);
+    let checks = checks.map(|(key, name, on)| {
         Checkbox::new(on)
             .label(name)
             .on_toggle_tx(move |s: &mut Canvas, tx| {
@@ -846,6 +949,11 @@ fn layout(s: &Canvas, i: usize, t: &Theme) -> El {
                         "pivot-grand-rows" => p.layout.grand_totals[0] = !p.layout.grand_totals[0],
                         "pivot-grand-cols" => p.layout.grand_totals[1] = !p.layout.grand_totals[1],
                         "pivot-repeat" => p.layout.repeat_names = !p.layout.repeat_names,
+                        "pivot-subtotals" => {
+                            for g in p.rows.iter_mut().chain(&mut p.cols) {
+                                g.subtotals = !on;
+                            }
+                        }
                         _ => p.layout.zero = !p.layout.zero,
                     },
                     tx,
@@ -891,16 +999,79 @@ pub(in crate::canvas) fn allowed(menu: &PopupMenu) -> PopupMenu {
     out
 }
 
+/// The field for what is typed about one of the fields, or about the source.
+fn typing(text: &TextEdit, label: String, t: &Theme) -> El {
+    text_input(text, font(12.0, 400.0))
+        .key("pivot-range")
+        .label(label)
+        .single_line()
+        .align_y(Align::Center)
+        .h(26.0)
+        .grow(1.0)
+        .px(8.0)
+        .color(t.text)
+        .on_edit_opt(|s: &mut Canvas| s.ranging.as_mut().map(|d| &mut d.text))
+        .on_submit(Canvas::set_range)
+        .on_focus_change(|s: &mut Canvas, on, tx| {
+            if !on && !s.reading_panel() {
+                s.end_range(false, tx);
+            }
+        })
+        .on_input_key(|s: &mut Canvas, ev, tx| {
+            if ev.key != Key::Escape {
+                return false;
+            }
+            s.ranging = None;
+            s.notice = None;
+            tx.blur();
+            tx.instant();
+            true
+        })
+}
+
+/// Which rows of the source count.
+fn span(s: &Canvas, i: usize, source: &Source, t: &Theme) -> El {
+    let name = "Source Rows";
+    let draft = s.ranging.as_ref();
+    let draft = draft.filter(|d| d.part == Part::Filter && d.at(s.project()) == Some(i));
+    let shown = shown_span(source.span);
+    let field = match draft {
+        Some(d) => typing(&d.text, name.into(), t).w(112.0),
+        None => row()
+            .key("pivot-span")
+            .role("button")
+            .label(format!("{name}, {shown}"))
+            .help("Choose which rows of the source count, from the one with the headings on.")
+            .focusable(true)
+            .w(112.0)
+            .h(26.0)
+            .px(8.0)
+            .items_center()
+            .hover(t.hover)
+            .press(t.press)
+            .cursor(Cursor::Text)
+            .child(small(shown, t.text))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.type_span(i, tx)),
+    };
+    row()
+        .w_full()
+        .mb(12.0)
+        .items_center()
+        .child(small(name.into(), t.muted).grow(1.0))
+        .child(field.radius(6.0).fill(t.field))
+}
+
 /// The fields of a pivot table, part by part.
 pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
     let p = s.project();
     let (Some(pivot), Some(source)) = (&p.tables[i].pivot, p.pivot_source(i)) else {
         return col();
     };
+    let fields = p.group_source(i).expect("a pivot table with a source");
     let name = |col| match pivot.calculated.get(&col) {
         Some(c) => c.name.clone(),
         None => match col < p.tables[source].cols {
-            true => p.field_name(source, col),
+            true => fields.field_name(col),
             false => pivot
                 .heads
                 .get(&col)
@@ -988,38 +1159,17 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
                 .filter(|d| d.at(p) == Some(i) && d.part == part && d.n == n);
             let choose = match range {
                 Some(d) => {
-                    let input = text_input(&d.text, font(12.0, 400.0))
-                        .key("pivot-range")
-                        .label(if d.top.is_some() {
+                    let input = typing(
+                        &d.text,
+                        if d.top.is_some() {
                             "Number of Groups".into()
                         } else if part == Part::Values {
                             "Calculated Value".into()
                         } else {
                             format!("Range Size for {name}")
-                        })
-                        .single_line()
-                        .align_y(Align::Center)
-                        .h(26.0)
-                        .grow(1.0)
-                        .px(8.0)
-                        .color(t.text)
-                        .on_edit_opt(|s: &mut Canvas| s.ranging.as_mut().map(|d| &mut d.text))
-                        .on_submit(Canvas::set_range)
-                        .on_focus_change(|s: &mut Canvas, on, tx| {
-                            if !on && !s.reading_panel() {
-                                s.end_range(false, tx);
-                            }
-                        })
-                        .on_input_key(|s: &mut Canvas, ev, tx| {
-                            if ev.key != Key::Escape {
-                                return false;
-                            }
-                            s.ranging = None;
-                            s.notice = None;
-                            tx.blur();
-                            tx.instant();
-                            true
-                        });
+                        },
+                        t,
+                    );
                     row()
                         .grow(1.0)
                         .items_center()
@@ -1117,6 +1267,7 @@ pub(in crate::canvas) fn page(s: &Canvas, i: usize, t: &Theme) -> El {
     col()
         .key(format!("pivot-fields-{}", p.tables[i].id))
         .w_full()
+        .child(span(s, i, &fields, t))
         .child(ideas(s, i, t))
         .children(p.tables[source].filter.is_some().then(|| {
             text("Source rows hidden by a filter are included.")

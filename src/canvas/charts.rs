@@ -787,7 +787,11 @@ impl<'a> Plot<'a> {
         let shown = |r: &u32| {
             t.row_shown(*r)
                 && if t.pivot.is_some() {
-                    !t.header_col || *r < t.groups()[1][1] || range.min.row >= t.groups()[1][1]
+                    // Subtotals would count their groups again.
+                    (t.subtotal(*r).is_none() || range.rows() == 1)
+                        && (!t.header_col
+                            || *r < t.groups()[1][1]
+                            || range.min.row >= t.groups()[1][1])
                 } else {
                     !t.is_footer(*r) || (range.rows() == 1 && kind != ChartKind::Scatter)
                 }
@@ -879,6 +883,9 @@ impl<'a> Plot<'a> {
         if t.pivot.is_some() {
             let [first, end, _] = t.groups()[0];
             if (self.x.is_none() && at.col < first) || (at.col >= end && self.range.min.col < end) {
+                return None;
+            }
+            if t.is_subtotal(at.col) && self.range.cols() > 1 {
                 return None;
             }
         }

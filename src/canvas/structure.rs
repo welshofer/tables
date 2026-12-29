@@ -354,8 +354,8 @@ impl Project {
             let moved = sort.filter_map(|(col, down)| Some((edit.moved(col)?, down)));
             table.sort = moved.collect();
             table.categories.moved(|col| edit.moved(col));
-            self.splice_pivots(target, edit);
         }
+        self.splice_pivots(target, edit);
         let Table {
             hidden_rows,
             hidden_cols,

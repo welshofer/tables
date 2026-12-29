@@ -120,14 +120,15 @@ fn all_tools() -> Vec<Json> {
             {"type": "object", "properties": {
                 "column": {"type": "string"},
                 "every": {"oneOf": [
-                    {"enum": ["unique", "day", "week", "month", "quarter", "year", "weekday", "hour"]},
+                    {"enum": ["unique", "day", "week", "month", "quarter", "year", "weekday", "month_of_year", "quarter_of_year", "hour"]},
                     {"type": "number", "exclusiveMinimum": 0}
                 ]},
                 "sort": {"type":"object","properties":{"value":{"type":"integer","minimum":0},"descending":{"type":"boolean"}},
                     "description":"By name unless value is a zero-based position in values. Default: ascending."},
                 "top": {"type":"object","properties":{"value":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":1},
                     "bottom":{"type":"boolean"},"other":{"type":"boolean"}},
-                    "required":["count"],"description":"Keep count groups by a zero-based position in values (default 0). Default: top, without the rest. other:true gives a clear refusal; combining Other is not available yet."}
+                    "required":["count"],"description":"Keep count groups by a zero-based position in values (default 0). Default: top, without the rest. other:true gives a clear refusal; combining Other is not available yet."},
+                "subtotals": {"type":"boolean","description":"A row or column such as “West Total” for each group of this column. It needs another column to group by after it. Default: false."}
             }, "required": ["column"], "additionalProperties": false}
         ]}
     });
@@ -179,8 +180,9 @@ fn all_tools() -> Vec<Json> {
              group, as a pivot table does. Nothing changes. A row with totals at the end of the table \
              isn’t counted again, and the answer says which one that is. In rows (or by) and columns, \
              use names for unique values or {\"column\":\"Date\",\"every\":\"month\"} for date groups. \
-             Every can be day, week, month, quarter, year, weekday, hour, or a positive number for \
-             ranges. Weeks start on Sunday; range borders belong to the higher group.",
+             Every can be day, week, month, quarter, year, weekday, hour, month_of_year or \
+             quarter_of_year (all years together), or a positive number for ranges. Weeks start on \
+             Sunday; range borders belong to the higher group.",
             true,
             &["table"],
             json!({
@@ -875,6 +877,8 @@ enum By {
         sort: Order,
         #[serde(default)]
         top: Option<Top>,
+        #[serde(default)]
+        subtotals: bool,
     },
 }
 
@@ -957,20 +961,22 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         names
             .iter()
             .map(|by| {
-                let (name, every, sort, top) = match by {
-                    By::Name(name) => (name, Every::Unique, Order::default(), None),
+                let (name, every, sort, top, subtotals) = match by {
+                    By::Name(name) => (name, Every::Unique, Order::default(), None, false),
                     By::Group {
                         column,
                         every,
                         sort,
                         top,
-                    } => (column, *every, *sort, *top),
+                        subtotals,
+                    } => (column, *every, *sort, *top, *subtotals),
                 };
                 Ok(Group {
                     col: column(project, i, name)?,
                     every,
                     sort,
                     top,
+                    subtotals,
                 })
             })
             .collect()
@@ -986,6 +992,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
     let mut seen = vec![];
     let mut pivot = Pivot {
         source: t.id,
+        span: None,
         rows: groups(&a.rows)?,
         cols: groups(&a.columns)?,
         values: values.collect::<Result<_, _>>()?,
@@ -998,6 +1005,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         layout: a.layout,
         auto_widths: Default::default(),
         calculated: Default::default(),
+        origin: None,
     };
     let cols = pivot.data_fields().collect();
     let source = Source {
@@ -1005,6 +1013,7 @@ fn summarize(s: &Canvas, a: Summarize) -> Reply {
         i,
         results,
         cols,
+        span: None,
     };
     for definition in &a.calculated {
         pivot.set_calculation(&source, pivot.values.len(), definition)?;

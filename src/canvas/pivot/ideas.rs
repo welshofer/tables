@@ -52,6 +52,7 @@ impl Project {
                 every: Every::Month,
                 sort: Default::default(),
                 top: None,
+                subtotals: false,
             }];
             choices.push(month);
         }
@@ -90,17 +91,14 @@ impl Project {
             let values = pivot
                 .values
                 .iter()
-                .map(|m| source.t.field(source.results, source.i, m.col))
+                .map(|m| source.field(m.col))
                 .collect::<Vec<_>>()
                 .join(" and ");
             let mut title = format!("{} of {values}", pivot.values[0].how.name());
             if let Some(g) = pivot.rows.first() {
                 let group = match g.every {
-                    Every::Month => format!(
-                        "{} (Month)",
-                        source.t.field(source.results, source.i, g.col)
-                    ),
-                    _ => source.t.field(source.results, source.i, g.col),
+                    Every::Month => format!("{} (Month)", source.field(g.col)),
+                    _ => source.field(g.col),
                 };
                 title.push_str(&format!(" by {group}"));
             }

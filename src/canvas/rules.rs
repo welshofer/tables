@@ -412,7 +412,7 @@ impl Draft {
             };
             text_input(&self.values[n], font(12.0, 400.0))
                 .key(format!("{name}-value-{n}"))
-                .label(label)
+                .label(format!("{about}: {label}"))
                 .placeholder(label, t.muted)
                 .single_line()
                 .align_y(Align::Center)
@@ -592,7 +592,14 @@ pub(super) fn section(s: &Canvas, t: &Theme) -> El {
         .children(rules)
         .child(choose)
         .child(fields)
-        .child(row().w_full().gap(12.0).children(tints))
+        .child(
+            row()
+                .role("group")
+                .label("Highlight Color")
+                .w_full()
+                .gap(12.0)
+                .children(tints),
+        )
         .child(add)
 }
 

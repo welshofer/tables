@@ -730,26 +730,26 @@ fn fields_set_an_images_size_and_place_and_original_size_brings_it_back() {
         w.rt.frame(FRAME);
     };
     let [x, y, ..] = place(&w, 0);
-    kind(&mut w, "image-width", "320\n");
+    kind(&mut w, "object-width", "320\n");
     assert_eq!(place(&w, 0), [x, y, 320.0, 160.0]);
-    assert_eq!(spoken(&w, "image-height"), "Height in points, 160");
+    assert_eq!(spoken(&w, "object-height"), "Height in points, 160");
     assert_eq!(w.rt.state.menu_title("undo").unwrap(), "Undo Resize Image");
     for wrong in ["0\n", "9000\n", "wide\n"] {
-        kind(&mut w, "image-height", wrong);
-        assert_eq!(said(&w), "Enter a size from 1 to 8,192 points.");
+        kind(&mut w, "object-height", wrong);
+        assert_eq!(said(&w), "Enter a height from 1 to 8,192 points.");
         assert_eq!(place(&w, 0), [x, y, 320.0, 160.0]);
     }
-    kind(&mut w, "image-height", "50\x1b");
+    kind(&mut w, "object-height", "50\x1b");
     assert_eq!(place(&w, 0), [x, y, 320.0, 160.0]);
     // Tab goes on to the next field.
-    w.rt.click("image-height");
+    w.rt.click("object-height");
     w.rt.frame(FRAME);
     w.press(Key::Tab);
     w.keys("12.5");
     w.press(Key::Tab);
     w.keys("40\n");
     assert_eq!(place(&w, 0), [12.5, 40.0, 320.0, 160.0]);
-    kind(&mut w, "image-x", "-3\n");
+    kind(&mut w, "object-x", "-3\n");
     assert_eq!(said(&w), "Enter a position from 0 to 1,000,000 points.");
     w.rt.click("image-original");
     w.rt.frame(FRAME);
@@ -821,6 +821,71 @@ fn an_image_is_faded_in_one_step_and_described_for_voiceover() {
 }
 
 #[test]
+fn every_object_has_fields_for_its_size_and_place() {
+    let kind = |w: &mut Window, field: &str, text: &str| {
+        w.rt.click(field);
+        w.rt.frame(FRAME);
+        w.keys(text);
+        w.rt.frame(FRAME);
+    };
+    let mut w = Window::open();
+    for (command, name, least) in [
+        ("add-chart", "Chart", [300.0, 210.0]),
+        ("shape-rectangle", "Rectangle", [48.0; 2]),
+        ("add-plot", "Function Plot", [300.0, 210.0]),
+    ] {
+        w.run(command);
+        w.rt.frame(FRAME);
+        w.press(Key::Escape);
+        let i = w.rt.state.project().charts.len() - 1;
+        w.rt.update(|s, tx| s.select_chart(i, tx));
+        w.rt.update(|s, _| s.inspector = true);
+        w.rt.frame(FRAME);
+        w.rt.click("inspector-arrange-tab");
+        w.rt.frame(FRAME);
+        kind(&mut w, "object-width", "400\n");
+        kind(&mut w, "object-height", "300 pt\n");
+        assert_eq!(chart(&w, i).size, [400.0, 300.0], "{name}");
+        assert_eq!(
+            w.rt.state.menu_title("undo").unwrap(),
+            format!("Undo Resize {name}")
+        );
+        kind(&mut w, "object-height", "2\n");
+        let least = least[1];
+        assert_eq!(
+            said(&w),
+            format!("Enter a height from {least} to 8,192 points.")
+        );
+        kind(&mut w, "object-x", "20\n");
+        assert_eq!(chart(&w, i).position.get()[0], 20.0);
+        assert_eq!(
+            w.rt.state.menu_title("undo").unwrap(),
+            format!("Undo Move {name}")
+        );
+        w.shortcut('z');
+        w.shortcut('z');
+        assert_ne!(chart(&w, i).size[1], 300.0);
+    }
+    // A text box is as high as its lines need, so Tab goes on to its place.
+    w.run("add-text");
+    w.keys("One line that goes on to the next");
+    w.press(Key::Escape);
+    let i = w.rt.state.project().charts.len() - 1;
+    w.rt.update(|s, tx| s.select_chart(i, tx));
+    w.rt.frame(FRAME);
+    w.rt.click("inspector-arrange-tab");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("object-height").is_none());
+    kind(&mut w, "object-width", "500\n");
+    let [_, wide] = chart(&w, i).size;
+    kind(&mut w, "object-width", "60");
+    w.press(Key::Tab);
+    w.keys("7\n");
+    let [width, high] = chart(&w, i).size;
+    assert!(width == 60.0 && high > wide && chart(&w, i).position.get()[0] == 7.0);
+}
+
+#[test]
 fn closing_the_inspector_ends_typing_in_the_fields_of_an_image() {
     let file = Workspace::new();
     let mut w = with_image(&file, "Photo.png", &quarters(200, 100));
@@ -835,7 +900,7 @@ fn closing_the_inspector_ends_typing_in_the_fields_of_an_image() {
     w.rt.key(toggle.clone());
     w.rt.frame(FRAME);
     w.rt.click("inspector-arrange-tab");
-    w.rt.click("image-width");
+    w.rt.click("object-width");
     w.rt.frame(FRAME);
     w.keys("100");
     w.rt.key(toggle);

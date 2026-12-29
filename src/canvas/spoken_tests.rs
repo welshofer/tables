@@ -207,3 +207,58 @@ fn nothing_is_nameless_out_of_reach_or_too_small() {
         assert_eq!(w.rt.a11y_audit_with(&allowed), [], "{state}");
     }
 }
+
+/// VoiceOver would stop at everything that only a pointer can drag, and could do nothing there.
+#[test]
+fn voiceover_stops_only_where_there_is_something_to_do_or_read() {
+    let mut w = Window::listened();
+    let seen = |w: &mut Window| {
+        w.rt.frame(FRAME);
+        w.rt.accessibility_json().to_string()
+    };
+    let handles = [
+        "Resize ",
+        "Move Selected Cells",
+        "Menu for Row 1\",\"role\":\"group",
+        "\"Fill\"",
+    ];
+    let all = seen(&mut w);
+    assert!(handles.iter().all(|handle| !all.contains(handle)));
+    w.run("add-chart");
+    let all = seen(&mut w);
+    for handle in handles.iter().chain(&["chart-0-grid-"]) {
+        let at = all.find(handle);
+        assert!(
+            at.is_none(),
+            "{}",
+            &all[at.unwrap().saturating_sub(80)..][..200]
+        );
+    }
+    // The same colors belong to something, and only what stays on is a switch.
+    w.rt.click("table-0-B2");
+    w.rt.update(|s, _| s.inspector = true);
+    w.rt.frame(FRAME);
+    let tree = w.rt.accessibility_tree();
+    let node = |key: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap()
+    };
+    let within = |name: &str, key: &str| {
+        let (id, _) = node(key);
+        tree.nodes.iter().any(|(_, group)| {
+            let rows = |at: &rune::a11y::Node| at.children().to_vec();
+            let inside = |row| {
+                tree.nodes
+                    .iter()
+                    .any(|(n, at)| *n == row && at.children().contains(id))
+            };
+            group.label() == Some(name)
+                && (rows(group).contains(id) || rows(group).into_iter().any(inside))
+        })
+    };
+    assert!(within("Text Color", "text-Red") && within("Cell Fill", "fill-Red"));
+    let switch = |key: &str| node(key).1.toggled().is_some();
+    assert!(switch("underline") && !switch("copy-style") && !switch("more-decimals"));
+}

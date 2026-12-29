@@ -156,7 +156,12 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let links = s.references.connections(p);
     let owner = (p.tables[p.active.0].id, p.cell());
     let canvas = p.id;
-    let heading = |label: String| text(label).font(font(12.0, 550.0)).color(t.muted);
+    let heading = |label: String| {
+        text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted)
+    };
     let mut panel = col()
         .w_full()
         .gap(6.0)

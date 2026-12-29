@@ -358,7 +358,11 @@ impl Plot<'_> {
             );
             let (label, rule) = tick(at, shown);
             if chart.grid_lines && at != baseline {
-                card = card.child(rule.key(format!("chart-{i}-grid-{step}")).fill(t.line));
+                card = card.child(
+                    rule.key(format!("chart-{i}-grid-{step}"))
+                        .a11y_hidden()
+                        .fill(t.line),
+                );
             }
             if !near_zero {
                 card = card.child(label.key(format!("chart-{i}-tick-{step}")));
@@ -372,7 +376,11 @@ impl Plot<'_> {
         let crossed = low <= 0.0 && high >= 0.0;
         if crossed || log {
             card = card
-                .child(rule.key(format!("chart-{i}-baseline")).fill(t.faint))
+                .child(
+                    rule.key(format!("chart-{i}-baseline"))
+                        .a11y_hidden()
+                        .fill(t.faint),
+                )
                 .children(crossed.then_some(zero));
         }
 

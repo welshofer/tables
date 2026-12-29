@@ -1,7 +1,8 @@
-//! What the inspector offers for an image: how it looks, how large it is and where.
+//! What the inspector offers for an image, and how large any object is and where.
 
 use super::{LEAST, fitting, original, scaled};
 use crate::canvas::Canvas;
+use crate::canvas::charts::ChartKind;
 use crate::canvas::charts::words::{Draft, Part};
 use crate::canvas::charts::{Chart, MAX_SIZE, button};
 use crate::theme::{Theme, font};
@@ -10,17 +11,17 @@ use rune::{Align, Cursor, El, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Checkbox, ControlSize, Slider};
 
 const FARTHEST: f32 = 1_000_000.0;
-const BAD_SIZE: &str = "Enter a size from 1 to 8,192 points.";
+
 const BAD_PLACE: &str = "Enter a position from 0 to 1,000,000 points.";
 
 /// The key of a field while someone types in it, and while it is only shown.
 pub(in crate::canvas) fn field_keys(part: Part) -> Option<(&'static str, &'static str)> {
     Some(match part {
         Part::Description => ("image-description-field", "image-description"),
-        Part::Side(0) => ("image-width-field", "image-width"),
-        Part::Side(_) => ("image-height-field", "image-height"),
-        Part::Place(0) => ("image-x-field", "image-x"),
-        Part::Place(_) => ("image-y-field", "image-y"),
+        Part::Side(0) => ("object-width-field", "object-width"),
+        Part::Side(_) => ("object-height-field", "object-height"),
+        Part::Place(0) => ("object-x-field", "object-x"),
+        Part::Place(_) => ("object-y-field", "object-y"),
         _ => return None,
     })
 }
@@ -35,11 +36,11 @@ pub(in crate::canvas) fn beside_description(back: bool) -> &'static str {
 }
 
 /// What Undo calls a change to one of them.
-pub(in crate::canvas) fn step(part: Part) -> Option<&'static str> {
+pub(in crate::canvas) fn step(chart: &Chart, part: Part) -> Option<String> {
     match part {
-        Part::Description => Some("Edit Description"),
-        Part::Side(_) => Some("Resize Image"),
-        Part::Place(_) => Some("Move Image"),
+        Part::Description => Some("Edit Description".into()),
+        Part::Side(_) => Some(format!("Resize {}", chart.object_kind())),
+        Part::Place(_) => Some(format!("Move {}", chart.object_kind())),
         _ => None,
     }
 }
@@ -56,7 +57,7 @@ fn typed(text: &str, within: std::ops::RangeInclusive<f32>) -> Option<f32> {
 }
 
 impl Chart {
-    fn image_part(&self, part: Part) -> String {
+    fn part(&self, part: Part) -> String {
         match (part, &self.image) {
             (Part::Description, Some(image)) => image.description.clone(),
             (Part::Side(axis), _) => points(self.size[axis]),
@@ -65,24 +66,33 @@ impl Chart {
         }
     }
 
-    /// Keeps what was typed in one of the fields of an image, or says what belongs there.
-    pub(in crate::canvas) fn set_image_part(
-        &mut self,
-        part: Part,
-        text: &str,
-    ) -> Result<(), &'static str> {
-        let same = self.image_part(part) == text.trim();
-        let Some(image) = self.image.as_mut().filter(|_| !same) else {
+    /// A text box is as high as its lines need.
+    pub(in crate::canvas) fn has_part(&self, part: Part) -> bool {
+        part != Part::Side(1) || self.kind != ChartKind::Text || self.shape.is_some()
+    }
+
+    /// Keeps what was typed in one of the fields of an object, or says what belongs there.
+    pub(in crate::canvas) fn set_part(&mut self, part: Part, text: &str) -> Result<(), String> {
+        if self.part(part) == text.trim() {
             return Ok(());
-        };
+        }
         match part {
-            Part::Description => image.description = text.trim().into(),
+            Part::Description => {
+                if let Some(image) = &mut self.image {
+                    image.description = text.trim().into();
+                }
+            }
             Part::Side(axis) => {
-                let side = typed(text, LEAST..=MAX_SIZE[axis]).ok_or(BAD_SIZE)?;
-                if image.constrained {
+                let least = self.least()[axis];
+                let side = typed(text, least..=MAX_SIZE[axis]);
+                let what = ["width", "height"][axis];
+                let side =
+                    side.ok_or_else(|| format!("Enter a {what} from {least} to 8,192 points."))?;
+                if self.image.as_ref().is_some_and(|image| image.constrained) {
                     self.scale_image(side / self.size[axis]);
                 } else {
                     self.size[axis] = side;
+                    self.fit();
                 }
             }
             Part::Place(axis) => {
@@ -104,24 +114,29 @@ impl Chart {
 }
 
 impl Canvas {
-    fn image_blocked(&mut self, tx: &mut Tx) -> bool {
+    fn object_blocked(&mut self, tx: &mut Tx) -> bool {
         self.pressing
             || self.panning
             || !self.drag_origins.is_empty()
-            || self.project().image().is_none()
+            || self.project().chart.is_none()
             || self.refuse_locked(self.project().locked_selection(), tx)
     }
 
-    /// Starts typing in a field of the selected image.
-    pub(in crate::canvas) fn edit_image_part(&mut self, part: Part, tx: &mut Tx) {
-        if self.image_blocked(tx) {
+    /// Starts typing in a field of the selected object.
+    pub(in crate::canvas) fn edit_object_part(&mut self, part: Part, tx: &mut Tx) {
+        if self.object_blocked(tx) {
             return;
         }
         self.end_rename(true);
         self.finish(true, tx);
         let p = self.project();
-        let Some(i) = p.image() else { return };
-        let mut text = TextEdit::new(p.charts[i].image_part(part));
+        let own = |i: &usize| p.charts[*i].has_part(part);
+        let own = p
+            .chart
+            .filter(|i| part != Part::Description || p.image() == Some(*i))
+            .filter(own);
+        let Some(i) = own else { return };
+        let mut text = TextEdit::new(p.charts[i].part(part));
         text.set_selection(0, text.text.len());
         let chart = p.charts[i].id;
         self.wording = Some(Draft { chart, part, text });
@@ -134,12 +149,12 @@ impl Canvas {
     /// Opens the inspector where an image is described, as Return does for the selected one.
     pub(in crate::canvas) fn edit_image(&mut self, tx: &mut Tx) {
         self.inspector_arrange[crate::canvas::inspector_pages::Kind::Image as usize] = false;
-        self.edit_image_part(Part::Description, tx);
+        self.edit_object_part(Part::Description, tx);
     }
 
     fn change_image(&mut self, name: &str, change: impl FnOnce(&mut Chart), tx: &mut Tx) {
         self.finish(true, tx);
-        if self.image_blocked(tx) {
+        if self.object_blocked(tx) {
             return;
         }
         let p = self.project_mut();
@@ -190,7 +205,10 @@ impl Canvas {
 }
 
 fn heading(t: &Theme, words: &'static str) -> El {
-    text(words).font(font(12.0, 550.0)).color(t.muted)
+    text(words)
+        .role("heading")
+        .font(font(12.0, 550.0))
+        .color(t.muted)
 }
 
 fn rule(t: &Theme) -> El {
@@ -220,7 +238,7 @@ fn field(s: &Canvas, t: &Theme, chart: &Chart, part: Part, name: &str, empty: &'
             }
         }
         None => {
-            let value = chart.image_part(part);
+            let value = chart.part(part);
             let (label, words) = match value.is_empty() {
                 true => (format!("{name}, none"), text(empty).color(t.muted)),
                 false => (format!("{name}, {value}"), text(value).color(t.text)),
@@ -240,7 +258,7 @@ fn field(s: &Canvas, t: &Theme, chart: &Chart, part: Part, name: &str, empty: &'
                 .press_on_return()
                 .cursor(Cursor::Text)
                 .child(words.grow(1.0).min_w(0.0))
-                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.edit_image_part(part, tx))
+                .on_press(move |s: &mut Canvas, tx: &mut Tx| s.edit_object_part(part, tx))
         }
     };
     let field = field.w_full().px(8.0).radius(6.0).fill(t.field);
@@ -250,11 +268,10 @@ fn field(s: &Canvas, t: &Theme, chart: &Chart, part: Part, name: &str, empty: &'
     }
 }
 
-/// How large the selected image is, and where.
+/// How large the selected object is, and where.
 pub(in crate::canvas) fn arrange(s: &Canvas, t: &Theme) -> Option<El> {
     let p = s.project();
-    let chart = &p.charts[p.image()?];
-    let image = chart.image.as_ref()?;
+    let chart = &p.charts[p.chart?];
     let pair = |parts: [(Part, &'static str); 2]| {
         let cell = |(part, name): (Part, &'static str)| {
             let label = text(name).font(font(11.5, 450.0)).color(t.muted);
@@ -266,35 +283,38 @@ pub(in crate::canvas) fn arrange(s: &Canvas, t: &Theme) -> Option<El> {
                 .child(field)
                 .child(label)
         };
+        let parts = parts.into_iter().filter(|(part, _)| chart.has_part(*part));
         row().w_full().gap(8.0).children(parts.map(cell))
     };
-    let constrained = image.constrained;
-    let constrain = Checkbox::new(constrained)
-        .label("Constrain Proportions")
-        .on_toggle_tx(move |s: &mut Canvas, tx: &mut Tx| {
-            let change = |chart: &mut Chart| {
-                if let Some(image) = &mut chart.image {
-                    image.constrained = !constrained;
-                }
-            };
-            s.change_image("Constrain Proportions", change, tx);
-        })
-        .build(&ui::kit(t))
-        .key("image-constrain")
-        .w_full()
-        .h(24.0);
-    let original = button(t, "image-original", "Original Size", t.text)
-        .w_full()
-        .on_press(Canvas::original_image);
+    let image = chart.image.as_ref().map(|image| {
+        let constrained = image.constrained;
+        let constrain = Checkbox::new(constrained)
+            .label("Constrain Proportions")
+            .on_toggle_tx(move |s: &mut Canvas, tx: &mut Tx| {
+                let change = |chart: &mut Chart| {
+                    if let Some(image) = &mut chart.image {
+                        image.constrained = !constrained;
+                    }
+                };
+                s.change_image("Constrain Proportions", change, tx);
+            })
+            .build(&ui::kit(t))
+            .key("image-constrain")
+            .w_full()
+            .h(24.0);
+        let original = button(t, "image-original", "Original Size", t.text)
+            .w_full()
+            .on_press(Canvas::original_image);
+        [constrain, original]
+    });
     let page = col()
-        .key("image-arrange")
+        .key("object-size")
         .w_full()
         .gap(8.0)
         .child(rule(t))
         .child(heading(t, "Size"))
         .child(pair([(Part::Side(0), "Width"), (Part::Side(1), "Height")]))
-        .child(constrain)
-        .child(original)
+        .children(image.into_iter().flatten())
         .child(rule(t))
         .child(heading(t, "Position"))
         .child(pair([(Part::Place(0), "X"), (Part::Place(1), "Y")]));

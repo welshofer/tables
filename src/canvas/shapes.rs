@@ -143,22 +143,31 @@ pub(super) fn controls(s: &Canvas, t: &Theme) -> El {
         .shape
         .unwrap();
     let colors: Vec<_> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();
-    let swatches = col().gap(9.0).children(colors.chunks(5).map(|group| {
-        row().gap(16.0).children(group.iter().map(|&tint| {
-            crate::ui::tint_button(t, false, spec.stroke, tint)
-                .key(format!(
-                    "shape-line-{}",
-                    tint.map_or("None".into(), Tint::name)
-                ))
-                .on_press(move |s: &mut Canvas, tx: &mut Tx| {
-                    s.shape_style(|spec| spec.stroke = tint, tx)
-                })
-        }))
-    }));
+    let swatches = col()
+        .role("group")
+        .label("Line Color")
+        .gap(9.0)
+        .children(colors.chunks(5).map(|group| {
+            row().gap(16.0).children(group.iter().map(|&tint| {
+                crate::ui::tint_button(t, false, spec.stroke, tint)
+                    .key(format!(
+                        "shape-line-{}",
+                        tint.map_or("None".into(), Tint::name)
+                    ))
+                    .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                        s.shape_style(|spec| spec.stroke = tint, tx)
+                    })
+            }))
+        }));
     col()
         .w_full()
         .gap(10.0)
-        .child(text("Line Color").font(font(12.0, 550.0)).color(t.muted))
+        .child(
+            text("Line Color")
+                .role("heading")
+                .font(font(12.0, 550.0))
+                .color(t.muted),
+        )
         .child(swatches)
         .child(row().gap(6.0).children([1, 2, 4, 8].map(|width| {
             crate::ui::button(t, &format!("shape-width-{width}"), &format!("{width} pt"))

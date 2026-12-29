@@ -315,6 +315,8 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> ([f32; 2], bool) {
 pub(super) fn handle(i: usize, t: &Theme, color: Color, [x, y]: [f32; 2]) -> El {
     el().key(format!("table-{i}-fill"))
         .label("Fill")
+        // VoiceOver can’t drag. Fill Down and Fill Right do the same.
+        .a11y_hidden()
         .help("Drag to continue these cells, or double-click to fill down.")
         .absolute(x - HIT / 2.0, y - HIT / 2.0)
         .size(HIT, HIT)

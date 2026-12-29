@@ -6,7 +6,10 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::Checkbox;
 
 fn label(t: &Theme, title: &str) -> El {
-    text(title).font(font(12.0, 550.0)).color(t.muted)
+    text(title)
+        .role("heading")
+        .font(font(12.0, 550.0))
+        .color(t.muted)
 }
 
 // The same two bars against a guide, transposed for top/middle/bottom.
@@ -229,7 +232,15 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             }),
         )
         .child(label(t, "Header Color").mt(4.0))
-        .child(row().w_full().gap(3.0).children(swatches).mb(4.0))
+        .child(
+            row()
+                .role("group")
+                .label("Table Color")
+                .w_full()
+                .gap(3.0)
+                .children(swatches)
+                .mb(4.0),
+        )
         .children(own.then(|| {
             toggle(
                 "table-header",

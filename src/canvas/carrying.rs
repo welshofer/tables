@@ -290,6 +290,8 @@ pub(super) fn grips(s: &Canvas, i: usize, r: Rect) -> Vec<El> {
         let top = y.max(table.title_height() + view::HEAD);
         el().key(format!("table-{i}-move-cells-{side}"))
             .label("Move Selected Cells")
+            // VoiceOver can’t drag, but cut and paste.
+            .a11y_hidden()
             .help("Drag to move these cells. Drop on empty canvas to make a new table. Hold Option to copy within a table.")
             .absolute(left, top)
             .size(x + w - left, y + h - top)

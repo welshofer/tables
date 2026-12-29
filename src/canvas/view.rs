@@ -1188,6 +1188,8 @@ fn table(
                     el().key(format!("table-{i}-menu-{key}"))
                         .label(format!("Menu for {name}"))
                         .help(format!("Open the menu for {name}."))
+                        // An action of the heading does this for VoiceOver.
+                        .a11y_hidden()
                         .absolute(
                             w - space - if is_row { 12.0 } else { 19.0 },
                             (h - high) / 2.0,
@@ -1510,6 +1512,8 @@ fn table(
                 body = body.child(
                     el().key(format!("table-{i}-resize-row-{r}"))
                         .label(format!("Resize row {}", r + 1))
+                        // VoiceOver can’t drag. The inspector has a field for it.
+                        .a11y_hidden()
                         .help("Drag to resize, or double-click to fit.")
                         .absolute(0.0, (y + h - 4.0).min(height - 7.0))
                         .size(GUTTER, 7.0)
@@ -1535,6 +1539,7 @@ fn table(
                 body = body.child(
                     el().key(format!("table-{i}-resize-col-{c}"))
                         .label(format!("Resize column {}", col_name(c)))
+                        .a11y_hidden()
                         .help("Drag to resize, or double-click to fit.")
                         .absolute((right - 5.0).min(width - 9.0), title_height)
                         .size(9.0, HEAD)
@@ -1762,6 +1767,8 @@ fn table(
         },
     )
     .label(format!("Resize {}", table.name))
+    // For VoiceOver there are buttons to add rows and columns, and commands to delete them.
+    .a11y_hidden()
     .help("Drag to resize the table’s rows and columns.")
     .absolute(width - 12.0, height - 12.0)
     .cursor(Cursor::ResizeNwse)

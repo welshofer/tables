@@ -136,25 +136,28 @@ fn polish_formula_arguments_stay_visible_with_nested_suggestions() {
     w.rt.click("table-0-B2");
     w.keys("=IF(TRUE,SU");
     assert!(w.listed() && w.rt.find("signature").is_some());
-    let current = |w: &mut Window, key: &str| {
-        w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
-            node.author_id() == Some(key)
-                && node
-                    .label()
-                    .is_some_and(|label| label.contains("current argument"))
-        })
+    // VoiceOver reads one line instead of its parts.
+    let current = |w: &mut Window, argument: &str| {
+        let tree = w.rt.accessibility_tree();
+        let about = |node: &rune::a11y::Node| {
+            let id = node.author_id().unwrap_or_default();
+            id.starts_with("signature") && !id.ends_with("panel")
+        };
+        let lines: Vec<_> = tree.nodes.iter().filter(|(_, node)| about(node)).collect();
+        let line = lines[0].1.label().unwrap();
+        lines.len() == 1 && line.contains(&format!(". Current argument: {argument}. "))
     };
-    assert!(current(&mut w, "signature-arg-1"));
+    assert!(current(&mut w, "if_true"));
     w.press(Key::Tab);
     w.keys("NORM.D");
-    assert!(w.listed() && current(&mut w, "signature-arg-0"));
+    assert!(w.listed() && current(&mut w, "range"));
     w.press(Key::Tab);
     w.keys("0,0,1,TRUE");
-    assert!(current(&mut w, "signature-arg-3"));
+    assert!(current(&mut w, "cumulative"));
     w.keys(")");
-    assert!(current(&mut w, "signature-arg-0"));
+    assert!(current(&mut w, "range"));
     w.keys(")");
-    assert!(current(&mut w, "signature-arg-1"));
+    assert!(current(&mut w, "if_true"));
     w.keys(",0)\n");
     assert!((w.rt.state.project().results.value(0, B2).as_num().unwrap() - 0.5).abs() < 1e-12);
 }

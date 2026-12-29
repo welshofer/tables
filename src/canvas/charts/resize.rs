@@ -1,6 +1,6 @@
 //! Chart gestures use canvas points throughout. Each axis can move its
 //! leading edge (-1), trailing edge (1), or stay fixed (0).
-use super::{Canvas, ChartKind, MAX_SIZE, MIN_SIZE, Rename, words::LEAST};
+use super::{Canvas, Chart, ChartKind, MAX_SIZE, MIN_SIZE, Rename, words::LEAST};
 use crate::canvas::images;
 use crate::theme::Theme;
 use rune::{Cursor, Drag, El, Phase, Tx, el, icon};
@@ -72,6 +72,8 @@ pub(in crate::canvas) fn handles(
         let mut grip = el()
             .key(format!("chart-{i}-resize-{key}"))
             .label(format!("Resize {what} from {label}"))
+            // VoiceOver can’t drag. The Arrange page has fields for the size.
+            .a11y_hidden()
             .absolute(x, y)
             .size(width, height)
             .cursor(cursor)
@@ -90,6 +92,17 @@ pub(in crate::canvas) fn handles(
         card = card.child(grip);
     }
     card
+}
+
+impl Chart {
+    /// How small it can be.
+    pub(in crate::canvas) fn least(&self) -> [f32; 2] {
+        match (self.kind, &self.image) {
+            (_, Some(_)) => [images::LEAST; 2],
+            (ChartKind::Text, _) => [LEAST; 2],
+            _ => MIN_SIZE,
+        }
+    }
 }
 
 impl Canvas {
@@ -170,10 +183,9 @@ impl Canvas {
         } else if let Some(edges) = edges {
             for axis in 0..2 {
                 let before = size[axis];
-                let least = match (words, image) {
-                    (true, _) => [LEAST; 2],
-                    (_, true) => [w, h].map(|side| side.min(images::LEAST_DRAGGED)),
-                    _ => MIN_SIZE,
+                let least = match image {
+                    true => [w, h].map(|side| side.min(images::LEAST_DRAGGED)),
+                    false => self.project().charts[i].least(),
                 };
                 if edges[axis] == 0 {
                     continue;

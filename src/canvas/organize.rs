@@ -163,6 +163,7 @@ impl Canvas {
 pub(super) fn page(s: &Canvas, t: &Theme) -> El {
     let section = |label: &str| {
         text(label.to_owned())
+            .role("heading")
             .font(font(12.0, 550.0))
             .color(t.muted)
     };
@@ -279,7 +280,10 @@ fn filter(s: &Canvas, t: &Theme) -> El {
     let (i, column) = (p.active.0, p.active.1.col);
     let filter = p.tables[i].filter.as_ref();
     let section = |label: String| {
-        let label = text(label).font(font(12.0, 550.0)).color(t.muted);
+        let label = text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted);
         label.truncate()
     };
     let held = filter.into_iter().flat_map(|f| f.columns());

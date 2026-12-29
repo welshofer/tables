@@ -114,7 +114,7 @@ fn tb6a_last_days_validates_whole_days_and_includes_the_entire_last_day() {
         w.rt.accessibility_tree()
             .nodes
             .iter()
-            .any(|(_, n)| n.label() == Some("Days"))
+            .any(|(_, n)| n.label() == Some("Show Rows: Days"))
     );
     w.rt.update(|s, tx| s.act("filter-more", tx));
     w.rt.click("filter-value-0");

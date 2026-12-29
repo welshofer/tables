@@ -18,7 +18,8 @@ fn runs(values: BTreeSet<u32>) -> Vec<(u32, u32)> {
     }
     out
 }
-fn regions(t: &Table) -> Vec<Rect> {
+fn regions(p: &Project, i: usize) -> Vec<Rect> {
+    let t = &p.tables[i];
     let cells: Vec<_> = t
         .sheet
         .cells()
@@ -37,7 +38,11 @@ fn regions(t: &Table) -> Vec<Rect> {
             style.color = None;
             !c.input.is_empty() || style != Style::default()
         })
-        .flat_map(|(&p, _)| t.area(p).iter())
+        .flat_map(|(&at, c)| {
+            // Also what a formula fills.
+            let filled = c.is_formula().then(|| p.results.area(i, at).iter());
+            t.area(at).iter().chain(filled.into_iter().flatten())
+        })
         .collect();
     if cells.is_empty() {
         return vec![full(t)];
@@ -80,7 +85,7 @@ pub(super) fn split(p: Project) -> Project {
     {
         return p;
     }
-    let mut areas: Vec<_> = p.tables.iter().map(regions).collect();
+    let mut areas: Vec<_> = (0..p.tables.len()).map(|i| regions(&p, i)).collect();
     for (i, regions) in areas.iter_mut().enumerate() {
         let t = &p.tables[i];
         if regions.iter().any(|r| {

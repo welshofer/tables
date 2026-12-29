@@ -781,7 +781,7 @@ fn time_kind(format: Format) -> TimeKind {
     }
 }
 
-pub(super) fn several(a: &Arg) -> bool {
+pub(crate) fn several(a: &Arg) -> bool {
     matches!(a, Arg::Grid(g) if g.cells.len() > 1) || matches!(a, Arg::Range(r) if !r.is_single())
 }
 trait Pipe: Sized {

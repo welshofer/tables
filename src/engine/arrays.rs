@@ -56,7 +56,7 @@ impl Grid {
     }
 }
 
-pub(super) fn known(name: &str) -> bool {
+pub(crate) fn known(name: &str) -> bool {
     super::ranges::known(name)
         || matches!(
             name,

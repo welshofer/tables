@@ -1939,7 +1939,7 @@ fn durations_export_as_values_without_financial_duration_formulas() {
     }
     assert_eq!(
         xlsx::formula("=WORKDAY.INTL(46027,1,1,B2:B3)", &p, 0, &sheets).as_deref(),
-        Some("_xlfn.WORKDAY.INTL(46027,1,1,B2:B3)")
+        Some("WORKDAY.INTL(46027,1,1,B2:B3)")
     );
     let (bytes, notice) = xlsx::workbook(&p).unwrap();
     let parts = excel_parts(&bytes);
@@ -1978,16 +1978,16 @@ fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
     let cases = "=sum(Revenue::$B$2:B5;B2)\tSUM('Revenue'!$B$2:B5,B2)\n\
         =\"Revenue::B2\"&'Q1 / Sales'::B2\t\"Revenue::B2\"&'Q1 - Sales'!B2\n\
         =pow(B2;2)×3\tPOWER(B2,2)*3\n\
-        =LET(rate;2;LET(rate;rate+1;rate*B2))\t_xlfn.LET(_xlpm.RATE,2,_xlfn.LET(_xlpm.RATE,_xlpm.RATE+1,_xlpm.RATE*B2))\n\
+        =LET(rate;2;LET(rate;rate+1;rate*B2))\t_xlfn.LET(_xlpm.rate,2,_xlfn.LET(_xlpm.rate,_xlpm.rate+1,_xlpm.rate*B2))\n\
         =SUM(Revenue::B:B)\tSUM('Revenue'!B1:B6)\n\
         =SUM('Bob''s Q1'::B2)\tSUM('Bob''s Q1'!B2)\n\
-        =IFS(TRUE,1)+SWITCH(1,1,2)+XLOOKUP(A1,A2:A3,B2:B3)+LEN(TEXTJOIN(\"-\",TRUE,CONCAT(A1,B1)))\t_xlfn.IFS(TRUE,1)+_xlfn.SWITCH(1,1,2)+_xlfn.XLOOKUP(A1,A2:A3,B2:B3)+LEN(_xlfn.TEXTJOIN(\"-\",TRUE,_xlfn.CONCAT(A1,B1)))\n        =ROUND(2.6)\tROUND(2.6,0)\n=ROUNDUP(2.6)\tROUNDUP(2.6,0)\n=ROUNDDOWN(2.6)\tROUNDDOWN(2.6,0)\n=CEILING(2.6)\tCEILING(2.6,1)\n=FLOOR(2.6)\tFLOOR(2.6,1)\n=CONCATENATE(A2:A3)\t_xlfn.CONCAT(A2:A3)\n=SUM($B:$B)\tSUM($B$1:$B$6)";
+        =IFS(TRUE,1)+SWITCH(1,1,2)+XLOOKUP(A1,A2:A3,B2:B3)+LEN(TEXTJOIN(\"-\",TRUE,CONCAT(A1,B1)))\t_xlfn.IFS(TRUE,1)+_xlfn.SWITCH(1,1,2)+_xlfn.XLOOKUP(A1,A2:A3,B2:B3)+LEN(_xlfn.TEXTJOIN(\"-\",TRUE,_xlfn.CONCAT(A1,B1)))\n        =ROUND(2.6)\tROUND(2.6,0)\n=ROUNDUP(2.6)\tROUNDUP(2.6,0)\n=ROUNDDOWN(2.6)\tROUNDDOWN(2.6,0)\n=CEILING(2.6)\tCEILING(2.6,1)\n=FLOOR(2.6)\tFLOOR(2.6,1)\n=CONCATENATE(A2:A3)\t_xlfn.CONCAT(A2:A3)\n=SUM($B:$B)\tSUM($B$1:$B$6)\n=A2:A3+1\tA2:A3+1\n=INDEX(A1:B3,0,1)\tINDEX(A1:B3,0,1)\n=XMATCH(2,SEQUENCE(3))\t_xlfn.XMATCH(2,_xlfn.SEQUENCE(3))\n=TRUE()=FALSE()\tTRUE()=FALSE()";
     for line in cases.lines() {
         let (input, expected) = line.trim_start().split_once('\t').unwrap();
         let result = xlsx::formula(input, &p, 1, &sheets);
         assert_eq!(result.as_deref(), Some(expected), "{input}");
     }
-    for input in r#"=Unknown(A1)|=Missing::A1|=COUNTUNIQUE(A1:A3)|=SUM(A1,tax)|=A1+|=SEARCH("?",A2)|=COUNT(TRUE,"1")|=A2:A3+1|=SQRT(A2:A3)|=ROUND()|=ROUND(1,2,3)|=IFS(TRUE,1,FALSE)|=INDEX(A1:B3,0,1)|=XMATCH(1,A1:A3,0,2)|=LAMBDA(x,x*2)(5)|=SUM(MAP(A1:A3,LAMBDA(x,x*2)))|=SUM(XMATCH(SEQUENCE(3),A2:A4))|=XMATCH(2,SEQUENCE(3))"#.split('|') {
+    for input in r#"=Unknown(A1)|=Missing::A1|=COUNTUNIQUE(A1:A3)|=SUM(A1,tax)|=A1+|=SEARCH("?",A2)|=COUNT(TRUE,"1")|=SQRT(A2:A3)|=ROUND()|=ROUND(1,2,3)|=IFS(TRUE,1,FALSE)|=XMATCH(1,A1:A3,0,2)|=LAMBDA(x,x*2)(5)|=SUM(MAP(A1:A3,LAMBDA(x,x*2)))|=SUM(XMATCH(SEQUENCE(3),A2:A4))"#.split('|') {
         assert_eq!(xlsx::formula(input, &p, 1, &sheets), None, "{input}");
     }
     let formula = |input: &str| xlsx::formula(input, &p, 1, &sheets);
@@ -2041,8 +2041,8 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
             t.sheet.enter(Pos::new(c as u32, r as u32), input);
         }
     }
-    let live = r#"=SUMIFS(B1:B4,A1:A4,2,C1:C4,50)|=COUNTIFS(A1:A4,2,C1:C4,50)|=AVERAGEIFS(B1:B4,A1:A4,2,C1:C4,50)|=MAXIFS(B1:B4,A1:A4,2,C1:C4,50)|=MINIFS(B1:B4,A1:A4,2,C1:C4,50)|=LET(items,B1:B4,SUM(items))|=NETWORKDAYS(46027,46057,B1:B4)|=SUM(LET(items,B1:B4,items))|=XLOOKUP(2,A1:A4,B1:B4,"",0,-1)|=XMATCH(2,A1:A4,0,-1)|=TIMEVALUE("6:00 PM")|=FORMULATEXT(A10)|=COUNTIFS(A1:A4,"",C1:C4,60)|=IFERROR(INDEX(B1:B4,MATCH(99,A1:A4,0)),0)|=FORMULATEXT(A10:A11)|=COUNTIF(A14:A15,"*")|=COUNTIF(A14:A15,"")|=COUNTIFS(A14:A15,"")|=SUMIF(A14:A15,"",B14:B15)|=SUMIFS(B14:B15,A14:A15,"")|=COUNTIF(A16:A17,">100")|=SUMIF(A18:A200,"",B18:B200)|=MONTH(A7)|=IF(ISBLANK(A6),"",MONTH(A6))|=IF(ISBLANK(A6),"",TEXT(A6,"mmmm"))|=TEXT(A6,"0.00")|=TEXT(A6,"h:mm")|=TEXT(A7,"mmmm")|=TEXT(A6,"dddd")|=TEXT(A6,"mmm d;;")|=TEXT(A6,"ddd h:mm")|=TEXT(A6,"""Day:"" dddd")"#;
-    let values = r#"=SEARCH(A5,B5)|=DATEVALUE(A7)|=COUNTIFS(A1:A4,A6)|=INDEX(A1:B4,A9,1)|=XLOOKUP(2,A1:A4,B1:C4)|=CEILING(2.6,-2)|=FLOOR(-2.6,-2)|=LET(needle,A5,SEARCH(needle,B5))|=LET(items,B1:B4,items)+1|=hIsToRy::B2|=IFERROR(hIsToRy::B2,42)|=A13|=COUNTIF(A1:A200,"")|=COUNTIFS(A1:A200,"")|=TIMEVALUE(A8)|=IFERROR(SUMIFS(B1:B5,A1:A4,2),0)|=IFERROR(INDEX(A1:B1,,2),0)|=FORMULATEXT(A11)|=FORMULATEXT(A12)|=COUNTIF(A1:A200,"=")|=COUNTIF(A14:A15,"<>")|=COUNTIF(A14:A15,"=")|=FORMULATEXT(A13)|=SUMIF(A16:A17,450,B16:B17)|=COUNTIF(A16:A17,450)|=MONTH(A6)|=YEAR(A9)|=DAY(A6)|=TEXT(A6,"mmmm")|=IF(TRUE,"",MONTH(A6,A9))|=IF(TRUE,"",MONTH(A1:A4))|=TEXT(A6,"mmm hh:mm")"#;
+    let live = r#"=SUMIFS(B1:B4,A1:A4,2,C1:C4,50)|=COUNTIFS(A1:A4,2,C1:C4,50)|=AVERAGEIFS(B1:B4,A1:A4,2,C1:C4,50)|=MAXIFS(B1:B4,A1:A4,2,C1:C4,50)|=MINIFS(B1:B4,A1:A4,2,C1:C4,50)|=LET(items,B1:B4,SUM(items))|=NETWORKDAYS(46027,46057,B1:B4)|=SUM(LET(items,B1:B4,items))|=XLOOKUP(2,A1:A4,B1:B4,"",0,-1)|=XMATCH(2,A1:A4,0,-1)|=TIMEVALUE("6:00 PM")|=FORMULATEXT(A10)|=COUNTIFS(A1:A4,"",C1:C4,60)|=IFERROR(INDEX(B1:B4,MATCH(99,A1:A4,0)),0)|=FORMULATEXT(A10:A11)|=COUNTIF(A14:A15,"*")|=COUNTIF(A14:A15,"")|=COUNTIFS(A14:A15,"")|=SUMIF(A14:A15,"",B14:B15)|=SUMIFS(B14:B15,A14:A15,"")|=COUNTIF(A16:A17,">100")|=SUMIF(A18:A200,"",B18:B200)|=MONTH(A7)|=IF(ISBLANK(A6),"",MONTH(A6))|=IF(ISBLANK(A6),"",TEXT(A6,"mmmm"))|=TEXT(A6,"0.00")|=TEXT(A6,"h:mm")|=TEXT(A7,"mmmm")|=TEXT(A6,"dddd")|=TEXT(A6,"mmm d;;")|=TEXT(A6,"ddd h:mm")|=TEXT(A6,"""Day:"" dddd")|=COUNTIF(A1:A200,"")|=COUNTIFS(A1:A200,"")|=XLOOKUP(2,A1:A4,B1:C4)|=INDEX(A1:B4,A9,1)|=LET(items,B1:B4,items)+1|=IFERROR(INDEX(A1:B1,,2),0)|=TRUE()"#;
+    let values = r#"=SEARCH(A5,B5)|=DATEVALUE(A7)|=COUNTIFS(A1:A4,A6)|=CEILING(2.6,-2)|=FLOOR(-2.6,-2)|=LET(needle,A5,SEARCH(needle,B5))|=hIsToRy::B2|=IFERROR(hIsToRy::B2,42)|=A13|=TIMEVALUE(A8)|=IFERROR(SUMIFS(B1:B5,A1:A4,2),0)|=FORMULATEXT(A11)|=FORMULATEXT(A12)|=COUNTIF(A1:A200,"=")|=COUNTIF(A14:A15,"<>")|=COUNTIF(A14:A15,"=")|=FORMULATEXT(A13)|=SUMIF(A16:A17,450,B16:B17)|=COUNTIF(A16:A17,450)|=MONTH(A6)|=YEAR(A9)|=DAY(A6)|=TEXT(A6,"mmmm")|=IF(TRUE,"",MONTH(A6,A9))|=IF(TRUE,"",MONTH(A1:A4))|=TEXT(A6,"mmm hh:mm")"#;
     let cases: Vec<_> = formulas
         .split('|')
         .chain(live.split('|'))
@@ -2066,7 +2066,7 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
     let mut missed = vec![];
     for (r, (input, live)) in cases.iter().enumerate() {
         let cell = excel_cell(sheet, 'D', r + 1);
-        if cell.contains("<f>") != *live {
+        if cell.contains("<f") != *live {
             missed.push(*input);
         }
     }
@@ -2087,6 +2087,196 @@ fn ordinary_excel_functions_remain_formulas_in_the_workbook() {
     assert!(
         missed.is_empty() && !clipped_total,
         "{missed:?}; clipped total: {clipped_total}"
+    );
+}
+
+/// What a workbook has in the first table, once `formula` is in B2.
+#[cfg(test)]
+fn excel_with(formula: &str) -> (Project, BTreeMap<String, String>) {
+    let mut t = Table::new("List", Sheet::default());
+    (t.cols, t.rows) = (4, 12);
+    t.sheet.header = false;
+    for (r, row) in ["3|x|10", "1|y|20", "3||30", "2|z|"].iter().enumerate() {
+        for (c, input) in ["A", "C", "D"].iter().zip(row.split('|')) {
+            let c = u32::from(c.as_bytes()[0] - b'A');
+            t.sheet.enter(Pos::new(c, r as u32), input);
+        }
+    }
+    t.sheet.enter(B2, formula);
+    let p = Project::new("Lists".into(), vec![t]);
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    (p, parts)
+}
+
+#[test]
+fn excel_results_that_fill_cells_stay_formulas_that_fill_them() {
+    for (input, written, area, last) in [
+        ("=SORT(A1:A4)", "_xlfn._xlws.SORT(A1:A4)", "B2:B5", "3"),
+        (
+            "=SORT(A1:A4,1,FALSE)",
+            "_xlfn._xlws.SORT(A1:A4,1,-1)",
+            "B2:B5",
+            "1",
+        ),
+        ("=UNIQUE(A1:A4)", "_xlfn.UNIQUE(A1:A4)", "B2:B4", "2"),
+        (
+            "=FILTER(C1:C4,A1:A4<3)",
+            "_xlfn._xlws.FILTER(C1:C4,A1:A4&lt;3)",
+            "B2:B3",
+            "z",
+        ),
+        (
+            "=SEQUENCE(3)*A1:A3",
+            "_xlfn.SEQUENCE(3)*A1:A3",
+            "B2:B4",
+            "9",
+        ),
+        (
+            "=LET(top,A1:A3,top*2)",
+            "_xlfn.LET(_xlpm.top,A1:A3,_xlpm.top*2)",
+            "B2:B4",
+            "6",
+        ),
+        ("=INDEX(C1:D2,0,2)", "INDEX(C1:D2,0,2)", "B2:B3", "20"),
+        // One result of several cells.
+        ("=SUM(A1:A3*D1:D3)", "SUM(A1:A3*D1:D3)", "B2", "140"),
+        (
+            "=SUMPRODUCT((A1:A4=3)*D1:D4)",
+            "SUMPRODUCT((A1:A4=3)*D1:D4)",
+            "B2",
+            "40",
+        ),
+        (
+            "=SUM(FILTER(D1:D4,A1:A4<3))",
+            "SUM(_xlfn._xlws.FILTER(D1:D4,A1:A4&lt;3))",
+            "B2",
+            "20",
+        ),
+        (
+            "=ROWS(TAKE(A1:A4,-2))",
+            "ROWS(_xlfn.TAKE(A1:A4,-2))",
+            "B2",
+            "2",
+        ),
+    ] {
+        let (p, parts) = excel_with(input);
+        let sheet = &parts["xl/worksheets/sheet1.xml"];
+        let cell = excel_cell(sheet, 'B', 2);
+        let formula = format!("<f t=\"array\" ref=\"{area}\">{written}</f>");
+        assert!(
+            cell.contains(&formula) && cell.contains(" cm=\"1\""),
+            "{input}: {cell}"
+        );
+        let end = p.results.area(0, B2).max;
+        let filled = excel_cell(sheet, (b'A' + end.col as u8) as char, end.row as usize + 1);
+        assert!(
+            filled.contains(&format!("<v>{last}</v>")),
+            "{input}: {filled}"
+        );
+        assert!(filled.contains("<f") == (end == B2) && !filled.contains("inlineStr"));
+        // The mark needs its explanation, or Excel shows the formula for one cell only.
+        assert!(parts["xl/metadata.xml"].contains("fDynamic=\"1\""));
+        assert!(parts["xl/_rels/workbook.xml.rels"].contains("Target=\"metadata.xml\""));
+        assert!(parts["[Content_Types].xml"].contains("/xl/metadata.xml"));
+    }
+    let (_, parts) = excel_with("=SUM(A1:A4)");
+    assert!(excel_cell(&parts["xl/worksheets/sheet1.xml"], 'B', 2).contains("<f>SUM(A1:A4)</f>"));
+    assert!(!parts.contains_key("xl/metadata.xml"));
+}
+
+#[test]
+fn excel_gets_values_for_lists_that_it_would_refuse_or_fill_differently() {
+    for (input, value) in [
+        // Cells are needed here. Excel would call the file damaged.
+        ("=COUNTIF(SORT(A1:A4),3)", "2"),
+        ("=SUMIF(A1:A4*1,3,D1:D4)", "40"),
+        ("=COUNTBLANK(UNIQUE(A1:A4))", "0"),
+        ("=RANK(3,A1:A4*1)", "1"),
+        // Blank cells would be zeros.
+        ("=UNIQUE(C1:C4)", "x"),
+        ("=COUNTA(UNIQUE(C1:C4))", "3"),
+        // Excel has no such form, or combines lists of different sizes.
+        ("=SORT(A1:A4,D1:D4,TRUE)", "3"),
+        ("=A1:A4+A1:B1", "#VALUE!"),
+        ("=FILTER(A1:A4,A1:A4>9)", "#N/A"),
+    ] {
+        let (_, parts) = excel_with(input);
+        let cell = excel_cell(&parts["xl/worksheets/sheet1.xml"], 'B', 2);
+        assert!(
+            !cell.contains("<f") && cell.contains(value),
+            "{input}: {cell}"
+        );
+        assert!(!parts.contains_key("xl/metadata.xml"));
+    }
+    // What is in the way stays in the way. Excel only knows its older errors in files.
+    let (mut p, _) = excel_with("=SEQUENCE(3)");
+    p.tables[0].sheet.enter(Pos::new(1, 2), "taken");
+    p.recalculate();
+    let parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    let cell = excel_cell(sheet, 'B', 2);
+    assert!(
+        cell.contains("ref=\"B2\"") && cell.contains("<v>#VALUE!</v>"),
+        "{cell}"
+    );
+    assert!(excel_cell(sheet, 'B', 3).contains("taken"));
+}
+
+#[test]
+fn excel_names_every_function_as_excel_does() {
+    // Newer functions have a mark in files, and older ones must not.
+    let old = "ABS|NETWORKDAYS.INTL|WORKDAY.INTL|SUMIFS|IFERROR|HYPGEOMDIST";
+    let new = "TEXTSPLIT|HSTACK|VSTACK|TOCOL|TOROW|WRAPROWS|WRAPCOLS|TAKE|DROP|CHOOSECOLS|CHOOSEROWS|EXPAND|SORTBY|UNIQUE|SEQUENCE|XLOOKUP|TEXTBEFORE|TEXTAFTER|NORM.S.DIST|CEILING.MATH|IFS";
+    let name = |name: &str| super::super::xlsx_formulas::function(name).unwrap();
+    assert!(old.split('|').all(|n| name(n) == n));
+    assert!(new.split('|').all(|n| name(n) == format!("_xlfn.{n}")));
+    assert!(
+        ["SORT", "FILTER"]
+            .iter()
+            .all(|n| name(n) == format!("_xlfn._xlws.{n}"))
+    );
+}
+
+#[test]
+fn excel_files_with_results_that_fill_cells_open_as_they_were() {
+    for input in [
+        "=SORT(A1:A4)",
+        "=UNIQUE(A1:A4)",
+        "=FILTER(C1:C4,A1:A4<3)",
+        "=DROP(A1:A4,1)",
+        "=LET(top,A1:A3,top*2)",
+        "=SUM(A1:A3*D1:D3)",
+        "=IF(TRUE(),A1:A3)",
+    ] {
+        let (before, _) = excel_with(input);
+        let (p, skipped) = xlsx_read::read(&xlsx::workbook(&before).unwrap().0, "Again").unwrap();
+        assert_eq!((skipped, p.tables[0].sheet.input(B2)), (0, input));
+        assert_eq!(p.results.area(0, B2), before.results.area(0, B2), "{input}");
+        for at in before.results.area(0, B2).iter() {
+            assert_eq!(
+                p.results.value(0, at),
+                before.results.value(0, at),
+                "{input} {at}"
+            );
+            assert!(at == B2 || p.tables[0].sheet.input(at).is_empty());
+        }
+    }
+    // Saved values that don't fit the formula win, and all of them stay.
+    let (before, _) = excel_with("=SORT(A1:A4)");
+    let mut parts = zipped::read(&xlsx::workbook(&before).unwrap().0).unwrap();
+    let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+    let text = String::from_utf8(sheet.clone()).unwrap();
+    let at = text.find("<c r=\"B4\"").unwrap();
+    let changed = text[at..].replacen("<v>3</v>", "<v>7</v>", 1);
+    *sheet = (text[..at].to_owned() + &changed).into_bytes();
+    let parts = parts
+        .into_iter()
+        .map(|(name, part)| (name, String::from_utf8(part).unwrap()));
+    let (p, skipped) = xlsx_read::read(&xlsx::zip(parts.collect()).unwrap(), "Again").unwrap();
+    let inputs = |r| p.tables[0].sheet.input(Pos::new(1, r)).to_owned();
+    assert_eq!(
+        (skipped, [1, 2, 3, 4].map(inputs)),
+        (1, ["1", "2", "7", "3"].map(String::from))
     );
 }
 

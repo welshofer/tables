@@ -11,6 +11,9 @@ const LARGE: &str = "A table holds up to 100 columns and 2,000 rows.";
 const REFRESH: &str =
     "Some formulas have no saved value. Open and save the workbook in Excel first.";
 
+/// Excel's mark for a name that `LET` gives.
+const NAMED: &str = "_XLPM.";
+
 fn formula(raw: &str, titles: &[(String, String)]) -> Option<String> {
     if raw.encode_utf16().count() > 8192 {
         return None;
@@ -48,6 +51,10 @@ fn formula(raw: &str, titles: &[(String, String)]) -> Option<String> {
     let (tokens, _) = crate::engine::parse::tokenize(&masked);
     for (i, t) in tokens.iter().enumerate().rev() {
         if let crate::engine::parse::Tok::Name(name) = &t.tok {
+            if name.starts_with(NAMED) {
+                out.replace_range(t.span.start..t.span.start + NAMED.len(), "");
+                continue;
+            }
             if !tokens
                 .get(i + 1)
                 .is_some_and(|t| matches!(t.tok, crate::engine::parse::Tok::Open))
@@ -124,6 +131,9 @@ fn merged(root: &xml::Element) -> Vec<Rect> {
     areas.filter(begins).collect()
 }
 
+/// What a formula fills besides its own cell, as it was saved.
+type Filled = BTreeMap<Pos, (Rect, Vec<(Pos, Value)>)>;
+
 fn table(
     root: &xml::Element,
     name: &str,
@@ -131,7 +141,7 @@ fn table(
     styles: &[Style],
     strings: &[String],
     later: bool,
-) -> Read<(Table, BTreeMap<Pos, Option<Value>>, usize)> {
+) -> Read<(Table, BTreeMap<Pos, Option<Value>>, Filled, usize)> {
     let mut t = Table::new(name, Sheet::default());
     t.sheet.header = false;
     let mut cells = vec![];
@@ -176,6 +186,12 @@ fn table(
     }
     let (mut cols, mut rows, mut skipped) = (0, 0, 0);
     let (mut seen, mut caches) = (BTreeSet::new(), BTreeMap::new());
+    let (mut filled, mut values) = (Filled::new(), BTreeMap::new());
+    let fills = cells.iter().any(|(_, cell)| {
+        let f = cell.first("f").filter(|f| f.attr("t") == Some("array"));
+        f.and_then(|f| f.attr("ref"))
+            .is_some_and(|area| area.contains(':'))
+    });
     for (at, e) in cells {
         if !seen.insert(at) {
             return Err(BAD);
@@ -196,6 +212,12 @@ fn table(
             continue;
         }
         let mut typed = cached.as_ref().map(input).unwrap_or_default();
+        if fills
+            && f.is_none()
+            && let Some(value) = cached.as_ref().filter(|v| **v != Value::Empty)
+        {
+            values.insert(at, value.clone());
+        }
         if let Some(f) = f {
             let local = if f.attr("t") == Some("shared") && f.text().is_empty() {
                 shared.get(required(f, "si")?).and_then(|(from, body)| {
@@ -210,12 +232,12 @@ fn table(
             } else {
                 formula(&f.text(), titles)
             };
-            if let Some(local) = local.filter(|_| {
-                f.attr("t") != Some("dataTable")
-                    && !f
-                        .attr("ref")
-                        .is_some_and(|r| f.attr("t") == Some("array") && r.contains(':'))
-            }) {
+            if let Some(local) = local.filter(|_| f.attr("t") != Some("dataTable")) {
+                let area = f.attr("ref").filter(|_| f.attr("t") == Some("array"));
+                if let Some((from, to)) = area.and_then(|area| area.split_once(':')) {
+                    let area = Rect::new(position(from)?, position(to)?);
+                    filled.insert(at, (area, vec![]));
+                }
                 typed = local;
                 caches.insert(at, cached);
             } else {
@@ -228,6 +250,7 @@ fn table(
         if !typed.is_empty() || f.is_some() {
             (cols, rows) = (cols.max(at.col + 1), rows.max(at.row + 1));
         }
+
         t.sheet.put(
             at,
             Cell {
@@ -236,6 +259,22 @@ fn table(
                 note: None,
             },
         );
+    }
+    // The result fills these cells again. They only count for what they were.
+    for (from, (area, saved)) in &mut filled {
+        for at in area.iter().filter(|at| at != from) {
+            if let Some(value) = values.remove(&at) {
+                saved.push((at, value));
+                let style = t.sheet.style(at);
+                t.sheet.put(
+                    at,
+                    Cell {
+                        style,
+                        ..Cell::default()
+                    },
+                );
+            }
+        }
     }
     let areas = merged(root);
     let most = Pos::new(layout::MAX_TABLE_COLS - 1, layout::MAX_TABLE_ROWS - 1);
@@ -275,7 +314,7 @@ fn table(
             }
         }
     }
-    Ok((t, caches, skipped))
+    Ok((t, caches, filled, skipped))
 }
 
 pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
@@ -348,7 +387,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
     let later = book
         .first("workbookPr")
         .is_some_and(|e| yes(e.attr("date1904")));
-    let (mut tables, mut caches, mut skipped) = (vec![], vec![], 0);
+    let (mut tables, mut caches, mut fills, mut skipped) = (vec![], vec![], vec![], 0);
     let mut targets = BTreeSet::new();
     for (s, (_, name)) in sheets.iter().zip(&titles) {
         let id = s
@@ -365,10 +404,11 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             return Err("This workbook contains a sheet that isn’t a table.");
         }
         let root = part(&parts, path, "worksheet")?;
-        let (mut t, cached, n) = table(&root, name, &titles, &styles, &strings, later)?;
+        let (mut t, cached, filled, n) = table(&root, name, &titles, &styles, &strings, later)?;
         t.tint = Table::tint_for(tables.len());
         tables.push(t);
         caches.push(cached);
+        fills.push(filled);
         skipped += n;
     }
     let refs: Vec<_> = tables
@@ -429,14 +469,19 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
                         .inspect(&p.tables, i, at, p.tables[i].sheet.input(at), |e, _| {
                             supported(e, &[])
                         });
-                let same = value
-                    .as_ref()
-                    .is_some_and(|v| match (p.results.value(i, at), v) {
-                        (Value::Num(a), Value::Num(b)) => {
-                            (a - b).abs() <= 1e-10 * a.abs().max(b.abs()).max(f64::MIN_POSITIVE)
-                        }
-                        (a, b) => a == *b,
-                    });
+                let same = |at: Pos, saved: &Value| match (p.results.value(i, at), saved) {
+                    (Value::Num(a), Value::Num(b)) => {
+                        (a - b).abs() <= 1e-10 * a.abs().max(b.abs()).max(f64::MIN_POSITIVE)
+                    }
+                    (a, b) => a == *b,
+                };
+                // It has to fill the same cells with the same values, too.
+                let single = (Rect::cell(at), vec![]);
+                let (area, saved) = fills[i].get(&at).unwrap_or(&single);
+                let same = value.as_ref().is_some_and(|v| same(at, v))
+                    && p.results.area(i, at) == *area
+                    && (saved.len() + 1 == area.iter().count())
+                    && saved.iter().all(|(at, v)| same(*at, v));
                 if !safe || !same {
                     wrong[i].insert(at);
                 }
@@ -471,15 +516,16 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         let fix = if first.is_empty() { all } else { first };
         for (i, at) in fix {
             let value = caches[i].remove(&at).flatten().ok_or(REFRESH)?;
-            let style = p.tables[i].sheet.style(at);
-            p.tables[i].sheet.put(
-                at,
-                Cell {
+            let (_, saved) = fills[i].remove(&at).unwrap_or((Rect::cell(at), vec![]));
+            for (at, value) in std::iter::once((at, value)).chain(saved) {
+                let style = p.tables[i].sheet.style(at);
+                let cell = Cell {
                     input: input(&value).into(),
                     style,
                     note: None,
-                },
-            );
+                };
+                p.tables[i].sheet.put(at, cell);
+            }
             skipped += 1;
         }
         p.recalculate();

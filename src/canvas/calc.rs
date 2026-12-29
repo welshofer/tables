@@ -363,6 +363,17 @@ impl Results {
         }
     }
 
+    /// All that the result in this cell fills, from the cell of its formula on.
+    pub(super) fn area(&self, i: usize, at: Pos) -> Rect {
+        let at = self.address(i, at);
+        let Rect { min, max } = self.calc.filled_by(self.calc.owner(at).unwrap_or(at));
+        let by = self.bands[i].min.col;
+        Rect::new(
+            Pos::new(min.col - by, min.row),
+            Pos::new(max.col - by, max.row),
+        )
+    }
+
     /// Whether the result of an array formula goes into one of these cells.
     pub(super) fn fills(&self, i: usize, r: Rect) -> bool {
         let r = Rect::new(self.address(i, r.min), self.address(i, r.max));

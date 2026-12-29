@@ -435,7 +435,12 @@ impl Parser<'_> {
                 let name = functions::find(&name).map_or(name, |f| f.name.into());
                 let mut args = Vec::new();
                 if self.eat(&Tok::Close) {
-                    return Ok(Expr::Call(name, args));
+                    // Files have these as functions.
+                    return Ok(match name.as_str() {
+                        "TRUE" => Expr::Bool(true),
+                        "FALSE" => Expr::Bool(false),
+                        _ => Expr::Call(name, args),
+                    });
                 }
                 loop {
                     args.push(match self.peek() {

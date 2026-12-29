@@ -183,7 +183,7 @@ impl Calc {
     }
 
     /// The cell of a formula, or all that its result fills.
-    fn filled_by(&self, p: Pos) -> Rect {
+    pub(crate) fn filled_by(&self, p: Pos) -> Rect {
         let grid = self.fills.grids.get(&p);
         grid.map_or(Rect::cell(p), |g| area(p, g))
     }

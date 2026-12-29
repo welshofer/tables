@@ -26,7 +26,7 @@ xcodegen generate --quiet --spec store/project.yml --project "$out" --project-ro
 xcodebuild -quiet -project "$out/Tables.xcodeproj" -scheme Tables -configuration Release \
   -destination generic/platform=macOS -derivedDataPath "$out/derived" -archivePath "$archive" \
   -allowProvisioningUpdates TABLES_ROOT="$PWD" archive
-ditto "$out/Tables Canvas.app.dSYM" "$archive/dSYMs/Tables Canvas.app.dSYM"
+ditto "$out/symbols" "$archive/dSYMs"
 
 app="$archive/Products/Applications/Tables Canvas.app"
 codesign --verify --deep --strict "$app"

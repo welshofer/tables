@@ -41,12 +41,14 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$executable" "$app/Contents/MacOS/Tables"
 if [ "$folder" = target/store ]; then
-  rm -rf "$app.dSYM"
-  dsymutil "$executable" -o "$app.dSYM"
   cargo build --release --locked --features "$features" --bin tables-script
+  helper="$(dirname "$executable")/tables-script"
   mkdir "$app/Contents/Helpers"
-  cp "$(dirname "$executable")/tables-script" "$app/Contents/Helpers/"
+  cp "$helper" "$app/Contents/Helpers/"
   strip "$app/Contents/Helpers/tables-script"
+  rm -rf "$folder/symbols"
+  dsymutil "$executable" -o "$folder/symbols/$name.app.dSYM"
+  dsymutil "$helper" -o "$folder/symbols/tables-script.dSYM"
 fi
 strip "$app/Contents/MacOS/Tables"
 

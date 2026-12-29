@@ -625,7 +625,9 @@ impl Canvas {
             | "gridlines" | "fill-down" | "fill-right" | "merge-cells" | "unmerge-cells" => {
                 return self.act(id, tx);
             }
-            _ if categories::named(id) => return self.act(id, tx),
+            _ if categories::named(id) || super::fill::Way::of(id).is_some() => {
+                return self.act(id, tx);
+            }
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
             "paste" => {

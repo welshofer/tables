@@ -15,6 +15,7 @@ use super::eval::{Arg, Computed, Env, Grid, Values};
 use super::parse::{self, Expr};
 use super::reference_ranges::Trace;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
+use super::series::Series;
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Value};
 
@@ -754,184 +755,14 @@ impl Sheet {
     }
 }
 
-/// A run the fill handle can continue.
-enum Series {
-    Numbers {
-        start: f64,
-        step: f64,
-    },
-    /// `Week 1`, `Week 2`, …
-    Numbered {
-        prefix: String,
-        start: i64,
-        step: i64,
-    },
-    /// Month and weekday names, in the list and at the length typed.
-    Names {
-        list: &'static [&'static str],
-        short: bool,
-        start: i64,
-        step: i64,
-    },
-}
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const WEEKDAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
 /// Whether a format shows a time and no day.
-fn hours_only(format: Format) -> bool {
+pub(super) fn hours_only(format: Format) -> bool {
     matches!(format, Format::Custom(own) if own.kind() == Format::Date && date::hours_only(own.text()))
 }
 
 /// Whether a date or time someone types can keep the format its cell has.
 pub(crate) fn fits(held: Format, typed: Format) -> bool {
     held.kind() == Format::Date && hours_only(held) == hours_only(typed)
-}
-
-impl Series {
-    fn detect(cells: &[Cell]) -> Option<Self> {
-        if cells
-            .iter()
-            .any(|c| c.is_formula() || c.style.format == Format::Text)
-        {
-            return None;
-        }
-        let literals: Vec<(Value, Format)> = cells
-            .iter()
-            .map(|c| value::parse_literal(&c.input))
-            .collect();
-        let nums: Vec<f64> = literals
-            .iter()
-            .filter_map(|(v, _)| {
-                if let Value::Num(n) = v {
-                    Some(*n)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if nums.len() == cells.len() {
-            let start = nums[0];
-            return match nums.len() {
-                // One number repeats, one date counts on, and one time goes on by the hour.
-                1 => [literals[0].1, cells[0].style.format]
-                    .into_iter()
-                    .find(|format| format.kind() == Format::Date)
-                    .map(|format| Self::Numbers {
-                        start,
-                        step: if hours_only(format) { 1.0 / 24.0 } else { 1.0 },
-                    }),
-                _ => {
-                    let step = nums[1] - nums[0];
-                    let even = nums
-                        .windows(2)
-                        .all(|w| (w[1] - w[0] - step).abs() < 1e-9 * step.abs().max(1.0));
-                    even.then_some(Self::Numbers { start, step })
-                }
-            };
-        }
-        let step_of = |ns: &[i64]| match ns {
-            [_] => Some(1),
-            [a, b, ..] if ns.windows(2).all(|w| w[1] - w[0] == b - a) => Some(b - a),
-            _ => None,
-        };
-        for list in [&MONTHS[..], &WEEKDAYS[..]] {
-            for short in [false, true] {
-                let find = |c: &Cell| {
-                    let i = list.iter().position(|n| {
-                        c.input
-                            .eq_ignore_ascii_case(if short { &n[..3] } else { n })
-                    })?;
-                    Some(i as i64)
-                };
-                if let Some(ns) = cells.iter().map(find).collect::<Option<Vec<_>>>()
-                    && let Some(step) = step_of(&ns)
-                {
-                    return Some(Self::Names {
-                        list,
-                        short,
-                        start: ns[0],
-                        step,
-                    });
-                }
-            }
-        }
-        let split = |c: &Cell| {
-            let digits = c.input.bytes().rev().take_while(u8::is_ascii_digit).count();
-            let (prefix, n) = c.input.split_at(c.input.len() - digits);
-            (!prefix.is_empty() && (1..=9).contains(&digits))
-                .then(|| Some((prefix.to_string(), n.parse().ok()?)))?
-        };
-        let parts: Vec<(String, i64)> = cells.iter().map(split).collect::<Option<_>>()?;
-        let ns: Vec<i64> = parts.iter().map(|p| p.1).collect();
-        let prefix = parts[0].0.clone();
-        parts.iter().all(|p| p.0 == prefix).then_some(())?;
-        Some(Self::Numbered {
-            prefix,
-            start: ns[0],
-            step: step_of(&ns)?,
-        })
-    }
-
-    fn at(&self, i: i64, format: Format) -> String {
-        match self {
-            Self::Numbers { start, step } => {
-                let n = start + step * i as f64;
-                let input = value::general(n, 15);
-                match format {
-                    // As it is typed, if nothing gets lost that way.
-                    _ if format.kind() == Format::Date => {
-                        let text = value::editable(&input, format);
-                        match value::parse_literal(&text).0 {
-                            Value::Num(back) if (back - n).abs() < 1e-9 => text.into_owned(),
-                            _ => input,
-                        }
-                    }
-                    Format::Percent => format!("{}%", value::general(n * 100.0, 12)),
-                    _ => value::general(n, 12),
-                }
-            }
-            Self::Numbered {
-                prefix,
-                start,
-                step,
-            } => format!("{prefix}{}", (start + step * i).max(0)),
-            Self::Names {
-                list,
-                short,
-                start,
-                step,
-            } => {
-                let name = list[(start + step * i).rem_euclid(list.len() as i64) as usize];
-                if *short {
-                    name[..3].into()
-                } else {
-                    name.into()
-                }
-            }
-        }
-    }
 }
 
 /// Computes a sheet's values, keeping parsed formulas between runs.

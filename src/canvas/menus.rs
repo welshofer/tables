@@ -2,6 +2,7 @@
 //! Quick Actions asks the same questions and runs the same commands.
 
 use super::charts::{ChartKind, words::styles};
+use super::fill::Way;
 #[cfg(target_os = "macos")]
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
@@ -206,6 +207,15 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Unmerge Cells", "unmerge-cells", "ctrl+cmd+shift+m"),
             Do("Fill Down", "fill-down", "ctrl+d"),
             Do("Fill Right", "fill-right", "ctrl+r"),
+            More(
+                "Autofill Cells",
+                &[
+                    Do("Autofill Down", "autofill-down", "ctrl+shift+d"),
+                    Do("Autofill Right", "autofill-right", "ctrl+shift+r"),
+                    Do("Autofill Up", "autofill-up", ""),
+                    Do("Autofill Left", "autofill-left", ""),
+                ],
+            ),
             Do("Transpose", "transpose-table", ""),
             Do("New Table from Selection", "table-from-selection", ""),
             Line,
@@ -1278,6 +1288,7 @@ impl Canvas {
             "delete-tables" => !p.selected.is_empty() || !p.mixed.is_empty(),
             "duplicate" => !p.cells_selected(),
             "fill-down" | "fill-right" => self.can_fill_selection(id == "fill-right"),
+            _ if let Some(way) = Way::of(id) => self.can_autofill(way),
             "function" => cells && p.style().format != Format::Text,
             _ if id.starts_with("total-") => cells && !p.in_pivot(),
             "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
@@ -1499,6 +1510,7 @@ impl Canvas {
             "copy" | "cut" if !self.project().mixed.is_empty() => self.copy_mixed(id == "cut", tx),
             "paste" if !self.project().mixed.is_empty() => tx.request_paste(),
             "fill-down" | "fill-right" => self.fill_selection(id == "fill-right", tx),
+            _ if let Some(way) = Way::of(id) => self.autofill(way, tx),
             "merge-cells" | "unmerge-cells" => self.merge_cells(id == "merge-cells", tx),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
                 self.move_command(id, tx)

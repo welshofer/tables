@@ -2987,12 +2987,164 @@ fn filling_continues_sequences() {
         "Dec 31, 2026 Jan 1, 2027"
     );
     assert_eq!(
-        filled(&[("A1", "x"), ("A2", "y")], "A1:A2", "A1:A5"),
-        "x y x y x"
+        filled(&[("A1", "x"), ("A2", "no")], "A1:A2", "A1:A5"),
+        "x no x no x"
     );
     assert_eq!(
         filled(&[("A1", "2"), ("A2", "3"), ("B1", "=A1*10")], "B1", "B1:B2"),
         "20 30"
+    );
+}
+
+#[test]
+fn filling_knows_calendars_quarters_letters_and_numbered_names() {
+    let next = |from: &str| {
+        let from: Vec<&str> = from.split(" | ").collect();
+        let cells: Vec<String> = (1..=from.len()).map(|row| format!("A{row}")).collect();
+        let cells = cells.iter().map(String::as_str).zip(from.iter().copied());
+        let mut s = sheet(&cells.collect::<Vec<_>>());
+        let (last, end) = (from.len(), from.len() + 4);
+        s.fill(rect(&format!("A1:A{last}")), rect(&format!("A1:A{end}")));
+        let new = rect(&format!("A{}:A{end}", last + 1));
+        let shown: Vec<_> = new.iter().map(|p| calc(&s).display(&s, p)).collect();
+        shown.join(" | ")
+    };
+    for (from, to) in [
+        // Months and years are not equally long.
+        (
+            "1/1/2026 | 2/1/2026",
+            "Mar 1, 2026 | Apr 1, 2026 | May 1, 2026 | Jun 1, 2026",
+        ),
+        (
+            "1/31/2026 | 2/28/2026",
+            "Mar 31, 2026 | Apr 30, 2026 | May 31, 2026 | Jun 30, 2026",
+        ),
+        (
+            "1/30/2028 | 2/29/2028",
+            "Mar 30, 2028 | Apr 30, 2028 | May 30, 2028 | Jun 30, 2028",
+        ),
+        (
+            "2/29/2024 | 2/28/2025",
+            "Feb 28, 2026 | Feb 28, 2027 | Feb 29, 2028 | Feb 28, 2029",
+        ),
+        (
+            "1/1/2025 | 1/1/2026",
+            "Jan 1, 2027 | Jan 1, 2028 | Jan 1, 2029 | Jan 1, 2030",
+        ),
+        (
+            "10/15/2026 | 7/15/2026",
+            "Apr 15, 2026 | Jan 15, 2026 | Oct 15, 2025 | Jul 15, 2025",
+        ),
+        (
+            "1/5/2026 | 1/12/2026",
+            "Jan 19, 2026 | Jan 26, 2026 | Feb 2, 2026 | Feb 9, 2026",
+        ),
+        (
+            "1/1/2026 9:00 | 2/1/2026 9:00",
+            "Mar 1, 2026 9:00 AM | Apr 1, 2026 9:00 AM | May 1, 2026 9:00 AM | Jun 1, 2026 9:00 AM",
+        ),
+        ("Nov | Dec | Jan", "Feb | Mar | Apr | May"),
+        ("Fri | Mon", "Thu | Sun | Wed | Sat"),
+        (
+            "January 2026",
+            "February 2026 | March 2026 | April 2026 | May 2026",
+        ),
+        (
+            "Nov 2026 | Dec 2026",
+            "Jan 2027 | Feb 2027 | Mar 2027 | Apr 2027",
+        ),
+        (
+            "Feb 2027 | Dec 2026",
+            "Oct 2026 | Aug 2026 | Jun 2026 | Apr 2026",
+        ),
+        ("2026-11", "2026-12 | 2027-01 | 2027-02 | 2027-03"),
+        ("11/2026", "12/2026 | 01/2027 | 02/2027 | 03/2027"),
+        ("Q3", "Q4 | Q1 | Q2 | Q3"),
+        ("Q3 2026", "Q4 2026 | Q1 2027 | Q2 2027 | Q3 2027"),
+        ("2026 Q4", "2027 Q1 | 2027 Q2 | 2027 Q3 | 2027 Q4"),
+        ("Q9", "Q10 | Q11 | Q12 | Q13"),
+        ("2025/26", "2026/27 | 2027/28 | 2028/29 | 2029/30"),
+        (
+            "FY 1998/99 | FY 1999/00",
+            "FY 2000/01 | FY 2001/02 | FY 2002/03 | FY 2003/04",
+        ),
+        ("2025–2026", "2026–2027 | 2027–2028 | 2028–2029 | 2029–2030"),
+        // As someone wrote them.
+        ("friday", "saturday | sunday | monday | tuesday"),
+        ("SEP", "OCT | NOV | DEC | JAN"),
+        ("Tues", "Wed | Thu | Fri | Sat"),
+        ("Aug | Sept", "Oct | Nov | Dec | Jan"),
+        ("April | May", "June | July | August | September"),
+        ("Apr | May", "Jun | Jul | Aug | Sep"),
+        ("INV-0098", "INV-0099 | INV-0100 | INV-0101 | INV-0102"),
+        ("Item 9", "Item 10 | Item 11 | Item 12 | Item 13"),
+        ("001/2026", "002/2026 | 003/2026 | 004/2026 | 005/2026"),
+        (
+            "Budget 2026",
+            "Budget 2027 | Budget 2028 | Budget 2029 | Budget 2030",
+        ),
+        ("5 km | 10 km", "15 km | 20 km | 25 km | 30 km"),
+        (
+            "1. Übung | 2. Übung",
+            "3. Übung | 4. Übung | 5. Übung | 6. Übung",
+        ),
+        ("1st", "2nd | 3rd | 4th | 5th"),
+        (
+            "9th place | 10th place",
+            "11th place | 12th place | 13th place | 14th place",
+        ),
+        ("20th | 21st", "22nd | 23rd | 24th | 25th"),
+        ("A | B", "C | D | E | F"),
+        ("Y | Z", "AA | AB | AC | AD"),
+        ("c | b", "a | a | a | a"),
+        ("a | c | e", "g | i | k | m"),
+        // Nothing to go on from.
+        ("A", "A | A | A | A"),
+        ("Y | N", "Y | N | Y | N"),
+        ("5 km", "5 km | 5 km | 5 km | 5 km"),
+        ("1 | 2 | 4", "1 | 2 | 4 | 1"),
+        (
+            "10:30 Uhr | 11:00 Uhr",
+            "10:30 Uhr | 11:00 Uhr | 10:30 Uhr | 11:00 Uhr",
+        ),
+        ("Jan 2026 | Feb", "Jan 2026 | Feb | Jan 2026 | Feb"),
+        (
+            "Order 12345678901234567890",
+            "Order 12345678901234567890 | Order 12345678901234567890 | Order 12345678901234567890 | Order 12345678901234567890",
+        ),
+    ] {
+        assert_eq!(next(from), to, "after {from}");
+    }
+
+    // A date that only shows its month or year goes on to the next one.
+    for (pattern, to) in [
+        ("mmm yyyy", ["Jan 2026", "Feb 2026", "Mar 2026"]),
+        ("yyyy", ["2026", "2027", "2028"]),
+        ("mmm d", ["Jan 31", "Feb 1", "Feb 2"]),
+    ] {
+        let mut s = sheet(&[("A1", "1/31/2026")]);
+        s.restyle(rect("A1"), |style| {
+            style.format = Format::Custom(pattern::Pattern::new(pattern));
+        });
+        s.fill(rect("A1"), rect("A1:A3"));
+        assert_eq!(["A1", "A2", "A3"].map(|p| shown(&s, p)), to, "{pattern}");
+    }
+
+    // Far apart is no reason to stop.
+    let mut s = sheet(&[("A1", "No. 1"), ("A2", "No. 999999999999999")]);
+    s.fill(rect("A1:A2"), rect("A1:A20000"));
+    assert_eq!(shown(&s, "A3"), "No. 1999999999999997");
+
+    // In cells for text, digits are kept as they are.
+    let mut s = Sheet::default();
+    s.restyle(rect("A1:B2"), |style| style.format = Format::Text);
+    for (p, input) in [("A1", "0098"), ("A2", "0099"), ("B1", "7"), ("B2", "7")] {
+        s.enter(pos(p), input);
+    }
+    s.fill(rect("A1:B2"), rect("A1:B4"));
+    assert_eq!(
+        ["A3", "A4", "B3", "B4"].map(|p| shown(&s, p)),
+        ["0100", "0101", "7", "7"]
     );
 }
 

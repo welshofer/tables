@@ -1,5 +1,5 @@
 //! Continues the selected cells over more cells: by the dot at the selection's corner, or with
-//! Fill Down and Fill Right.
+//! Autofill. Fill Down and Fill Right copy them.
 
 use super::merges::inside;
 use super::view::{CELL_H, GUTTER, HEAD};
@@ -47,7 +47,100 @@ fn source(selection: Rect, right: bool) -> Option<(Rect, Rect)> {
     Some((from, to))
 }
 
+/// Where Autofill goes from the cells that have something in them.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    Down,
+    Right,
+    Up,
+    Left,
+}
+
+impl Way {
+    pub(super) fn of(id: &str) -> Option<Self> {
+        Some(match id {
+            "autofill-down" => Self::Down,
+            "autofill-right" => Self::Right,
+            "autofill-up" => Self::Up,
+            "autofill-left" => Self::Left,
+            _ => return None,
+        })
+    }
+
+    fn vertical(self) -> bool {
+        matches!(self, Self::Down | Self::Up)
+    }
+}
+
 impl Table {
+    /// The cells that Autofill goes on from, and with them those it fills: the empty ones that are
+    /// selected as well. If there are none, it goes on as far as the column beside does, or else to
+    /// the end. It never writes over anything.
+    fn autofill(&self, selection: Rect, way: Way) -> Option<(Rect, Rect)> {
+        let vertical = way.vertical();
+        let (mut low, mut high, end) = match vertical {
+            true => (selection.min.row, selection.max.row, self.rows),
+            false => (selection.min.col, selection.max.col, self.cols),
+        };
+        // A heading isn't the first of what is below it, and a total isn't the next.
+        let heading = if vertical {
+            self.sheet.header
+        } else {
+            self.header_col
+        };
+        low += u32::from(heading && low == 0 && high > 0);
+        let footer = |line| vertical && self.is_footer(line);
+        high -= u32::from(footer(high) && high > low);
+        let filled = |line: &u32| {
+            let across = match vertical {
+                true => selection.min.col..=selection.max.col,
+                false => selection.min.row..=selection.max.row,
+            };
+            across.into_iter().any(|i| {
+                let at = match vertical {
+                    true => Pos::new(i, *line),
+                    false => Pos::new(*line, i),
+                };
+                !self.sheet.input(self.holder(at)).is_empty()
+            })
+        };
+        let first = (low..=high).find(filled)?;
+        let last = (low..=high).rev().find(filled)?;
+        let lines = |low, high| {
+            let mut area = selection;
+            match vertical {
+                true => (area.min.row, area.max.row) = (low, high),
+                false => (area.min.col, area.max.col) = (low, high),
+            }
+            area
+        };
+        let from = lines(first, last);
+        let seen = |line: u32| match vertical {
+            true => self.row_visible(line),
+            false => !self.hidden_cols.contains(&line),
+        };
+        let free = |line: &u32| seen(*line) && !footer(*line) && !filled(line);
+        let ahead = matches!(way, Way::Down | Way::Right);
+        let mut to = match ahead {
+            true => lines(first, high),
+            false => lines(low, last),
+        };
+        if to == from {
+            to = match ahead {
+                true => lines(first, (last + 1..end).take_while(free).last()?),
+                false => lines(
+                    (u32::from(heading)..first).rev().take_while(free).last()?,
+                    last,
+                ),
+            };
+            let beside = self.alongside(from).max.row;
+            if way == Way::Down && beside > last {
+                to.max.row = to.max.row.min(beside);
+            }
+        }
+        Some((from, to))
+    }
+
     /// What the dot covers when it is pulled this far from the corner of these cells.
     fn pulled(&self, from: Rect, [dx, dy]: [f32; 2], pan: [f32; 2]) -> Rect {
         // Halfway into the next cell is far enough to mean it. One before these only counts when
@@ -230,6 +323,35 @@ impl Canvas {
         }
     }
 
+    fn autofill_source(&self, way: Way) -> Option<(Rect, Rect)> {
+        let p = self.project();
+        let table = &p.tables[p.active.0];
+        let (from, to) = table.autofill(p.range(), way)?;
+        let from = table.merges.grown(from);
+        let to = table.in_whole_steps(from, to);
+        (inside(to, from) && to != from && !table.hides(to)).then_some((from, to))
+    }
+
+    pub(super) fn can_autofill(&self, way: Way) -> bool {
+        self.can_fill() && self.autofill_source(way).is_some()
+    }
+
+    pub(super) fn autofill(&mut self, way: Way, tx: &mut Tx) {
+        if let Some((from, to)) = self.autofill_source(way) {
+            self.go_on(from, to, tx);
+            tx.instant();
+        }
+    }
+
+    /// Continues these cells and selects all of them.
+    fn go_on(&mut self, from: Rect, to: Rect, tx: &mut Tx) {
+        if self.fill(from, to, true, tx) {
+            let p = self.project_mut();
+            p.active.1 = to.min;
+            p.far = Some(to.max);
+        }
+    }
+
     fn fill(&mut self, from: Rect, to: Rect, series: bool, tx: &mut Tx) -> bool {
         let p = self.project_mut();
         let done = p.tables[p.active.0].fill_merged(from, to, series);
@@ -279,12 +401,8 @@ impl Canvas {
         if d.phase == Phase::Up {
             let to = self.filling().filter(|&to| to != from && !d.cancelled());
             self.pull = None;
-            if let Some(to) = to
-                && self.fill(from, to, true, tx)
-            {
-                let p = self.project_mut();
-                p.active.1 = to.min;
-                p.far = Some(to.max);
+            if let Some(to) = to {
+                self.go_on(from, to, tx);
             }
         }
         tx.instant();
@@ -317,9 +435,9 @@ pub(super) fn corner(t: &Table, end: Pos, shift: [f32; 2]) -> ([f32; 2], bool) {
 pub(super) fn handle(i: usize, t: &Theme, color: Color, [x, y]: [f32; 2]) -> El {
     el().key(format!("table-{i}-fill"))
         .label("Fill")
-        // VoiceOver can’t drag. Fill Down and Fill Right do the same.
+        // VoiceOver can’t drag. Autofill Down and Autofill Right do the same.
         .a11y_hidden()
-        .help("Drag to continue these cells, or double-click to fill down.")
+        .help("Drag to go on with numbers, dates, days or months. Double-click to fill down.")
         .absolute(x - HIT / 2.0, y - HIT / 2.0)
         .size(HIT, HIT)
         .center()

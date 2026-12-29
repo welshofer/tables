@@ -76,8 +76,49 @@ impl Project {
     }
 
     /// The rows or columns a command adds or deletes, or why it can't. None for other commands.
-    pub(super) fn restructuring(&self, id: &str) -> Result<Option<Splice>, &'static str> {
-        self.restructuring_range(id, self.structure_range())
+    /// Where several parts are selected, there is one edit for each, from the last to the first,
+    /// so that each part has its numbers until it is its turn.
+    pub(super) fn restructuring(&self, id: &str) -> Result<Option<Vec<Splice>>, &'static str> {
+        let parts = self.structure_ranges();
+        if self.several() && matches!(id, "merge-cells" | "unmerge-cells") {
+            let any = parts.iter().map(|r| self.merging(id == "merge-cells", *r));
+            let any = any.reduce(Result::or).unwrap_or(Ok(()));
+            return match id {
+                "merge-cells" => Err("Only cells next to each other can become one."),
+                _ => any.map(|()| None),
+            };
+        }
+        let Some(edit) = self.restructuring_range(id, self.structure_range())? else {
+            return Ok(None);
+        };
+        if self.runs(edit.cols).len() < 2 {
+            return Ok(Some(vec![edit]));
+        }
+        let parts = parts.into_iter().rev();
+        let edits = parts.map(|r| self.restructuring_range(id, r));
+        let edits = edits.filter_map(Result::transpose);
+        let edits = edits.collect::<Result<Vec<_>, _>>()?;
+        self.has_room(edit.cols, edits.iter().map(|edit| edit.count).sum())?;
+        Ok(Some(edits))
+    }
+
+    /// Whether the active table can have so many more or fewer rows or columns.
+    fn has_room(&self, cols: bool, count: i64) -> Result<(), &'static str> {
+        let table = &self.tables[self.active.0];
+        let new_length = i64::from(if cols { table.cols } else { table.rows }) + count;
+        if new_length < 1 {
+            return Err("A table needs at least one row and one column.");
+        }
+        if cols && new_length > i64::from(MAX_TABLE_COLS) {
+            return Err("This table would exceed the column limit.");
+        }
+        if cols && count > i64::from(self.free_columns()) {
+            return Err("This canvas has no room for that many more columns.");
+        }
+        if !cols && new_length > i64::from(MAX_TABLE_ROWS) {
+            return Err("This table would exceed the row limit.");
+        }
+        Ok(())
     }
 
     pub(super) fn restructuring_range(
@@ -132,24 +173,44 @@ impl Project {
         if !cols && count < 0 && table.folds(r) {
             return Err("Expand the groups in the selection before deleting its rows.");
         }
-        let new_length = i64::from(if cols { table.cols } else { table.rows }) + count;
-        if new_length < 1 {
-            return Err("A table needs at least one row and one column.");
-        }
-        if cols && new_length > i64::from(MAX_TABLE_COLS) {
-            return Err("This table would exceed the column limit.");
-        }
-        if cols && count > i64::from(self.free_columns()) {
-            return Err("This canvas has no room for that many more columns.");
-        }
-        if !cols && new_length > i64::from(MAX_TABLE_ROWS) {
-            return Err("This table would exceed the row limit.");
-        }
+        self.has_room(cols, count)?;
         Ok(Some(Splice { cols, at, count }))
     }
 
     pub(super) fn change_structure(&mut self, id: &str) -> Result<(), &'static str> {
-        self.change_structure_range(id, self.structure_range())
+        let edits = match self.several() {
+            true => self.restructuring(id)?.unwrap_or_default(),
+            false => vec![],
+        };
+        if edits.len() < 2 {
+            return self.change_structure_range(id, self.structure_range());
+        }
+        let cols = edits[0].cols;
+        let (i, runs, parts) = (self.active.0, self.runs(cols), self.structure_ranges());
+        let before = (self.tables.clone(), self.charts.clone());
+        let place = (self.active, self.far, self.moves.len(), self.heading());
+        for r in parts.into_iter().rev() {
+            if let Err(message) = self.change_structure_range(id, r) {
+                (self.tables, self.charts) = before;
+                (self.active, self.far) = (place.0, place.1);
+                self.moves.truncate(place.2);
+                self.headed = place.3;
+                self.results.again(&self.tables);
+                self.refresh();
+                return Err(message);
+            }
+        }
+        if edits[0].count > 0 {
+            // Each part goes down or to the right by what came before it.
+            let mut new = 0;
+            let parts = runs.iter().map(|&[first, last]| {
+                let part = first + new..=last + new;
+                new += last - first + 1;
+                part
+            });
+            self.select_parts(i, cols, &parts.collect::<Vec<_>>());
+        }
+        Ok(())
     }
 
     pub(super) fn change_structure_range(&mut self, id: &str, r: Rect) -> Result<(), &'static str> {
@@ -420,11 +481,20 @@ impl Project {
         let (i, active) = self.active;
         let table = &self.tables[i];
         let sheet = &table.sheet;
-        let r = self.structure_range();
+        let mut r = self.structure_range();
+        let [columns, rows] = self.whole();
+        if self.several() {
+            if !columns {
+                return Err("Select rows next to each other to sort them.");
+            }
+            // It is about whole rows, whatever other columns are selected.
+            if self.taken(true)(col) {
+                (r.min.col, r.max.col) = (col, col);
+            }
+        }
         if !(r.min.col..=r.max.col).contains(&col) {
             return Err("Choose a column in the selection.");
         }
-        let [columns, rows] = self.whole();
         let all = Rect::new(Pos::new(0, r.min.row), Pos::new(table.cols - 1, r.max.row));
         // A single column heading sorts complete rows, and so do row headings, with what is hidden
         // in them. A multi-column rectangle leaves its neighbours in place, as in the original grid.

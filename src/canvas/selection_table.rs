@@ -17,15 +17,16 @@ impl Project {
 impl Canvas {
     pub(super) fn can_table_from_selection(&self) -> bool {
         let p = self.project();
-        let range = p.range();
+        let taken = p.taken(true);
         p.cells_selected()
             && p.active_visible()
             && !self.is_typing()
             && self.renaming.is_none()
             && !self.link_draft
             && self.chart_data.is_none()
-            && (range.min.col..=range.max.col)
-                .filter(|&c| p.tables[p.active.0].col_visible(c))
+            && p.tables[p.active.0]
+                .visible_cols()
+                .filter(|&c| taken(c))
                 .count() as u32
                 <= p.free_columns()
     }

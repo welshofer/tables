@@ -204,6 +204,15 @@ impl Target {
     fn is_heading(self) -> bool {
         !matches!(self, Self::Cell(_))
     }
+
+    /// The number of a column or row by its heading, and whether it is a column.
+    pub(super) fn heading(self) -> Option<(bool, u32)> {
+        match self {
+            Self::Column(col) => Some((true, col)),
+            Self::Row(row) => Some((false, row)),
+            _ => None,
+        }
+    }
 }
 
 impl Canvas {
@@ -304,6 +313,7 @@ impl Canvas {
         let p = self.project_mut();
         p.selected.clear();
         (p.active, p.far) = ((i, range.min), (!range.is_single()).then_some(range.max));
+        p.keep_heading(false);
         self.reveal_cell(i, range.min);
         self.changed();
     }
@@ -311,6 +321,7 @@ impl Canvas {
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
         if d.phase == Phase::Down {
             self.displaced = false;
+            self.choosing = None;
             self.notice = None;
             if !self.pressing {
                 self.end_custom_format(true, tx);
@@ -375,10 +386,15 @@ impl Canvas {
                 let target = target.followed(self.project(), i, since);
                 tx.blur();
                 self.raise(i);
+                self.choosing = self.chooses(i, target, &d);
                 let p = self.project_mut();
                 p.selected.clear();
                 // What was typed may have left a pivot table with fewer rows.
                 let (start, end) = target.reached(&p.tables[i], p.pan.get(), d.at);
+                if self.choosing.is_some() {
+                    return self.go_on_choosing(end, &d);
+                }
+                let p = self.project_mut();
                 let at = if d.shift && p.active.0 == i {
                     match target {
                         Target::Row(_) => Pos::new(start.col, p.active.1.row),
@@ -404,7 +420,9 @@ impl Canvas {
         }
         let project = &mut self.projects[self.current];
         let (Some(place), Some((_, range, at))) = (self.editing, &mut self.picking) else {
-            if self.editing.is_none() {
+            if self.choosing.is_some() {
+                self.go_on_choosing(end, &d);
+            } else if self.editing.is_none() {
                 project.far = target.far(project.active.1, end).filter(|_| !d.cancelled);
                 project.keep_heading(target.is_heading());
                 if d.phase == Phase::Up {
@@ -476,11 +494,11 @@ impl Canvas {
         self.notice = None;
         let p = self.project_mut();
         let (start, end) = target.reached(&p.tables[i], p.pan.get(), None);
-        let within = p.active.0 == i && p.range().contains(start);
+        let has = |at| p.active.0 == i && p.ranges().iter().any(|r| r.contains(at));
         let kept = match target {
-            Target::Column(_) => within && p.whole()[0],
-            Target::Row(_) => within && p.whole()[1],
-            _ => within && p.range().contains(end),
+            Target::Column(_) => has(start) && p.whole()[0],
+            Target::Row(_) => has(start) && p.whole()[1],
+            _ => has(start) && has(end),
         };
         if !p.selected.is_empty() || !kept {
             p.active = (i, start);
@@ -528,7 +546,11 @@ impl Canvas {
             });
         }
         let sheet = &p.tables[i].sheet;
-        let (noted, here) = (!sheet.noted(r).is_empty(), sheet.note(p.cell()).is_some());
+        let noted = p
+            .structure_ranges()
+            .iter()
+            .any(|r| !sheet.noted(*r).is_empty());
+        let here = sheet.note(p.cell()).is_some();
         let write = PopupItem::new("note", if here { "Edit Note…" } else { "Add Note…" });
         let menu = menu.separator().item(write);
         let menu = match noted {
@@ -772,9 +794,11 @@ impl Canvas {
         }
         // Unlike the single-sheet grid, the canvas has finite table edges.
         // Apply styles even to the empty part of a whole column or row.
-        let range = p.range();
+        let ranges = p.ranges();
         let (i, results) = (p.active.0, &p.results);
-        p.tables[i].restyle_cells(range, |style, pos| change(style, results.format(i, pos)));
+        for range in ranges {
+            p.tables[i].restyle_cells(range, |style, pos| change(style, results.format(i, pos)));
+        }
         p.recalculate();
         self.changed();
         tx.instant();

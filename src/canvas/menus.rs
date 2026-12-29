@@ -7,7 +7,7 @@ use super::fill::Way;
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
 use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Table, categories, formats, pivot, view};
-use crate::engine::{Format, HAlign, Pos, VAlign};
+use crate::engine::{Format, HAlign, Pos, Rect, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, MenuItem, PopupItem, PopupMenu, Tx};
 use uuid::Uuid;
@@ -18,6 +18,8 @@ struct CommandTarget {
     table: Uuid,
     at: Pos,
     far: Option<Pos>,
+    /// Several parts can have the same ends.
+    parts: Vec<Rect>,
     selected: Vec<Uuid>,
     chart: Option<Uuid>,
     visible: bool,
@@ -606,6 +608,7 @@ impl Canvas {
             table: p.tables[p.active.0].id,
             at: p.active.1,
             far: p.far,
+            parts: if p.several() { p.ranges() } else { vec![] },
             selected: p.selected.iter().map(|&i| p.tables[i].id).collect(),
             chart: p.chart.map(|i| p.charts[i].id),
             visible: p.active_visible(),
@@ -828,7 +831,7 @@ impl Canvas {
 
     pub(super) fn menu_title(&self, id: &str) -> Option<String> {
         let p = self.project();
-        let r = p.structure_range();
+        let (r, [cols, rows]) = (p.structure_range(), p.extent());
         let t = &p.tables[p.active.0];
         let below = if t.is_footer(r.max.row) {
             "Above Footer"
@@ -852,30 +855,28 @@ impl Canvas {
             "inspector" if self.inspector => "Hide Inspector".into(),
             #[cfg(target_os = "macos")]
             "assistant" if self.assistant_shown() => "Hide Assistant".into(),
-            "delete-rows" => count("Delete", r.rows(), "Row", "Rows"),
-            "delete-cols" => count("Delete", r.cols(), "Column", "Columns"),
-            "row-above" => format!("{} Above", count("Add", r.rows(), "Row", "Rows")),
-            "row-below" => format!("{} {below}", count("Add", r.rows(), "Row", "Rows")),
-            "col-left" => format!("{} Before", count("Add", r.cols(), "Column", "Columns")),
-            "col-right" => format!("{} After", count("Add", r.cols(), "Column", "Columns")),
-            "fit-columns" => count(
-                "Fit",
-                t.visible_cols()
-                    .filter(|c| (r.min.col..=r.max.col).contains(c))
-                    .count() as u32,
-                "Column",
-                "Columns",
-            ),
+            "delete-rows" => count("Delete", rows, "Row", "Rows"),
+            "delete-cols" => count("Delete", cols, "Column", "Columns"),
+            "row-above" => format!("{} Above", count("Add", rows, "Row", "Rows")),
+            "row-below" => format!("{} {below}", count("Add", rows, "Row", "Rows")),
+            "col-left" => format!("{} Before", count("Add", cols, "Column", "Columns")),
+            "col-right" => format!("{} After", count("Add", cols, "Column", "Columns")),
+            "fit-columns" => {
+                let taken = p.taken(true);
+                let cols = t.visible_cols().filter(|&col| taken(col));
+                count("Fit", cols.count() as u32, "Column", "Columns")
+            }
             "fit-rows" => {
-                let rows = (r.min.row..=r.max.row).filter(|&row| t.row_visible(row));
+                let taken = p.taken(false);
+                let rows = t.visible_rows().filter(|&row| taken(row));
                 count("Fit", rows.count() as u32, "Row", "Rows")
             }
             _ if id.starts_with("move-cols-") || id.starts_with("move-rows-") => {
                 let (n, one, many, way) = match id {
-                    "move-cols-left" => (r.cols(), "Column", "Columns", "Left"),
-                    "move-cols-right" => (r.cols(), "Column", "Columns", "Right"),
-                    "move-rows-up" => (r.rows(), "Row", "Rows", "Up"),
-                    "move-rows-down" => (r.rows(), "Row", "Rows", "Down"),
+                    "move-cols-left" => (cols, "Column", "Columns", "Left"),
+                    "move-cols-right" => (cols, "Column", "Columns", "Right"),
+                    "move-rows-up" => (rows, "Row", "Rows", "Up"),
+                    "move-rows-down" => (rows, "Row", "Rows", "Down"),
                     _ => return None,
                 };
                 format!("{} {way}", count("Move", n, one, many))
@@ -1213,19 +1214,21 @@ impl Canvas {
                 cells && !self.is_typing() && self.renaming.is_none()
             }
             "join-space" | "join-comma" | "join-none" => {
+                let taken = p.taken(true);
                 cells
                     && !self.is_typing()
                     && self.renaming.is_none()
                     && p.tables[p.active.0]
                         .visible_cols()
                         .filter(|&c| !(p.tables[p.active.0].header_col && c == 0))
-                        .filter(|c| (p.range().min.col..=p.range().max.col).contains(c))
+                        .filter(|&c| taken(c))
                         .nth(1)
                         .is_some()
             }
             "split-column" => {
                 cells
                     && p.range().cols() == 1
+                    && !p.several()
                     && !self.is_typing()
                     && self.renaming.is_none()
                     && !(p.tables[p.active.0].header_col && p.range().min.col == 0)

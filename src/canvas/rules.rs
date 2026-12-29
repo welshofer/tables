@@ -499,15 +499,16 @@ impl Canvas {
         };
         let fill = Some(self.rule_tint);
         let p = self.project_mut();
-        let Rect { min, max } = p.range();
-        p.tables[p.active.0].rules.push(Rule {
-            area: [min.col, max.col, min.row, max.row],
-            test,
-            values,
-            fill,
-            color: None,
-            bold: false,
-        });
+        for Rect { min, max } in p.ranges() {
+            p.tables[p.active.0].rules.push(Rule {
+                area: [min.col, max.col, min.row, max.row],
+                test,
+                values: values.clone(),
+                fill,
+                color: None,
+                bold: false,
+            });
+        }
         self.draft = Draft::of(test, &[]);
         self.notice = None;
         tx.scroll_into_view("rule-add");
@@ -520,10 +521,12 @@ impl Canvas {
 /// The inspector's rules for the selected cells, and the one being made.
 pub(super) fn section(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (i, range) = (p.active.0, p.range());
+    let (i, parts) = (p.active.0, p.ranges());
     let meets = |r: Rect| {
-        let across = r.min.col <= range.max.col && range.min.col <= r.max.col;
-        across && r.min.row <= range.max.row && range.min.row <= r.max.row
+        parts.iter().any(|range| {
+            let across = r.min.col <= range.max.col && range.min.col <= r.max.col;
+            across && r.min.row <= range.max.row && range.min.row <= r.max.row
+        })
     };
     let rules = p.tables[i].rules.iter().enumerate();
     let rules = rules

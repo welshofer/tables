@@ -204,7 +204,7 @@ impl Canvas {
         match p.tables[i].sheet.style(at).format {
             Format::Checkbox => {
                 let on = p.results.value(i, at) == Value::Bool(true);
-                let range = p.range();
+                let cells = p.picked();
                 let input = if on { "FALSE" } else { "TRUE" };
                 let p = self.project_mut();
                 let table = &mut p.tables[i];
@@ -213,7 +213,7 @@ impl Canvas {
                     let check = cell.is_some_and(|c| c.style.format == Format::Checkbox);
                     check && at.row < table.rows && at.col < table.cols && table.visible(*at)
                 };
-                let boxes: Vec<_> = range.iter().filter(boxes).collect();
+                let boxes: Vec<_> = cells.filter(boxes).collect();
                 let blank = table.before_entry(boxes.iter().map(|at| at.row));
                 for at in boxes {
                     table.sheet.enter(at, input);
@@ -239,7 +239,7 @@ impl Canvas {
         let p = self.project();
         let (i, _) = p.active;
         let table = &p.tables[i];
-        let cells: Vec<_> = p.range().iter().filter(|&at| table.visible(at)).collect();
+        let cells: Vec<_> = p.picked().filter(|&at| table.visible(at)).collect();
         let mut found: Vec<String> = Vec::new();
         let mut seen = HashSet::new();
         let mut menus = HashSet::new();
@@ -313,8 +313,8 @@ impl Canvas {
             return;
         }
         let p = self.project_mut();
-        let (range, table) = (p.range(), &mut p.tables[p.active.0]);
-        for at in range.iter() {
+        let (cells, table) = (p.picked(), &mut p.tables[p.active.0]);
+        for at in cells {
             if table.visible(at) && table.sheet.input(at).is_empty() {
                 table.sheet.enter(at, "FALSE");
             }

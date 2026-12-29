@@ -83,7 +83,7 @@ impl Canvas {
             return;
         }
         let p = self.project();
-        if !p.cells_selected() || p.range().cols() != 1 {
+        if !p.cells_selected() || p.range().cols() != 1 || p.several() {
             self.refuse("Select one column to split.", tx);
             return;
         }

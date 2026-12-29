@@ -11,8 +11,11 @@ use rune::Tx;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod reading;
+
 const CUT_CHANGED: &str = "The cut cells changed. Cut them again to move them.";
 const CUT_OFF: &str = "Show and select all of a merged cell to move it.";
+const ONE_PLACE: &str = "Select one place to paste this.";
 const COVERS: &str =
     "These formats would merge cells that have something in them. Merge the cells first.";
 
@@ -615,15 +618,26 @@ impl Canvas {
         }
     }
 
-    pub(super) fn copied_range(&self, table: usize) -> Option<Rect> {
-        let clip = self.clip.as_ref()?;
-        if clip.moved || (clip.project, clip.table) != (self.current, table) {
-            return None;
-        }
-        Some(Rect::new(
-            Pos::new(*clip.cols.first()?, *clip.rows.first()?),
-            Pos::new(*clip.cols.last()?, *clip.rows.last()?),
-        ))
+    /// What was copied from this table, one part for all that has nothing to see between it.
+    pub(super) fn copied_ranges(&self, table: usize) -> Vec<Rect> {
+        let clip = self
+            .clip
+            .as_ref()
+            .filter(|clip| !clip.moved && (clip.project, clip.table) == (self.current, table));
+        let Some(clip) = clip else { return vec![] };
+        let t = &self.project().tables[table];
+        let cols = |a: &u32, b: &u32| !(a + 1..*b).any(|col| t.col_visible(col));
+        let rows = |a: &u32, b: &u32| !(a + 1..*b).any(|row| t.row_visible(row));
+        let cols: Vec<_> = clip.cols.chunk_by(cols).collect();
+        let parts = clip.rows.chunk_by(rows).flat_map(|rows| {
+            cols.iter().map(|cols| {
+                Rect::new(
+                    Pos::new(cols[0], rows[0]),
+                    Pos::new(cols[cols.len() - 1], rows[rows.len() - 1]),
+                )
+            })
+        });
+        parts.collect()
     }
 
     pub(super) fn cancel_copy_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
@@ -672,14 +686,11 @@ impl Canvas {
     fn selection_text(&self, separator: char) -> ([Vec<u32>; 2], String) {
         let project = self.project();
         let table = project.active.0;
-        let rect = project.range();
         let t = &project.tables[table];
-        let rows: Vec<_> = (rect.min.row..=rect.max.row)
-            .filter(|&r| t.row_visible(r))
-            .collect();
-        let cols: Vec<_> = (rect.min.col..=rect.max.col)
-            .filter(|&c| t.col_visible(c))
-            .collect();
+        // Rows or columns with others between them go side by side.
+        let [col, row] = [project.taken(true), project.taken(false)];
+        let rows: Vec<_> = t.visible_rows().filter(|&r| row(r)).collect();
+        let cols: Vec<_> = t.visible_cols().filter(|&c| col(c)).collect();
         let lines = rows.iter().map(|&r| {
             let shown = |&c: &u32| project.shown_at(table, Pos::new(c, r));
             cols.iter().map(shown).collect()
@@ -719,7 +730,7 @@ impl Canvas {
             let cell = source.sheet.cell(*p).cloned().unwrap_or_default();
             (cell, project.results.value(table, *p))
         };
-        Some(Clipboard {
+        let mut clip = Clipboard {
             text,
             blank_copy: None,
             project: self.current,
@@ -732,11 +743,16 @@ impl Canvas {
             rows,
             cut,
             moved: false,
-        })
+        };
+        if project.several() && !cut {
+            clip.close_gaps(project);
+        }
+        Some(clip)
     }
 
     pub(super) fn selection_table(&self) -> Option<Table> {
-        let clip = self.selection_clip(false)?;
+        // As with cut cells, all formulas are as they were.
+        let clip = self.selection_clip(true)?;
         let p = self.project();
         let source = &p.tables[clip.table];
         let name = p.free_name(&format!("{} Selection", source.name));
@@ -755,7 +771,8 @@ impl Canvas {
         let rows: Vec<_> = (0..table.rows).collect();
         let block = [&cols[..], &rows[..]];
         let sheet = &mut table.sheet;
-        clip.write(sheet, block, &Spots::new(), false, None, Paste::Cells);
+        clip.write(sheet, block, &Spots::new(), true, None, Paste::Cells);
+        clip.settle(p, &mut table);
         table.adopt(clip.merges.iter().copied().collect(), block);
         // A footer by itself is an ordinary row, where a merged cell can't begin in the header.
         let parts = table.kinds(0);
@@ -917,7 +934,7 @@ impl Canvas {
         }
         let destination = |s: &Canvas| {
             let p = s.project();
-            (p.id, p.tables[p.active.0].id, p.range())
+            (p.id, p.tables[p.active.0].id, p.ranges())
         };
         let target = destination(self);
         tx.read_clipboard(move |s: &mut Canvas, content, tx| {
@@ -961,7 +978,62 @@ impl Canvas {
         self.paste_block(text, Paste::Cells, tx);
     }
 
+    /// Pastes into the selection, and into each part of it if there are several.
     fn paste_block(&mut self, text: &str, kind: Paste, tx: &mut Tx) {
+        if !self.project().several() {
+            return self.paste_part(text, kind, tx);
+        }
+        if self.is_fixed(tx) {
+            return;
+        }
+        let p = self.project();
+        let (i, parts) = (p.active.0, p.ranges());
+        let (place, headed) = ((p.active, p.far), p.heading());
+        let clip = self.clip.as_ref().filter(|c| same_text(&c.text, text));
+        let size = clip.map_or_else(
+            || {
+                let rows = delimited::read(text, '\t');
+                [rows.iter().map(Vec::len).max().unwrap_or(1), rows.len()]
+            },
+            |c| match kind {
+                Paste::Transposed => [c.rows.len(), c.cols.len()],
+                _ => [c.cols.len(), c.rows.len()],
+            },
+        );
+        let t = &p.tables[i];
+        let fits = |r: &Rect| {
+            let cols = (r.min.col..=r.max.col).filter(|&col| t.col_visible(col));
+            let rows = (r.min.row..=r.max.row).filter(|&row| t.row_visible(row));
+            let room = [cols.count(), rows.count()];
+            // Text from elsewhere is only repeated if it is for one cell.
+            match clip.is_some() || size == [1, 1] {
+                true => (0..2).all(|a| room[a].is_multiple_of(size[a])),
+                false => room == size,
+            }
+        };
+        if clip.is_some_and(|c| c.cut) || !parts.iter().all(fits) {
+            return self.refuse(ONE_PLACE, tx);
+        }
+        let before = (p.tables.clone(), p.charts.clone());
+        for r in &parts {
+            let p = self.project_mut();
+            (p.active, p.far) = ((i, r.min), Some(r.max));
+            self.paste_part(text, kind, tx);
+            if self.notice.is_some() {
+                let p = self.project_mut();
+                (p.tables, p.charts) = before;
+                p.recalculate();
+                break;
+            }
+        }
+        let p = self.project_mut();
+        ((p.active, p.far), p.headed) = (place, headed);
+        if self.notice.is_none() && matches!(kind, Paste::Formats | Paste::Transposed) {
+            self.say("Pasted into each part of the selection.".into(), tx);
+        }
+    }
+
+    fn paste_part(&mut self, text: &str, kind: Paste, tx: &mut Tx) {
         let values_only = kind == Paste::Values;
         let formats_only = kind == Paste::Formats;
         self.check_cut();

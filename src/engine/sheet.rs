@@ -1277,6 +1277,29 @@ pub struct Summary {
     pub format: Format,
 }
 
+impl Summary {
+    /// Both together.
+    pub(crate) fn with(self, other: Self) -> Self {
+        let either = |a: f64, b: f64, more: fn(f64, f64) -> f64| match (self.numbers, other.numbers)
+        {
+            (0, _) => b,
+            (_, 0) => a,
+            _ => more(a, b),
+        };
+        Self {
+            sum: self.sum + other.sum,
+            min: either(self.min, other.min, f64::min),
+            max: either(self.max, other.max, f64::max),
+            numbers: self.numbers + other.numbers,
+            filled: self.filled + other.filled,
+            format: match self.format {
+                Format::Auto => other.format,
+                format => format,
+            },
+        }
+    }
+}
+
 #[test]
 fn summary_cache_follows_the_range_and_recalculation() {
     let mut sheet = Sheet::default();

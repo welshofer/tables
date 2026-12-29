@@ -70,7 +70,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 return;
             }
             let p = s.project();
-            let target = (p.id, p.tables[p.active.0].id, p.range());
+            let target = (p.id, p.tables[p.active.0].id, p.ranges());
             let menu = MENU.iter().fold(PopupMenu::new(), |m, r| match *r {
                 Row::Do(title, id, _) => m.item(
                     PopupItem::new(id, title)
@@ -82,7 +82,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
             tx.popup_menu(menu, "cell-borders", move |s: &mut Canvas, id, tx| {
                 let Some(id) = id else { return };
                 let p = s.project();
-                if target != (p.id, p.tables[p.active.0].id, p.range()) {
+                if target != (p.id, p.tables[p.active.0].id, p.ranges()) {
                     s.notice = Some("The selection changed. Choose the borders again.");
                     tx.announce(s.notice.unwrap(), LiveRegion::Assertive);
                     return;
@@ -90,6 +90,49 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
                 s.act(id, tx);
             });
         })
+}
+
+impl Table {
+    /// Draws lines around these cells or between them.
+    fn border(&mut self, range: Rect, kind: &str, border: Border) {
+        let merges = self.merges.clone();
+        let cols: Vec<_> = self
+            .visible_cols()
+            .filter(|c| (range.min.col..=range.max.col).contains(c))
+            .collect();
+        let rows: Vec<_> = self
+            .visible_rows()
+            .filter(|r| (range.min.row..=range.max.row).contains(r))
+            .collect();
+        let (Some(&left), Some(&right), Some(&top), Some(&bottom)) =
+            (cols.first(), cols.last(), rows.first(), rows.last())
+        else {
+            return;
+        };
+        self.restyle_cells(
+            Rect::new(Pos::new(left, top), Pos::new(right, bottom)),
+            |style, at| {
+                let area = merges.area(at);
+                let outside = [
+                    area.min.row <= top,
+                    area.max.col >= right,
+                    area.max.row >= bottom,
+                    area.min.col <= left,
+                ];
+                for (side, &outer) in outside.iter().enumerate() {
+                    let on = match kind {
+                        "outline" => outer,
+                        "inside" => !outer,
+                        "all" | "none" => true,
+                        _ => ["top", "right", "bottom", "left"][side] == kind && outer,
+                    };
+                    if on {
+                        style.borders[side] = Some(border);
+                    }
+                }
+            },
+        );
+    }
 }
 
 impl Canvas {
@@ -125,22 +168,8 @@ impl Canvas {
         }
         let options = self.border;
         let p = self.project_mut();
-        let (i, range) = (p.active.0, p.range());
-        let table = &mut p.tables[i];
-        let merges = table.merges.clone();
-        let cols: Vec<_> = table
-            .visible_cols()
-            .filter(|c| (range.min.col..=range.max.col).contains(c))
-            .collect();
-        let rows: Vec<_> = table
-            .visible_rows()
-            .filter(|r| (range.min.row..=range.max.row).contains(r))
-            .collect();
-        let (Some(&left), Some(&right), Some(&top), Some(&bottom)) =
-            (cols.first(), cols.last(), rows.first(), rows.last())
-        else {
-            return;
-        };
+        let parts = p.ranges();
+        let table = &mut p.tables[p.active.0];
         let border = Border {
             line: if kind == "none" {
                 Line::None
@@ -150,29 +179,9 @@ impl Canvas {
             color: options.color,
             order: borders::next_order(&table.sheet),
         };
-        table.restyle_cells(
-            Rect::new(Pos::new(left, top), Pos::new(right, bottom)),
-            |style, at| {
-                let area = merges.area(at);
-                let outside = [
-                    area.min.row <= top,
-                    area.max.col >= right,
-                    area.max.row >= bottom,
-                    area.min.col <= left,
-                ];
-                for (side, &outer) in outside.iter().enumerate() {
-                    let on = match kind {
-                        "outline" => outer,
-                        "inside" => !outer,
-                        "all" | "none" => true,
-                        _ => ["top", "right", "bottom", "left"][side] == kind && outer,
-                    };
-                    if on {
-                        style.borders[side] = Some(border);
-                    }
-                }
-            },
-        );
+        for r in parts {
+            table.border(r, kind, border);
+        }
         p.recalculate();
         self.changed();
         tx.instant();

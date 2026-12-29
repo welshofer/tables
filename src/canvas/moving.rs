@@ -11,6 +11,7 @@ use crate::engine::{
 use rune::{Drag, Phase, Tx};
 use std::collections::BTreeMap;
 pub(super) const LINKED: &str = "Canvases linked to Google Sheets can’t be reordered safely here.";
+const APART: &str = "Only rows or columns next to each other can be moved together.";
 
 fn span(r: Rect, cols: bool) -> (u32, u32) {
     match cols {
@@ -107,6 +108,12 @@ impl Heading {
         };
         Some((Place { at, beside }, line, by))
     }
+}
+
+/// A press on a selected heading that can’t be moved: why not, and whether that was said.
+pub(super) struct Stuck {
+    why: &'static str,
+    said: bool,
 }
 
 struct Order {
@@ -206,6 +213,9 @@ impl Project {
         };
         if !self.cells_selected() || !self.active_visible() || !whole {
             return Err("Select visible whole rows or columns by their headings first.");
+        }
+        if self.several() {
+            return Err(APART);
         }
         if t.pivot.is_some() {
             return Err(pivot::FIXED);
@@ -403,11 +413,12 @@ impl Project {
                     .map(|(col, tint)| (order.axis(col), tint))
                     .filter(|(col, _)| (chart.range.min.col..=chart.range.max.col).contains(col))
                     .collect();
-                chart.line_series = std::mem::take(&mut chart.line_series)
-                    .into_iter()
-                    .map(|col| order.axis(col))
-                    .filter(|col| (chart.range.min.col..=chart.range.max.col).contains(col))
-                    .collect();
+                let inside = chart.range.min.col..=chart.range.max.col;
+                for cols in [&mut chart.line_series, &mut chart.left_out] {
+                    let moved = std::mem::take(cols).into_iter();
+                    let moved = moved.map(|col| order.axis(col));
+                    *cols = moved.filter(|col| inside.contains(col)).collect();
+                }
             }
         }
         let r = order.rect(r);
@@ -427,22 +438,23 @@ impl Canvas {
     pub(super) fn heading_selected(&self, i: usize, target: Target) -> bool {
         let p = self.project();
         let (first, last) = target.endpoints(&p.tables[i], p.pan.get(), None);
-        matches!(target, Target::Column(_) | Target::Row(_))
+        let has = |r: &Rect| r.contains(first) && r.contains(last);
+        target.heading().is_some()
             && p.active.0 == i
             && p.cells_selected()
-            && p.range().contains(first)
-            && p.range().contains(last)
+            && p.ranges().iter().any(has)
     }
 
     pub(super) fn heading_drag(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
         if d.phase == Phase::Down
-            && !d.press_mods.shift
+            && !(d.press_mods.shift || d.press_mods.cmd)
             && !self.is_typing()
             && self.chart_data.is_none()
             && self.heading_selected(i, target)
         {
             let cols = matches!(target, Target::Column(_));
-            if let Ok(from) = self.project().moving_range(cols) {
+            let from = self.project().moving_range(cols);
+            if let Ok(from) = from {
                 self.end_rename(true);
                 self.record();
                 let p = self.project();
@@ -473,7 +485,29 @@ impl Canvas {
                 self.pointer(i, target, d.into(), tx);
                 self.refuse_locked(true, tx);
                 return;
+            } else if let Err(why) = from
+                && self.project().whole() != [true; 2]
+            {
+                self.end_rename(true);
+                self.stuck = Some(Stuck { why, said: false });
+                self.pressing = true;
+                self.notice = None;
             }
+        }
+        if let Some(stuck) = &mut self.stuck {
+            if !stuck.said && d.dx.hypot(d.dy) > DRAG_THRESHOLD {
+                stuck.said = true;
+                let why = stuck.why;
+                self.refuse(why, tx);
+            }
+            if d.phase == Phase::Up {
+                self.pressing = false;
+                let stuck = self.stuck.take();
+                if !d.cancelled() && stuck.is_some_and(|stuck| !stuck.said) {
+                    self.click_heading(i, target, d, tx);
+                }
+            }
+            return tx.instant();
         }
         let Some(m) = &mut self.moving else {
             return self.pointer(i, target, d.into(), tx);
@@ -497,16 +531,21 @@ impl Canvas {
                         self.move_heading(m.cols, at, tx);
                     }
                 } else {
-                    let mut click = Press::from(d);
-                    click.at = None;
-                    for phase in [Phase::Down, Phase::Up] {
-                        click.phase = phase;
-                        self.pointer(i, target, click, tx);
-                    }
+                    self.click_heading(i, target, d, tx);
                 }
             }
         }
         tx.instant();
+    }
+
+    /// Does what a click on a heading does, once it is known to be one.
+    fn click_heading(&mut self, i: usize, target: Target, d: &mut Drag, tx: &mut Tx) {
+        let mut click = Press::from(d);
+        click.at = None;
+        for phase in [Phase::Down, Phase::Up] {
+            click.phase = phase;
+            self.pointer(i, target, click, tx);
+        }
     }
 
     pub(super) fn move_command(&mut self, id: &str, tx: &mut Tx) {

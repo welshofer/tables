@@ -144,6 +144,7 @@ impl Canvas {
         p.selected.clear();
         p.active = (i, at);
         p.far = (at != last).then_some(last);
+        p.keep_heading(false);
         p.leave_overview();
         self.reveal_cell(i, at);
         tx.blur();

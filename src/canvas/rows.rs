@@ -178,12 +178,20 @@ impl Project {
 impl Canvas {
     /// Gives the selected rows the height that their contents need.
     pub(super) fn fit_selected_rows(&mut self) {
-        let p = self.project_mut();
-        let range = p.range();
-        let t = &mut p.tables[p.active.0];
-        let rows = (range.min.row..=range.max.row).filter(|&row| t.row_visible(row));
-        for row in rows.collect::<Vec<_>>() {
-            t.heights.remove(&row);
+        let p = self.project();
+        let (i, taken) = (p.active.0, p.taken(false));
+        let rows = p.tables[i].visible_rows().filter(|&row| taken(row));
+        let rows: Vec<_> = rows.collect();
+        self.set_heights(i, &rows, None);
+    }
+
+    fn set_heights(&mut self, i: usize, rows: &[u32], height: Option<f32>) {
+        let heights = &mut self.project_mut().tables[i].heights;
+        for &row in rows {
+            match height {
+                Some(height) => heights.insert(row, height),
+                None => heights.remove(&row),
+            };
         }
     }
 
@@ -212,22 +220,27 @@ impl Canvas {
         if self.resizing != Some(i) {
             return;
         }
-        let height = match pulled(d, d.dy) {
+        let by = pulled(d, d.dy);
+        let fits = by.is_none() && d.clicks == 2 && d.phase == Phase::Up;
+        let height = match by {
             _ if d.cancelled() => Some(d.data),
             Some(by) => Some(d.data + (by / self.project().zoom).round()),
-            None if d.clicks == 2 && d.phase == Phase::Up => None,
+            None if fits => None,
             None => Some(d.data),
         };
         // As high as before, it is also as if nobody had touched it.
         let had = d.data_rect[0] > 0.0;
         let height = height.map(|h| h.clamp(LOWEST, HIGHEST));
         let height = height.filter(|h| had || *h != d.data);
-        let heights = &mut self.project_mut().tables[i].heights;
-        match height {
-            Some(height) => heights.insert(row, height),
-            None => heights.remove(&row),
-        };
+        self.set_heights(i, &[row], height);
         if d.phase == Phase::Up {
+            if !d.cancelled() && (fits || by.is_some_and(|by| by != 0.0)) {
+                // With this row, all selected ones get as high, or each as high as it needs.
+                let mut rows = self.sized_with(i, false, row);
+                rows.retain(|&other| other != row);
+                let height = self.project().tables[i].height(row);
+                self.set_heights(i, &rows, (!fits).then_some(height));
+            }
             self.resizing = None;
             self.changed();
         }

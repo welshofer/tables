@@ -144,6 +144,7 @@ pub(super) fn select(
     project.selected.clear();
     project.chart = None;
     (project.active, project.far) = ((i, start), (start != end).then_some(end));
+    project.keep_heading(false);
     if p == s.current {
         s.reveal_cell(i, start);
     }

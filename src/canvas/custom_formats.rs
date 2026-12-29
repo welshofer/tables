@@ -14,7 +14,7 @@ use rune::{
 use uuid::Uuid;
 
 pub(super) struct Draft {
-    target: (Uuid, Uuid, Rect),
+    target: (Uuid, Uuid, Vec<Rect>),
     format: Format,
     original: String,
     touched: bool,
@@ -61,7 +61,7 @@ impl Canvas {
         let mut edit = TextEdit::new(original.clone());
         edit.set_selection(0, edit.text.len());
         self.custom_format = Some(Draft {
-            target: (p.id, p.tables[p.active.0].id, p.range()),
+            target: (p.id, p.tables[p.active.0].id, p.ranges()),
             format: p.style().format,
             original,
             touched: false,
@@ -85,7 +85,7 @@ impl Canvas {
             return;
         }
         let p = self.project();
-        if draft.target != (p.id, p.tables[p.active.0].id, p.range())
+        if draft.target != (p.id, p.tables[p.active.0].id, p.ranges())
             || p.style().format != draft.format
         {
             self.notice = Some("The selection changed. Choose Custom Number Format again.");
@@ -144,7 +144,9 @@ impl Canvas {
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
     let draft = s.custom_format.as_ref()?;
-    let target = draft.target;
+    let target = draft.target.clone();
+    let open = move |s: &Canvas| s.custom_format.as_ref().is_some_and(|d| d.target == target);
+    let [of_field, of_presets] = [(); 2].map(|()| open.clone());
     let p = s.project();
     let sample = match p.results.value(p.active.0, p.cell()) {
         Value::Num(n) => n,
@@ -167,11 +169,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
         .on_edit_opt(|s: &mut Canvas| s.custom_format.as_mut().map(|d| &mut d.text))
         .on_input_key(Canvas::custom_format_key)
         .on_focus_change(move |s: &mut Canvas, on, tx| {
-            if !on
-                && !s.reading_panel()
-                && !tx.focus_within("custom-format-group")
-                && s.custom_format.as_ref().is_some_and(|d| d.target == target)
-            {
+            if !on && !s.reading_panel() && !tx.focus_within("custom-format-group") && of_field(s) {
                 s.end_custom_format(true, tx);
             }
         });
@@ -180,10 +178,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
             matches!(ev.key, Key::Escape | Key::Command('z')) && s.custom_format_key(ev, tx)
         })
         .on_focus_change(move |s: &mut Canvas, on, tx| {
-            if !on
-                && !s.reading_panel()
-                && !tx.focus_within("custom-format-group")
-                && s.custom_format.as_ref().is_some_and(|d| d.target == target)
+            if !on && !s.reading_panel() && !tx.focus_within("custom-format-group") && of_presets(s)
             {
                 s.end_custom_format(true, tx);
             }
@@ -195,6 +190,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
                 .color(t.text),
         )
         .on_press(move |_s: &mut Canvas, tx: &mut Tx| {
+            let open = open.clone();
             let mut menu = PopupMenu::new();
             for (label, rows) in [
                 ("Numbers", formats::NUMBERS),
@@ -219,7 +215,8 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
                 move |s: &mut Canvas, id, tx| {
                     if let Some(pat) =
                         id.and_then(|id| id.strip_prefix("custom:").map(str::to_owned))
-                        && let Some(draft) = s.custom_format.as_mut().filter(|d| d.target == target)
+                        && open(s)
+                        && let Some(draft) = &mut s.custom_format
                     {
                         draft.touched = true;
                         draft.text = TextEdit::new(pat);

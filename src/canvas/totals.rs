@@ -182,9 +182,16 @@ impl Project {
     fn total_targets(&self, function: &str) -> Result<Vec<(Pos, Rect)>, &'static str> {
         let (i, _) = self.active;
         let t = &self.tables[i];
-        let r = self.structure_range();
+        let (mut r, taken) = (self.structure_range(), self.taken(true));
+        if self.several() {
+            let parts = self.structure_ranges();
+            if parts[0].min.row != r.min.row || parts[0].max.row != r.max.row {
+                return Err("Select rows next to each other to add them up.");
+            }
+            r = Rect::new(parts[0].min, parts[parts.len() - 1].max);
+        }
         let closed = t.total_row(&self.results, i);
-        let empty = r.iter().all(|at| {
+        let empty = r.iter().filter(|at| taken(at.col)).all(|at| {
             !t.counts(at)
                 || self.total_empty(at)
                 || (closed == Some(at.row)
@@ -193,7 +200,7 @@ impl Project {
         });
         let mut targets = Vec::new();
         if empty {
-            for col in r.min.col..=r.max.col {
+            for col in (r.min.col..=r.max.col).filter(|&col| taken(col)) {
                 let at = Pos::new(col, r.min.row);
                 if !t.visible(at) {
                     continue;
@@ -237,7 +244,7 @@ impl Project {
                 ));
             } else {
                 let row = closed.unwrap_or(r.max.row + 1);
-                for col in r.min.col..=r.max.col {
+                for col in (r.min.col..=r.max.col).filter(|&col| taken(col)) {
                     let source = Rect::new(Pos::new(col, top), Pos::new(col, bottom));
                     if source.iter().any(|at| self.total_number(at, closed)) {
                         targets.push((Pos::new(col, row), source));

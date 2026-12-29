@@ -1124,8 +1124,11 @@ fn table(
         || project
             .mixed
             .contains(&super::layers::Layer::Table(table.id));
-    let range = (project.cells_selected() && project.active.0 == i).then(|| project.range());
-    let active = range.map(|_| project.cell());
+    let ranges = match project.cells_selected() && project.active.0 == i {
+        true => project.ranges(),
+        false => vec![],
+    };
+    let active = (!ranges.is_empty()).then(|| project.cell());
     let highlights = links.outlines(s, i);
     let chart_highlight = charts::highlights(s, i, t);
     let mut body = el()
@@ -1140,13 +1143,11 @@ fn table(
     let marked = t.heading(tint);
     // An arrow stays where whole columns or rows are selected, since its menu is about them.
     let whole = |target: Target| {
-        range.is_some_and(|r| {
-            let [down, across] = s.project().whole();
-            match target {
-                Target::Column(c) => down && !across && (r.min.col..=r.max.col).contains(&c),
-                Target::Row(row) => across && !down && (r.min.row..=r.max.row).contains(&row),
-                _ => false,
-            }
+        let [down, across] = s.project().whole();
+        ranges.iter().any(|r| match target {
+            Target::Column(c) => down && !across && (r.min.col..=r.max.col).contains(&c),
+            Target::Row(row) => across && !down && (r.min.row..=r.max.row).contains(&row),
+            _ => false,
         })
     };
     let filtered = |c: u32| table.filter.as_ref().is_some_and(|f| f.on(c).is_some());
@@ -1194,11 +1195,20 @@ fn table(
             _ => None,
         };
         if let Some((name, key)) = menu {
-            heading = heading.a11y_action(
-                "menu",
-                format!("Menu for {name}"),
-                move |s: &mut Canvas, tx| s.heading_menu(i, target, tx),
-            );
+            heading = heading
+                .a11y_action(
+                    "menu",
+                    format!("Menu for {name}"),
+                    move |s: &mut Canvas, tx| s.heading_menu(i, target, tx),
+                )
+                .a11y_action(
+                    "select-together",
+                    match s.heading_selected(i, target) {
+                        true => "Remove from Selection",
+                        false => "Add to Selection",
+                    },
+                    move |s: &mut Canvas, tx| s.choose_heading(i, target, tx),
+                );
             let is_row = matches!(target, Target::Row(_));
             let stays = whole(target);
             if is_row {
@@ -1327,7 +1337,8 @@ fn table(
                 );
             }
             for (&Line { r, h, .. }, cells) in lined().zip(&mut cells) {
-                let on = range.is_some_and(|rect| (rect.min.row..=rect.max.row).contains(&r));
+                let on = |rect: &Rect| (rect.min.row..=rect.max.row).contains(&r);
+                let on = ranges.iter().any(on);
                 cells.push(
                     heading(
                         format!("table-{i}-row-{r}"),
@@ -1347,7 +1358,8 @@ fn table(
         let mut left = None;
         for &(c, x, w) in columns.iter().filter(|(c, _, _)| cols.contains(c)) {
             let mut above = None;
-            let on = range.is_some_and(|rect| (rect.min.col..=rect.max.col).contains(&c));
+            let on = |rect: &Rect| (rect.min.col..=rect.max.col).contains(&c);
+            let on = ranges.iter().any(on);
             if lines.start == 0 {
                 heads.push(
                     heading(
@@ -1496,7 +1508,7 @@ fn table(
                         .column_index(p.col as usize + 1)
                         .row_span(drawn.area.rows() as usize)
                         .column_span(drawn.area.cols() as usize)
-                        .a11y_selected(range.is_some_and(|range| range.contains(p)));
+                        .a11y_selected(ranges.iter().any(|range| range.contains(p)));
                 }
                 if chosen && drawn.is_whole() {
                     cell = s.reachable(cell, At::Cell(i, p));
@@ -1617,14 +1629,11 @@ fn table(
                 .size(table.x(rect.max.col + 1) - x, h)
                 .inert()
         };
-        if let Some(r) = range {
-            let waiting = s.copied_range(i) == Some(r);
-            let mut mark = overlay(r);
-            if !waiting {
-                mark = mark.border(2.0, color);
-            }
-            if !project.one_cell() {
-                mark = mark.fill(color.alpha(if t.dark { 0.17 } else { 0.09 }));
+        let copied = s.copied_ranges(i);
+        if !ranges.is_empty() {
+            let waiting = copied == ranges;
+            let several = !project.one_cell();
+            if several {
                 let active = overlay(table.area(project.cell()));
                 body = body.child(if waiting {
                     active.fill(color.alpha(if t.dark { 0.13 } else { 0.07 }))
@@ -1632,15 +1641,25 @@ fn table(
                     active.border(1.5, color)
                 });
             }
-            body = body.child(mark);
-            if let Some(to) = s.filling().filter(|&to| to != r) {
+            for &r in &ranges {
+                let mut mark = overlay(r);
+                if !waiting {
+                    mark = mark.border(2.0, color);
+                }
+                if several {
+                    mark = mark.fill(color.alpha(if t.dark { 0.17 } else { 0.09 }));
+                }
+                body = body.child(mark);
+            }
+            if let Some(to) = s.filling().filter(|to| ranges != [*to]) {
                 body = body.child(overlay(to).border(1.5, color.alpha(0.6)));
             }
         }
-        if let Some(r) = s.copied_range(i) {
+        for (n, r) in copied.into_iter().enumerate() {
+            let pane = format!("table-{i}-copied-{}-{}", cols.start, lines.start);
             body = body.child(
                 overlay(r)
-                    .key(format!("table-{i}-copied-{}-{}", cols.start, lines.start))
+                    .key(if n == 0 { pane } else { format!("{pane}-{n}") })
                     .border(2.0, color)
                     .border_dash(4.0, 3.0)
                     .looping(rune::LoopSpec::dash_phase(1.0)),
@@ -1717,10 +1736,12 @@ fn table(
             );
         }
     }
-    if let Some(r) = range {
+    // Several parts have no edge to pull or to drag them by.
+    let one = ranges.first().filter(|_| ranges.len() == 1);
+    if let Some(&r) = one {
         body = body.children(carrying::grips(s, i, r));
     }
-    if let Some(r) = range.filter(|_| s.can_fill()) {
+    if let Some(r) = one.filter(|_| s.can_fill()) {
         let (at, shows) = fill::corner(table, r.max, [dx, dy]);
         // Without the dot, a pull would end when its cell is scrolled under a frozen one.
         if shows || s.pull.is_some() {

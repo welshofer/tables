@@ -5,6 +5,7 @@ use super::{Table, names};
 use crate::app::now_serial;
 use crate::engine::functions::{FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
+use crate::engine::sheet::Summary;
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
 use std::sync::Arc;
@@ -31,6 +32,8 @@ pub(super) struct Results {
     errors: Vec<(usize, Pos, ErrorKind)>,
     error_sources: RefCell<BTreeMap<(usize, Pos), Option<(usize, Pos)>>>,
     shown: RefCell<BTreeMap<Pos, String>>,
+    /// What several parts of a table added up to the last time.
+    added: RefCell<Option<(usize, Vec<Rect>, Summary)>>,
     #[cfg(test)]
     pub(super) displays: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -45,6 +48,7 @@ impl Results {
     pub(super) fn run(&mut self, tables: &[Table]) {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
+        self.added.take();
         let changed = self.prepare(tables);
         let merged = self.rows(tables);
         match changed.filter(|_| !merged) {
@@ -63,6 +67,7 @@ impl Results {
     pub(super) fn at(&mut self, moment: (u64, f64), tables: &[Table]) {
         self.generation = GENERATION.fetch_add(1, Ordering::Relaxed);
         self.shown.get_mut().clear();
+        self.added.take();
         let changed = self.prepare(tables);
         let merged = self.rows(tables);
         match changed.filter(|_| !merged) {
@@ -349,12 +354,27 @@ impl Results {
         source
     }
 
-    pub(super) fn summary(
-        &self,
-        i: usize,
-        table: &Table,
-        range: Rect,
-    ) -> crate::engine::sheet::Summary {
+    /// What all parts of a selection add up to.
+    pub(super) fn summaries(&self, i: usize, table: &Table, parts: &[Rect]) -> Summary {
+        if let [one] = parts {
+            return self.summary(i, table, *one);
+        }
+        // What is hidden can change without a recalculation.
+        let whole = table.filter.is_none() && !parts.iter().any(|r| table.hides(*r));
+        let mut known = self.added.borrow_mut();
+        if let Some((table, known, sum)) = &*known
+            && whole
+            && (*table, &known[..]) == (i, parts)
+        {
+            return *sum;
+        }
+        let each = parts.iter().map(|r| self.summary(i, table, *r));
+        let sum = each.fold(Summary::default(), Summary::with);
+        *known = whole.then(|| (i, parts.to_vec(), sum));
+        sum
+    }
+
+    pub(super) fn summary(&self, i: usize, table: &Table, range: Rect) -> Summary {
         let mut r = Rect::new(self.address(i, range.min), self.address(i, range.max));
         // A total under its own rows would count them twice.
         if table.is_footer(r.max.row) && r.rows() > 1 {

@@ -101,6 +101,10 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
     } else if !c.unlinked {
         out["table"] = json!(p.tables[c.table].id);
         out["range"] = json!(c.range.to_string());
+        if !c.left_out.is_empty() {
+            let columns: Vec<_> = c.left_out.iter().map(|&col| col_name(col)).collect();
+            out["left_out"] = json!(columns);
+        }
         let radial = matches!(c.kind, ChartKind::Pie | ChartKind::Donut);
         if !radial {
             if c.kind != ChartKind::Line {

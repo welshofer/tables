@@ -292,6 +292,7 @@ impl Canvas {
         let p = self.project();
         p.cells_selected()
             && p.active_visible()
+            && !p.several()
             && !p.in_pivot()
             && !p.tables[p.active.0].locked
             && p.tables[p.active.0].filter.is_none()

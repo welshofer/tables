@@ -141,6 +141,17 @@ pub struct Reference {
 impl Reference {
     /// Follows sorted cells, refusing a range that would become disjoint.
     pub fn reordered(&self, area: Rect, rows: &BTreeMap<u32, u32>) -> Option<Self> {
+        self.regrouped(area, rows, &BTreeSet::new())
+    }
+
+    /// The same, but a range takes in those of the `free` rows that come to lie between its own,
+    /// as if someone had inserted them there.
+    pub fn regrouped(
+        &self,
+        area: Rect,
+        rows: &BTreeMap<u32, u32>,
+        free: &BTreeSet<u32>,
+    ) -> Option<Self> {
         let r = self.rect();
         if r.max.col < area.min.col
             || r.min.col > area.max.col
@@ -163,7 +174,12 @@ impl Reference {
             .map(|row| rows.get(&row).copied().unwrap_or(row))
             .collect();
         let (lo, hi) = (*mapped.first()?, *mapped.last()?);
-        if hi - lo + 1 != r.rows() {
+        let own = r.min.row..=r.max.row;
+        let joined = free
+            .iter()
+            .filter(|row| !own.contains(row))
+            .filter(|row| rows.get(row).is_some_and(|to| (lo..=hi).contains(to)));
+        if hi - lo + 1 != r.rows() + joined.count() as u32 {
             return None;
         }
         let put = |mut c: Corner| {

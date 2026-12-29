@@ -11,6 +11,7 @@ use std::io::{self, IsTerminal, Read, Write};
 #[path = "cli_interrupt.rs"]
 pub(super) mod interrupt;
 
+pub(super) const CLIENT: &str = "Command Line";
 /// The most columns and rows that a table has.
 const MOST: (usize, usize) = (MAX_TABLE_COLS as usize, MAX_TABLE_ROWS as usize);
 /// The most bytes of standard input.
@@ -616,7 +617,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
             Ok(Some(text))
         },
-        |tool, args| mcp::forward(&SERVICE, tool, args, Some("Command Line")),
+        |tool, args| mcp::forward(&SERVICE, tool, args, Some(CLIENT)),
         &mut output,
         &mut io::stderr().lock(),
         || {

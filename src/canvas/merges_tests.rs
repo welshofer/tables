@@ -1319,3 +1319,54 @@ fn a_script_merges_cells_and_takes_them_apart() {
     assert_eq!(printed, "[[\"Online $4,800.00\",null]]\n");
     assert_eq!((w.merged(0), w.merged(1)), ("A2:B2".into(), "".into()));
 }
+
+#[test]
+fn grouped_rows_and_cells_over_several_rows_refuse_each_other() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.use_clipboard(&rune::clipboard::memory());
+    let rows = [
+        ["City", "Kind", "Note", "More"],
+        ["Rome", "b", "Long note", ""],
+        ["Oslo", "a", "", ""],
+        ["Bonn", "b", "", ""],
+    ];
+    let i = w.with_table("Trips", &rows);
+    // A merged cell in one row goes to its group with it.
+    w.merge(i, "C2:D2");
+    w.go(i, 1, 1);
+    w.choose("add-category");
+    assert_eq!(
+        (w.merged(i), w.typed(i, "C3")),
+        ("C3:D3".into(), "Long note".into())
+    );
+    let refused = "Rows go to their groups in this table";
+    w.mark(i, "A2:A3");
+    w.choose("merge-cells");
+    assert!(w.rt.state.notice.unwrap().starts_with(refused));
+    w.go(0, 0, 1);
+    w.rt.state.project_mut().far = Some(pos("A3"));
+    w.choose("merge-cells");
+    assert_eq!(w.merged(0), "A2:A3");
+    w.shortcut('c');
+    w.go(i, 2, 3);
+    w.shortcut('v');
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.notice.unwrap().starts_with(refused));
+    assert_eq!(w.merged(i), "C3:D3");
+    // Without its categories it can have them, and then they don't come back.
+    w.go(i, 0, 1);
+    w.choose("categories");
+    w.merge(i, "A2:A3");
+    w.choose("categories");
+    assert!(w.rt.state.notice.unwrap().starts_with("Unmerge the cells"));
+    assert!(!w.table(i).categorized() && w.merged(i) == "A2:A3 C3:D3");
+    drop(w);
+    let saved = std::fs::read(file.path()).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let off = saved.pointer_mut(&format!("/projects/0/tables/{i}/categories/off"));
+    *off.unwrap() = false.into();
+    std::fs::write(file.path(), saved.to_string()).unwrap();
+    let w = file.open();
+    assert!(w.table(i).categorized() && w.merged(i) == "C3:D3");
+}

@@ -1894,6 +1894,10 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                             | "unlock"
                             | "next-error"
                             | "previous-error"
+                            | "categories"
+                            | "remove-category"
+                            | "collapse-groups"
+                            | "expand-groups"
                     )
             })
             .cloned()
@@ -1950,6 +1954,16 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
                     s.copy(false, tx);
                 });
                 w.rt.frame(FRAME);
+            }
+            if matches!(
+                id.as_str(),
+                "categories" | "remove-category" | "collapse-groups" | "expand-groups"
+            ) && w.enabled("add-category")
+            {
+                w.choose("add-category");
+                if id == "expand-groups" {
+                    w.choose("collapse-groups");
+                }
             }
             if id == "transpose-table" {
                 w.rt.click("add-table");

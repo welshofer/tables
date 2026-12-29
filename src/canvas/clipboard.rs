@@ -758,7 +758,7 @@ impl Canvas {
         clip.write(sheet, block, &Spots::new(), false, None, Paste::Cells);
         table.adopt(clip.merges.iter().copied().collect(), block);
         // A footer by itself is an ordinary row, where a merged cell can't begin in the header.
-        let parts = table.parts(0);
+        let parts = table.kinds(0);
         table.header_col &= table.merges.iter().all(|area| parts.keep(area));
         if let Some(closing) = source.closing_row()
             && let Ok(row) = clip.rows.binary_search(&closing)

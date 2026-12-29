@@ -96,6 +96,12 @@ pub(super) struct Palette {
 }
 
 impl Palette {
+    /// The summary row of a group, fainter the deeper it is.
+    pub(super) fn summary(&self, t: &Theme, level: usize) -> Color {
+        let shares = [0.62, 0.4, 0.22];
+        t.bg.mix(self.header, shares[level.min(shares.len() - 1)])
+    }
+
     pub(super) fn paint(
         &self,
         t: &Theme,

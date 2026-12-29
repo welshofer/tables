@@ -22,7 +22,7 @@ impl Table {
         row < self.rows && !(row == 0 && self.sheet.header) && !self.is_footer(row)
     }
 
-    fn is_blank(&self, row: u32) -> bool {
+    pub(super) fn is_blank(&self, row: u32) -> bool {
         (0..self.cols).all(|col| self.sheet.input(Pos::new(col, row)).is_empty())
     }
 

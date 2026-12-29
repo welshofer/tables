@@ -7,12 +7,26 @@ use rune::Tx;
 use std::iter::once;
 use uuid::Uuid;
 
-/// Where a run of Tabs began. It only counts while the active cell is where Tab left it.
+/// Where a run of Tabs began, and what became of its row. It only counts while the active cell is
+/// where Tab left it. The arrow keys go on with it along the row.
 #[derive(Clone, Copy)]
 pub(super) struct TabRun {
-    table: Uuid,
+    pub(super) table: Uuid,
     at: Pos,
     from: u32,
+    /// The row was blank at first.
+    new: bool,
+    /// The row went to its group since, so the one below it isn't the next.
+    moved: bool,
+}
+
+impl TabRun {
+    /// Goes along with its row.
+    pub(super) fn follow(&mut self, to: impl Fn(Pos) -> Pos) {
+        let at = to(self.at);
+        self.moved |= at != self.at;
+        self.at = at;
+    }
 }
 
 /// Where the keyboard came into a merged cell. It goes on from there, in the same row or column.
@@ -78,10 +92,9 @@ impl Canvas {
         table.shown(entry.map_or(at, |e| e.at))
     }
 
-    fn travel(&mut self, extend: bool, to: impl Fn(&Table, Pos) -> Pos) {
+    pub(super) fn travel(&mut self, extend: bool, to: impl Fn(&Table, Pos) -> Pos) {
         self.number_open = None;
-        self.tab_run = None;
-        let spot = self.spot();
+        let (run, spot) = (self.run(), self.spot());
         let p = self.project_mut();
         let i = p.active.0;
         let (table, before) = (&p.tables[i], p.range());
@@ -100,12 +113,34 @@ impl Canvas {
             (p.active.1, p.far) = (table.holder(end), None);
         }
         p.headed = None;
-        self.entry = (!extend).then(|| Entry {
-            table: p.tables[i].id,
-            cell: p.active.1,
+        let (table, at) = (p.tables[i].id, p.active.1);
+        self.entry = (!extend).then_some(Entry {
+            table,
+            cell: at,
             at: end,
         });
+        let along = !extend && at.row == run.at.row;
+        self.tab_run = along.then_some(TabRun {
+            at,
+            from: end.col,
+            ..run
+        });
         self.keep_in_view(i, end);
+    }
+
+    /// The run of Tabs that led to the active cell, or else one that begins there.
+    fn run(&self) -> TabRun {
+        let p = self.project();
+        let (i, at) = p.active;
+        let t = &p.tables[i];
+        let run = self.tab_run.filter(|r| (r.table, r.at) == (t.id, at));
+        run.unwrap_or_else(|| TabRun {
+            table: t.id,
+            at,
+            from: self.spot().col,
+            new: t.is_blank(at.row),
+            moved: false,
+        })
     }
 
     pub(super) fn step(&mut self, delta: (i32, i32), extend: bool) {
@@ -135,34 +170,43 @@ impl Canvas {
 
     /// Return keeps what was typed and goes down, back under the cell where tabbing began.
     pub(super) fn enter(&mut self, back: bool, tx: &mut Tx) {
-        let (i, at) = self.project().active;
-        let id = self.project().tables[i].id;
+        let run = self.run();
         if !back {
-            self.make_room();
+            self.make_room(run);
         }
-        self.finish(true, tx);
-        let run = self.tab_run.take().filter(|r| (r.table, r.at) == (id, at));
-        let run = run.filter(|_| !back);
-        self.travel(false, |t, p| {
-            let from = run.map_or(p, |run| Pos::new(run.from, p.row));
-            t.beside(from, (0, if back { -1 } else { 1 }))
+        let moved = self.finish_in_group(tx);
+        self.tab_run = None;
+        if moved {
+            // What is typed next would replace something in the row below its new place.
+            if run.new && !back {
+                self.go_to_blank_row(run.from);
+            }
+            return;
+        }
+        self.travel(false, |t, p| match back {
+            true => t.beside(p, (0, -1)),
+            false => t.beside(Pos::new(run.from, p.row), (0, 1)),
         });
     }
 
     /// Tab goes across, and on to the next row from the last column.
     pub(super) fn tab(&mut self, back: bool, tx: &mut Tx) {
-        let (i, at) = self.project().active;
-        let id = self.project().tables[i].id;
-        let from = self
-            .tab_run
-            .filter(|r| (r.table, r.at) == (id, at))
-            .map_or(self.spot().col, |r| r.from);
-        let table = &self.project().tables[i];
+        let run = self.run();
+        let p = self.project();
+        let table = &p.tables[p.active.0];
         let (first, last) = (table.first_col(), table.last_col());
-        if !back && table.area(at).max.col >= last && self.editing.is_some() {
-            self.make_room();
+        let ends = !back && table.area(run.at).max.col >= last;
+        if ends && self.editing.is_some() {
+            self.make_room(run);
         }
-        self.finish(true, tx);
+        self.finish_in_group(tx);
+        if ends && self.run().moved {
+            self.tab_run = None;
+            if run.new {
+                self.go_to_blank_row(first);
+            }
+            return;
+        }
         // One way along the row, then on to the far end of the next.
         let (way, start) = if back { (-1, last) } else { (1, first) };
         self.travel(false, |t, p| {
@@ -172,17 +216,41 @@ impl Canvas {
                 _ => p,
             }
         });
-        let at = self.project().active.1;
         self.tab_run = Some(TabRun {
-            table: id,
-            at,
-            from,
+            from: run.from,
+            ..self.run()
         });
     }
 
+    /// Finishes an entry and says whether its row is in another group for it, or went to one on
+    /// the way through it. The selection goes along, and comes into view.
+    pub(super) fn finish_in_group(&mut self, tx: &mut Tx) -> bool {
+        let before = self.project().selected_group();
+        self.tab_run = Some(self.run());
+        self.finish(true, tx);
+        let p = self.project();
+        let ((i, at), group) = (p.active, p.selected_group());
+        let moved = self.run().moved || group != before;
+        if moved {
+            self.keep_in_view(i, at);
+        }
+        moved
+    }
+
+    /// Goes on from a new row that is in its group now, to a blank one at the end. Without one it
+    /// stays there.
+    fn go_to_blank_row(&mut self, col: u32) {
+        let p = self.project();
+        let t = &p.tables[p.active.0];
+        let blank = t.body().rev().take_while(|row| t.is_blank(*row));
+        if let Some(row) = blank.filter(|row| t.row_visible(*row)).last() {
+            self.travel(false, |_, _| Pos::new(col, row));
+        }
+    }
+
     /// Adds a row under the last one while someone is typing there, so that the next entry
-    /// doesn't replace this one.
-    fn make_room(&mut self) {
+    /// doesn't replace this one. A new row that goes from there to its group leaves another one.
+    fn make_room(&mut self, run: TabRun) {
         let p = self.project();
         let (i, at) = p.active;
         let t = &p.tables[i];
@@ -198,10 +266,14 @@ impl Canvas {
                 .iter()
                 .any(|r| r.reference.rect().rows() > 1)
         };
-        if row + 1 == t.rows
+        let taken = |last| row == last || run.moved && !t.is_blank(last);
+        let leaves = run.new
+            && t.categorized()
+            && (t.footer || t.closing_row().is_none())
+            && t.body().next_back().is_some_and(taken);
+        if (leaves || row + 1 == t.rows && !t.footer)
             && t.rows < MAX_TABLE_ROWS
             && t.filter.is_none()
-            && !t.footer
             && (0..t.cols).any(|c| !input(c).is_empty())
             && !(0..t.cols).any(total)
         {
@@ -209,8 +281,7 @@ impl Canvas {
             let p = self.project_mut();
             // This row takes over a look before the next one does.
             p.tables[i].before_entry([row]);
-            p.tables[i].rows += 1;
-            p.go_on(i, row + 1, 1);
+            p.add_rows(i, 1);
             // Otherwise what was typed is worked out in a moment, together with the new row.
             if !typed {
                 p.recalculate();

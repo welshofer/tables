@@ -5,7 +5,7 @@ use super::charts::{ChartKind, words::styles};
 #[cfg(target_os = "macos")]
 use super::google::Auto;
 use super::layout::{Arrange, Zoom};
-use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Table, formats, pivot, view};
+use super::{Canvas, MAX_ZOOM, MIN_ZOOM, Table, categories, formats, pivot, view};
 use crate::engine::{Format, HAlign, Pos, VAlign};
 use crate::quick::Action;
 use rune::{AppHandle, MenuItem, PopupItem, PopupMenu, Tx};
@@ -223,6 +223,19 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Gridlines", "gridlines", ""),
             Do("Freeze First Row", "freeze-row", ""),
             Do("Freeze First Column", "freeze-col", ""),
+        ],
+    ),
+    (
+        "Organize",
+        &[
+            Do("Add Category", "add-category", ""),
+            Do("Remove Category", "remove-category", ""),
+            Do("Turn Off Categories", "categories", ""),
+            Line,
+            Do("Collapse All Groups", "collapse-groups", ""),
+            Do("Expand All Groups", "expand-groups", ""),
+            Line,
+            Do("Category Options…", "category-more", ""),
         ],
     ),
     (
@@ -587,12 +600,18 @@ impl Canvas {
         {
             return false;
         }
-        let target = self.command_target();
+        let mut target = self.command_target();
+        let since = self.project().shifts.len();
         let naming = self.renaming.is_some();
         self.end_rename(true);
         self.finish(true, tx);
         if naming {
             tx.blur();
+        }
+        let p = self.project();
+        if p.tables[p.active.0].id == target.table {
+            // The row that was typed in may have gone to its group.
+            target.at = p.followed(p.active.0, target.at, since);
         }
         self.keep_command_target(&target, tx)
     }
@@ -798,6 +817,7 @@ impl Canvas {
                 let coming = (id == "undo").then(|| self.images_to_stop()).flatten();
                 return coming.or_else(|| self.history.title(id == "redo"));
             }
+            _ if categories::named(id) => return self.category_command_title(id),
             "sidebar" if self.sidebar => "Hide Sidebar".into(),
             "inspector" if self.inspector => "Hide Inspector".into(),
             "delete-rows" => count("Delete", r.rows(), "Row", "Rows"),
@@ -1262,6 +1282,7 @@ impl Canvas {
             _ if id.starts_with("total-") => cells && !p.in_pivot(),
             "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
             "filter-more" => p.cells_selected(),
+            _ if categories::named(id) => self.category_command_available(id),
             _ if id.starts_with("filter:") || id.starts_with("filter-more:") => p.cells_selected(),
             _ if id.starts_with("add-chart") => p.cells_selected() || p.selected.len() == 1,
             _ if id.starts_with("align-") => p.selected.len() >= 2,
@@ -1498,6 +1519,7 @@ impl Canvas {
             "highlight" => self.show_rules(tx),
             "filter-more" => self.show_filter(None, tx),
             "sort-more" => self.show_sort(tx),
+            _ if categories::named(id) => self.category_command(id, tx),
             "note" => self.begin_note(tx),
             "quick" => self.show_quick(tx),
             "shortcuts" => {

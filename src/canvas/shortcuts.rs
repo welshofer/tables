@@ -26,6 +26,16 @@ impl Panel {
             ("Navigation", "Extend to the Edge of Data", "⇧⌘← ↑ → ↓"),
             ("Navigation", "Move to the Next Cell", "Tab"),
             ("Navigation", "Move to the Previous Cell", "⇧Tab"),
+            (
+                "Navigation",
+                "Collapse or Expand a Group from Its Summary Row",
+                "← / →",
+            ),
+            (
+                "Navigation",
+                "Collapse or Expand All Groups of a Level",
+                "⌥← / ⌥→",
+            ),
             ("Editing", "Edit a Cell or Finish an Entry", "Return"),
             ("Editing", "Finish an Entry and Move Up", "⇧Return"),
             ("Editing", "Edit a Cell", "F2"),

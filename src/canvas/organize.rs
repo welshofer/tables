@@ -1,9 +1,9 @@
 //! The second page of the inspector, as in Numbers: which rows a table shows, and cells that stand
 //! out by themselves.
 
-use super::Canvas;
 use super::filters::Keep;
 use super::rules::{self, Draft, Test, finish, remove, small};
+use super::{Canvas, categories};
 use crate::engine::Pos;
 use crate::theme::{Theme, font};
 use crate::ui;
@@ -171,6 +171,8 @@ pub(super) fn page(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(8.0)
+        .child(categories::section(s, t))
+        .child(rule())
         .child(sort(s, t))
         .child(rule())
         .child(filter(s, t))

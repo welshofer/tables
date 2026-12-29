@@ -55,7 +55,7 @@ impl Plot<'_> {
             || self.series.iter().any(|&c| self.line_series(chart, c))
         {
             (self.rows[0]..=*self.rows.last().unwrap())
-                .filter(|&r| self.p.tables[self.table].row_visible(r))
+                .filter(|&r| self.p.tables[self.table].row_shown(r))
                 .collect()
         } else {
             self.rows.clone()

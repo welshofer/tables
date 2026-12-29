@@ -785,7 +785,7 @@ impl<'a> Plot<'a> {
         }
         let first = range.min.row.max(u32::from(t.sheet.header));
         let shown = |r: &u32| {
-            t.row_visible(*r)
+            t.row_shown(*r)
                 && if t.pivot.is_some() {
                     !t.header_col || *r < t.groups()[1][1] || range.min.row >= t.groups()[1][1]
                 } else {

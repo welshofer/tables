@@ -186,9 +186,13 @@ impl Canvas {
             self.jump_table(i, tx);
             let p = self.project_mut();
             p.active.1 = p.tables[i].clamp(at);
+            let row = p.active.1.row;
             if !p.active_visible() {
                 // Someone asked to see this row, so stop hiding it.
-                p.tables[i].filter = None;
+                _ = p.expand_to(i, row);
+                if !p.tables[i].row_shown(row) {
+                    p.tables[i].filter = None;
+                }
                 p.refresh_filters();
             }
             self.reveal_cell(i, at);

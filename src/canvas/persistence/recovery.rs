@@ -39,6 +39,7 @@ impl Repairs {
             let who = match (*n, *what) {
                 (1, _) => format!("One {what}"),
                 (_, "canvas") => format!("{n} canvases"),
+                (_, "category") => format!("{n} categories"),
                 _ => super::super::count(*n, what),
             };
             let was = if *n == 1 { "was" } else { "were" };
@@ -117,6 +118,8 @@ pub(super) fn metadata(t: &mut SavedTable, r: &mut Repairs) {
     let inside = |c| (c < cols).then_some(c);
     let filter = t.filter.clone().and_then(|f| f.moved(inside));
     r.set(&mut t.filter, filter, "filters");
+    let categories = t.categories.clone().sound(cols);
+    r.set(&mut t.categories, categories, "categories");
     let heights = rows::sound(t.heights.clone(), rows);
     r.set(&mut t.heights, heights, "row heights");
     let hidden = t.hidden_rows.range(..rows).copied().collect();
@@ -209,6 +212,12 @@ impl Workspace {
                         {
                             *filter = Value::Null;
                             r.failed("filter", 1);
+                        }
+                        if let Some(categories) = t.get_mut("categories")
+                            && serde_json::from_value::<Categories>(categories.clone()).is_err()
+                        {
+                            *categories = serde_json::json!({});
+                            r.failed("category", 1);
                         }
                     }
                 }

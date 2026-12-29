@@ -141,7 +141,7 @@ impl Canvas {
         if self.moving.is_some() || self.carrying.is_some() {
             return;
         }
-        self.finish(true, tx);
+        let at = self.finish_and_follow(i, at, tx);
         tx.blur();
         self.raise(i);
         self.deselect_chart(tx);
@@ -174,7 +174,7 @@ impl Canvas {
         if self.moving.is_some() || self.carrying.is_some() {
             return;
         }
-        self.finish(true, tx);
+        let at = self.finish_and_follow(i, at, tx);
         let now = self.project().results.display(i, at);
         let menu = choices(own).fold(PopupMenu::new(), |menu, choice| {
             menu.item(PopupItem::new(choice, choice).checked(choice == now))

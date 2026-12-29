@@ -14,7 +14,7 @@ impl Table {
         if cols {
             self.visible_cols().any(|c| c < r.min.col || c > r.max.col)
         } else {
-            self.visible_rows()
+            self.shown_rows()
                 .any(|row| row < r.min.row || row > r.max.row)
         }
     }
@@ -102,21 +102,31 @@ impl Table {
         ]
     }
 
-    /// Whether someone hid a part of these cells.
+    /// Whether someone hid a part of these cells, or collapsed a group with some of them.
     pub(super) fn hides(&self, r: Rect) -> bool {
         let any = |hidden: &BTreeSet<u32>, min, max| hidden.range(min..=max).next().is_some();
-        any(&self.hidden_rows, r.min.row, r.max.row) || any(&self.hidden_cols, r.min.col, r.max.col)
+        any(&self.hidden_rows, r.min.row, r.max.row)
+            || any(&self.hidden_cols, r.min.col, r.max.col)
+            || self.folds(r)
+    }
+
+    /// Whether some of these rows are in collapsed groups.
+    pub(super) fn folds(&self, r: Rect) -> bool {
+        self.has_folded() && (r.min.row..=r.max.row).any(|row| self.folded(row))
     }
 
     /// The part of `to` around `from` that ends before anything hidden.
     pub(super) fn in_sight(&self, from: Rect, mut to: Rect) -> Rect {
-        let (rows, cols) = (&self.hidden_rows, &self.hidden_cols);
-        let after = |hidden: &BTreeSet<u32>, n: u32| hidden.range(n + 1..).next().copied();
-        let before = |hidden: &BTreeSet<u32>, n: u32| hidden.range(..n).next_back().copied();
-        to.max.row = after(rows, from.max.row).map_or(to.max.row, |n| to.max.row.min(n - 1));
-        to.max.col = after(cols, from.max.col).map_or(to.max.col, |n| to.max.col.min(n - 1));
-        to.min.row = before(rows, from.min.row).map_or(to.min.row, |n| to.min.row.max(n + 1));
-        to.min.col = before(cols, from.min.col).map_or(to.min.col, |n| to.min.col.max(n + 1));
+        let row = |row: &u32| self.hidden_rows.contains(row) || self.folded(*row);
+        let col = |col: &u32| self.hidden_cols.contains(col);
+        let after = |mut rest: Range<u32>, gone: &dyn Fn(&u32) -> bool| rest.find(gone);
+        let before = |rest: Range<u32>, gone: &dyn Fn(&u32) -> bool| rest.rev().find(gone);
+        let [below, above] = [from.max.row + 1..to.max.row + 1, to.min.row..from.min.row];
+        let [right, left] = [from.max.col + 1..to.max.col + 1, to.min.col..from.min.col];
+        to.max.row = after(below, &row).map_or(to.max.row, |n| n - 1);
+        to.max.col = after(right, &col).map_or(to.max.col, |n| n - 1);
+        to.min.row = before(above, &row).map_or(to.min.row, |n| n + 1);
+        to.min.col = before(left, &col).map_or(to.min.col, |n| n + 1);
         to
     }
 
@@ -195,7 +205,9 @@ impl Table {
             false => (&self.hidden_rows, &|n| self.row_visible(n)),
         };
         let from = (0..n).rev().find(|&n| seen(n)).map_or(0, |n| n + 1);
-        let mut between = hidden.range(from..n);
+        // Showing rows inside a collapsed group would change nothing to see.
+        let folded = |n: &&u32| !cols && self.folded(**n);
+        let mut between = hidden.range(from..n).filter(|n| !folded(n));
         let first = *between.next()?;
         Some(first..between.next_back().unwrap_or(&first) + 1)
     }
@@ -268,13 +280,23 @@ fn mark(
             if s.busy() || s.pressing {
                 return;
             }
+            let since = s.project().shifts.len();
             s.finish(true, tx);
             let p = s.project_mut();
+            let which = which.clone().map(|n| match cols {
+                true => n,
+                false => p.followed(i, Pos::new(0, n), since).row,
+            });
+            let which: BTreeSet<_> = which.collect();
             let t = &mut p.tables[i];
             if let Some(p) = &mut t.pivot {
                 p.layout.grand_totals[usize::from(!cols)] = true;
             }
-            t.show_range(cols, which.clone());
+            let hidden = match cols {
+                true => &mut t.hidden_cols,
+                false => &mut t.hidden_rows,
+            };
+            hidden.retain(|n| !which.contains(n));
             p.recalculate();
             s.changed();
             tx.instant();

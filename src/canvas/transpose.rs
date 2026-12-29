@@ -45,6 +45,9 @@ impl Canvas {
                 "Clear filters, sorting and highlighting rules before transposing this table.",
             );
         }
+        if !t.categories.levels.is_empty() {
+            return Some("Remove the categories before transposing this table.");
+        }
         if !t.heights.is_empty() || (0..t.cols).any(|c| t.sheet.width(c) != DEFAULT_COL_WIDTH) {
             return Some(
                 "Use default row heights and column widths before transposing this table.",

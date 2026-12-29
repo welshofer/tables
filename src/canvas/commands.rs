@@ -1,7 +1,7 @@
 //! Pointer selection, formula picking and the same selection menu as the grid.
 
 use super::view::{GUTTER, HEAD};
-use super::{Canvas, Table, formats, names, pivot};
+use super::{Canvas, Project, Table, categories, formats, names, pivot};
 use crate::quick::{Action, Quick};
 use crate::{
     actions,
@@ -152,6 +152,15 @@ impl Target {
         (start != end || matches!(self, Self::Column(_) | Self::All)).then_some(end)
     }
 
+    /// The same cell or row once rows may have moved `since` then.
+    fn followed(self, p: &Project, i: usize, since: usize) -> Self {
+        match self {
+            Self::Cell(at) => Self::Cell(p.followed(i, at, since)),
+            Self::Row(row) => Self::Row(p.followed(i, Pos::new(0, row), since).row),
+            other => other,
+        }
+    }
+
     // Drag coordinates are local to the originally pressed cell or header.
     pub(super) fn endpoints(self, t: &Table, pan: [f32; 2], drag: Option<[f32; 2]>) -> (Pos, Pos) {
         let last = Pos::new(t.cols - 1, t.rows - 1);
@@ -288,6 +297,7 @@ impl Canvas {
 
     pub(super) fn pointer(&mut self, i: usize, target: Target, d: Press, tx: &mut Tx) {
         if d.phase == Phase::Down {
+            self.displaced = false;
             self.notice = None;
             if !self.pressing {
                 self.end_custom_format(true, tx);
@@ -296,6 +306,9 @@ impl Canvas {
             }
         }
         self.pressing = d.phase != Phase::Up && !d.cancelled;
+        if self.displaced {
+            return;
+        }
         let p = self.project();
         let (start, end) = target.reached(&p.tables[i], p.pan.get(), d.at);
         let pressed = match target {
@@ -343,7 +356,10 @@ impl Canvas {
                 {
                     return;
                 }
+                let since = self.project().shifts.len();
                 self.finish(true, tx);
+                self.displaced = self.project().shifts.len() > since;
+                let target = target.followed(self.project(), i, since);
                 tx.blur();
                 self.raise(i);
                 let p = self.project_mut();
@@ -440,7 +456,9 @@ impl Canvas {
         }
         self.deselect_chart(tx);
         self.end_rename(true);
+        let since = self.project().shifts.len();
         self.finish(true, tx);
+        let target = target.followed(self.project(), i, since);
         self.raise(i);
         self.notice = None;
         let p = self.project_mut();
@@ -533,6 +551,14 @@ impl Canvas {
                 .item(PopupItem::new("fit-rows", "Fit Selected Rows"))
                 .item(PopupItem::new("sort-more", "Sort by Several Columns…"))
                 .item(PopupItem::new("filter-more", "Filter Rows…"));
+            if let Target::Column(_) = target {
+                let p = self.project();
+                let id = match p.category_of(i, p.active.1.col) {
+                    Some(_) => "remove-category",
+                    None => "add-category",
+                };
+                menu = menu.item(PopupItem::new(id, ""));
+            }
             let options = [
                 ("header", "Header Row"),
                 ("header-col", "Header Column"),
@@ -599,6 +625,7 @@ impl Canvas {
             | "gridlines" | "fill-down" | "fill-right" | "merge-cells" | "unmerge-cells" => {
                 return self.act(id, tx);
             }
+            _ if categories::named(id) => return self.act(id, tx),
             "cut" | "copy" => return self.copy(id == "cut", tx),
             "copy-selection-csv" => return self.copy_csv(tx),
             "paste" => {

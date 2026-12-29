@@ -30,6 +30,8 @@ const FILLED: &str =
     "An array formula fills some of these cells. Move it or delete it before merging them.";
 const HIDES: &str = "more than one of its cells has something in it now";
 const CUT: &str = "it would only partly be in a header or footer";
+const GROUPED: &str = "Rows go to their groups in this table, so cells of several rows can’t be \
+                       merged. Turn off its categories first.";
 const CIRCLE: &str =
     "The formula would move to the top left cell, which it reads. Change it before merging.";
 
@@ -243,14 +245,14 @@ impl Table {
     }
 
     /// The parts of this table, once it has at least so many rows.
-    pub(super) fn parts(&self, rows: u32) -> Parts {
+    pub(super) fn kinds(&self, rows: u32) -> Parts {
         let on = [self.sheet.header, self.header_col, self.footer];
         Parts::new(on, self.rows.max(rows))
     }
 
     /// Whether a merged cell would only partly be in a header or footer once these are on or off.
     pub(super) fn is_cut_by(&self, settings: &[(&str, bool)]) -> bool {
-        let mut parts = self.parts(0);
+        let mut parts = self.kinds(0);
         for &(id, on) in settings {
             match id {
                 "header" => parts.header = on,
@@ -264,6 +266,14 @@ impl Table {
             }
         }
         !self.merges.iter().all(|area| parts.keep(area))
+    }
+
+    /// Refuses merged cells that would keep rows from going to their groups.
+    pub(super) fn lets_rows_part(&self, areas: &[Rect]) -> Result<(), &'static str> {
+        match self.categorized() && areas.iter().any(|area| area.rows() > 1) {
+            true => Err(GROUPED),
+            false => Ok(()),
+        }
     }
 
     pub(super) fn area(&self, at: Pos) -> Rect {
@@ -346,7 +356,7 @@ impl Table {
         let clipped = self.merges.clipped(self.cols, self.rows).saved();
         let filled = self.sheet.cells().iter().filter(|(_, cell)| !is_free(cell));
         let filled = filled.map(|(at, _)| *at);
-        self.merges = Merges::sound(&clipped, [self.cols, self.rows], self.parts(0), filled);
+        self.merges = Merges::sound(&clipped, [self.cols, self.rows], self.kinds(0), filled);
     }
 
     /// Takes merged cells apart. The first of the cells of each has the content, and the others
@@ -389,7 +399,7 @@ impl Table {
 
     /// What is left of merged cells in a table that ends earlier now, above its footer.
     pub(super) fn cut_merges(&mut self, before: &Merges) {
-        let (parts, last) = (self.parts(0), self.rows - 1);
+        let (parts, last) = (self.kinds(0), self.rows - 1);
         self.merges = before.clipped(self.cols, self.rows).map(|mut area| {
             if parts.footer == Some(last) && area.max.row == last && area.min.row < last {
                 area.max.row -= 1;
@@ -664,9 +674,10 @@ impl Project {
         if table.area(r.min) == r {
             return Err(FEW);
         }
-        if !table.parts(0).keep(r) {
+        if !table.kinds(0).keep(r) {
             return Err(MIXED);
         }
+        table.lets_rows_part(&[r])?;
         let cols = (r.min.col..=r.max.col).all(|col| table.col_visible(col));
         if !cols || !(r.min.row..=r.max.row).all(|row| table.row_visible(row)) {
             return Err(HIDDEN);
@@ -827,7 +838,7 @@ impl Project {
             if !table.merges.iter().all(inside) {
                 table.merges = table.merges.clipped(table.cols, table.rows);
             }
-            let (cells, parts) = (table.sheet.cells(), table.parts(0));
+            let (cells, parts) = (table.sheet.cells(), table.kinds(0));
             let hides = |area: Rect| {
                 let column = |col| Pos::new(col, area.min.row)..=Pos::new(col, area.max.row);
                 let columns = (area.min.col..=area.max.col).map(column);

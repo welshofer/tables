@@ -310,6 +310,7 @@ impl Page {
         p.reshaped += 1;
         p.results.at(self.moment, &p.tables);
         p.refresh();
+        p.leave_rows();
     }
 }
 
@@ -538,6 +539,11 @@ impl Canvas {
         if !self.settled() {
             return false;
         }
+        // The rows of a script go to their groups once it is done.
+        let regrouped = self.history.group.is_none() && self.regroup(true);
+        if regrouped {
+            self.changed();
+        }
         let moves: Moves = self
             .projects
             .iter()
@@ -553,8 +559,9 @@ impl Canvas {
         }
         let before = self.history.now.replace(after.clone());
         let name = self.history.name.take();
+        let moved = moved || regrouped;
         let Some(before) = before.filter(|b| !after.same_content(b) || reorder) else {
-            return false;
+            return regrouped;
         };
         for (_, id, _) in &moves {
             self.forget_object_source(*id);
@@ -605,6 +612,7 @@ impl Canvas {
     }
 
     pub(super) fn end_script_step(&mut self, keep: bool, tx: &mut Tx) {
+        self.regroup(false);
         self.record();
         let Some((before, name, moves)) = self.history.group.take() else {
             return;

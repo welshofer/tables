@@ -6,6 +6,9 @@ mod agent_tests;
 mod applescript_tests;
 #[path = "arrange_tests.rs"]
 mod arrange_tests;
+#[cfg(unix)]
+#[path = "categories_tests.rs"]
+mod categories_tests;
 #[path = "chart_tests.rs"]
 mod chart_tests;
 #[path = "continued_tests.rs"]

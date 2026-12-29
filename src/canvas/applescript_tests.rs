@@ -1207,3 +1207,51 @@ fn applescript_knows_every_word_of_its_dictionary() {
     taken.sort_unstable();
     assert_eq!(known, taken);
 }
+
+#[test]
+fn applescript_finds_a_row_in_its_place_until_it_is_quiet() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Channel", "Amount"],
+        ["Events", 1],
+        ["Retail", 2],
+        ["Online", 3]
+    ]);
+    w.make_table("Orders", rows).unwrap();
+    w.go(2, 0, 1);
+    w.choose("add-category");
+    let orders = "table \"Orders\" of canvas 1";
+    let column = |w: &Window, col: u32| {
+        let rows = 1..w.rt.state.project().tables[2].rows;
+        let inputs = rows.map(|row| w.input(2, col, row));
+        inputs.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(column(&w, 0), "Events Online Retail");
+    let end = json!({"kobj": object(&format!("rows of {orders}")), "kpos": {"enum": "end "}});
+    let new = [
+        ("new", json!({"type": CLASSES["row"]})),
+        ("at", json!({"insl": end})),
+    ];
+    w.tell("make", Json::Null, &new).unwrap();
+    for (n, value) in [(1, json!("Events")), (2, json!(50))] {
+        w.set(&format!("value of cell {n} of row -1 of {orders}"), value)
+            .unwrap();
+    }
+    assert_eq!(column(&w, 0), "Events Online Retail Events");
+    assert_eq!(column(&w, 1), "1 3 2 50");
+    w.rt.frame(1.0);
+    assert_eq!(column(&w, 1), "1 3 2 50");
+    w.rt.frame(1.5);
+    assert_eq!(column(&w, 1), "1 50 3 2");
+    assert_eq!(w.undo_title(), "Undo Group Rows");
+    w.shortcut('z');
+    assert_eq!(column(&w, 1), "1 3 2 50");
+    // An agent doesn't have to wait.
+    w.set(
+        &format!("value of cell 1 of row 2 of {orders}"),
+        json!("Zoo"),
+    )
+    .unwrap();
+    let read = w.agent("read_table", json!({"table": "Orders"})).unwrap();
+    assert_eq!(read["rows"][5 - 1][0], "Zoo");
+}

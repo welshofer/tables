@@ -4,7 +4,8 @@ mod options;
 pub(super) use options::{Panel, view};
 
 use super::{
-    Canvas, Project,
+    Canvas, Project, Table,
+    categories::Part,
     charts::{Chart, ChartKind},
     controls,
     images::{Digest, Files},
@@ -125,14 +126,10 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
         .tables
         .iter()
         .map(|t| {
-            let mut y = t.position.get()[1] + t.title_height() + view::HEAD;
-            t.visible_rows()
-                .map(|r| {
-                    let h = t.height(r);
-                    let line = (r, y, h);
-                    y += h;
-                    line
-                })
+            let top = t.position.get()[1] + t.title_height() + view::HEAD;
+            let parts = t.parts().into_iter();
+            parts
+                .map(|(part, y, h)| (part, top + y, h))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -145,18 +142,33 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                 .map(|&(_, y, h)| y + h + p.tables[i].caption_height())
         })
         .fold(bottom, f32::max);
+    // The summary row of a group stays on the page of what it shows below.
+    let shown = |t: &Table, part| match part {
+        Part::Summary(group, _) => !t.sections.list[group].collapsed,
+        Part::Row(_) => false,
+    };
+    let summaries = p.tables.iter().zip(&lines).flat_map(|(t, lines)| {
+        let pairs = lines.windows(2).filter(move |pair| shown(t, pair[0].0));
+        pairs.map(|pair| (pair[0].1, pair[1].1 + pair[1].2))
+    });
     let edges = lines.iter().flatten().map(|&(_, y, h)| (y, y + h));
+    let edges: Vec<_> = edges.chain(summaries).collect();
     let merged = p.tables.iter().zip(&lines).flat_map(|(t, lines)| {
+        let rows = lines.iter().filter_map(|&(part, y, h)| match part {
+            Part::Row(row) => Some((row, y, h)),
+            Part::Summary(..) => None,
+        });
+        let rows: Vec<_> = rows.collect();
         t.merges.iter().filter_map(move |area| {
-            let from = lines.partition_point(|line| line.0 < area.min.row);
-            let end = lines.partition_point(|line| line.0 <= area.max.row);
-            let within = &lines[from..end];
+            let from = rows.partition_point(|line| line.0 < area.min.row);
+            let end = rows.partition_point(|line| line.0 <= area.max.row);
+            let within = &rows[from..end];
             let (first, last) = (within.first()?, within.last()?);
             Some((first.1, last.1 + last.2))
         })
     });
-    let whole = bands(edges.clone().chain(merged).collect());
-    let bands = bands(edges.collect());
+    let whole = bands(edges.iter().copied().chain(merged).collect());
+    let bands = bands(edges);
     let lead = p
         .tables
         .iter()
@@ -359,11 +371,43 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         0.0,
                     ));
                 }
+                let summary = |n: usize, y: f32, h: f32, into: &mut Vec<Json>| {
+                    for cell in t.printed_summary(n) {
+                        let cx = tx + cell.x;
+                        if cx + cell.room <= x || cx >= x + printable / scale {
+                            continue;
+                        }
+                        let mut op = ink(
+                            [(cx - x) * scale + 36.0, y, cell.w * scale, h * scale],
+                            cell.text,
+                            13.0 * scale,
+                            true,
+                            Some(cell.shade),
+                            cell.right,
+                            3.0 * scale,
+                        );
+                        op["text_r"] = json!([
+                            (cx + cell.inset - x) * scale + 36.0,
+                            y,
+                            (cell.room - cell.inset) * scale,
+                            h * scale
+                        ]);
+                        op["table"] = json!(i);
+                        op["strike"] = json!(false);
+                        into.push(op);
+                    }
+                };
                 let mut above = None;
-                for &(row, y, h) in &lines[i] {
+                for &(part, y, h) in &lines[i] {
                     if y + h > start && y < end {
                         let y = (y - start) * scale + body_y;
-                        cells(row, above.replace(row), y, h, &mut body);
+                        match part {
+                            Part::Row(row) => cells(row, above.replace(row), y, h, &mut body),
+                            Part::Summary(n, _) => {
+                                above = None;
+                                summary(n, y, h, &mut body);
+                            }
+                        }
                     }
                 }
                 if let Some((_, h)) = repeated.iter().find(|(table, _)| *table == i) {

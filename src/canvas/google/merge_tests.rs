@@ -1327,3 +1327,35 @@ fn merged_cells_stay_here_and_never_hide_what_comes_from_google() {
     assert!(said(&s).starts_with("Updated 1 cell from Google Sheets. Unmerged A3:B3 in “Sales”"));
     assert_eq!(s.agreed(), (3, false));
 }
+
+#[test]
+fn rows_that_an_update_brings_join_no_range_on_a_canvas_of_its_own() {
+    let orders = |rows: &[[&str; 2]]| {
+        let rows: Vec<&[&str]> = rows.iter().map(|row| &row[..]).collect();
+        tab(0, "Orders", &rows)
+    };
+    let mut rows = vec![
+        ["Channel", "Amount"],
+        ["Online", "10"],
+        ["Online", "30"],
+        ["Phone", "20"],
+        ["Retail", "60"],
+    ];
+    let mut s = Canvas::imports(&[orders(&rows), summary("=SUM(Orders!B2:B3)")]);
+    let level = s.project().usual_level(0, 0);
+    let p = s.project_mut();
+    p.categorize(0, |c| c.levels.push(level)).unwrap();
+    s.record();
+    // Someone inserts a row there, so each one below it is another one now.
+    rows.insert(2, ["Retail", "5"]);
+    s.arrives(2, &[orders(&rows), summary("=SUM(Orders!B2:B4)")])
+        .unwrap();
+    let p = s.project_mut();
+    p.google = None;
+    p.tables[0].sheet.enter(B2, "11");
+    p.recalculate();
+    s.record();
+    let p = s.project();
+    assert_eq!(p.tables[1].sheet.input(A1), "=SUM(Orders::B2:B4)");
+    assert_eq!(p.results.display(1, A1), "46");
+}

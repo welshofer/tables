@@ -194,10 +194,12 @@ pub(super) fn resolved(table: &Table, at: Pos, neighbors: &Neighbors) -> [Option
         (i.checked_sub(1).map(|i| v[i]), v.get(i + 1).copied())
     };
     let (cols, rows) = (around(&neighbors[0], at.col), around(&neighbors[1], at.row));
+    // A summary row between them keeps two rows apart.
+    let touches = |r: &u32| table.summaries(*r) == table.summaries(at.row);
     let near = [
-        rows.0.map(|r| Pos::new(at.col, r)),
+        rows.0.filter(touches).map(|r| Pos::new(at.col, r)),
         cols.1.map(|c| Pos::new(c, at.row)),
-        rows.1.map(|r| Pos::new(at.col, r)),
+        rows.1.filter(touches).map(|r| Pos::new(at.col, r)),
         cols.0.map(|c| Pos::new(c, at.row)),
     ];
     let area = table.area(at);

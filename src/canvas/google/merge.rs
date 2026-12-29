@@ -736,6 +736,8 @@ impl Project {
         for (i, old) in before.iter().enumerate() {
             // Charts, filters and other tables can still use cells past Google's last one.
             let t = &mut self.tables[i];
+            // Other rows may be in these places now, so none has changed its group.
+            t.sections = Default::default();
             let (cols, rows) = (t.cols, t.rows);
             (t.cols, t.rows) = (cols.max(old.cols), rows.max(old.rows));
             let least = self.minimum_size(i);

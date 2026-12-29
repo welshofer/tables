@@ -13,8 +13,8 @@ use super::charts::{self, Chart, ChartKind, curves::Curves};
 use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::merges::{self, Merges};
 use super::{
-    Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, filters::Filter, google, images, images::Image,
-    names, pivot, rows,
+    Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, categories::Categories, filters::Filter, google,
+    images, images::Image, names, pivot, rows,
 };
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
@@ -62,7 +62,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 44 filters and highlighting had no top and bottom values.
 // Before 45 there were no images.
 // Before 46 tables had no merged cells.
-pub(super) const VERSION: u32 = 46;
+// Before 47 rows could not be grouped by categories.
+pub(super) const VERSION: u32 = 47;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -286,6 +287,8 @@ struct SavedTable {
     rules: Vec<super::rules::Rule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sort: Vec<(u32, bool)>,
+    #[serde(default, skip_serializing_if = "Categories::is_empty")]
+    categories: Categories,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     heights: BTreeMap<u32, f32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -333,6 +336,7 @@ impl SavedProject {
                 filter: t.filter.clone(),
                 rules: t.rules.clone(),
                 sort: t.sort.clone(),
+                categories: t.categories.clone(),
                 heights: t.heights.clone(),
                 hidden_rows: t.hidden_rows.clone(),
                 hidden_cols: t.hidden_cols.clone(),
@@ -490,7 +494,12 @@ impl SavedProject {
             let filled = filled.map(|(at, _)| *at);
             let on = [sheet.header, t.header_col, t.footer];
             let parts = merges::Parts::new(on, t.rows);
-            let merges = Merges::sound(&t.merges, [t.cols, t.rows], parts, filled);
+            let mut merges = Merges::sound(&t.merges, [t.cols, t.rows], parts, filled);
+            let categories = t.categories.sound(t.cols);
+            if categories.on() {
+                // Rows couldn't go to their groups.
+                merges.retain(|area| area.rows() == 1);
+            }
             tables.push(Table {
                 id: t.id,
                 sheet_id: t.sheet_id,
@@ -523,6 +532,8 @@ impl SavedProject {
                 apart: vec![],
                 rules: t.rules,
                 sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),
+                categories,
+                sections: Default::default(),
                 fitted: BTreeMap::new(),
                 pivot: t.pivot,
                 failed: false,
@@ -639,7 +650,7 @@ impl SavedProject {
             || p.google.is_some()
             || p.tables
                 .iter()
-                .any(|t| t.filter.is_some() || t.pivot.is_some())
+                .any(|t| t.filter.is_some() || t.pivot.is_some() || t.categorized())
         {
             p.recalculate();
         }
@@ -1053,6 +1064,10 @@ impl Canvas {
         }
         for (copy, original) in s.projects.iter_mut().zip(&self.projects) {
             copy.reshaped = original.reshaped;
+            for (copy, original) in copy.tables.iter_mut().zip(&original.tables) {
+                // Some rows may be about to go to other groups.
+                copy.sections = original.sections.clone();
+            }
             copy.results.at(original.results.moment(), &copy.tables);
             copy.refresh();
         }
@@ -1223,7 +1238,8 @@ impl Canvas {
         }
         self.projects[self.current].anchor();
         let apart = self.say_apart(tx);
-        let made_way = self.record();
+        let grouped = self.release_rows(true, tx);
+        let made_way = self.record_in_view();
         let moved = self.say_selection(tx);
         let noticed = self.observe_notice(tx);
         self.refresh_menus(tx);
@@ -1238,6 +1254,7 @@ impl Canvas {
             || moved
             || apart
             || made_way
+            || grouped
             || released
             || arrived
             || pictured

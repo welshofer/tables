@@ -50,7 +50,7 @@ impl Project {
             let html = self.table_html(
                 i,
                 &t.visible_cols().collect::<Vec<_>>(),
-                &t.visible_rows().collect::<Vec<_>>(),
+                &t.shown_rows().collect::<Vec<_>>(),
             )?;
             if out.len() + html.len() + 4 > rune::clipboard::MAX_FORMAT_BYTES {
                 return None;

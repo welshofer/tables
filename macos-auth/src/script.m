@@ -76,8 +76,17 @@ static bool tables_should_stop(JSContextRef context, void *data) {
     return false;
 }
 
+static bool tables_script_parses(JSContext *context, NSString *source) {
+    JSStringRef text = JSStringCreateWithCFString((__bridge CFStringRef)source);
+    const bool parses = JSCheckScriptSyntax(context.JSGlobalContextRef, text, NULL, 1, NULL);
+    JSStringRelease(text);
+    return parses;
+}
+
+// With `result`, it gets what the script returns, or else what its last statement comes to, as
+// JSON. It stays NULL if that is nothing.
 char *tables_script_run(const char *setup, const char *source, TablesCall call,
-                       void *state, unsigned *line, TablesStop stop) {
+                       void *state, unsigned *line, TablesStop stop, char **result) {
     @autoreleasepool {
         JSContext *context = [JSContext new];
         struct TablesRun run = {stop, state};
@@ -97,8 +106,21 @@ char *tables_script_run(const char *setup, const char *source, TablesCall call,
         [context evaluateScript:[NSString stringWithUTF8String:setup]
                   withSourceURL:[NSURL URLWithString:@"tables-script://setup"]];
         if (!context.exception) {
-            [context evaluateScript:[NSString stringWithUTF8String:source]
-                      withSourceURL:[NSURL URLWithString:@"tables-script://user"]];
+            NSString *text = [NSString stringWithUTF8String:source];
+            if (result && !tables_script_parses(context, text)) {
+                // Only a function can have a return. Its lines keep their numbers.
+                NSString *function = [NSString stringWithFormat:@"(function () {%@\n})()", text];
+                if (tables_script_parses(context, function)) text = function;
+            }
+            JSValue *value = [context evaluateScript:text
+                                       withSourceURL:[NSURL URLWithString:@"tables-script://user"]];
+            if (result && !context.exception && !value.isUndefined) {
+                context[@"__tablesResult"] = value;
+                value = [context evaluateScript:@"JSON.stringify(__tablesResult)"];
+                if (value.isString) *result = strdup(value.toString.UTF8String);
+                // The script is done. What has no JSON is just no result.
+                context.exception = nil;
+            }
         }
         JSValue *error = context.exception;
         if (!error) {

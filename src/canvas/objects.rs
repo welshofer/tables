@@ -221,13 +221,23 @@ impl Canvas {
         }
         self.end_rename(true);
         self.finish(true, tx);
-        let p = self.project();
-        let (what, them) = match p.selected[..] {
-            [] => return,
-            [i] => (format!("“{}”", p.tables[i].name), "it"),
-            _ => (count(p.selected.len(), "table"), "them"),
+        let gone = self.project().selected.clone();
+        if gone.is_empty() {
+            return;
+        }
+        let said = format!("Deleted {}", self.drop_tables(self.current, &gone));
+        self.say(said, tx);
+        tx.instant();
+    }
+
+    /// Deletes tables of any canvas. Says which, and what still reads them.
+    pub(super) fn drop_tables(&mut self, project: usize, gone: &[usize]) -> String {
+        let p = &self.projects[project];
+        let (what, them) = match gone {
+            [i] => (format!("“{}”", p.tables[*i].name), "it"),
+            _ => (count(gone.len(), "table"), "them"),
         };
-        let used = match p.readers(&p.selected) {
+        let used = match p.readers(gone) {
             (0, 0) => String::new(),
             (1, 0) => format!(" One formula still reads {them}."),
             (n, 0) => format!(" {n} formulas still read {them}."),
@@ -237,17 +247,21 @@ impl Canvas {
                 format!(" {formulas} and {charts} still used {them}.")
             }
         };
-        let settled = pivot::settled(&self.take_tables());
-        let said = format!("Deleted {what}.{used} {settled}");
-        self.say(said.trim_end().into(), tx);
-        tx.instant();
+        let settled = pivot::settled(&self.remove_tables(project, gone));
+        format!("{what}.{used} {settled}").trim_end().into()
     }
 
     fn take_tables(&mut self) -> Vec<String> {
-        let gone = self.project().selected.clone();
+        self.remove_tables(self.current, &self.project().selected.clone())
+    }
+
+    fn remove_tables(&mut self, project: usize, gone: &[usize]) -> Vec<String> {
         let blank = self.settings.values.blank("Table1");
-        self.clear_references();
-        self.project_mut().remove_tables(&gone, blank)
+        if project == self.current {
+            self.clear_references();
+        }
+        self.changed();
+        self.projects[project].remove_tables(gone, blank)
     }
 
     // Everything that holds a table number, apart from the canvas itself.

@@ -65,6 +65,9 @@ pub(super) struct State {
     pub agent_client: Option<String>,
     #[cfg(target_os = "macos")]
     pub last: Option<serde_json::Value>,
+    /// What waits for the script that runs, in AppleScript.
+    #[cfg(target_os = "macos")]
+    pub asked: Option<super::applescript::Asked>,
 }
 
 impl State {
@@ -244,6 +247,9 @@ impl Canvas {
             let running = self.scripts.running();
             self.stop_script(tx);
             self.scripts.run = None;
+            if let Some(asked) = self.scripts.asked.take() {
+                asked.stopped();
+            }
             if running {
                 if let Some(e) = &mut self.scripts.editor {
                     e.error = Some((0, "The script was stopped.".into()));

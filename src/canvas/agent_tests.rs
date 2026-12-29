@@ -3990,7 +3990,7 @@ impl Window {
     }
 
     #[cfg(target_os = "macos")]
-    fn saved_script(&mut self, source: &str) -> String {
+    pub(super) fn saved_script(&mut self, source: &str) -> String {
         self.script_menu("script-new");
         self.shortcut('a');
         self.keys(source);

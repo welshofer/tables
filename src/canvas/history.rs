@@ -44,6 +44,10 @@ struct Page {
 
 pub(super) struct Gesture(Page);
 
+/// Every canvas as it was, for a change of several parts that mustn’t stay half done.
+#[cfg(target_os = "macos")]
+pub(super) struct Kept(State);
+
 #[derive(Clone)]
 struct State {
     pages: Vec<Page>,
@@ -463,6 +467,23 @@ impl Canvas {
             gesture.0.restore(p);
         }
         self.changed();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn keep(&self) -> Kept {
+        Kept(self.state())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn put_back(&mut self, kept: &Kept) {
+        for p in &mut self.projects {
+            if let Some(page) = kept.0.page(p.id)
+                && !page.content.matches(p)
+            {
+                page.restore(p);
+                p.moves.clear();
+            }
+        }
     }
 
     fn state(&self) -> State {

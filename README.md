@@ -516,7 +516,7 @@ Tools that read describe their results (`outputSchema`) and return them as `stru
 
 The same panel can connect Claude Desktop and an existing Codex configuration, keeping the classic Tables connection and other settings. It backs up each existing file before changing it and never replaces unreadable or malformed settings, unresolved settings links, or a connection whose server fields changed meanwhile. Open Codex once to create its configuration first. Restart the assistant afterward. Copy Command supplies the local MCP command for Claude Code, Cursor, VS Code, Copilot and other assistants; those configurations are not edited automatically.
 
-The same panel keeps the latest 50 agent changes on this Mac, with time (UTC), agent, action and table or canvas; choose a row to go there. It stores identities and tool names, never cell values or arguments. A batch is one record and goes to its unique affected table, or its changed canvas when several tables changed. Agent edits are named in Edit and Quick Actions, such as “Undo Changes by Claude”; each still undoes once and named menu commands wait for unfinished edits. Failed calls, reads and unchanged calls are not recorded. Headless runs keep separate temporary access and audit settings.
+The same panel keeps the latest 50 agent changes on this Mac, with time (UTC), agent, action and table or canvas; choose a row to go there. It stores identities and tool names, never cell values or arguments. A batch is one record and goes to its unique affected table, or its changed canvas when several tables changed. Agent edits are named in Edit and Quick Actions, such as “Undo Changes by Claude”; each still undoes once and named menu commands wait for unfinished edits. Failed calls, reads and unchanged calls are not recorded. Changes by [AppleScript](#applescript) are listed here as well. Headless runs keep separate temporary access and audit settings.
 
 Agents can create, open, rename and duplicate canvases with the canvas tools. `delete_canvas` requires both the exact id and current name from `list_canvases`, and only moves the canvas to Recently Deleted; it never deletes permanently. Data changes are one Command-Z, copies have independent ids, and deleting the last canvas leaves a blank one. Canvas tools wait for Find and Replace to close; in-app scripts may rename a canvas but cannot switch or delete canvases while running.
 
@@ -744,3 +744,46 @@ try {
 }
 ```
 <!-- scripting-guide:end -->
+
+### AppleScript
+
+AppleScript can work with your canvases too, from Script Editor, Shortcuts or `osascript`. The words are those of Apple Numbers, with a canvas in place of its document and sheets; choose **File → Open Dictionary…** in Script Editor to see them all. JavaScript for Automation has the same words. If the app is closed, a script opens it.
+
+```applescript
+tell application "Tables Canvas"
+	tell table "Revenue" of canvas "Sales overview"
+		set value of cell "B2" to 5000
+		get {value, formula, formatted value} of cell "D2"
+		--> {3100, "=B2-C2", "$3,100.00"}
+		get value of every cell of row 2
+		--> {"Online", 5000, 1900, 3100}
+		get value of cell 1 of (every row whose value of cell 2 > 3000)
+		--> {"Online", "Retail", "Total"}
+	end tell
+end tell
+```
+
+This one makes a table with a footer, adds a row above it and saves an Excel workbook:
+
+```applescript
+tell application "Tables Canvas"
+	tell current canvas
+		set prices to make new table with properties {name:"Prices", footer row count:1} with data {{"Item", "Price"}, {"Tea", 4}, {"Coffee", 6}, {"Total", "=SUM(B2:B3)"}}
+		make new row at end of prices with data {"Cocoa", 5}
+		set format of column "Price" of prices to currency
+		sort prices by column "Price" direction descending
+		get value of every cell of prices
+		--> {"Item", "Price", "Coffee", 6, "Cocoa", 5, "Tea", 4, "Total", 15}
+	end tell
+	export current canvas to POSIX file "/Users/me/Desktop/Prices.xlsx" as Excel
+end tell
+```
+
+- **Names.** Canvases and tables have names and numbers, also from the end, as in `table -1`. Rows have numbers, columns a letter and a heading, cells and ranges an address. `first`, `last`, `every`, `whose`, `count` and `exists` work as in other apps. Say which canvas a table is on, as in `table 1 of current canvas`. A table that you keep in a variable stays the same one when its name changes.
+- **Values.** A cell has a number, text, a date, `true` or `false`, or `missing value` if it is empty. Text counts as typed: `"=A2*2"` is a formula and `"12%"` a percentage. Fill many cells at once with a list of rows, as in `set value of every cell of range "A2:B3" to {{"Tea", 4}, {"Coffee", 6}}`. That is one Command-Z and much faster than a loop. `value of every cell of every row of range "A2:B3"` gives such a list.
+- **Tables.** Change the `name`, `row count`, `column count`, `header row count` or `footer row count` of a table, or its `locked`. `make`, `delete`, `clear`, `sort`, `add row above` and `add column after` do the rest. A new row with data goes below the last one that has any, and above a footer. A deleted canvas goes to **Recently Deleted**.
+- **Looks.** Set the `format`, `alignment`, `font size`, `text color` or `background color` of cells, rows, columns and ranges, the `width` of a column and the `height` of a row. Colors become the nearest one that the app has. Checkboxes, menus and other controls are made in the app.
+- **Files.** `export` saves a canvas as `Excel`, `PDF` or `Tables Canvas`, or a table as `CSV`, and replaces a file with the same name. `open` takes all of these but PDF.
+- **JavaScript.** `do JavaScript "return canvas.tables.length"` runs JavaScript with the same objects as [on the command line](#command-line), and gets what it returns. `run saved script "Monthly Report"` runs one from the **Scripts** menu, and gets what it prints. Both take arguments, as in `with arguments {"March", "2026"}`. This way AppleScript can also use the tools that agents have for a canvas, such as those for charts. All that a script changes is one Command-Z, and nothing stays of one that fails. If it takes longer than two minutes, put it between `with timeout of 600 seconds` and `end timeout`.
+
+Each change is one Command-Z, and **Help → Agents… → Recent Changes** lists it. While you type in a cell or drag something, changes are refused with the error number -47, and a script can try again a moment later. Locked tables and the cells of pivot tables stay as they are. macOS asks you once for each app that wants to control Tables Canvas, and keeps your answer under **Privacy & Security → Automation** in System Settings. The access that you give agents doesn’t apply to AppleScript. AppleScript can’t print, duplicate or move anything, and has no words of its own for charts and text boxes.

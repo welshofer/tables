@@ -1,6 +1,9 @@
 #[cfg(unix)]
 #[path = "agent_tests.rs"]
 mod agent_tests;
+#[cfg(target_os = "macos")]
+#[path = "applescript_tests.rs"]
+mod applescript_tests;
 #[path = "arrange_tests.rs"]
 mod arrange_tests;
 #[path = "chart_tests.rs"]

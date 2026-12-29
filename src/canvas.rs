@@ -8,6 +8,8 @@ mod agent_connections;
 #[cfg(target_os = "macos")]
 mod agent_picture;
 mod agent_settings;
+#[cfg(target_os = "macos")]
+mod applescript;
 mod borders;
 mod calc;
 mod canvas_order;
@@ -360,7 +362,10 @@ pub(super) fn run() {
             #[cfg(target_os = "macos")]
             let s = s.with_google(app.handle());
             #[cfg(target_os = "macos")]
-            tables_macos_auth::scrolling::watch();
+            {
+                tables_macos_auth::scrolling::watch();
+                applescript::listen(app.handle());
+            }
             #[cfg(unix)]
             let app = {
                 let handle = app.handle();
@@ -517,6 +522,13 @@ impl Project {
         };
         project.pan_to([layout::EDGE; 2]);
         project
+    }
+
+    fn new_table_name(&self) -> String {
+        (1..)
+            .map(|n| format!("Table{n}"))
+            .find(|name| !self.tables.iter().any(|t| names::same(&t.name, name)))
+            .unwrap()
     }
 
     fn summary(&self) -> crate::engine::sheet::Summary {
@@ -1001,11 +1013,7 @@ impl Canvas {
     }
 
     fn new_table_name(&self) -> String {
-        let tables = &self.project().tables;
-        (1..)
-            .map(|n| format!("Table{n}"))
-            .find(|name| !tables.iter().any(|t| names::same(&t.name, name)))
-            .unwrap()
+        self.project().new_table_name()
     }
 
     fn add_table(&mut self, tx: &mut Tx) {

@@ -45,6 +45,8 @@ mod send;
 #[cfg(target_os = "macos")]
 pub(super) use account::{Action, Client, File, Spreadsheet, State};
 #[cfg(target_os = "macos")]
+pub(super) use grid::nearest;
+#[cfg(target_os = "macos")]
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 #[cfg(target_os = "macos")]
 const MIME: &str = "application/vnd.google-apps.spreadsheet";

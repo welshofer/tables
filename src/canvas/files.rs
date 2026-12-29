@@ -59,8 +59,8 @@ fn read(path: &Path) -> Result<Table, &'static str> {
 }
 
 impl Canvas {
-    pub(super) fn open_documents(&mut self, paths: &[PathBuf], tx: &mut Tx) {
-        // Finder can open a file before the first frame establishes the undo baseline.
+    /// Finder and scripts can want something before the first frame establishes the undo baseline.
+    pub(super) fn lay_out_early(&mut self) {
         if self.viewport == [0.0, 0.0] {
             self.viewport = super::view::viewport(self, self.window);
         }
@@ -69,6 +69,10 @@ impl Canvas {
             self.initial_layout = false;
         }
         self.record();
+    }
+
+    pub(super) fn open_documents(&mut self, paths: &[PathBuf], tx: &mut Tx) {
+        self.lay_out_early();
         self.receive_files(paths, None, tx);
         self.record();
     }

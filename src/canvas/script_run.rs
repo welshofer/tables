@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 enum Event {
     Call(String, Json, Sender<Result<String, String>>),
-    Finished(Result<(), (u32, String)>),
+    Finished(Result<Option<String>, (u32, String)>),
 }
 
 pub(super) struct Run {
@@ -79,6 +79,7 @@ impl Canvas {
         e.error = None;
         e.message = "Running the script. Press Escape to stop.".into();
         let source = e.source.text.clone();
+        let wanted = self.scripts.asked.as_ref().is_some_and(|a| a.result);
         let (send, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.scripts.run = Some(Run {
@@ -89,7 +90,7 @@ impl Canvas {
             print: None,
         });
         std::thread::spawn(move || {
-            let result = tables_macos_auth::javascript::run_with_cancel(
+            let result = tables_macos_auth::javascript::run_for_result(
                 &cli::script_setup(&args),
                 &source,
                 |name, args| {
@@ -115,6 +116,7 @@ impl Canvas {
                     }
                 },
                 || cancel.load(Ordering::Relaxed),
+                wanted,
             );
             let _ = send.send(Event::Finished(result));
         });
@@ -162,30 +164,40 @@ impl Canvas {
                     }
                 } else {
                     self.scripts.calling = true;
-                    let result =
-                        agent::call(self, &name, args, Some("Script"), tx).map(|r| r.to_string());
+                    // What agents may do is not about AppleScript.
+                    let result = match self.scripts.asked {
+                        Some(_) => agent::run(self, &name, args, "Script", tx),
+                        None => agent::call(self, &name, args, Some("Script"), tx),
+                    };
                     self.scripts.calling = false;
-                    result
+                    result.map(|r| r.to_string())
                 };
                 let _ = reply.send(result);
             }
             Event::Finished(result) => {
                 self.scripts.run = None;
-                self.scripts.choice = result.is_err() && self.script_changed();
+                let asked = self.scripts.asked.take();
+                let changed = self.script_changed();
+                // From AppleScript nobody is here to choose. Then a script does all or nothing.
+                self.scripts.choice = asked.is_none() && result.is_err() && changed;
                 if !self.scripts.choice {
-                    self.end_script_step(true, tx);
+                    self.end_script_step(asked.is_none() || result.is_ok(), tx);
+                }
+                if let Some(asked) = asked {
+                    let e = self.scripts.editor.as_ref();
+                    asked.finish(&result, e.map_or("", |e| &e.output), changed);
                 }
                 if let Some(e) = self.scripts.editor.as_mut() {
                     match result {
-                        Ok(()) => e.output.push_str("Finished.\n"),
+                        Ok(_) => e.output.push_str("Finished.\n"),
                         Err((line, message)) => {
                             let message = message.chars().take(500).collect::<String>();
                             e.output
                                 .push_str(&format!("The script stopped: {message}\n"));
-                            e.output.push_str(if self.scripts.choice {
-                                "Choose Keep Changes or Undo Changes.\n"
-                            } else {
-                                "No changes were made.\n"
+                            e.output.push_str(match (self.scripts.choice, changed) {
+                                (true, _) => "Choose Keep Changes or Undo Changes.\n",
+                                (_, true) => "Its changes were undone.\n",
+                                _ => "No changes were made.\n",
                             });
                             e.error = Some((line, message));
                             if line > 0 {

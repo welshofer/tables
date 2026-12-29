@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!-- The words of AppleScript for Tables Canvas, with the codes that Apple Numbers has for the same
+     things. src/canvas/applescript.rs does what they say. The words open and quit work without being
+     here, and must not be: Cocoa takes over the commands that it finds here, and would no longer
+     leave files from the Finder to the app. -->
+<dictionary title="Tables Canvas Terminology">
+  <suite name="Standard Suite" code="core" description="Words that most apps have in common.">
+    <documentation>
+      <html><![CDATA[
+        <p>The words <b>get</b>, <b>set</b>, <b>activate</b>, <b>open</b> and <b>quit</b> work as in every app. <b>open</b> takes a CSV, Excel or Tables Canvas file.</p>
+      ]]></html>
+    </documentation>
+    <command name="count" code="corecnte" description="Count the elements of an object, or the objects themselves.">
+      <direct-parameter type="specifier" description="What to count, as in rows of table 1 of current canvas."/>
+      <parameter name="each" code="kocl" type="type" optional="yes" hidden="yes" description="The class of the objects to count."/>
+      <result type="integer" description="How many there are."/>
+    </command>
+    <command name="exists" code="coredoex" description="Find out whether something exists.">
+      <direct-parameter type="any" description="What to look for."/>
+      <result type="boolean" description="Whether it exists."/>
+    </command>
+    <command name="make" code="corecrel" description="Make a canvas, a table, a row or a column.">
+      <parameter name="new" code="kocl" type="type" description="The class of the new object: canvas, table, row or column."/>
+      <parameter name="at" code="insh" type="location specifier" optional="yes" description="Where it goes, as in at end of canvas 1 or at before row 3 of table 1 of canvas 1."/>
+      <parameter name="with data" code="data" type="any" optional="yes" description="What its cells hold: a list for a row or a column, a list of rows for a table. A row with data at the end of a table goes below the last one that has any."/>
+      <parameter name="with properties" code="prdt" type="record" optional="yes" description="Its properties, as in {name:&quot;Plan&quot;, row count:5}."/>
+      <result type="specifier" description="The new object."/>
+    </command>
+    <command name="delete" code="coredelo" description="Delete tables, rows or columns, or move canvases to Recently Deleted.">
+      <direct-parameter type="specifier" description="What to delete."/>
+    </command>
+  </suite>
+
+  <suite name="Tables Canvas Suite" code="TbCv" description="Canvases, tables and cells.">
+    <documentation>
+      <html><![CDATA[
+        <p>Every change is one step to undo. It is refused while someone types in a cell or drags something, and locked tables stay as they are.</p>
+        <p>Fill several cells and read what another one comes to:</p>
+        <pre>tell application "Tables Canvas"
+  tell table "Revenue" of canvas "Sales overview"
+    set value of every cell of range "A2:B3" to {{"Online", 5000}, {"Retail", 3300}}
+    get value of cell "B6"
+  end tell
+end tell</pre>
+        <p>Make a table:</p>
+        <pre>tell application "Tables Canvas"
+  tell current canvas
+    make new table with properties {name:"Prices"} with data {{"Item", "Price"}, {"Tea", 4}, {"Coffee", 6}}
+    set format of column "Price" of table "Prices" to currency
+  end tell
+end tell</pre>
+      ]]></html>
+    </documentation>
+
+    <class name="application" code="capp" description="Tables Canvas itself.">
+      <property name="name" code="pnam" type="text" access="r" description="The name of the app."/>
+      <property name="version" code="vers" type="text" access="r" description="The version of the app."/>
+      <property name="frontmost" code="pisf" type="boolean" access="r" description="Whether it is the active app."/>
+      <property name="current canvas" code="TbCc" type="canvas" description="The canvas that is open in the window. Set it to open another one."/>
+      <element type="canvas"/>
+      <element type="saved script" access="r"/>
+    </class>
+
+    <class name="canvas" plural="canvases" code="TbCv" description="A canvas with its tables.">
+      <property name="name" code="pnam" type="text" description="The name of the canvas."/>
+      <property name="id" code="ID  " type="text" access="r" description="What stays the same when the canvas gets another name."/>
+      <element type="table"/>
+    </class>
+
+    <class name="table" code="NmTb" description="A table on a canvas.">
+      <property name="name" code="pnam" type="text" description="The name of the table. Each name occurs once on a canvas."/>
+      <property name="id" code="ID  " type="text" access="r" description="What stays the same when the table gets another name."/>
+      <property name="parent" code="sipt" type="canvas" access="r" description="The canvas that the table is on."/>
+      <property name="locked" code="pLck" type="boolean" description="Whether the table is locked. A locked table can’t be changed."/>
+      <property name="row count" code="NmTr" type="integer" description="How many rows the table has. They come and go at its end, above a footer."/>
+      <property name="column count" code="NmTc" type="integer" description="How many columns the table has. They come and go at its end."/>
+      <property name="header row count" code="NmHr" type="integer" description="How many header rows the table has: 0 or 1."/>
+      <property name="header column count" code="NmHC" type="integer" description="How many header columns the table has: 0 or 1."/>
+      <property name="footer row count" code="NmFr" type="integer" description="How many footer rows the table has: 0 or 1."/>
+      <property name="header rows frozen" code="NmFH" type="boolean" description="Whether the header row stays in view when the canvas moves."/>
+      <property name="header columns frozen" code="NmFC" type="boolean" description="Whether the header column stays in view when the canvas moves."/>
+      <property name="filtered" code="NMTf" type="boolean" access="r" description="Whether a filter hides rows of the table."/>
+      <property name="cell range" code="NMTc" type="range" access="r" description="All cells of the table."/>
+      <property name="selection range" code="NMTs" description="The cells that are selected, or missing value if the selection is somewhere else.">
+        <type type="range"/>
+        <type type="missing value"/>
+      </property>
+      <element type="cell"/>
+      <element type="row"/>
+      <element type="column"/>
+      <element type="range"/>
+    </class>
+
+    <class name="range" code="NmCR" description="Some cells of a table, from corner to corner, such as range &quot;A1:D3&quot;. Rows, columns and cells are ranges as well. What its cells don’t have in common is missing value.">
+      <property name="name" code="pnam" type="text" access="r" description="Its place in the table, such as A1:D3."/>
+      <property name="format" code="NMCT" type="cell format" description="The format of the cells. Controls such as checkboxes can be read, but not made."/>
+      <property name="alignment" code="texA" type="alignment options" description="Where the text is between left and right."/>
+      <property name="vertical alignment" code="txVA" type="vertical alignment options" description="Where the text is between top and bottom."/>
+      <property name="text wrap" code="wrap" type="boolean" description="Whether long text goes on in another line."/>
+      <property name="font size" code="NMfs" type="real" description="The size of the text, from 6 to 96 points."/>
+      <property name="text color" code="texC" description="The color of the text, or missing value for the usual one. Setting it chooses the nearest color that the app has.">
+        <type type="color"/>
+        <type type="missing value"/>
+      </property>
+      <property name="background color" code="ceBC" description="The color of the cells, or missing value for none. Setting it chooses the nearest color that the app has.">
+        <type type="color"/>
+        <type type="missing value"/>
+      </property>
+      <element type="cell"/>
+      <element type="row"/>
+      <element type="column"/>
+    </class>
+
+    <class name="cell" code="NmCl" inherits="range" description="One cell, by its address as in cell &quot;B2&quot;, or by its number, row after row.">
+      <property name="value" code="NMCv" description="What the cell comes to, or missing value if it is empty. Text counts as if someone typed it, so text that begins with = is a formula.">
+        <type type="number"/>
+        <type type="date"/>
+        <type type="text"/>
+        <type type="boolean"/>
+        <type type="missing value"/>
+      </property>
+      <property name="formatted value" code="NMfv" access="r" description="What the cell shows, or missing value if it is empty.">
+        <type type="text"/>
+        <type type="missing value"/>
+      </property>
+      <property name="formula" code="NMCf" access="r" description="The formula in the cell, such as =SUM(B2:B5), or missing value if it has none. Set the value to enter one.">
+        <type type="text"/>
+        <type type="missing value"/>
+      </property>
+      <property name="column" code="NMCo" type="column" access="r" description="The column that the cell is in."/>
+      <property name="row" code="NMRw" type="row" access="r" description="The row that the cell is in."/>
+    </class>
+
+    <class name="row" code="NMRw" inherits="range" description="One row, by its number.">
+      <property name="address" code="NMad" type="integer" access="r" description="The number of the row, from 1."/>
+      <property name="height" code="sith" type="real" description="The height of the row, from 20 to 1,000 points."/>
+    </class>
+
+    <class name="column" code="NMCo" inherits="range" description="One column, by its letter as in column &quot;B&quot;, its heading as in column &quot;Sales&quot;, or its number.">
+      <property name="address" code="NMad" type="integer" access="r" description="The number of the column, from 1."/>
+      <property name="width" code="sitw" type="real" description="The width of the column, from 32 to 800 points."/>
+    </class>
+
+    <class name="saved script" plural="saved scripts" code="TbSc" description="A script from the Scripts menu.">
+      <property name="name" code="pnam" type="text" access="r" description="The name of the script."/>
+      <property name="id" code="ID  " type="text" access="r" description="What stays the same when the script gets another name."/>
+    </class>
+
+    <value-type name="color" code="colr" description="A list of red, green and blue, each from 0 to 65535.">
+      <cocoa class="NSColor"/>
+    </value-type>
+
+    <enumeration name="cell format" code="NMCT">
+      <enumerator name="automatic" code="faut" description="The format that fits the value."/>
+      <enumerator name="number" code="nmbr" description="A number."/>
+      <enumerator name="currency" code="fcur" description="An amount of money."/>
+      <enumerator name="percent" code="fper" description="A percentage."/>
+      <enumerator name="date and time" code="fdtm" description="A date, with or without the time."/>
+      <enumerator name="duration" code="fdur" description="A length of time."/>
+      <enumerator name="fraction" code="ffra" description="A fraction, such as 1/2."/>
+      <enumerator name="scientific" code="fsci" description="Scientific notation, such as 1.20E+03."/>
+      <enumerator name="numeral system" code="fcns" description="Binary, hexadecimal or another base."/>
+      <enumerator name="text" code="ctxt" description="Plain text, also for what looks like a number."/>
+      <enumerator name="checkbox" code="fcch" description="A checkbox."/>
+      <enumerator name="rating" code="frat" description="One to five stars."/>
+      <enumerator name="pop up menu" code="fcpp" description="A pop-up menu."/>
+      <enumerator name="stepper" code="fcst" description="A stepper."/>
+      <enumerator name="slider" code="fcsl" description="A slider."/>
+    </enumeration>
+    <enumeration name="alignment options" code="tAHT">
+      <enumerator name="auto align" code="aaut" description="Numbers to the right, text to the left."/>
+      <enumerator name="left" code="alft" description="To the left."/>
+      <enumerator name="center" code="actr" description="In the middle."/>
+      <enumerator name="right" code="arit" description="To the right."/>
+    </enumeration>
+    <enumeration name="vertical alignment options" code="tAVT">
+      <enumerator name="top" code="avtp" description="At the top."/>
+      <enumerator name="center" code="actr" description="In the middle."/>
+      <enumerator name="bottom" code="avbt" description="At the bottom."/>
+    </enumeration>
+    <enumeration name="sort direction" code="NMSD">
+      <enumerator name="ascending" code="ascn" description="From small to large, and from A to Z."/>
+      <enumerator name="descending" code="dscn" description="From large to small, and from Z to A."/>
+    </enumeration>
+    <enumeration name="export format" code="Nmef">
+      <enumerator name="Excel" code="Nexl" description="An Excel workbook (.xlsx) with the tables of a canvas.">
+        <synonym name="Microsoft Excel"/>
+      </enumerator>
+      <enumerator name="PDF" code="Npdf" description="A PDF file with the pages of a canvas."/>
+      <enumerator name="CSV" code="Ncsv" description="Text with commas (.csv), which holds one table."/>
+      <enumerator name="Tables Canvas" code="TbDc" description="A Tables Canvas file (.tablescanvas) with everything on a canvas."/>
+    </enumeration>
+
+    <command name="clear" code="NmTbCLR " description="Empty cells and take their format and colors away.">
+      <direct-parameter type="range" description="The cells to clear, or a table."/>
+    </command>
+    <command name="sort" code="NmTbSORT" description="Sort the rows of a table. Its header and its footer stay in place.">
+      <direct-parameter type="table" description="The table to sort."/>
+      <parameter name="by" code="NMsb" description="The column to sort by, or a list of columns with the most important first.">
+        <type type="column"/>
+        <type type="column" list="yes"/>
+      </parameter>
+      <parameter name="direction" code="NMsd" type="sort direction" optional="yes" description="Ascending, unless this says otherwise."/>
+    </command>
+    <command name="remove" code="NmTbDLT " description="Delete rows or columns, the same as delete.">
+      <direct-parameter type="range" description="The rows or columns."/>
+    </command>
+    <command name="add row above" code="NMTbARab" description="Add a row above some cells.">
+      <direct-parameter type="range" description="The cells."/>
+      <result type="row" description="The new row."/>
+    </command>
+    <command name="add row below" code="NMTbARaf" description="Add a row below some cells.">
+      <direct-parameter type="range" description="The cells."/>
+      <result type="row" description="The new row."/>
+    </command>
+    <command name="add column before" code="NMTbACbf" description="Add a column to the left of some cells.">
+      <direct-parameter type="range" description="The cells."/>
+      <result type="column" description="The new column."/>
+    </command>
+    <command name="add column after" code="NMTbACaf" description="Add a column to the right of some cells.">
+      <direct-parameter type="range" description="The cells."/>
+      <result type="column" description="The new column."/>
+    </command>
+    <command name="export" code="Nmstexpo" description="Save a copy of a canvas or a table as a file. It replaces a file with the same name.">
+      <direct-parameter description="The canvas to export. CSV holds one table, so it also takes a table.">
+        <type type="canvas"/>
+        <type type="table"/>
+      </direct-parameter>
+      <parameter name="to" code="pfil" description="The file, as in POSIX file &quot;/Users/me/Desktop/Plan.xlsx&quot;.">
+        <type type="file"/>
+        <type type="text"/>
+      </parameter>
+      <parameter name="as" code="exft" type="export format" description="The kind of file."/>
+    </command>
+    <command name="do JavaScript" code="TbCvDoJS" description="Run JavaScript in the app, with the same objects as in the Scripts menu. All that it changes is one step to undo. If it fails, nothing is changed.">
+      <direct-parameter type="text" description="The script, as in &quot;return canvas.tables.length&quot;."/>
+      <parameter name="with arguments" code="args" optional="yes" description="What the script gets as args.">
+        <type type="text"/>
+        <type type="text" list="yes"/>
+      </parameter>
+      <result type="any" description="What the script returns, or else what its last line comes to or what it prints."/>
+    </command>
+    <command name="run saved script" code="TbCvRunS" description="Run a script from the Scripts menu. All that it changes is one step to undo. If it fails, nothing is changed.">
+      <direct-parameter description="The name of the script, or the saved script itself.">
+        <type type="text"/>
+        <type type="saved script"/>
+      </direct-parameter>
+      <parameter name="with arguments" code="args" optional="yes" description="What the script gets as args.">
+        <type type="text"/>
+        <type type="text" list="yes"/>
+      </parameter>
+      <result type="text" description="What the script prints."/>
+    </command>
+  </suite>
+</dictionary>

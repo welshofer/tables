@@ -22,6 +22,16 @@ pub(super) struct Change {
     tool: String,
 }
 
+impl Change {
+    /// Loops in AppleScript change one cell after another. All of that is one entry.
+    fn goes_on_from(&self, last: &Self) -> bool {
+        self.client == "AppleScript"
+            && (&self.client, &self.tool) == (&last.client, &last.tool)
+            && (self.canvas, self.table) == (last.canvas, last.table)
+            && self.time.saturating_sub(last.time) < 600
+    }
+}
+
 impl Settings {
     pub(super) fn read_changes(&self) -> Result<Vec<Change>, String> {
         match fs::read(self.path()?.with_extension("changes.json")) {
@@ -40,6 +50,7 @@ impl Settings {
 
     fn remember(&mut self, change: Change) -> Result<(), String> {
         let mut changes = self.read_changes()?;
+        changes.retain(|last| !change.goes_on_from(last));
         changes.insert(0, change);
         changes.truncate(50);
         let path = self.path()?.with_extension("changes.json");

@@ -279,7 +279,7 @@ fn all_tools() -> Vec<Json> {
     protocol::describe(tools)
 }
 
-/// Runs one tool.
+/// Runs one tool for an agent, if this Mac lets it.
 pub(super) fn call(
     s: &mut Canvas,
     tool: &str,
@@ -287,11 +287,24 @@ pub(super) fn call(
     client: Option<&str>,
     tx: &mut Tx,
 ) -> Reply {
-    let spec = all_tools()
-        .into_iter()
-        .find(|t| t["name"] == tool)
-        .ok_or_else(|| format!("There is no tool named {tool}."))?;
+    let spec = spec(tool)?;
     s.agents.check(&spec)?;
+    perform(s, &spec, args, client, tx)
+}
+
+fn spec(tool: &str) -> Reply {
+    let spec = all_tools().into_iter().find(|t| t["name"] == tool);
+    spec.ok_or_else(|| format!("There is no tool named {tool}."))
+}
+
+/// Runs one tool for someone else than an agent, whom this Mac let in already.
+#[cfg(target_os = "macos")]
+pub(super) fn run(s: &mut Canvas, tool: &str, args: Json, who: &str, tx: &mut Tx) -> Reply {
+    perform(s, &spec(tool)?, args, Some(who), tx)
+}
+
+fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &mut Tx) -> Reply {
+    let tool = spec["name"].as_str().expect("tool name");
     let fields = spec["inputSchema"]["properties"]
         .as_object()
         .expect("tool fields");
@@ -550,7 +563,7 @@ fn open(s: &Canvas, table: &str, tx: &Tx) -> Result<(usize, usize), String> {
 }
 
 /// All cells of a table, also the empty ones.
-fn all(t: &Table) -> Rect {
+pub(super) fn all(t: &Table) -> Rect {
     Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1))
 }
 
@@ -575,7 +588,7 @@ fn within(t: &Table, range: &str) -> Result<Rect, String> {
     Ok(Rect::new(r.min, max))
 }
 
-fn exact(t: &Table, range: &str) -> Result<Rect, String> {
+pub(super) fn exact(t: &Table, range: &str) -> Result<Rect, String> {
     if let Some(r) = parse::address(range.trim()) {
         for corner in [r.start, r.end.unwrap_or(r.start)] {
             if corner.col.is_some_and(|a| a.at >= t.cols)
@@ -634,7 +647,7 @@ struct Read {
 }
 
 /// What was entered, as someone would type it again. Not even a split second gets lost.
-fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
+pub(super) fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
     let input = t.sheet.input(at);
     let text = editable(input, t.sheet.style(at).format);
     match [input, &text].map(|text| parse_literal(text).0) {
@@ -695,7 +708,7 @@ fn number(n: f64) -> Json {
     }
 }
 
-fn plain(value: &Value, format: Format) -> Json {
+pub(super) fn plain(value: &Value, format: Format) -> Json {
     match value {
         Value::Empty => Json::Null,
         Value::Bool(on) => json!(on),
@@ -1442,7 +1455,7 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
 }
 
 /// Ends what is one step to undo. `before` is what was selected when it began.
-fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
+pub(super) fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
     if s.agent_staging {
         return;
     }
@@ -1478,7 +1491,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
     }
     if project.tables.iter().any(|t| names::same(&t.name, name)) {
         return Err(format!(
-            "“{}” already has a table named {name:?}. Choose another name.",
+            "“{}” already has a table named “{name}”. Choose another name.",
             project.name
         ));
     }

@@ -40,6 +40,7 @@ mkdir "$icon"
 xcrun actool assets/Tables.icon --compile "$icon" --app-icon Tables --platform macosx \
   --minimum-deployment-target "$minimum" --output-partial-info-plist "$icon/info.plist" >&2
 cp "$icon/Assets.car" "$app/Contents/Resources/Assets.car"
+cp assets/Tables.sdef "$app/Contents/Resources/Tables.sdef"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,6 +57,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>$minimum</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleScriptEnabled</key><true/>
+  <key>OSAScriptingDefinition</key><string>Tables.sdef</string>
   <key>CFBundleDocumentTypes</key>
   <array><dict>
     <key>CFBundleTypeName</key><string>Tables Canvas</string>

@@ -2689,6 +2689,32 @@ fn a_long_chain_that_starts_at_a_pivot_table_is_no_circle() {
 }
 
 #[test]
+fn a_pivot_table_comes_back_when_its_source_stops_reading_it() {
+    let mut w = Window::open();
+    let orders = w.with_table("Orders", &ORDERS);
+    w.act("add-pivot");
+    let switch = w.with_table("Switch", &[["0", "=IF(A1=1,1,2)"]]);
+    w.rt.update(|s, _| {
+        let total = "=SUMIF(Switch::A1:A1,1,'Orders Pivot'::B5)+5";
+        s.project_mut().tables[orders]
+            .sheet
+            .enter(Pos::new(3, 1), total);
+    });
+    let mut shown = |input: &str| {
+        w.rt.update(|s, _| {
+            let p = s.project_mut();
+            p.tables[switch].sheet.enter(Pos::new(0, 0), input);
+            p.recalculate();
+        });
+        let results = &w.rt.state.project().results;
+        [0, 4].map(|row| results.display(orders + 1, Pos::new(row.min(1), row)))
+    };
+    let before = shown("0");
+    assert!(shown("1")[0].contains("its source reads it"));
+    assert_eq!(shown("0"), before);
+}
+
+#[test]
 fn a_pivot_table_from_the_clipboard_finds_its_columns_again() {
     let mut w = Window::open();
     let orders = w.with_table("Orders", &ORDERS);

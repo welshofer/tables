@@ -242,6 +242,206 @@ fn fx2_sumproduct_propagates_errors_opposite_blanks() {
 }
 
 #[test]
+fn edits_beside_reads_that_are_not_written_match_a_full_calculation() {
+    let moment = (1, 46_000.0);
+    for (cells, edit, at, value) in [
+        // The target goes on past the range that IF chooses.
+        (
+            &[
+                ("A1", "=LET(r,IF(TRUE,C1:C2),SUMIF(B1:B3,1,r))"),
+                ("B3", "0"),
+                ("C3", "=7"),
+            ][..],
+            ("B3", "1"),
+            "A1",
+            Value::Num(7.0),
+        ),
+        // Which formula is shown depends on a value.
+        (
+            &[
+                ("A1", "=FORMULATEXT(LET(flag,B1,IF(flag,C1:C2,D1:D2)))"),
+                ("B1", "=IF(TRUE,1,0)"),
+                ("C1", "=10"),
+                ("D1", "=20"),
+            ],
+            ("C1", "=11"),
+            "A1",
+            Value::text("=11"),
+        ),
+        // A whole column ends with the occupied area.
+        (
+            &[("A1", "1"), ("B1", "=INDEX(A:A,0)")],
+            ("C2", "1"),
+            "B2",
+            Value::Num(0.0),
+        ),
+        // One that is no longer there, or gives one value, leaves nothing behind.
+        (
+            &[("A1", "=SEQUENCE(1)")],
+            ("A1", "=ROW(A1)"),
+            "A1",
+            Value::Err(value::ErrorKind::Circular),
+        ),
+        (
+            &[
+                ("A1", "=LET(n,COUNTIF(B1:B2,\"\"),IF(n=C1,SEQUENCE(2),n))"),
+                ("C1", "2"),
+            ],
+            ("C1", "0"),
+            "A1",
+            Value::Num(2.0),
+        ),
+        // A new circle goes through cells that a result fills just as before.
+        (
+            &[("A1", "=C1:C2"), ("C1", "5"), ("C2", "0"), ("B9", "=A2")],
+            ("C2", "=B9"),
+            "A1",
+            Value::Err(value::ErrorKind::Circular),
+        ),
+        // Results that wait for blank cells take turns as when the canvas opens.
+        (
+            &[("B1", "=IF(A2=\"\",SEQUENCE(2),0)")],
+            ("A1", "=IF(B2=\"\",SEQUENCE(2),0)"),
+            "A1",
+            Value::Num(1.0),
+        ),
+        (
+            &[("B1", "=SEQUENCE(2,2)")],
+            ("A2", "=IF(C2=\"\",SEQUENCE(1,2),1)"),
+            "B1",
+            Value::Err(value::ErrorKind::Spill),
+        ),
+        (
+            &[("B1", "=SEQUENCE(2,2)"), ("D5", "=C2"), ("A3", "2")],
+            ("A2", "=IF(INDIRECT(\"D\"&5)=\"\",SEQUENCE(1,A3),1)"),
+            "B1",
+            Value::Num(1.0),
+        ),
+        // A result can make a whole column longer.
+        (
+            &[("A1", "1"), ("A2", "1"), ("C1", "=COUNTIF(A:A,\"\")")],
+            ("D1", "=SEQUENCE(50)"),
+            "C1",
+            Value::Num(48.0),
+        ),
+        // Two results that want the same cell always share it out in the same way.
+        (
+            &[("A2", "1"), ("B1", "=SEQUENCE(3)")],
+            ("A2", "=SEQUENCE(1,3)"),
+            "B1",
+            Value::Err(value::ErrorKind::Spill),
+        ),
+        // A target can reach the formula's own cell without being read there.
+        (
+            &[
+                ("A1", "1"),
+                ("A2", "2"),
+                ("C1", "2"),
+                ("C2", "=LET(n,LOOKUP(B1,A1:A2,C1),SEQUENCE(n))"),
+                ("B1", "0"),
+            ],
+            ("B1", "1"),
+            "C3",
+            Value::Num(2.0),
+        ),
+        // Formats can lead back to themselves where values don't.
+        (
+            &[
+                ("A1", "=C1:D1"),
+                ("D1", "=VLOOKUP(2,F1:G2,2,FALSE)"),
+                ("F1", "1"),
+                ("F2", "2"),
+                ("G1", "=MAX(B1,0)"),
+                ("G2", "50%"),
+            ],
+            ("G2", ""),
+            "B1",
+            Value::Num(0.0),
+        ),
+        // Formats come from cells that don't count, too.
+        (
+            &[
+                ("A1", "=SUMIFS(C1:C2,B1:B2,1)"),
+                ("B1", "0"),
+                ("B2", "1"),
+                ("C1", "=INDEX(D1,1)"),
+                ("C2", "1"),
+                ("D1", "50%"),
+            ],
+            ("C2", "2"),
+            "A1",
+            Value::Num(2.0),
+        ),
+    ] {
+        let mut s = sheet(cells);
+        let mut c = Calc::default();
+        c.again(&s, moment);
+        s.enter(pos(edit.0), edit.1);
+        c.changed(&s, &[pos(edit.0)], moment);
+        let mut full = Calc::default();
+        full.again(&s, moment);
+        assert_eq!(c.value(pos(at)), value, "{cells:?}");
+        assert_eq!(c.values(), full.values(), "{cells:?}");
+        assert_eq!(c.owner(pos("B2")), full.owner(pos("B2")), "{cells:?}");
+    }
+}
+
+#[test]
+fn formats_come_from_computed_lists_and_past_filled_blanks() {
+    let mut s = sheet(&[
+        ("A1", "Tea"),
+        ("A2", "Milk"),
+        ("B1", "$4.50"),
+        ("B2", "$3"),
+        ("B10", "$5"),
+        ("D1", "=VLOOKUP(\"Tea\",SORT(A1:B2),2,FALSE)"),
+        ("F1", "=B3:B12"),
+        ("G1", "=SUM(F1:F10)"),
+        ("H1", "=LET(price,B1,price*2)"),
+    ]);
+    let mut c = calc(&s);
+    for _ in 0..2 {
+        for (at, shown) in [("D1", "$4.50"), ("G1", "$5.00"), ("H1", "$9.00")] {
+            assert_eq!(c.display(&s, pos(at)), shown, "{at}");
+        }
+        s.enter(pos("K1"), "=IF(TRUE,1,2)");
+        c.changed(&s, &[pos("K1")], (1, 46_000.0));
+    }
+}
+
+#[test]
+fn blank_cells_are_counted_without_visiting_all_of_them() {
+    let s = sheet(&[
+        ("A5", "x"),
+        ("B7", "=A1&\"\""),
+        ("C1", "=COUNTIF(A4:ZY90000,\"\")"),
+        ("C2", "=COUNTIFS(A4:A90000,\"\",B4:B90000,\"<>y\")"),
+        ("C3", "=SUMIF(A4:A90000,\"\",B4)"),
+        ("D9", "3"),
+        ("D2", "=SUMIFS(D4:D90000,A4:A90000,\"\")"),
+    ]);
+    let c = calc(&s);
+    let area = f64::from(701 * 89_997);
+    assert_eq!(c.value(pos("C1")), Value::Num(area - 2.0));
+    assert_eq!(c.value(pos("C2")), Value::Num(89_996.0));
+    assert_eq!(c.value(pos("C3")), Value::Num(0.0));
+    assert_eq!(c.value(pos("D2")), Value::Num(3.0));
+}
+
+#[test]
+fn looking_for_a_format_uses_up_no_random_numbers() {
+    let hidden = "=SUM(LET(r,IF(FALSE,INDIRECT(\"C\"&IF(B1,RANDBETWEEN(1,2),1)),C1:C2),r),RAND())";
+    let mut s = sheet(&[("A1", hidden), ("B1", "=1"), ("C1", "1"), ("C2", "2")]);
+    let mut c = calc(&s);
+    s.enter(pos("C2"), "3");
+    let moment = (1, 46_000.0);
+    c.changed(&s, &[pos("C2")], moment);
+    let mut full = Calc::default();
+    full.again(&s, moment);
+    assert_eq!(c.value(pos("A1")), full.value(pos("A1")));
+}
+
+#[test]
 fn fx20_generated_criteria_wait_for_their_unwritten_targets() {
     let mut s = sheet(&[
         ("A1", "=SUMIF(SEQUENCE(2),\">0\",B1)"),

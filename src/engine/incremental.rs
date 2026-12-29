@@ -11,21 +11,23 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut Vec<Rect>) {
+/// What conditional totals and LOOKUP read past the ranges written in them. True if a range can't
+/// be told from what is written.
+pub(crate) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut Vec<Rect>) -> bool {
     match expr {
-        Expr::Apply(callee, args) => {
-            targets(callee, names, reads);
-            args.iter().for_each(|arg| targets(arg, names, reads));
-        }
+        Expr::Apply(callee, args) => std::iter::once(&**callee)
+            .chain(args)
+            .fold(false, |unknown, arg| targets(arg, names, reads) | unknown),
         Expr::Call(name, args) if name == "LET" => {
-            if let Some((result, pairs)) = args.split_last() {
-                let mut names = names.clone();
-                for pair in pairs.chunks_exact(2) {
-                    targets(&pair[1], &names, reads);
-                    bind(&pair[0], &pair[1], &mut names);
-                }
-                targets(result, &names, reads);
+            let Some((result, pairs)) = args.split_last() else {
+                return false;
+            };
+            let (mut names, mut unknown) = (names.clone(), false);
+            for pair in pairs.chunks_exact(2) {
+                unknown |= targets(&pair[1], &names, reads);
+                bind(&pair[0], &pair[1], &mut names);
             }
+            targets(result, &names, reads) | unknown
         }
         Expr::Call(name, args) => {
             let pair = match &**name {
@@ -56,14 +58,16 @@ pub(crate) fn targets(expr: &Expr, names: &BTreeMap<String, Rect>, reads: &mut V
                     ),
                 ));
             }
-            args.iter().for_each(|arg| targets(arg, names, reads));
+            let unknown = pair.is_some_and(|(_, target)| {
+                args.get(target)
+                    .is_some_and(|e| !matches!(e, Expr::Missing) && range(e, names).is_none())
+            });
+            args.iter()
+                .fold(unknown, |unknown, arg| targets(arg, names, reads) | unknown)
         }
         Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => targets(a, names, reads),
-        Expr::Binary(_, a, b) => {
-            targets(a, names, reads);
-            targets(b, names, reads);
-        }
-        _ => {}
+        Expr::Binary(_, a, b) => targets(a, names, reads) | targets(b, names, reads),
+        _ => false,
     }
 }
 
@@ -137,6 +141,19 @@ impl Dependencies {
         }
     }
 
+    /// The formulas that read any cell of a range.
+    pub(super) fn readers_in(&self, range: Rect) -> impl Iterator<Item = Pos> + '_ {
+        let first = MAX_ROWS.next_power_of_two();
+        let [top, bottom] = [range.min.row, range.max.row].map(|row| row + first);
+        (range.min.col..=range.max.col)
+            .flat_map(move |col| (0..=first.ilog2()).map(move |level| (col, level)))
+            .flat_map(move |(col, level)| {
+                self.intervals
+                    .range((col, top >> level)..=(col, bottom >> level))
+                    .flat_map(|(_, readers)| readers.iter().copied())
+            })
+    }
+
     pub(super) fn readers(&self, at: Pos) -> impl Iterator<Item = Pos> + '_ {
         let mut node = at.row + MAX_ROWS.next_power_of_two();
         let nodes = std::iter::from_fn(move || {
@@ -166,26 +183,26 @@ impl Calc {
         self.changed(sheet, changed, (self.seed.get(), now));
     }
 
+    /// Adds or removes what a formula reads and which kind it is.
+    pub(super) fn know(&mut self, at: Pos, formula: &Formula, add: bool) {
+        self.dependencies.edit(at, formula, add);
+        for (count, is) in self.kinds.iter_mut().zip(formula.kinds) {
+            *count = if add {
+                *count + usize::from(is)
+            } else {
+                *count - usize::from(is)
+            };
+        }
+    }
+
     pub(crate) fn changed(&mut self, sheet: &Sheet, changed: &[Pos], moment: (u64, f64)) {
         self.began = moment;
         self.last_summary.set(None);
-        if self.spilling
-            || changed.iter().any(|p| {
-                sheet.cell(*p).is_some_and(|c| {
-                    c.is_formula()
-                        && super::spill::possible(
-                            &crate::engine::parse::parse(&c.input[1..])
-                                .unwrap_or_else(crate::engine::parse::Expr::Err),
-                        )
-                })
-            })
-        {
-            self.work(sheet, moment.1);
-            return;
-        }
+        let mut touched: BTreeSet<Pos> = changed.iter().copied().collect();
         for &at in changed {
+            touched.extend(self.give_way(at));
             if let Some(old) = self.formulas.remove(&at) {
-                self.dependencies.edit(at, &old, false);
+                self.know(at, &old, false);
             }
             if let Some(cell) = sheet.cell(at).filter(|c| c.is_formula()) {
                 let formula = self
@@ -193,35 +210,44 @@ impl Calc {
                     .entry(cell.input.clone())
                     .or_insert_with(|| Rc::new(Formula::new(&cell.input, &self.references.bands)))
                     .clone();
-                self.dependencies.edit(at, &formula, true);
+                self.know(at, &formula, true);
                 self.formulas.insert(at, formula);
             }
         }
-        let mut dirty: BTreeSet<Pos> = changed
-            .iter()
-            .copied()
-            .chain(self.dependencies.volatile.iter().copied())
-            .collect();
-        let mut pending: Vec<_> = dirty.iter().copied().collect();
-        while let Some(at) = pending.pop() {
-            for reader in self.dependencies.readers(at) {
-                if dirty.insert(reader) {
-                    pending.push(reader);
-                }
-            }
+        // The rules differ with and without formulas that could fill cells, and whole columns end
+        // with the occupied area.
+        let [fillers, open] = self.kinds;
+        if self.spilling != (fillers > 0)
+            || self.unsettled()
+            || open > 0 && self.occupied != self.used(sheet)
+        {
+            self.work(sheet, moment.1);
+            return;
         }
-        for &at in &dirty {
+        touched.extend(self.fills.take_changed());
+        let formulas = std::mem::take(&mut self.formulas);
+        let dirty = self.dependents(&formulas, touched);
+        for &at in changed.iter().chain(dirty.keys()) {
             self.forget(at);
             self.references.reads.remove(&at);
             if let Some(computed) = sheet.cell(at).and_then(Self::literal) {
                 self.values.insert(at, computed);
             }
         }
-        let formulas = dirty
-            .into_iter()
-            .filter_map(|at| self.formulas.get(&at).map(|f| (at, f.clone())))
-            .collect();
-        self.evaluate(sheet, moment.1, &formulas);
+        if self.spilling {
+            #[cfg(test)]
+            {
+                self.evaluated = 0;
+            }
+            self.fill_from(sheet, moment.1, &formulas, dirty);
+        } else {
+            self.evaluate(sheet, moment.1, &dirty);
+        }
+        self.formulas = formulas;
+        if self.unsettled() || open > 0 && self.occupied != self.used(sheet) {
+            self.work(sheet, moment.1);
+            return;
+        }
         if self.parsed.len() > self.formulas.len() + 1_024 {
             self.parsed
                 .retain(|_, formula| Rc::strong_count(formula) > 1);

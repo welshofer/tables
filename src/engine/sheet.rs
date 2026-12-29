@@ -926,7 +926,7 @@ pub struct Calc {
     values: Values,
     links: BTreeMap<Pos, Rc<str>>,
     last_summary: StdCell<Option<(Rect, Summary)>>,
-    parsed: HashMap<Rc<str>, Rc<Formula>>,
+    parsed: Parsed,
     seed: StdCell<u64>,
     /// The seed and the moment of the last run.
     began: (u64, f64),
@@ -937,18 +937,27 @@ pub struct Calc {
     formulas: BTreeMap<Pos, Rc<Formula>>,
     dependencies: incremental::Dependencies,
     fills: spill::Fills,
+    /// Whether some formula could fill other cells. Then what a formula reads is found out while
+    /// it is calculated.
     spilling: bool,
+    /// How many could, and how many read whole columns or rows, which end with the occupied area.
+    kinds: [usize; 2],
+    occupied: (u32, u32),
     #[cfg(test)]
     pub(crate) evaluated: usize,
 }
 
-#[derive(Clone)]
-struct Formula {
-    expr: Expr,
+pub(crate) struct Formula {
+    pub(super) expr: Expr,
     reads: Option<Vec<Rect>>,
     watches: Vec<Rect>,
     volatile: bool,
+    /// Whether it could fill other cells, and whether it reads whole columns or rows.
+    kinds: [bool; 2],
 }
+
+/// Formulas by what is typed.
+pub(crate) type Parsed = HashMap<Rc<str>, Rc<Formula>>;
 
 /// Makes numbers that follow each other have nothing in common.
 fn scattered(n: u64) -> u64 {
@@ -964,7 +973,7 @@ impl Formula {
         let mut reads = Vec::new();
         expr.each_ref(&mut |r| reads.push(r.rect()));
         let mut targets = Vec::new();
-        incremental::targets(&expr, &BTreeMap::new(), &mut targets);
+        let unknown = incremental::targets(&expr, &BTreeMap::new(), &mut targets);
         for mut target in targets {
             if let Some(band) = bands.iter().find(|band| band.contains(target.min)) {
                 target.max.col = target.max.col.min(band.max.col);
@@ -981,16 +990,17 @@ impl Formula {
             })
             .collect();
         watches.extend(reads.iter().copied());
-        let dynamic = super::reference_ranges::dynamic(&expr);
+        let dynamic = unknown || super::reference_ranges::dynamic(&expr);
         let reads = (!dynamic).then_some(reads);
-        // Conditional totals and LOOKUP can read past the written target or depend on used bounds.
+        // Subtotals depend on which rows are hidden, too.
         let volatile = dynamic || tokens.array_windows().any(|[a, b]| {
-            matches!(&a.tok, parse::Tok::Name(n) if matches!(&**n, "RAND" | "RANDBETWEEN" | "NOW" | "TODAY"
-                | "SUMIF" | "SUMIFS" | "AVERAGEIF" | "AVERAGEIFS" | "MINIFS" | "MAXIFS"
-                | "LOOKUP" | "COUNTIF" | "COUNTIFS" | "SUBTOTAL" | "AGGREGATE"))
+            matches!(&a.tok, parse::Tok::Name(n) if matches!(&**n, "RAND" | "RANDBETWEEN" | "NOW"
+                | "TODAY" | "SUBTOTAL" | "AGGREGATE"))
                 && b.tok == parse::Tok::Open
         });
+        let whole = |r: &Rect| r.rows() >= MAX_ROWS || r.cols() >= MAX_COLS;
         Self {
+            kinds: [spill::possible(&expr), watches.iter().any(whole)],
             expr,
             reads,
             watches,
@@ -1116,18 +1126,15 @@ impl Calc {
             }
         }
         self.parsed = parsed;
-        self.spilling = formulas.values().any(|f| spill::possible(&f.expr));
-        if self.spilling {
-            for f in formulas.values_mut() {
-                Rc::make_mut(f).reads = None;
-            }
-        }
         self.dependencies = incremental::Dependencies::default();
+        self.kinds = [0; 2];
         for (&at, formula) in &formulas {
-            self.dependencies.edit(at, formula, true);
+            self.know(at, formula, true);
         }
+        self.spilling = self.kinds[0] > 0;
         self.evaluate(sheet, now, &formulas);
         self.formulas = formulas;
+        self.occupied = self.used(sheet);
     }
 
     fn literal(cell: &Cell) -> Option<Computed> {
@@ -1150,11 +1157,12 @@ impl Calc {
             self.evaluated = 0;
         }
         if self.spilling {
-            self.fill_all(sheet, now, formulas);
+            self.fill_from(sheet, now, formulas, formulas.clone());
             return;
         }
         if formulas.values().all(|f| f.reads.is_some()) {
-            for (p, circular) in cycles::order(formulas, &self.references.reads, sheet.used()) {
+            let ordered = cycles::order(formulas, &self.references.reads, sheet.used(), false);
+            for (p, circular) in ordered {
                 if circular {
                     self.finish(p, Value::Err(ErrorKind::Circular), Format::Auto, sheet);
                 } else {
@@ -1171,6 +1179,7 @@ impl Calc {
         formula
             .reads
             .as_deref()
+            .filter(|_| !self.spilling)
             .unwrap_or_else(|| self.references.reads.get(&p).map_or(&[], |r| &r[..]))
     }
 
@@ -1181,9 +1190,12 @@ impl Calc {
         formulas: &BTreeMap<Pos, Rc<Formula>>,
     ) -> BTreeMap<Pos, Rc<Formula>> {
         let mut waiting = BTreeMap::new();
-        for (members, circular) in
-            cycles::components(formulas, &self.references.reads, sheet.used())
-        {
+        for (members, circular) in cycles::components(
+            formulas,
+            &self.references.reads,
+            sheet.used(),
+            self.spilling,
+        ) {
             let blocked = !waiting.is_empty()
                 && members.iter().any(|p| {
                     self.reads(*p, &formulas[p])
@@ -1201,7 +1213,8 @@ impl Calc {
                 }
                 // Errors can expose further reads, so a circle is provisional until all are known.
                 let mut pending = false;
-                for &p in members.iter().filter(|p| formulas[*p].reads.is_none()) {
+                let traced = |p: &&Pos| self.spilling || formulas[*p].reads.is_none();
+                for p in members.iter().filter(traced).copied().collect::<Vec<_>>() {
                     let trace = Trace::new();
                     self.compute(p, &formulas[&p], sheet, now, Some(&trace));
                     pending |= trace.pending.get() > 0;
@@ -1215,7 +1228,7 @@ impl Calc {
             }
             let p = members[0];
             let formula = &formulas[&p];
-            let trace = formula.reads.is_none().then(Trace::new);
+            let trace = (self.spilling || formula.reads.is_none()).then(Trace::new);
             let (computed, link, grid) = self.compute(p, formula, sheet, now, trace.as_ref());
             if let Some(trace) = trace {
                 let pending = trace.pending.get() > 0;
@@ -1254,6 +1267,7 @@ impl Calc {
         let link = RefCell::new(None);
         let env = Env {
             values: &self.values,
+            scratch: None,
             sheet,
             references: &self.references,
             trace,
@@ -1264,6 +1278,8 @@ impl Calc {
             names: None,
             link: &link,
             pivots: &self.pivots,
+            formulas: Some(&self.parsed),
+            guesses: None,
         };
         self.seed.set(scattered(self.began.0 ^ self.place(p)));
         #[cfg(test)]

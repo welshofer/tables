@@ -1,7 +1,7 @@
 //! The spreadsheet functions, and the names and signatures autocomplete shows.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::calendar;
 use super::date;
@@ -670,8 +670,57 @@ impl Args<'_, '_> {
         if out.is_empty() { Err(BAD) } else { Ok(out) }
     }
 
-    /// The offsets matching every `range, criterion` pair from argument `from` on.
-    fn matching(&self, from: usize) -> Res<Vec<(u32, u32)>> {
+    /// How many offsets match every `range, criterion` pair. There can be millions of blank ones.
+    fn count_matching(&self) -> Res<f64> {
+        let shape = self.range(0)?;
+        let hits = self.matching(0, None)?;
+        let blank = (1..self.len()).step_by(2).try_fold(true, |all, i| {
+            let criterion = Criterion::new(&self.val(i)?);
+            Ok(all && criterion.matches(&Value::Empty))
+        })?;
+        if !blank {
+            return Ok(hits.len() as f64);
+        }
+        // Whole columns and rows end with the last one in use.
+        let open = shape.rows() >= MAX_ROWS || shape.cols() >= MAX_COLS;
+        let all = if open {
+            self.env.clip(shape)
+        } else {
+            Some(shape)
+        };
+        let all = all.map_or(0.0, |r| f64::from(r.cols()) * f64::from(r.rows()));
+        Ok(all - self.obstacles(None)?.len() as f64 + hits.len() as f64)
+    }
+
+    /// Offsets where something is in the way of criteria that blank cells meet, or which `target`
+    /// has something at.
+    fn obstacles(&self, target: Option<Rect>) -> Res<Vec<(u32, u32)>> {
+        let offset = |r: Rect, p: Pos| (p.col - r.min.col, p.row - r.min.row);
+        let mut out = Vec::new();
+        match target {
+            Some(target) => {
+                out.extend(
+                    self.env
+                        .occupied(target)
+                        .into_iter()
+                        .map(|p| offset(target, p)),
+                );
+            }
+            None => {
+                for i in (0..self.len()).step_by(2) {
+                    let r = self.range(i)?;
+                    out.extend(self.env.occupied(r).into_iter().map(|p| offset(r, p)));
+                }
+                out.sort_unstable();
+                out.dedup();
+            }
+        }
+        Ok(out)
+    }
+
+    /// The offsets matching every `range, criterion` pair from argument `from` on. If blank cells
+    /// match, only those that can matter: where `target` has something, or one of the ranges.
+    fn matching(&self, from: usize, target: Option<Rect>) -> Res<Vec<(u32, u32)>> {
         if self.len() <= from || !(self.len() - from).is_multiple_of(2) {
             return Err(BAD);
         }
@@ -706,10 +755,18 @@ impl Args<'_, '_> {
                     .map(|(p, _)| offset(*r, p))
                     .collect()
             }
-            None => self
-                .env
-                .clip(shape)
-                .map_or_else(Vec::new, |r| r.iter().map(|p| offset(shape, p)).collect()),
+            None => {
+                let far = |r: Rect| {
+                    Rect::new(
+                        r.min,
+                        Pos::new(
+                            (r.min.col + shape.cols() - 1).min(MAX_COLS.max(self.env.used.0) - 1),
+                            (r.min.row + shape.rows() - 1).min(MAX_ROWS - 1),
+                        ),
+                    )
+                };
+                self.last_from(from).obstacles(target.map(far))?
+            }
         };
         self.env.control(|| {
             Ok(hits
@@ -729,11 +786,11 @@ impl Args<'_, '_> {
             return Err(BAD);
         }
         let target = self.range(if self.len() == 3 { 2 } else { 0 })?;
-        let hits = self.first(2).matching(0)?;
+        let hits = self.first(2).matching(0, Some(target))?;
         let format = hits
             .iter()
             .filter_map(|&(col, row)| self.env.offset_pos(target, col, row))
-            .filter_map(|p| self.env.values.get(&p))
+            .filter_map(|p| self.env.cell(p))
             .filter(|c| matches!(c.value, Value::Num(_)))
             .take(8)
             .map(|c| c.format)
@@ -757,7 +814,7 @@ impl Args<'_, '_> {
         if (target.cols(), target.rows()) != (shape.cols(), shape.rows()) {
             return Err(BAD);
         }
-        self.nums_at(target, self.matching(from)?)
+        self.nums_at(target, self.matching(from, Some(target))?)
     }
 
     fn nums_at(&self, target: Rect, hits: Vec<(u32, u32)>) -> Res<Vec<f64>> {
@@ -1300,7 +1357,7 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
         let rect = if ranges && matches!(arg, Arg::Grid(_)) {
             let g = env.grid(&arg)?;
             let r = Rect::new(Pos::new(left, 0), Pos::new(left + g.cols - 1, g.rows() - 1));
-            let values = values.get_or_insert_with(|| env.values.clone());
+            let values = values.get_or_insert_with(BTreeMap::new);
             values.extend(
                 g.cells
                     .iter()
@@ -1317,7 +1374,7 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
         cached[i] = Expr::Cached(arg, rect);
     }
     let env = Env {
-        values: values.as_ref().unwrap_or(env.values),
+        scratch: values.as_ref().or(env.scratch),
         used,
         ..env.clone()
     };
@@ -1475,8 +1532,8 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
 
         // Conditional totals
-        "COUNTIF" if a.len() == 2 => count(a.matching(0)?.len()),
-        "COUNTIFS" => count(a.matching(0)?.len()),
+        "COUNTIF" if a.len() == 2 => num(a.count_matching()?),
+        "COUNTIFS" => num(a.count_matching()?),
         "SUMIF" | "AVERAGEIF" if matches!(a.len(), 2 | 3) => {
             if env.trace.is_some() {
                 return a.conditional_result(name).map(|c| c.value);
@@ -1486,7 +1543,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 env,
                 args: &args[..2],
             }
-            .matching(0)?;
+            .matching(0, Some(target))?;
             let ns = a.nums_at(target, hits)?;
             num(if name == "SUMIF" {
                 ns.iter().sum()

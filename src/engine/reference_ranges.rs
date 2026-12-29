@@ -16,6 +16,8 @@ pub(crate) struct Trace {
     reading: Cell<bool>,
     pub(super) pending: Cell<u64>,
     reads: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
+    /// Those of them with several cells.
+    areas: RefCell<Vec<Rect>>,
     certain: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
     ranges: RefCell<BTreeMap<usize, Res<Rect>>>,
     addresses: RefCell<BTreeSet<(super::Pos, super::Pos)>>,
@@ -33,8 +35,46 @@ impl Trace {
         if !self.reading.get() {
             return false;
         }
-        self.reads.borrow_mut().insert((r.min, r.max));
+        if self.reads.borrow_mut().insert((r.min, r.max)) && !r.is_single() {
+            self.areas.borrow_mut().push(r);
+        }
         true
+    }
+
+    /// Whether the value needs this cell, as far as is known by now.
+    pub(super) fn has_read(&self, p: super::Pos) -> bool {
+        self.reads.borrow().contains(&(p, p)) || self.areas.borrow().iter().any(|r| r.contains(p))
+    }
+
+    /// Cells of part of a column that a result fills and the value needs, the first `most` that
+    /// are `full` of each range that was read.
+    pub(super) fn filled(
+        &self,
+        owners: &BTreeMap<super::Pos, super::Pos>,
+        [top, bottom]: [super::Pos; 2],
+        most: usize,
+        full: impl Fn(&super::Pos) -> bool,
+    ) -> Vec<super::Pos> {
+        if owners.is_empty() {
+            return Vec::new();
+        }
+        let (reads, areas) = (self.reads.borrow(), self.areas.borrow());
+        let ends = (top, top)..=(bottom, super::Pos::new(u32::MAX, u32::MAX));
+        let single = reads
+            .range(ends)
+            .filter(|(min, max)| min == max && owners.contains_key(min) && full(min))
+            .map(|(p, _)| *p);
+        let parts = areas
+            .iter()
+            .filter(|r| (r.min.col..=r.max.col).contains(&top.col))
+            .map(|r| [r.min.row.max(top.row), r.max.row.min(bottom.row)])
+            .filter(|[first, last]| first <= last)
+            .map(|rows| rows.map(|row| super::Pos::new(top.col, row)))
+            .flat_map(|[first, last]| {
+                let cells = owners.range(first..=last).map(|(p, _)| *p);
+                cells.filter(&full).take(most)
+            });
+        single.take(most).chain(parts).collect()
     }
 
     pub(super) fn wait(&self) {
@@ -85,6 +125,10 @@ impl Trace {
             && let Some(r) = self.ranges.borrow().get(&key).copied()
         {
             return r;
+        }
+        // A format must not depend on what happens to be calculated already.
+        if !self.reading.get() && !args.iter().all(|a| env.fixed(a)) {
+            return Err(ErrorKind::Value);
         }
         let r = super::indirect::range(env, args);
         if self.pending.get() > 0 {

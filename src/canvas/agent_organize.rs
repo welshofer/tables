@@ -8,7 +8,7 @@ pub(super) fn tools() -> Vec<Json> {
     vec![
         mcp::tool(
             "sort_table",
-            "Sort complete visible data rows by several columns, first key first. Headers, footers and hidden rows stay. Empty by clears the saved sort without restoring an earlier order. One undo step.",
+            "Sort complete visible data rows by several columns, first key first. Headers, footers, a closing row of totals and hidden rows stay in place by themselves. Empty by clears the saved sort without restoring an earlier order. One undo step.",
             false,
             &["table", "by"],
             json!({
@@ -21,7 +21,7 @@ pub(super) fn tools() -> Vec<Json> {
         ),
         mcp::tool(
             "filter_table",
-            "Replace the table’s filters; all tests must pass. Use displayed values or the app’s text, number and date rules. Empty filters clears them; manual hides stay. Cell addresses and inputs do not change. One undo step.",
+            "Replace the table’s filters; all tests must pass. Use displayed values or the app’s text, number and date rules. Empty filters clears them; manual hides stay, and a footer is always shown. Cell addresses and inputs do not change. One undo step.",
             false,
             &["table", "filters"],
             json!({

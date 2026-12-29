@@ -650,7 +650,7 @@ impl Canvas {
             "fraction" => "pattern:# ?/?",
             id => id,
         };
-        if self.wording.is_none() && !self.finish_command(tx) {
+        if !self.typing_words() && !self.finish_command(tx) {
             return;
         }
         let p = self.project();

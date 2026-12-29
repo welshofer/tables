@@ -153,6 +153,12 @@ impl Canvas {
         tx.instant();
     }
 
+    /// Whether someone types in a text box or shape itself, and not in a field of the inspector.
+    pub(in crate::canvas) fn typing_words(&self) -> bool {
+        let draft = self.wording.as_ref();
+        draft.is_some_and(|draft| draft.part == Part::Words)
+    }
+
     /// Keeps what was typed.
     pub(in crate::canvas) fn end_text(&mut self, tx: &mut Tx) -> bool {
         let Some(draft) = self.wording.take() else {
@@ -331,7 +337,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         || s.project()
             .mixed
             .contains(&crate::canvas::layers::Layer::Chart(chart.id));
-    let draft = s.wording.as_ref().filter(|draft| draft.chart == chart.id);
+    let draft = s.wording.as_ref();
+    let draft = draft.filter(|draft| draft.chart == chart.id && draft.part == Part::Words);
     let (style, [w, mut h]) = (&chart.style, chart.size);
     let ink = style
         .color
@@ -518,9 +525,9 @@ pub(in crate::canvas) fn controls(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(10.0)
-        .child(match s.wording {
-            Some(_) => button(t, "words-done", "Done", t.accent).on_press(Canvas::done_typing),
-            None => button(t, "words-edit", "Edit Text", t.accent).on_press(Canvas::edit_text),
+        .child(match s.typing_words() {
+            true => button(t, "words-done", "Done", t.accent).on_press(Canvas::done_typing),
+            false => button(t, "words-edit", "Edit Text", t.accent).on_press(Canvas::edit_text),
         })
         .child(
             row()

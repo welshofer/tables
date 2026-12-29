@@ -119,6 +119,7 @@ impl Canvas {
             || self.panning
             || !self.drag_origins.is_empty()
             || self.project().chart.is_none()
+            || !self.project().mixed.is_empty()
             || self.refuse_locked(self.project().locked_selection(), tx)
     }
 
@@ -268,10 +269,11 @@ fn field(s: &Canvas, t: &Theme, chart: &Chart, part: Part, name: &str, empty: &'
     }
 }
 
-/// How large the selected object is, and where.
+/// How large the selected object is, and where. Not for several, as only one of them would change.
 pub(in crate::canvas) fn arrange(s: &Canvas, t: &Theme) -> Option<El> {
     let p = s.project();
-    let chart = &p.charts[p.chart?];
+    let chart = p.chart.filter(|_| p.mixed.is_empty());
+    let chart = &p.charts[chart?];
     let pair = |parts: [(Part, &'static str); 2]| {
         let cell = |(part, name): (Part, &'static str)| {
             let label = text(name).font(font(11.5, 450.0)).color(t.muted);

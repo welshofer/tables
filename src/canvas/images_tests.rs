@@ -912,6 +912,69 @@ fn closing_the_inspector_ends_typing_in_the_fields_of_an_image() {
 }
 
 #[test]
+fn a_number_typed_for_an_object_stays_in_its_field() {
+    for command in ["add-chart", "shape-rectangle", "add-text"] {
+        let mut w = Window::open();
+        w.run(command);
+        w.keys("Words");
+        w.press(Key::Escape);
+        w.rt.frame(FRAME);
+        let i = w.rt.state.project().charts.len() - 1;
+        w.rt.update(|s, tx| {
+            s.select_chart(i, tx);
+            s.inspector = true;
+        });
+        w.rt.frame(FRAME);
+        w.rt.click("inspector-arrange-tab");
+        w.rt.click("object-width");
+        w.rt.frame(FRAME);
+        w.keys("500");
+        w.rt.frame(FRAME);
+        // The object goes on showing its own words, and a style is nothing for a number.
+        assert!(w.rt.find("words").is_none(), "{command}");
+        let at = w.rt.state.project().active;
+        let cell = |w: &Window| w.rt.state.project().tables[at.0].sheet.style(at.1);
+        let before = cell(&w);
+        w.shortcut('b');
+        assert!(cell(&w) == before && !chart(&w, i).style.bold, "{command}");
+        // Without the inspector the keys are about the object again.
+        w.run("inspector");
+        w.rt.frame(FRAME);
+        assert!(
+            !w.rt.state.inspector && !w.rt.state.is_typing(),
+            "{command}"
+        );
+        assert_eq!(chart(&w, i).size[0], 500.0);
+        w.press(Key::Backspace);
+        assert_eq!(w.rt.state.project().charts.len(), i, "{command}");
+    }
+}
+
+#[test]
+fn several_objects_have_no_fields_for_one_of_them() {
+    let mut w = Window::open();
+    w.run("shape-rectangle");
+    let i = w.rt.state.project().charts.len() - 1;
+    w.rt.update(|s, _| s.inspector = true);
+    w.rt.frame(FRAME);
+    w.rt.click("inspector-arrange-tab");
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("object-x").is_some());
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let ids = (p.tables[0].id, p.charts[i].id);
+        p.mixed = vec![layers::Layer::Table(ids.0), layers::Layer::Chart(ids.1)];
+    });
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().object_selection().len(), 2);
+    assert!(w.rt.find("object-x").is_none() && w.rt.find("mixed-inspector").is_some());
+    let before = chart(&w, i).position.get();
+    w.rt.update(|s, tx| s.edit_object_part(charts::words::Part::Place(0), tx));
+    assert!(!w.rt.state.is_typing());
+    assert_eq!(chart(&w, i).position.get(), before);
+}
+
+#[test]
 fn a_replacement_takes_the_place_and_the_look_of_the_old_image() {
     let file = Workspace::new();
     let mut w = with_image(&file, "Old.png", &quarters(200, 100));

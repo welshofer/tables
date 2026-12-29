@@ -60,11 +60,7 @@ impl Canvas {
             return;
         }
         if tx.focus_within("inspector-content") {
-            if self
-                .wording
-                .as_ref()
-                .is_some_and(|d| d.part != super::charts::words::Part::Words)
-            {
+            if self.wording.is_some() && !self.typing_words() {
                 self.done_typing(tx);
             }
             tx.blur();

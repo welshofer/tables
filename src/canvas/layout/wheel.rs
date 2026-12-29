@@ -66,7 +66,7 @@ impl Canvas {
             }
             return true;
         }
-        if self.wording.is_some()
+        if self.typing_words()
             && ev.dy.abs() >= ev.dx.abs()
             && let Some(i) = self.project().chart
             && self.project().charts[i].shape.is_some()

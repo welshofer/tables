@@ -1074,7 +1074,8 @@ impl Canvas {
         if (self.menus.other_text && self.scripts.editor.is_none()
             || self.is_typing() && self.editing.is_none())
             && !while_typing(id)
-            && !(self.wording.is_some() && (styles(id) || super::layers::named(id)))
+            && !(self.typing_words() && styles(id))
+            && !(self.wording.is_some() && super::layers::named(id))
             && !(id == "add-table"
                 && matches!(
                     self.renaming,
@@ -1363,7 +1364,7 @@ impl Canvas {
                 | "show-formulas"
                 | "settings"
                 | "quick"
-        ) || (self.wording.is_some() && styles(id))
+        ) || (self.typing_words() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
         if !looking && !id.starts_with("zoom-") {

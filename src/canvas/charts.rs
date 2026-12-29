@@ -1149,7 +1149,7 @@ pub(super) fn button(t: &Theme, key: &'static str, label: &'static str, ink: Col
 pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     if p.words().is_some() {
-        let hint = match s.wording {
+        let hint = match s.typing_words() {
             _ if p.locked_selection() => super::locks::LOCKED,
             _ if p.charts[p.chart.unwrap()]
                 .shape
@@ -1157,8 +1157,8 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
             {
                 "Drag inside to move or drag an edge to resize"
             }
-            Some(_) => "Press Esc when you are done",
-            None => "Double-click the text or press Return to edit it",
+            true => "Press Esc when you are done",
+            false => "Double-click the text or press Return to edit it",
         };
         let hint = text(hint).font(font(13.0, 450.0)).color(t.muted);
         let bar = row().w_full().h(36.0).px(14.0).items_center().gap(12.0);

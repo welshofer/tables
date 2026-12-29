@@ -1981,7 +1981,7 @@ fn excel_sheet_names_and_formula_tokens_follow_excel_rules() {
         =LET(rate;2;LET(rate;rate+1;rate*B2))\t_xlfn.LET(_xlpm.rate,2,_xlfn.LET(_xlpm.rate,_xlpm.rate+1,_xlpm.rate*B2))\n\
         =SUM(Revenue::B:B)\tSUM('Revenue'!B1:B6)\n\
         =SUM('Bob''s Q1'::B2)\tSUM('Bob''s Q1'!B2)\n\
-        =IFS(TRUE,1)+SWITCH(1,1,2)+XLOOKUP(A1,A2:A3,B2:B3)+LEN(TEXTJOIN(\"-\",TRUE,CONCAT(A1,B1)))\t_xlfn.IFS(TRUE,1)+_xlfn.SWITCH(1,1,2)+_xlfn.XLOOKUP(A1,A2:A3,B2:B3)+LEN(_xlfn.TEXTJOIN(\"-\",TRUE,_xlfn.CONCAT(A1,B1)))\n        =ROUND(2.6)\tROUND(2.6,0)\n=ROUNDUP(2.6)\tROUNDUP(2.6,0)\n=ROUNDDOWN(2.6)\tROUNDDOWN(2.6,0)\n=CEILING(2.6)\tCEILING(2.6,1)\n=FLOOR(2.6)\tFLOOR(2.6,1)\n=CONCATENATE(A2:A3)\t_xlfn.CONCAT(A2:A3)\n=SUM($B:$B)\tSUM($B$1:$B$6)\n=A2:A3+1\tA2:A3+1\n=INDEX(A1:B3,0,1)\tINDEX(A1:B3,0,1)\n=XMATCH(2,SEQUENCE(3))\t_xlfn.XMATCH(2,_xlfn.SEQUENCE(3))\n=TRUE()=FALSE()\tTRUE()=FALSE()";
+        =IFS(TRUE,1)+SWITCH(1,1,2)+XLOOKUP(A1,A2:A3,B2:B3)+LEN(TEXTJOIN(\"-\",TRUE,CONCAT(A1,B1)))\t_xlfn.IFS(TRUE,1)+_xlfn.SWITCH(1,1,2)+_xlfn.XLOOKUP(A1,A2:A3,B2:B3)+LEN(_xlfn.TEXTJOIN(\"-\",TRUE,_xlfn.CONCAT(A1,B1)))\n        =ROUND(2.6)\tROUND(2.6,0)\n=ROUNDUP(2.6)\tROUNDUP(2.6,0)\n=ROUNDDOWN(2.6)\tROUNDDOWN(2.6,0)\n=CEILING(2.6)\tCEILING(2.6,1)\n=FLOOR(2.6)\tFLOOR(2.6,1)\n=CONCATENATE(A2:A3)\t_xlfn.CONCAT(A2:A3)\n=SUM($B:$B)\tSUM($B$1:$B$6)\n=A2:A3+1\tA2:A3+1\n=SUM(INDEX(A1:B3,0,1))\tSUM(INDEX(A1:B3,0,1))\n=XMATCH(2,SEQUENCE(3))\t_xlfn.XMATCH(2,_xlfn.SEQUENCE(3))\n=TRUE()=FALSE()\tTRUE()=FALSE()";
     for line in cases.lines() {
         let (input, expected) = line.trim_start().split_once('\t').unwrap();
         let result = xlsx::formula(input, &p, 1, &sheets);
@@ -2138,6 +2138,19 @@ fn excel_results_that_fill_cells_stay_formulas_that_fill_them() {
             "6",
         ),
         ("=INDEX(C1:D2,0,2)", "INDEX(C1:D2,0,2)", "B2:B3", "20"),
+        // Signs only matter where two texts differ.
+        (
+            "=SORT(C1:C2&\"+\"&D1:D2)",
+            "_xlfn._xlws.SORT(C1:C2&amp;&quot;+&quot;&amp;D1:D2)",
+            "B2:B3",
+            "y+20",
+        ),
+        (
+            "=SORT(VSTACK(\"Newark\",\"New York\"))",
+            "_xlfn._xlws.SORT(_xlfn.VSTACK(&quot;Newark&quot;,&quot;New York&quot;))",
+            "B2:B3",
+            "Newark",
+        ),
         // One result of several cells.
         ("=SUM(A1:A3*D1:D3)", "SUM(A1:A3*D1:D3)", "B2", "140"),
         (
@@ -2158,6 +2171,26 @@ fn excel_results_that_fill_cells_stay_formulas_that_fill_them() {
             "B2",
             "2",
         ),
+        // These refer to cells, as a range does.
+        (
+            "=COUNTIF(INDEX(C1:D4,0,2),\">5\")",
+            "COUNTIF(INDEX(C1:D4,0,2),&quot;&gt;5&quot;)",
+            "B2",
+            "3",
+        ),
+        (
+            "=COUNTIF(IF(TRUE,A1:A4),3)",
+            "COUNTIF(IF(TRUE,A1:A4),3)",
+            "B2",
+            "2",
+        ),
+        (
+            "=AVERAGE(INDEX(C1:D4,0,2))",
+            "AVERAGE(INDEX(C1:D4,0,2))",
+            "B2",
+            "20",
+        ),
+        ("=SUM(INDEX(C1:D4,2,))", "SUM(INDEX(C1:D4,2,))", "B2", "20"),
     ] {
         let (p, parts) = excel_with(input);
         let sheet = &parts["xl/worksheets/sheet1.xml"];
@@ -2192,6 +2225,17 @@ fn excel_gets_values_for_lists_that_it_would_refuse_or_fill_differently() {
         ("=SUMIF(A1:A4*1,3,D1:D4)", "40"),
         ("=COUNTBLANK(UNIQUE(A1:A4))", "0"),
         ("=RANK(3,A1:A4*1)", "1"),
+        ("=COUNTIF(IFERROR(A1:A4,0),3)", "2"),
+        ("=SUMIF(IFNA(A1:A4,0),3,D1:D4)", "40"),
+        ("=LET(r,IFERROR(A1:A4,0),COUNTIF(r,3))", "2"),
+        ("=COUNTIF(CHOOSE(1,IFNA(A1:A4,0),A1:A4),3)", "2"),
+        // Excel puts signs and spaces elsewhere.
+        ("=SORT(VSTACK(\"ann.lee\",\"ann+news\"))", "ann+news"),
+        ("=SORT(VSTACK(\"Room1\",\"Room 2\"))", "Room 2"),
+        // It has more rows than the table here.
+        ("=SEQUENCE(20)", "#VALUE!"),
+        // Without what it needs.
+        ("=SORT()", "#VALUE!"),
         // Blank cells would be zeros.
         ("=UNIQUE(C1:C4)", "x"),
         ("=COUNTA(UNIQUE(C1:C4))", "3"),
@@ -2278,6 +2322,52 @@ fn excel_files_with_results_that_fill_cells_open_as_they_were() {
         (skipped, [1, 2, 3, 4].map(inputs)),
         (1, ["1", "2", "7", "3"].map(String::from))
     );
+}
+
+#[test]
+fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
+    let (mut p, _) = excel_with("=SORT(A1:A4)");
+    for r in 0..4 {
+        let formula = format!("=SUMIF(A1:A4,B{},D1:D4)", r + 2);
+        p.tables[0].sheet.enter(Pos::new(0, r + 6), &formula);
+    }
+    p.recalculate();
+    let bytes = xlsx::workbook(&p).unwrap().0;
+    let read = |old: &str, new: &str| {
+        let parts = excel_parts(&bytes).into_iter().map(|(name, part)| {
+            assert!(name != "xl/worksheets/sheet1.xml" || part.contains(old));
+            let part = part.replacen(old, new, 1);
+            (name, part)
+        });
+        let (p, skipped) = xlsx_read::read(&xlsx::zip(parts.collect()).unwrap(), "Again").unwrap();
+        let t = &p.tables[0];
+        let inputs = |col: u32, rows: std::ops::Range<u32>| {
+            let inputs = rows.map(|r| t.sheet.input(Pos::new(col, r)).to_owned());
+            inputs.collect::<Vec<_>>().join(" ")
+        };
+        let sums: Vec<_> = (6..10)
+            .map(|r| p.results.display(0, Pos::new(0, r)))
+            .collect();
+        let merged = t.merges.iter().count();
+        (
+            skipped,
+            inputs(1, 1..5),
+            inputs(0, 6..10),
+            sums.join(" "),
+            merged,
+        )
+    };
+    let kept = "=SUMIF(A1:A4,B2,D1:D4) =SUMIF(A1:A4,B3,D1:D4) =SUMIF(A1:A4,B4,D1:D4) =SUMIF(A1:A4,B5,D1:D4)";
+    let expected = |merged| {
+        let [list, kept, sums] = ["1 2 3 3", kept, "20 0 40 40"].map(String::from);
+        (1, list, kept, sums, merged)
+    };
+    assert_eq!(read("SORT(A1:A4)", "SORT(Sales[Region])"), expected(0));
+    // A damaged file can say that a result fills all of the sheet.
+    assert_eq!(read("ref=\"B2:B5\"", "ref=\"A1:XFD1048576\""), expected(0));
+    // What it leaves behind never hides under merged cells.
+    let merge = "</sheetData><mergeCells count=\"1\"><mergeCell ref=\"B4:B5\"/></mergeCells>";
+    assert_eq!(read("</sheetData>", merge), expected(0));
 }
 
 #[test]

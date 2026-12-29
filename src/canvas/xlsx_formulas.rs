@@ -5,7 +5,11 @@ use super::{Project, names};
 use crate::engine::eval::{Arg, Env, several};
 use crate::engine::parse::{self, Expr, Op, Tok};
 use crate::engine::value::ErrorKind;
-use crate::engine::{Format, Pos, Value, arrays, functions};
+use crate::engine::{
+    Format, Pos, Value,
+    arrays::{self, Grid},
+    functions,
+};
 
 /// A formula in a workbook.
 #[derive(Debug, PartialEq)]
@@ -97,6 +101,30 @@ fn needs_cells(n: &str, i: usize) -> bool {
     }
 }
 
+/// Whether Excel has the cells themselves here, too, and not a list of what is in them.
+fn refers(e: &Expr, env: &Env<'_>) -> bool {
+    match e {
+        Expr::Ref(_) => true,
+        Expr::Name(_) => matches!(env.arg(e), Arg::Range(_)),
+        Expr::Call(n, a) => match &**n {
+            "INDEX" => a.first().is_some_and(|e| refers(e, env)),
+            "IF" | "CHOOSE" => a.iter().skip(1).all(|e| refers(e, env)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether Excel also puts the first of two different texts before the second. Its language decides
+/// where signs go, and it has digits before spaces.
+fn alike(a: &str, b: &str) -> bool {
+    let apart = a.chars().zip(b.chars()).find(|(a, b)| a != b);
+    apart.is_none_or(|(a, b)| {
+        let first = a.is_ascii_alphanumeric() || a == ' ' && b.is_ascii_alphabetic();
+        first && b.is_ascii_alphanumeric()
+    })
+}
+
 /// Whether this is something that a function passes on, which can be a list.
 fn branch(n: &str, i: usize, count: usize) -> bool {
     match n {
@@ -111,19 +139,25 @@ fn branch(n: &str, i: usize, count: usize) -> bool {
 /// Whether Excel gets the same from a function that takes and gives lists.
 fn same_list(e: &Expr, n: &str, a: &[Expr], env: &Env<'_>, place: Place) -> bool {
     let sorted = |list: &Expr, col: Option<f64>| {
-        let grid = env.grid(&env.arg(list));
-        // Excel sorts by the language of the Mac and ignores some signs.
-        grid.is_ok_and(|g| {
-            let cells = g.cells.iter().enumerate();
-            let mut keys = cells.filter(|(i, _)| {
-                col.is_none_or(|col| (*i as u32 % g.cols + 1) == col.trunc() as u32)
-            });
-            keys.all(|(_, c)| match &c.value {
-                Value::Text(t) => t.is_ascii() && !t.contains(['-', '\'']),
-                Value::Num(_) | Value::Bool(_) => true,
-                _ => false,
-            })
-        })
+        let Ok(g) = env.grid(&env.arg(list)) else {
+            return false;
+        };
+        let mut texts = vec![];
+        for (i, c) in g.cells.iter().enumerate() {
+            if col.is_some_and(|col| (i as u32 % g.cols + 1) != col.trunc() as u32) {
+                continue;
+            }
+            match &c.value {
+                // Excel passes over these two signs.
+                Value::Text(t) if t.is_ascii() && !t.contains(['-', '\'']) => {
+                    texts.push(t.to_lowercase());
+                }
+                Value::Num(_) | Value::Bool(_) => {}
+                _ => return false,
+            }
+        }
+        texts.sort();
+        texts.windows(2).all(|pair| alike(&pair[0], &pair[1]))
     };
     let order = |i: usize| match a.get(i) {
         None | Some(Expr::Missing) => true,
@@ -132,6 +166,7 @@ fn same_list(e: &Expr, n: &str, a: &[Expr], env: &Env<'_>, place: Place) -> bool
         Some(e) => matches!(env.eval(e), Value::Num(1.0 | -1.0)),
     };
     let same = match n {
+        "SORT" if a.is_empty() => false,
         "SORT" => {
             // The functions here also take the cells to sort by.
             let col = match a.get(1) {
@@ -243,13 +278,18 @@ fn exact(e: &Expr, place: Place, env: &Env<'_>) -> bool {
                         ..place
                     };
                     safe.set(safe.get() && exact(value, here, env));
-                    (env.arg(value), env.format_of(value))
+                    let list = match env.arg(value) {
+                        a @ Arg::Range(_) if !refers(value, env) => env.grid(&a).map(Arg::Grid),
+                        a => Ok(a),
+                    };
+                    let list = list.unwrap_or_else(|e| Arg::Val(Value::Err(e)));
+                    (list, env.format_of(value))
                 });
                 return safe.get() && bound.is_ok_and(|(env, last)| exact(last, place, &env));
             }
             // One value for each argument, or several where the functions here take a list.
             let spread = |i: usize| takes_range(n, i) || lists && branch(n, i, a.len());
-            let cells = |e| matches!(env.arg(e), Arg::Range(_));
+            let cells = |e| matches!(env.arg(e), Arg::Range(_)) && refers(e, env);
             let values: Vec<_> = a.iter().map(|e| env.eval(e)).collect();
             let value = |i: usize| values.get(i).cloned().unwrap_or(Value::Empty);
             let paired = matches!(&**n, "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS");
@@ -417,18 +457,16 @@ pub(super) fn formula_at(
             return true;
         }
         lists = true;
-        let (range, blank) = (true, Value::Empty);
-        env.grid(&result)
-            .is_ok_and(|g| g.cells.iter().all(|c| c.value != blank))
-            && exact(
-                expr,
-                Place {
-                    range,
-                    lists,
-                    ..place
-                },
-                env,
-            )
+        let t = &p.tables[owner];
+        // Excel has room for what goes beyond the table here.
+        let fits = |g: &Grid| at.col + g.cols <= t.cols && at.row + g.rows() <= t.rows;
+        let full = |g: &Grid| g.cells.iter().all(|c| c.value != Value::Empty);
+        let here = Place {
+            range: true,
+            lists,
+            ..place
+        };
+        env.grid(&result).is_ok_and(|g| fits(&g) && full(&g)) && exact(expr, here, env)
     });
     if !same {
         return None;

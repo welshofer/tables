@@ -269,8 +269,16 @@ fn table(
             },
         );
     }
-    // The result fills these cells again. They only count for what they were.
+    // The result fills these cells again. They only count for what they were. A file has all of
+    // them, so an area with more cells than that is a mistake.
+    let mut left = values.len();
     for (from, (area, saved)) in &mut filled {
+        let others = area.cols() as usize * area.rows() as usize - 1;
+        if others > left {
+            *area = Rect::cell(*from);
+            continue;
+        }
+        left -= others;
         for at in area.iter().filter(|at| at != from) {
             if let Some(value) = values.remove(&at) {
                 saved.push((at, value));
@@ -520,6 +528,13 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         if all.is_empty() {
             break;
         }
+        // What a wrong formula fills is as wrong, here and in the file.
+        let mut unsure = wrong.clone();
+        for &(i, at) in &all {
+            let saved = fills[i].get(&at).map(|(area, _)| *area);
+            let areas = saved.into_iter().chain([p.results.area(i, at)]);
+            unsure[i].extend(areas.flat_map(|area| area.iter()));
+        }
         let first: Vec<_> = all
             .iter()
             .copied()
@@ -530,7 +545,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
                         .filter_map(|r| r.target(&p.tables, i))
                         .any(|(j, r)| {
                             (r.min.col..=r.max.col).any(|c| {
-                                wrong[j]
+                                unsure[j]
                                     .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
                                     .next()
                                     .is_some()
@@ -543,6 +558,11 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             let value = caches[i].remove(&at).flatten().ok_or(REFRESH)?;
             let (_, saved) = fills[i].remove(&at).unwrap_or((Rect::cell(at), vec![]));
             for (at, value) in std::iter::once((at, value)).chain(saved) {
+                let area = p.tables[i].area(at);
+                if at != area.min {
+                    // It would hide this.
+                    p.tables[i].unmerge(&[area]);
+                }
                 let style = p.tables[i].sheet.style(at);
                 let cell = Cell {
                     input: input(&value).into(),

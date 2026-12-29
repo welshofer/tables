@@ -1,6 +1,7 @@
 //! One writer at a time. Closing joins it before saving any newer edits.
 
 use super::{Autosave, Workspace, replace};
+use crate::canvas::images::Unwritten;
 use std::{
     collections::HashSet,
     io,
@@ -17,7 +18,7 @@ pub(super) type Gate = (
 pub(super) struct Job {
     revision: u64,
     pending: HashSet<Uuid>,
-    handle: JoinHandle<io::Result<()>>,
+    handle: JoinHandle<io::Result<Unwritten>>,
 }
 
 impl Job {
@@ -48,9 +49,10 @@ impl Job {
                         .map_err(io::Error::other)?;
                     go.recv().map_err(io::Error::other)?;
                 }
-                // A library never mentions an image that isn’t there yet.
-                images.write()?;
-                replace(&path, workspace, version, force)
+                // The library comes last, so that the images it mentions are there. It is saved
+                // even without one of them.
+                let unwritten = images.write(&workspace.images());
+                replace(&path, workspace, version, force).map(|()| unwritten)
             })?;
         // A test that doesn't hold the save back finds the file written, however busy the machine is.
         #[cfg(test)]
@@ -68,7 +70,7 @@ impl Job {
         self.handle.is_finished()
     }
 
-    pub(super) fn join(self) -> (u64, HashSet<Uuid>, io::Result<()>) {
+    pub(super) fn join(self) -> (u64, HashSet<Uuid>, io::Result<Unwritten>) {
         let result = self.handle.join().unwrap_or_else(|_| {
             Err(io::Error::other(
                 "Saving was interrupted. Your changes are still here.",

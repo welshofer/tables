@@ -54,6 +54,7 @@ struct State {
 type Moves = Vec<(Uuid, Uuid, CellMove)>;
 
 struct Step {
+    serial: u64,
     before: State,
     after: State,
     // The canvas that changed, which is where undo and redo take you.
@@ -140,6 +141,21 @@ impl History {
     pub(super) fn committed(&self, id: Uuid) -> Option<(&str, &[Table], &[Chart])> {
         let content = &self.now.as_ref()?.page(id)?.content;
         Some((&content.name, &content.tables, &content.charts))
+    }
+
+    /// Which step Undo would take back now.
+    pub(super) fn last(&self) -> Option<u64> {
+        self.undo.back().map(|step| step.serial)
+    }
+
+    /// Makes the last step a part of the one before it.
+    pub(super) fn join(&mut self) {
+        if self.undo.len() > 1
+            && let Some(last) = self.undo.pop_back()
+            && let Some(step) = self.undo.back_mut()
+        {
+            step.after = last.after;
+        }
     }
 
     pub(super) fn grouped(&self) -> bool {
@@ -533,6 +549,7 @@ impl Canvas {
         let h = &mut self.history;
         h.serial = h.serial.saturating_add(1);
         h.undo.push_back(Step {
+            serial: h.serial,
             before,
             after,
             at,
@@ -581,6 +598,7 @@ impl Canvas {
         } else {
             self.history.serial = self.history.serial.saturating_add(1);
             self.history.undo.push_back(Step {
+                serial: self.history.serial,
                 before,
                 after,
                 at,
@@ -666,6 +684,9 @@ impl Canvas {
         self.end_note();
         self.end_text(tx);
         self.record();
+        if !redo && self.stop_images(tx) {
+            return;
+        }
         let pending = if redo {
             self.history.redo.last()
         } else {

@@ -64,19 +64,34 @@ impl<'de> Deserialize<'de> for Digest {
     }
 }
 
+/// Images that couldn't be written, and what the system said.
+pub(in crate::canvas) type Unwritten = Vec<(Digest, io::Error)>;
+
+/// What to tell someone about it.
+pub(in crate::canvas) fn reason(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+            "There isn’t enough space on the disk.".into()
+        }
+        _ => format!("It couldn’t be written beside your canvases: {error}."),
+    }
+}
+
 /// The folder, and what isn't in it yet. Saving writes those files before a library that mentions
 /// them. Without a folder, as in a preview, everything stays in memory.
 #[derive(Clone, Default)]
 pub(in crate::canvas) struct Files {
     folder: Option<PathBuf>,
     fresh: Arc<Mutex<HashMap<Digest, Arc<[u8]>>>>,
+    /// Several threads write, and the same image can come twice.
+    writing: Arc<Mutex<()>>,
 }
 
 impl Files {
     pub(in crate::canvas) fn beside(library: &Path) -> Self {
         Self {
             folder: Some(library.with_file_name(FOLDER)),
-            fresh: Default::default(),
+            ..Self::default()
         }
     }
 
@@ -84,10 +99,26 @@ impl Files {
         self.fresh.lock().unwrap_or_else(|held| held.into_inner())
     }
 
-    pub(in crate::canvas) fn keep(&self, bytes: Arc<[u8]>) -> Digest {
+    /// Has it in memory until a library that mentions it is saved.
+    pub(super) fn keep(&self, bytes: Arc<[u8]>) -> Digest {
         let hash = Digest::of(&bytes);
         self.fresh().insert(hash, bytes);
         hash
+    }
+
+    /// Writes it at once, so that many of them never fill the memory.
+    pub(super) fn store(&self, bytes: Arc<[u8]>) -> io::Result<Digest> {
+        if self.folder.is_none() {
+            return Ok(self.keep(bytes));
+        }
+        let hash = Digest::of(&bytes);
+        self.put(hash, &bytes)?;
+        Ok(hash)
+    }
+
+    #[cfg(test)]
+    pub(in crate::canvas) fn waiting(&self) -> usize {
+        self.fresh().len()
     }
 
     /// What was in the file, unless it is gone or something else is in there now.
@@ -99,23 +130,28 @@ impl Files {
         (Digest::of(&bytes) == hash).then(|| bytes.into())
     }
 
-    /// Writes what isn't in the folder yet.
-    pub(in crate::canvas) fn write(&self) -> io::Result<()> {
+    fn put(&self, hash: Digest, bytes: &[u8]) -> io::Result<()> {
         let Some(folder) = &self.folder else {
             return Ok(());
         };
-        let fresh: Vec<_> = self.fresh().iter().map(|(h, b)| (*h, b.clone())).collect();
-        if !fresh.is_empty() {
-            fs::create_dir_all(folder)?;
+        let _turn = self.writing.lock().unwrap_or_else(|held| held.into_inner());
+        fs::create_dir_all(folder)?;
+        let path = folder.join(hash.to_string());
+        if !fs::read(&path).is_ok_and(|old| *old == *bytes) {
+            write_over(&path, bytes, || Ok(()))?;
         }
-        for (hash, bytes) in fresh {
-            let path = folder.join(hash.to_string());
-            if !fs::read(&path).is_ok_and(|old| *old == *bytes) {
-                write_over(&path, &bytes, || Ok(()))?;
-            }
-            self.fresh().remove(&hash);
-        }
+        self.fresh().remove(&hash);
         Ok(())
+    }
+
+    /// Writes those of these images that aren't in the folder yet. What can't be written stays in
+    /// memory, as do all others, which Undo may bring back.
+    pub(in crate::canvas) fn write(&self, used: &HashSet<Digest>) -> Unwritten {
+        let fresh = self.fresh().clone();
+        let fresh = fresh.into_iter().filter(|(hash, _)| used.contains(hash));
+        fresh
+            .filter_map(|(hash, bytes)| Some((hash, self.put(hash, &bytes).err()?)))
+            .collect()
     }
 
     /// Removes the files that neither this library mentions nor a copy of it. When in doubt they

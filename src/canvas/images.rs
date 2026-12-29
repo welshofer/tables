@@ -2,13 +2,19 @@
 //! lined up and undone like a chart. What was in its file stays in a folder beside the library.
 
 mod add;
+mod arrive;
 mod files;
 mod panel;
 mod store;
 mod view;
 
-pub(super) use files::{Digest, Files};
+pub(super) use arrive::Arrival;
+#[cfg(test)]
+pub(super) use arrive::FEW;
+pub(super) use files::{Digest, Files, Unwritten, reason};
 pub(super) use panel::{arrange, beside_description, controls, field_keys, step};
+#[cfg(test)]
+pub(super) use store::Gate;
 pub(super) use store::Store;
 pub(super) use view::view;
 
@@ -192,6 +198,16 @@ pub(super) fn original(size: [u32; 2]) -> [f32; 2] {
 /// How much larger something of this size can be in this room.
 fn fitting(size: [f32; 2], room: [f32; 2]) -> f32 {
     (room[0] / size[0]).min(room[1] / size[1])
+}
+
+/// How large an image is in this room. A new one is never enlarged, but a replacement can be.
+fn fitted(size: [u32; 2], room: [f32; 2], goal: arrive::Goal) -> [f32; 2] {
+    if matches!(goal, arrive::Goal::Replace(_)) {
+        let size = size.map(|side| side as f32);
+        return scaled(size, fitting(size, room));
+    }
+    let size = original(size);
+    scaled(size, fitting(size, room).min(1.0))
 }
 
 /// Rounding never makes a side longer or shorter than it can be.

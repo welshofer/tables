@@ -28,6 +28,28 @@ fn colors(w: u32, h: u32) -> Vec<u8> {
     rows.flat_map(|(x, y)| color(x, y)).collect()
 }
 
+/// A gray JPEG with many pixels and few bytes.
+fn vast(w: u16, h: u16) -> Vec<u8> {
+    let mut jpeg = vec![0xff, 0xd8];
+    let mut part = |marker: u8, data: &[u8]| {
+        jpeg.extend([0xff, marker]);
+        jpeg.extend((data.len() as u16 + 2).to_be_bytes());
+        jpeg.extend(data);
+    };
+    let ([a, b], [c, d]) = (h.to_be_bytes(), w.to_be_bytes());
+    part(0xdb, &[&[0][..], &[1; 64]].concat());
+    part(0xc0, &[8, a, b, c, d, 1, 1, 0x11, 0]);
+    // The only code in each table is a zero: the same gray as before, and the end of a block.
+    for table in [0, 0x10] {
+        part(0xc4, &[&[table, 1][..], &[0; 16]].concat());
+    }
+    part(0xda, &[1, 1, 0, 0, 63, 0]);
+    let blocks = usize::from(w).div_ceil(8) * usize::from(h).div_ceil(8);
+    jpeg.extend(vec![0; blocks.div_ceil(4)]);
+    jpeg.extend([0xff, 0xd9]);
+    jpeg
+}
+
 /// Which colors are in the middle of the quarters of what is drawn there.
 fn drawn(w: &mut Window, key: &str) -> String {
     let (width, height, rgba) = w.rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap();
@@ -251,6 +273,31 @@ fn files_that_cannot_be_images_are_refused_with_a_reason() {
 }
 
 #[test]
+fn images_of_almost_a_hundred_megapixels_are_shown() {
+    let file = Workspace::new();
+    // One color that shines through, which takes a byte more for each pixel than a photo.
+    let glass = b"RIFF\x18\0\0\0WEBPVP8L\x0c\0\0\0/\x05g\xc1\x19\xa8G\xb9\xcbS\xe4\0";
+    for (name, bytes, size, color) in [
+        (
+            "Vast.jpg",
+            &vast(9500, 10_000)[..],
+            [9500, 10_000],
+            [128, 128, 128, 255],
+        ),
+        ("Glass.webp", glass, [9990, 9990], [220, 30, 60, 200]),
+    ] {
+        let mut w = with_image(&file, name, bytes);
+        assert_eq!(said(&w), "");
+        assert_eq!(image(&w, 0).size, size);
+        let seen = w.rt.capture_subtree_pixels("chart-0-picture").unwrap();
+        let (width, height, rgba) = seen.to_rgba().unwrap();
+        let middle = ((height / 2 * width + width / 2) * 4) as usize;
+        let near = |(a, b): (&u8, u8)| a.abs_diff(b) < 3;
+        assert!(rgba[middle..].iter().zip(color).all(near), "{name}");
+    }
+}
+
+#[test]
 fn dropped_images_land_at_the_pointer_and_tables_beside_them_stay_tables() {
     let file = Workspace::new();
     let mut w = Window::open();
@@ -271,6 +318,17 @@ fn dropped_images_land_at_the_pointer_and_tables_beside_them_stay_tables() {
     w.shortcut('z');
     let p = w.rt.state.project();
     assert_eq!((p.tables.len(), p.charts.len()), (2, 0));
+
+    // What can't come in says why, and the images do.
+    let mut all = ["a.xlsx", "b.xlsx", "c.png"].map(|name| put(&file, name, b""));
+    fs::write(&all[2], quarters(20, 20)).unwrap();
+    all.reverse();
+    w.rt.drop_files(all.to_vec(), Some((x, y)));
+    w.rt.frame(FRAME);
+    let refused = Some("Open one Excel workbook at a time.");
+    assert_eq!(w.rt.state.notice, refused);
+    assert_eq!(w.rt.state.project().charts.len(), 1);
+    assert_eq!(w.rt.state.menu_title("undo").unwrap(), "Undo Add Image");
 }
 
 #[test]
@@ -342,6 +400,244 @@ fn a_picture_is_pasted_as_an_image_but_text_never_is() {
     w.keys("1");
     w.shortcut('v');
     assert_eq!(charts(&w), 0);
+}
+
+/// From now on images come beside everything else, as in the app, but only once this opens.
+fn hold_images(w: &mut Window) -> images::Gate {
+    let gate = images::Gate::default();
+    w.rt.update(|s, _| {
+        s.images.patient.set(false);
+        *s.images.gate.borrow_mut() = Some(gate.clone());
+    });
+    w.rt.frame(FRAME);
+    gate
+}
+
+/// Draws frames until this is so.
+fn until(w: &mut Window, done: impl Fn(&Window) -> bool) {
+    let start = Instant::now();
+    while !done(w) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "it never happened"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        w.rt.frame(FRAME);
+    }
+}
+
+fn arrive(w: &mut Window, gate: &images::Gate) {
+    gate.open();
+    until(w, |w| w.rt.state.arriving.is_empty());
+}
+
+#[test]
+fn many_images_are_read_a_few_at_a_time_while_the_window_is_used() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let mut paths: Vec<_> = (0..7)
+        .map(|n| put(&file, &format!("{n}.png"), &quarters(40 + 2 * n, 20)))
+        .collect();
+    paths.push(put(&file, "bad.png", b"Not a picture"));
+    let gate = hold_images(&mut w);
+    w.rt.click("table-0-B2");
+    w.rt.drop_files(paths, Some(w.at("canvas")));
+    until(&mut w, |_| gate.begun() == images::FEW);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(gate.begun(), images::FEW);
+    assert_eq!(w.rt.state.menu_title("undo").unwrap(), "Undo Add 8 Images");
+
+    // Meanwhile someone types, and goes to another canvas.
+    w.rt.frame(1.0);
+    let progress = "Adding images, 0 of 8…    ·    ⌘Z to cancel";
+    assert_eq!(spoken(&w, "canvas-help"), progress);
+    w.keys("5000\n");
+    assert_eq!(spoken(&w, "canvas-help"), "Adding images, 0 of 8…");
+    w.shortcut('n');
+    w.keys("Plans\n");
+    let place = history::Place::of(w.rt.state.project());
+    arrive(&mut w, &gate);
+    assert!(said(&w).starts_with("Couldn’t add bad.png."));
+    let p = w.rt.state.project();
+    assert_eq!((&*p.name, p.charts.len()), ("Plans", 0));
+    assert!(place == history::Place::of(p));
+    assert_eq!(w.rt.state.projects[0].charts.len(), 7);
+    assert_eq!(w.rt.state.images.files.waiting(), 0);
+    // All of them are one step, after what was typed.
+    w.shortcut('z');
+    assert!(w.rt.state.project().charts.is_empty());
+    assert_eq!(w.input(0, 1, 1), "5000");
+    w.choose("redo");
+    assert_eq!(w.rt.state.project().charts.len(), 7);
+}
+
+#[test]
+fn arriving_images_never_get_in_the_way() {
+    let file = Workspace::new();
+    let mut w = Window::open();
+    let photo = put(&file, "Photo.png", &quarters(200, 100));
+    let photo = std::slice::from_ref(&photo);
+    let charts = |w: &Window| w.rt.state.project().charts.len();
+    let gate = hold_images(&mut w);
+    insert(&mut w, photo);
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    arrive(&mut w, &gate);
+    assert_eq!((charts(&w), w.rt.state.project().chart), (1, None));
+    w.keys("34\n");
+    assert_eq!(w.input(0, 1, 1), "1234");
+
+    // A drag stays one step, and so do they.
+    let gate = hold_images(&mut w);
+    insert(&mut w, photo);
+    let before = w.rt.state.project().tables[0].position.get();
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_move(x, y);
+    w.rt.pointer_down(x, y);
+    w.rt.frame(FRAME);
+    w.rt.pointer_move(x + 30.0, y + 20.0);
+    w.rt.frame(FRAME);
+    gate.open();
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(5));
+        w.rt.frame(FRAME);
+    }
+    assert_eq!(charts(&w), 1);
+    w.rt.pointer_up(x + 30.0, y + 20.0);
+    arrive(&mut w, &gate);
+    assert_eq!((charts(&w), w.rt.state.project().chart), (2, None));
+    w.shortcut('z');
+    assert_eq!(charts(&w), 1);
+    assert_ne!(w.rt.state.project().tables[0].position.get(), before);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().tables[0].position.get(), before);
+
+    // Neither does someone lose the chart whose data they are choosing.
+    w.go(0, 1, 1);
+    w.run("add-chart");
+    let gate = hold_images(&mut w);
+    insert(&mut w, photo);
+    w.rt.click("chart-edit");
+    arrive(&mut w, &gate);
+    assert!(w.rt.state.chart_data.is_some());
+    assert_eq!((charts(&w), w.rt.state.project().chart), (3, Some(1)));
+}
+
+#[test]
+fn undo_stops_images_on_their_way_together_with_what_was_dropped_beside_them() {
+    let file = Workspace::new();
+    let mut w = Window::open();
+    let photo = put(&file, "Photo.png", &quarters(200, 100));
+    let sales = put(&file, "Sales.csv", b"Shop;Sales\nParis;5\n");
+    let objects = |w: &Window| {
+        let p = w.rt.state.project();
+        (p.tables.len(), p.charts.len(), w.rt.state.arriving.len())
+    };
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    let gate = hold_images(&mut w);
+    insert(&mut w, &[photo.clone(), photo.clone()]);
+    assert_eq!(objects(&w), (2, 0, 1));
+    w.shortcut('z');
+    arrive(&mut w, &gate);
+    assert_eq!(objects(&w), (2, 0, 0));
+    assert_eq!(w.input(0, 1, 1), "5000");
+
+    for finished in [false, true] {
+        let gate = hold_images(&mut w);
+        let at = w.at("canvas");
+        w.rt.drop_files(vec![photo.clone(), sales.clone()], Some(at));
+        w.rt.frame(FRAME);
+        assert_eq!(objects(&w), (3, 0, 1));
+        if finished {
+            arrive(&mut w, &gate);
+            assert_eq!(objects(&w), (3, 1, 0));
+        }
+        assert_eq!(w.rt.state.menu_title("undo").unwrap(), "Undo Add Files");
+        w.shortcut('z');
+        gate.open();
+        assert_eq!(objects(&w), (2, 0, 0));
+    }
+    w.choose("redo");
+    assert_eq!(objects(&w), (3, 1, 0));
+}
+
+#[test]
+fn images_whose_place_is_gone_by_then_are_left_out() {
+    let file = Workspace::new();
+    let mut w = with_image(&file, "Old.png", &quarters(200, 100));
+    let new = |n: u32| put(&file, &format!("New {n}.png"), &quarters(100 + n, 60));
+    let replace = |w: &mut Window, path| {
+        w.rt.click("chart-0");
+        w.rt.click("chart-replace");
+        w.rt.resolve_file_dialog(Some(path)).unwrap();
+        w.rt.frame(FRAME);
+    };
+    // The latest choice counts.
+    let gate = hold_images(&mut w);
+    replace(&mut w, new(1));
+    replace(&mut w, new(2));
+    arrive(&mut w, &gate);
+    assert_eq!(image(&w, 0).name, "New 2.png");
+    assert_eq!(w.rt.state.menu_title("undo").unwrap(), "Undo Replace Image");
+
+    let gate = hold_images(&mut w);
+    replace(&mut w, new(3));
+    w.press(Key::Delete);
+    arrive(&mut w, &gate);
+    let gone = "This image changed. Choose Replace again.";
+    assert_eq!(w.rt.state.notice, Some(gone));
+    assert!(w.rt.state.project().charts.is_empty());
+
+    let gate = hold_images(&mut w);
+    insert(&mut w, &[new(4)]);
+    w.run("delete-canvas");
+    arrive(&mut w, &gate);
+    let gone = "The canvas was deleted, so the images weren’t added.";
+    assert_eq!(w.rt.state.notice, Some(gone));
+    let mut all = w.rt.state.projects.iter().chain(&w.rt.state.deleted);
+    assert!(all.all(|p| p.charts.is_empty()));
+}
+
+#[test]
+fn quitting_waits_for_images_and_asks_when_that_takes_long() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let gate = hold_images(&mut w);
+    insert(&mut w, &[put(&file, "Photo.png", &quarters(200, 100))]);
+    // Nobody can answer here, which means to stay.
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+    assert_eq!(w.rt.state.arriving.len(), 1);
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        gate.open();
+    });
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    late.join().unwrap();
+    let saved = &library(&file)["projects"][0]["charts"];
+    assert_eq!(saved.as_array().unwrap().len(), 1);
+    assert_eq!(stored(&file).len(), 1);
+}
+
+#[test]
+fn blank_cells_from_another_spreadsheet_are_not_a_picture() {
+    let picture = || ClipboardImage::from_png(quarters(300, 200)).unwrap();
+    let table = "<TABLE><tr><td></td></tr></TABLE>";
+    for (copied, now) in [
+        // They come with a picture of them, and only tabs and line ends as their text.
+        (ClipboardContent::new("\t\r\n\t"), ""),
+        (ClipboardContent::new("\n"), ""),
+        (ClipboardContent::new("").with_html(table), "$4800"),
+    ] {
+        let mut w = Window::open();
+        let clipboard = rune::clipboard::memory();
+        w.rt.use_clipboard(&clipboard);
+        w.rt.click("table-0-B2");
+        clipboard.set_content(copied.clone().with_image(picture()));
+        w.shortcut('v');
+        assert!(w.rt.state.project().charts.is_empty(), "{copied:?}");
+        assert_eq!(w.input(0, 1, 1), now, "{copied:?}");
+    }
 }
 
 #[test]
@@ -525,6 +821,32 @@ fn an_image_is_faded_in_one_step_and_described_for_voiceover() {
 }
 
 #[test]
+fn closing_the_inspector_ends_typing_in_the_fields_of_an_image() {
+    let file = Workspace::new();
+    let mut w = with_image(&file, "Photo.png", &quarters(200, 100));
+    let mut toggle = KeyEvent::from(Key::Command('i'));
+    toggle.mods = Mods::CMD | Mods::ALT;
+    w.press(Key::Enter);
+    w.keys("Our shop");
+    w.rt.key(toggle.clone());
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.inspector && !w.rt.state.is_typing());
+    assert_eq!(image(&w, 0).description, "Our shop");
+    w.rt.key(toggle.clone());
+    w.rt.frame(FRAME);
+    w.rt.click("inspector-arrange-tab");
+    w.rt.click("image-width");
+    w.rt.frame(FRAME);
+    w.keys("100");
+    w.rt.key(toggle);
+    w.rt.frame(FRAME);
+    assert_eq!(chart(&w, 0).size, [100.0, 50.0]);
+    // The keys are about the image again.
+    w.press(Key::Backspace);
+    assert!(w.rt.state.project().charts.is_empty());
+}
+
+#[test]
 fn a_replacement_takes_the_place_and_the_look_of_the_old_image() {
     let file = Workspace::new();
     let mut w = with_image(&file, "Old.png", &quarters(200, 100));
@@ -612,27 +934,94 @@ fn images_are_files_beside_the_library_and_come_back_with_it() {
     assert_eq!(drawn(&mut w, "chart-0-picture"), "rgby");
 }
 
+/// Where an image is stored, which works only so many times from now on.
+fn no_room(file: &Workspace, bytes: &[u8], failures: usize) -> PathBuf {
+    let hash = images::Digest::of(bytes).to_string();
+    let path = file.path().with_file_name("images").join(hash);
+    persistence::fail_sync(&path, persistence::Barrier::File, failures);
+    path
+}
+
 #[test]
-fn a_library_never_mentions_an_image_that_could_not_be_written() {
+fn an_image_that_cannot_be_stored_is_refused_and_never_keeps_the_tables_from_being_saved() {
     let file = Workspace::new();
     let mut w = file.open();
     save(&mut w);
     let bytes = quarters(200, 100);
-    let hash = images::Digest::of(&bytes).to_string();
-    let path = file.path().with_file_name("images").join(&hash);
-    persistence::fail_sync(&path, persistence::Barrier::File, 1);
-    insert(&mut w, &[put(&file, "Photo.png", &bytes)]);
-    save(&mut w);
-    assert!(w.rt.state.save_status().2);
-    assert_eq!(library(&file)["projects"][0]["charts"], json!([]));
-    w.rt.frame(4.0);
-    w.wait_save();
-    assert!(!w.rt.state.save_status().2);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let photo = put(&file, "Photo.png", &bytes);
+    let path = no_room(&file, &bytes, 1);
+    insert(&mut w, std::slice::from_ref(&photo));
     assert_eq!(
-        library(&file)["projects"][0]["charts"][0]["image"]["hash"],
-        hash
+        said(&w),
+        "Couldn’t add Photo.png. There isn’t enough space on the disk."
     );
+    assert!(w.rt.state.project().charts.is_empty());
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    save(&mut w);
+    assert!(!w.rt.state.save_status().2);
+    assert!(fs::read_to_string(file.path()).unwrap().contains("5000"));
+    insert(&mut w, &[photo]);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+}
+
+#[test]
+fn a_canvas_file_whose_image_cannot_be_written_loses_nothing_else() {
+    let file = Workspace::new();
+    let bytes = quarters(200, 100);
+    let mut w = with_image(&file, "Team photo.png", &bytes);
+    w.run("export-canvas");
+    let canvas = file.path().with_file_name("Shared.tablescanvas");
+    w.rt.resolve_file_dialog(Some(canvas.clone())).unwrap();
+    w.rt.frame(FRAME);
+    drop(w);
+
+    let mut w = file.open();
+    save(&mut w);
+    let path = no_room(&file, &bytes, usize::MAX);
+    w.rt.update(|s, tx| s.receive_files(&[canvas], None, tx));
+    w.rt.frame(FRAME);
+    assert_eq!(said(&w), "Opened Shared.");
+    w.rt.click("table-0-B2");
+    w.keys("5000\n");
+    w.rt.take_announcements();
+    save(&mut w);
+    let what =
+        "“Team photo” couldn’t be saved, and Tables will keep trying. Everything else is saved.";
+    let retry = |w: &mut Window| {
+        w.rt.frame(4.0);
+        w.wait_save();
+        w.rt.frame(FRAME);
+    };
+    for _ in 0..2 {
+        assert_eq!(w.rt.state.save_status().0, "Image not saved · Retrying");
+        assert_eq!(spoken(&w, "save-error"), what);
+        retry(&mut w);
+    }
+    let told = w.rt.take_announcements();
+    assert_eq!(told.iter().filter(|a| a.0 == what).count(), 1);
+    assert!(fs::read_to_string(file.path()).unwrap().contains("5000"));
+    // Nobody can answer here, which means to stay.
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Defer);
+
+    // Without the image, everything is saved. It only waits for Undo now.
+    w.rt.click("chart-0");
+    w.press(Key::Delete);
+    retry(&mut w);
+    assert!(!w.rt.state.save_status().2);
+    no_room(&file, &bytes, 0);
+    w.rt.click("table-0-B3");
+    w.keys("7000\n");
+    retry(&mut w);
+    assert!(fs::read_to_string(file.path()).unwrap().contains("7000"));
+    assert!(!path.exists());
+    w.shortcut('z');
+    w.shortcut('z');
+    retry(&mut w);
+    assert!(!w.rt.state.save_status().2);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(w.rt.state.images.files.waiting(), 0);
 }
 
 #[test]

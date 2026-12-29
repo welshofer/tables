@@ -378,8 +378,9 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     let error = s.name_error().or(s.notice);
     let said = s.said.as_ref().filter(|_| !s.footer_taken());
     let said = said.map(|said| said.message.as_str());
-    let help = if failed {
-        super::persistence::SAVE_FAILED
+    let coming = s.images_coming();
+    let help = if let Some(what) = s.save_failure() {
+        what
     } else if let Some(msg) = error {
         msg
     } else if s.renaming == Some(Rename::Project) {
@@ -413,6 +414,8 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         "Return to apply    ·    Esc to cancel    ·    Click or drag cells to insert a reference"
     } else if let Some(said) = said {
         said
+    } else if let Some(coming) = &coming {
+        coming
     } else if s.project().zoom < GRID_ZOOM {
         "Click a table to open it at 100%    ·    Scroll or drag the canvas to pan    ·    Option-scroll to zoom"
     } else if s.chart_data.is_some() {
@@ -429,6 +432,7 @@ fn footer(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     let show_totals = !failed
         && said.is_none()
+        && coming.is_none()
         && p.cells_selected()
         && !p.range().is_single()
         && !s.footer_taken();

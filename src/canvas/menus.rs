@@ -793,7 +793,8 @@ impl Canvas {
                 if self.menus.text_focused {
                     return None;
                 }
-                return self.history.title(id == "redo");
+                let coming = (id == "undo").then(|| self.images_to_stop()).flatten();
+                return coming.or_else(|| self.history.title(id == "redo"));
             }
             "sidebar" if self.sidebar => "Hide Sidebar".into(),
             "inspector" if self.inspector => "Hide Inspector".into(),
@@ -1185,8 +1186,8 @@ impl Canvas {
             "new" | "new-template" | "duplicate-canvas" | "rename-canvas" | "delete-canvas"
             | "google" | "find" | "find-replace" | "find-next" | "find-previous" | "gather"
             | "reset" | "sidebar" | "inspector" | "focus-inspector" | "quick" | "zoom-reset"
-            | "fit" | "help" | "open" | "import" | "add-text" | "add-image" | "settings" | "add-plot"
-            | "shortcuts" | "scripting-guide" => true,
+            | "fit" | "help" | "open" | "import" | "add-text" | "add-image" | "settings"
+            | "add-plot" | "shortcuts" | "scripting-guide" => true,
             "autocomplete" | "spelling" | "spelling-next" => true,
             "next-error" | "previous-error" => {
                 self.has_errors()
@@ -1236,7 +1237,9 @@ impl Canvas {
             #[cfg(target_os = "macos")]
             "google-add" => p.google_addable().is_some(),
             _ if id.starts_with("google-") => p.google.is_some(),
-            "undo" => self.field_draft() || self.history.can_undo(),
+            "undo" => {
+                self.field_draft() || self.history.can_undo() || self.images_to_stop().is_some()
+            }
             "redo" => self.field_draft() || self.history.can_redo(),
             "zoom-in" => p.zoom < MAX_ZOOM,
             "zoom-out" => p.zoom > MIN_ZOOM,

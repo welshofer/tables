@@ -64,6 +64,8 @@ pub(super) const VERSION: u32 = 45;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
+/// How long quitting waits for images that were just added before it asks.
+const LEAVING: Duration = Duration::from_secs(5);
 pub(super) const SAVE_FAILED: &str =
     "Tables couldn’t finish saving your changes and will keep trying.";
 const LOCK_WAIT: Duration = Duration::from_millis(500);
@@ -633,6 +635,15 @@ impl SavedProject {
 }
 
 impl Workspace {
+    /// What the library is about to mention.
+    fn images(&self) -> HashSet<images::Digest> {
+        let projects = self.projects.iter().chain(&self.deleted);
+        let charts = projects.flat_map(|p| &p.charts);
+        charts
+            .filter_map(|c| Some(c.image.as_ref()?.hash))
+            .collect()
+    }
+
     // IDs were absent through v3. Never infer a connection from a canvas or tab title.
     /// The version it came from, whether charts got new IDs, and whether that was a repair.
     fn migrate(&mut self) -> io::Result<(Option<u32>, bool, bool)> {
@@ -888,7 +899,7 @@ pub(super) struct Autosave {
     // Derived from durable edits and baselines, never an independent queue.
     pending: HashSet<Uuid>,
     deadline: Option<f64>,
-    error: Option<String>,
+    failure: Option<Failure>,
     revision: u64,
     first_dirty: Option<f64>,
     after_snapshot: Option<f64>,
@@ -898,6 +909,15 @@ pub(super) struct Autosave {
     gate: Option<save::Gate>,
     notice: Option<String>,
     force: bool,
+}
+
+/// What the last save couldn't do. It is tried again until it works.
+struct Failure {
+    /// What isn't saved, for the footer and aloud.
+    what: String,
+    why: String,
+    /// Whether that is only images, and everything else is saved.
+    images: bool,
 }
 
 // A window that just closed can hold the lock a moment longer: a process it
@@ -1121,7 +1141,7 @@ impl Canvas {
             migrating_from,
             pending: s.pending_projects(),
             deadline: None,
-            error: None,
+            failure: None,
             revision: 0,
             first_dirty: None,
             after_snapshot: None,
@@ -1149,7 +1169,7 @@ impl Canvas {
     pub(super) fn changed(&mut self) {
         if let Some(store) = &mut self.storage {
             store.dirty = true;
-            if store.error.is_none() {
+            if store.failure.is_none() {
                 store.deadline = None;
             }
             store.revision = store.revision.wrapping_add(1);
@@ -1185,12 +1205,14 @@ impl Canvas {
         self.live_start();
         let hushed = self.hush(clock, tx);
         let released = self.release_sidebar(clock, tx);
+        let arrived = self.receive_images(tx);
         let pictured = self.images.news();
         self.autosave(clock, tx)
             || hushed
             || moved
             || made_way
             || released
+            || arrived
             || pictured
             || scripted
             || noticed
@@ -1227,7 +1249,7 @@ impl Canvas {
         }
         let limit = store.first_dirty.unwrap_or(clock) + SAVE_WITHIN;
         let quiet = *store.deadline.get_or_insert(clock + SAVE_AFTER);
-        let due = if store.error.is_some() {
+        let due = if store.failure.is_some() {
             quiet
         } else if drafting || gesturing {
             limit
@@ -1273,14 +1295,10 @@ impl Canvas {
             return;
         };
         let revision = store.revision;
-        let result = store.images.write().and_then(|()| {
-            replace(
-                &store.path,
-                Workspace::capture(self),
-                store.migrating_from,
-                store.force,
-            )
-        });
+        let workspace = Workspace::capture(self);
+        let unwritten = store.images.write(&workspace.images());
+        let result = replace(&store.path, workspace, store.migrating_from, store.force);
+        let result = result.map(|()| unwritten);
         self.save_result(revision, self.pending_projects(), result, tx);
     }
 
@@ -1288,12 +1306,20 @@ impl Canvas {
         &mut self,
         revision: u64,
         pending: HashSet<Uuid>,
-        result: io::Result<()>,
+        result: io::Result<images::Unwritten>,
         tx: &mut Tx,
     ) {
+        let failure = match &result {
+            Ok(unwritten) => self.lost_images(unwritten),
+            Err(err) => Some(Failure {
+                what: SAVE_FAILED.into(),
+                why: err.to_string(),
+                images: false,
+            }),
+        };
         let store = self.storage.as_mut().unwrap();
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 store.pending = pending;
                 store.migrating_from = None;
                 store.force = false;
@@ -1304,21 +1330,58 @@ impl Canvas {
                     store.after_snapshot = None;
                     None
                 };
-                store.error = None;
-                store.deadline = None;
             }
-            Err(err) => {
-                let first = store.error.is_none();
-                store.force = true;
-                let due = tx.clock() + RETRY_AFTER;
-                store.error = Some(err.to_string());
-                store.deadline = Some(due);
-                if first {
-                    tx.announce(SAVE_FAILED, rune::LiveRegion::Polite);
+            Err(_) => store.force = true,
+        }
+        store.deadline = None;
+        if let Some(failure) = &failure {
+            let due = tx.clock() + RETRY_AFTER;
+            store.dirty = true;
+            store.deadline = Some(due);
+            let before = store.failure.as_ref().map(|failure| &failure.what);
+            if before != Some(&failure.what) {
+                tx.announce(failure.what.clone(), rune::LiveRegion::Polite);
+            }
+            tx.wake_at(due);
+        }
+        store.failure = failure;
+    }
+
+    /// Which images on the canvases aren't saved. One that is gone by now doesn't matter.
+    fn lost_images(&self, unwritten: &images::Unwritten) -> Option<Failure> {
+        let mut lost: HashSet<_> = unwritten.iter().map(|(hash, _)| *hash).collect();
+        let mut names = Vec::new();
+        for p in self.projects.iter().chain(&self.deleted) {
+            for (i, chart) in p.charts.iter().enumerate() {
+                if chart
+                    .image
+                    .as_ref()
+                    .is_some_and(|image| lost.remove(&image.hash))
+                {
+                    names.push(p.chart_title(i));
                 }
-                tx.wake_at(due);
             }
         }
+        let (_, error) = unwritten.first()?;
+        let first = names.first()?;
+        let more = match names.len() {
+            1 => String::new(),
+            2 => " and another image".into(),
+            n => format!(" and {} other images", n - 1),
+        };
+        Some(Failure {
+            what: format!(
+                "“{first}”{more} couldn’t be saved, and Tables will keep trying. Everything else is saved."
+            ),
+            why: images::reason(error),
+            images: true,
+        })
+    }
+
+    /// What isn't saved, if the last save failed.
+    pub(super) fn save_failure(&self) -> Option<&str> {
+        let failure = self.storage.as_ref()?.failure.as_ref()?;
+        Some(&failure.what)
     }
 
     pub(super) fn save_status(&self) -> (&'static str, String, bool) {
@@ -1329,8 +1392,12 @@ impl Canvas {
                 false,
             );
         };
-        if let Some(err) = &store.error {
-            return ("Save failed · Retrying", err.clone(), true);
+        if let Some(failure) = &store.failure {
+            let status = match failure.images {
+                true => "Image not saved · Retrying",
+                false => "Save failed · Retrying",
+            };
+            return (status, failure.why.clone(), true);
         }
         let status = if self.is_typing()
             || self.renaming.is_some()
@@ -1359,6 +1426,7 @@ impl Canvas {
         }
         self.end_rename(true);
         self.finish(true, tx);
+        self.await_images(LEAVING, tx);
         self.flush_canvas(tx);
     }
 
@@ -1377,7 +1445,7 @@ impl Canvas {
     }
 
     pub(super) fn confirm_quit(&mut self, tx: &mut Tx) -> QuitResponse {
-        if self.can_leave(tx, "Quit Without Saving") {
+        if self.can_leave(tx, "Quit") {
             QuitResponse::Quit
         } else {
             QuitResponse::Defer
@@ -1385,14 +1453,14 @@ impl Canvas {
     }
 
     pub(super) fn confirm_close(&mut self, tx: &mut Tx) -> CloseResponse {
-        if self.can_leave(tx, "Close Without Saving") {
+        if self.can_leave(tx, "Close") {
             CloseResponse::Close
         } else {
             CloseResponse::Defer
         }
     }
 
-    fn can_leave(&mut self, tx: &mut Tx, discard: &str) -> bool {
+    fn can_leave(&mut self, tx: &mut Tx, leave: &str) -> bool {
         if self.scripts.choice || self.scripts.running() && self.script_changed() {
             #[cfg(target_os = "macos")]
             self.stop_script(tx);
@@ -1403,11 +1471,33 @@ impl Canvas {
             return false;
         }
         self.leave(tx);
-        if let Some(err) = self.storage.as_ref().and_then(|s| s.error.as_deref()) {
-            let answer = MessageDialog::new("Your latest canvas changes couldn’t be saved.")
-                .detail(err)
+        if !self.arriving.is_empty() {
+            let answer = MessageDialog::new("Images are still being added.")
+                .detail("They won’t be on your canvas if you don’t wait for them.")
                 .button(MessageButton::cancel("Keep Editing"))
-                .button(MessageButton::destructive(discard))
+                .button(MessageButton::destructive(format!("{leave} Anyway")))
+                .try_show();
+            if answer.clicked() != Some(1) {
+                return false;
+            }
+            self.arriving.clear();
+        }
+        if let Some(failure) = self.storage.as_ref().and_then(|s| s.failure.as_ref()) {
+            let (title, discard) = match failure.images {
+                true => ("An image couldn’t be saved.", "Anyway"),
+                false => (
+                    "Your latest canvas changes couldn’t be saved.",
+                    "Without Saving",
+                ),
+            };
+            let detail = match failure.images {
+                true => format!("{}\n{}", failure.what, failure.why),
+                false => failure.why.clone(),
+            };
+            let answer = MessageDialog::new(title)
+                .detail(detail)
+                .button(MessageButton::cancel("Keep Editing"))
+                .button(MessageButton::destructive(format!("{leave} {discard}")))
                 .try_show();
             if answer.clicked() != Some(1) {
                 return false;

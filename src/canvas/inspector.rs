@@ -73,8 +73,8 @@ impl Canvas {
             }
         }
         self.inspector = !self.inspector;
-        // The field of a function is in there.
-        if self.project().curves().is_some() {
+        // The fields of functions and images are in there.
+        if self.project().curves().is_some() || self.project().image().is_some() {
             self.done_typing(tx);
         }
         self.go_on_typing(tx);

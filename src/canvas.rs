@@ -653,6 +653,8 @@ struct Canvas {
     inspector_arrange: [bool; inspector_pages::Kind::COUNT],
     /// The files of the images on all canvases, shared with copies of this one.
     images: std::rc::Rc<images::Store>,
+    /// Images that were added and are still being read.
+    arriving: Vec<images::Arrival>,
     /// The image whose opacity is being dragged.
     fading: Option<Uuid>,
     menu: Option<rune::PopupMenuRequest>,
@@ -805,6 +807,7 @@ impl Canvas {
             inspector: false,
             inspector_arrange: Default::default(),
             images: Default::default(),
+            arriving: vec![],
             fading: None,
             menu: None,
             menus: Default::default(),

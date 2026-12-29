@@ -42,7 +42,7 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn connections(&self, p: &Project) -> Rc<Connections> {
-        let (owner, at) = p.active;
+        let (owner, at) = (p.active.0, p.cell());
         let key = (p.id, p.results.generation, owner, at);
         let mut cache = self.cache.borrow_mut();
         if let Some((known, links)) = &*cache
@@ -116,7 +116,7 @@ impl Canvas {
             return;
         }
         let p = self.project();
-        if (p.id, p.tables[p.active.0].id, p.active.1) != (canvas, owner.0, owner.1) {
+        if (p.id, p.tables[p.active.0].id, p.cell()) != (canvas, owner.0, owner.1) {
             self.refuse("The selection changed. Choose the reference again.", tx);
             return;
         }
@@ -126,7 +126,7 @@ impl Canvas {
         };
         let t = &p.tables[i];
         let range = link.range;
-        let visible = || range.iter().filter(|&at| t.visible(at));
+        let visible = || range.iter().filter(|&at| t.in_grid(at));
         let Some(at) = visible()
             .next()
             .filter(|_| range.max.col < t.cols && range.max.row < t.rows)
@@ -154,9 +154,14 @@ impl Canvas {
 pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     let links = s.references.connections(p);
-    let owner = (p.tables[p.active.0].id, p.active.1);
+    let owner = (p.tables[p.active.0].id, p.cell());
     let canvas = p.id;
-    let heading = |label: String| text(label).font(font(12.0, 550.0)).color(t.muted);
+    let heading = |label: String| {
+        text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted)
+    };
     let mut panel = col()
         .w_full()
         .gap(6.0)

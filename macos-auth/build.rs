@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/pdf.m");
     println!("cargo:rerun-if-changed=src/image.m");
     println!("cargo:rerun-if-changed=src/spelling.m");
+    println!("cargo:rerun-if-changed=src/applescript.m");
     cc::Build::new()
         .file("src/app.m")
         .file("src/session.m")
@@ -17,6 +18,7 @@ fn main() {
         .file("src/pdf.m")
         .file("src/image.m")
         .file("src/spelling.m")
+        .file("src/applescript.m")
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("tables_web_auth");

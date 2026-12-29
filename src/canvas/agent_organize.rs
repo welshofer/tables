@@ -98,6 +98,7 @@ fn preview(s: &Canvas, table: &str, tx: &Tx) -> Result<(usize, usize, Project), 
     next.charts = old.charts.clone();
     (next.active, next.far, next.selected, next.chart) =
         (old.active, old.far, old.selected.clone(), old.chart);
+    next.keep_heading(old.by_heading());
     next.results.at(old.results.moment(), &next.tables);
     Ok((p, i, next))
 }
@@ -161,7 +162,7 @@ pub(super) fn filter(s: &mut Canvas, a: Filters, who: &str, tx: &mut Tx) -> Repl
             Ok((col, keep))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let old = (next.active, next.far);
+    let (old, headed) = ((next.active, next.far), next.by_heading());
     let columns = next.active.0 == i && next.whole_columns();
     next.clear_filter(i);
     for (col, keep) in conditions {
@@ -171,6 +172,7 @@ pub(super) fn filter(s: &mut Canvas, a: Filters, who: &str, tx: &mut Tx) -> Repl
     if columns {
         next.active.1.row = next.tables[i].first_row();
     }
+    next.keep_heading(headed);
     next.refresh_filters();
     apply(s, p, i, next, who, verb, tx)
 }
@@ -205,8 +207,8 @@ fn apply(
     project.tables = next.tables;
     project.charts = next.charts;
     project.results = next.results;
-    (project.active, project.far, project.selected, project.chart) =
-        (next.active, next.far, next.selected, next.chart);
+    (project.active, project.far, project.headed) = (next.active, next.far, next.headed);
+    (project.selected, project.chart) = (next.selected, next.chart);
     project.refresh();
     let name = project.tables[i].name.clone();
     done(s, format!("{who} {verb} the table “{name}”."), before, tx);

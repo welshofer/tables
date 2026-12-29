@@ -93,7 +93,7 @@ impl Table {
             };
             let look = |at| Style {
                 borders: Default::default(),
-                ..self.sheet.style(at)
+                ..self.sheet.style(self.holder(at))
             };
             let style = look(pos(*nearest));
             let same = |n: &u32| look(pos(*n)) == style;
@@ -101,6 +101,9 @@ impl Table {
                 continue;
             }
             for at in (first..first + count).map(pos) {
+                if self.is_covered(at) {
+                    continue;
+                }
                 if self.sheet.cell(at).is_none_or(|c| {
                     c.input.is_empty()
                         && c.note.is_none()
@@ -208,7 +211,8 @@ impl Table {
                 for (like, input) in &formulas {
                     let at = Pos::new(like.col, row);
                     let input = names::shifted(input, 0, i64::from(row) - i64::from(like.row));
-                    let free = self.sheet.input(at).is_empty() && !written(at);
+                    let free = self.sheet.input(at).is_empty() && !self.is_covered(at);
+                    let free = free && !written(at);
                     if free && !input.contains("#REF!") {
                         let mut cell = self.sheet.cell(at).cloned().unwrap_or_default();
                         cell.input = input.into();

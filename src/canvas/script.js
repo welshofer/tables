@@ -106,6 +106,9 @@
             return this;
         }
         clearContent() { return this.clear(); }
+        merge() { tool("merge_cells", {table: this.table, range: this.address}); return this; }
+        unmerge() { tool("merge_cells", {table: this.table, range: this.address, unmerge: true}); return this; }
+        breakApart() { return this.unmerge(); }
         getValues() { return this.values; }
         setValues(rows) { this.values = rows; return this; }
         getValue() { return this.value; }

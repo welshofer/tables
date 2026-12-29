@@ -112,7 +112,7 @@ impl Canvas {
                 Numeral::default()
             } else {
                 let p = self.project();
-                Numeral::of(p.results.format(p.active.0, p.active.1))
+                Numeral::of(p.results.format(p.active.0, p.cell()))
                     .ok_or("The number format changed. Choose Numeral System again.")?
             };
             if id != "numerals" {

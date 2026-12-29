@@ -4,6 +4,7 @@
 use super::Canvas;
 use super::filters::Keep;
 use super::rules::{self, Draft, Test, finish, remove, small};
+use crate::engine::Pos;
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{Color, Cursor, El, PopupItem, PopupMenu, Tx, col, el, row, text};
@@ -59,7 +60,12 @@ impl Canvas {
         let i = p.active.0;
         let column = column.filter(|&c| c < p.tables[i].cols && c != p.active.1.col);
         if let Some(column) = column {
-            (p.active.1.col, p.far) = (column, None);
+            // A cell that goes over several columns would stand for another one.
+            let (t, here) = (&p.tables[i], p.active.1.row);
+            let mut rows = std::iter::once(here).chain(t.visible_rows());
+            let row = rows.find(|&row| !t.is_covered(Pos::new(column, row)));
+            p.active.1 = Pos::new(column, row.unwrap_or(here));
+            p.far = None;
         }
         let on = (p.tables[i].filter.as_ref()).and_then(|f| f.on(p.active.1.col));
         self.sift = match on {
@@ -157,6 +163,7 @@ impl Canvas {
 pub(super) fn page(s: &Canvas, t: &Theme) -> El {
     let section = |label: &str| {
         text(label.to_owned())
+            .role("heading")
             .font(font(12.0, 550.0))
             .color(t.muted)
     };
@@ -273,7 +280,10 @@ fn filter(s: &Canvas, t: &Theme) -> El {
     let (i, column) = (p.active.0, p.active.1.col);
     let filter = p.tables[i].filter.as_ref();
     let section = |label: String| {
-        let label = text(label).font(font(12.0, 550.0)).color(t.muted);
+        let label = text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted);
         label.truncate()
     };
     let held = filter.into_iter().flat_map(|f| f.columns());

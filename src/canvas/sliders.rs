@@ -157,25 +157,24 @@ pub(super) fn view(s: &Canvas, t: &Theme, [vw, vh]: [f32; 2]) -> Option<El> {
     let [dx, dy] = table.pinned([px, py]);
     let x = GUTTER + table.x(at.col) + if at.col == 0 { dx } else { 0.0 };
     let y = table.title_height() + HEAD + table.y(at.row) + if at.row == 0 { dy } else { 0.0 };
-    let covered = (table.freeze_col
-        && at.col != 0
-        && x + table.width(at.col) <= GUTTER + table.width(0) + dx)
+    let [wide, high] = table.cell_size(at);
+    let covered = (table.freeze_col && at.col != 0 && x + wide <= GUTTER + table.width(0) + dx)
         || (table.freeze_row
             && at.row != 0
-            && y + table.height(at.row) <= table.title_height() + HEAD + table.height(0) + dy);
+            && y + high <= table.title_height() + HEAD + table.height(0) + dy);
     if held.is_none()
         && (covered
             || !table.visible(at)
-            || x + tx + px + table.width(at.col) <= 0.0
+            || x + tx + px + wide <= 0.0
             || x + tx + px >= vw
-            || y + ty + py + table.height(at.row) <= 0.0
+            || y + ty + py + high <= 0.0
             || y + ty + py >= vh)
     {
         return None;
     }
     let anchor = held.map_or_else(
         || {
-            let bottom = y + table.height(at.row) + 6.0;
+            let bottom = y + high + 6.0;
             let y = if bottom + ty + py + HEIGHT <= vh - 8.0 {
                 bottom
             } else {

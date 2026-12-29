@@ -24,6 +24,7 @@ pub(super) fn describe(mut tools: Vec<Json>) -> Vec<Json> {
             || matches!(
                 name.as_str(),
                 "format_cells"
+                    | "merge_cells"
                     | "change_chart"
                     | "change_text"
                     | "rename_canvas"
@@ -68,10 +69,12 @@ fn schema(name: &str) -> Option<Json> {
             let item = object(
                 &["id", "kind", "title", "summary"],
                 json!({"id":id,"kind":text,"title":text,"summary":text,"table":id,"range":text,
-                    "series":nullable_text,"text":text,"size":{"type":"number"},"bold":boolean,
+                    "series":nullable_text,"text":text,"size":{"type":["number","array"]},"bold":boolean,
                     "stacked":boolean,"values":boolean,"legend":boolean,"functions":array(text.clone()),
                     "x_range":array(json!({"type":"number"})),
-                    "y_range":array(json!({"type":["number","null"]}))}),
+                    "y_range":array(json!({"type":["number","null"]})),"file":text,
+                    "description":text,"pixels":array(integer.clone()),"opacity":{"type":"number"},
+                    "position":array(json!({"type":"number"}))}),
             );
             let canvas = object(
                 &[
@@ -101,6 +104,7 @@ fn schema(name: &str) -> Option<Json> {
                 "styles":{"type":"object","description":"Sparse serialized Style objects, unchanged from the app.",
                     "additionalProperties":{"type":"object"}},
                 "notes":{"type":"object","additionalProperties":{"type":"string"}},
+                "merged":array(text.clone()),
                 "hidden_rows":array(integer),"hidden_columns":array(text.clone())}),
         ),
         "summarize_table" => object(

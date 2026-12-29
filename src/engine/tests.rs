@@ -273,7 +273,7 @@ fn edits_beside_reads_that_are_not_written_match_a_full_calculation() {
             &[("A1", "1"), ("B1", "=INDEX(A:A,0)")],
             ("C2", "1"),
             "B2",
-            Value::Num(0.0),
+            Value::Empty,
         ),
         // One that is no longer there, or gives one value, leaves nothing behind.
         (
@@ -968,7 +968,6 @@ fn array_functions_work_inside_formulas_and_lazy_branches() {
         ("=COUNTIF(FILTER(B2:B4,B2:B4>9),\">0\")", "1"),
         ("=LET(r,FILTER(B2:B4,B2:B4>9),COUNTIF(r,\">0\"))", "1"),
         ("=SUM(FILTER(A2:A5,B2:B5>9))", "0"),
-        ("=COUNT(INDEX(D1:D2,2))", "1"),
         ("=COUNTIF(FILTER(A2:A5,B2:B5>99,\"\"),\"Apple\")", "0"),
         ("=COUNTIF(IFNA(SEQUENCE(1)*NA(),\"\"),\"Apple\")", "0"),
         ("=IFNA(ROWS(FILTER(A2:A5,B2:B5>99,NA())),0)", "0"),
@@ -1207,7 +1206,6 @@ fn array_ranges_select_stack_sort_and_return_index_rows() {
         ("=SUM(INDEX(SEQUENCE(3,3),0,2))", "15"),
         ("=SUM(INDEX(SEQUENCE(3,3),2,0))", "15"),
         ("=SUM(INDEX(SEQUENCE(3,3),0,0))", "45"),
-        ("=COUNT(INDEX(D1:D2,0,1))", "2"),
         ("=TAKE(SEQUENCE(3),0)", "#VALUE!"),
         ("=DROP(SEQUENCE(3),3)", "#VALUE!"),
         ("=CHOOSECOLS(SEQUENCE(2,2),0)", "#VALUE!"),
@@ -3030,4 +3028,87 @@ fn column_names_round_trip() {
         assert_eq!(col_name(i), name);
         assert_eq!(refs::col_index(name), Some(i));
     }
+}
+
+#[test]
+fn looked_up_blank_cells_stay_blank_until_a_cell_shows_them() {
+    // Ana 10, Ben 20, Cid 30 and nothing for Dee.
+    let found = [
+        "INDEX(A2:D5,4,4)",
+        "XLOOKUP(\"Dee\",A2:A5,D2:D5)",
+        "XLOOKUP(\"Dee\",A:A,D:D)",
+        "XLOOKUP(\"Dee\",A2:A5&\"\",D2:D5)",
+        "VLOOKUP(\"Dee\",A2:D5,4,FALSE)",
+        "HLOOKUP(\"Q3\",A1:D5,5,FALSE)",
+        "LOOKUP(\"Dee\",A2:A5,D2:D5)",
+        "IF(TRUE,D5)",
+        "IFS(TRUE,D5)",
+        "IFERROR(D5,1)",
+        "IFNA(D5,1)",
+    ];
+    let mut cases = vec![];
+    for f in found {
+        cases.push((format!("={f}"), "0"));
+        cases.push((format!("={f}+1"), "1"));
+        cases.push((format!("={f}&\"!\""), "!"));
+        cases.push((format!("=IF({f}=\"\",\"none\",\"some\")"), "none"));
+        cases.push((format!("=ISBLANK({f})"), "TRUE"));
+    }
+    // Whole rows and columns are the cells themselves. Text and blank ones don't count.
+    for (f, shown) in [
+        ("AVERAGE(INDEX(A2:D5,0,4))", "20"),
+        ("AVERAGE(INDEX(A1:D5,0,4))", "20"),
+        ("MIN(INDEX(A2:D5,0,MATCH(\"Q3\",A1:D1,0)))", "10"),
+        ("COUNT(INDEX(A2:D5,,4))", "3"),
+        ("COUNTBLANK(INDEX(A2:D5,0,4))", "1"),
+        ("SUMIFS(INDEX(A2:D5,0,4),INDEX(A2:D5,0,2),\">1\")", "50"),
+        ("SUM(INDEX(A2:D5,3,))", "36"),
+        ("SUM(INDEX(A2:D5,3,0))", "36"),
+        ("SUM(INDEX(A2:D5,0,0))", "70"),
+        ("AVERAGE(XLOOKUP(\"Q3\",A1:D1,A2:D5))", "20"),
+        ("COUNT(XLOOKUP(\"Ben\",A2:A5,A2:D5))", "2"),
+        ("AVERAGE(INDEX(A2:D5,4,4),10)", "10"),
+        ("COUNT(IF(TRUE,D5))", "0"),
+        ("SUM(IF(TRUE,A2),1)", "1"),
+        ("SUM(CHOOSE(1,A2),1)", "1"),
+        ("INDEX(D:D,3)", "20"),
+        ("INDEX(A2:D5,5,1)", "#REF!"),
+        ("INDEX(A2:D5,1,5)", "#REF!"),
+        ("INDEX(A2:D5,-1,1)", "#REF!"),
+    ] {
+        cases.push((format!("={f}"), shown));
+    }
+    let mut cells = vec![];
+    for (r, row) in [
+        "Name|Q1|Q2|Q3",
+        "Ana|1||10",
+        "Ben|2||20",
+        "Cid|3|3|30",
+        "Dee|1",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (c, input) in row.split('|').enumerate() {
+            cells.push((
+                format!("{}{}", col_name(c as u32), r + 1),
+                input.to_string(),
+            ));
+        }
+    }
+    let at = |i: usize| format!("F{}", i + 1);
+    let formulas = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (f, _))| (at(i), f.clone()));
+    cells.extend(formulas);
+    let cells: Vec<_> = cells.iter().map(|(at, f)| (&**at, &**f)).collect();
+    let s = sheet(&cells);
+    let wrong: Vec<_> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (f, want))| (f, *want, shown(&s, &at(i))))
+        .filter(|(_, want, got)| want != got)
+        .collect();
+    assert!(wrong.is_empty(), "(formula, expected, got): {wrong:#?}");
 }

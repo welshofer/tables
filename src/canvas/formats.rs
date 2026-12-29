@@ -11,7 +11,7 @@ pub(super) type DecimalCache = ((usize, Pos), Option<Pos>, Option<Pos>);
 
 impl Project {
     pub(super) fn decimal_cell(&self) -> Option<Pos> {
-        let (i, active) = self.active;
+        let (i, active) = (self.active.0, self.cell());
         let eligible = |pos| self.tables[i].visible(pos) && decimal(self.results.format(i, pos));
         let numeric = |pos| {
             eligible(pos)
@@ -125,7 +125,7 @@ pub(super) fn scientific(format: Format) -> bool {
 
 pub(super) fn menu(s: &Canvas) -> PopupMenu {
     let p = s.project();
-    let now = p.results.format(p.active.0, p.active.1);
+    let now = p.results.format(p.active.0, p.cell());
     let mut menu = PopupMenu::new();
     for (id, title, kind) in [
         ("auto", "Automatic", Format::Auto),

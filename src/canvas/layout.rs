@@ -266,8 +266,9 @@ impl Project {
         }
         for (p, cell) in target.sheet.cells() {
             if !cell.input.is_empty() || cell.note.is_some() {
-                cols = cols.max(p.col + 1);
-                rows = rows.max(p.row + 1);
+                let end = target.area(*p).max;
+                cols = cols.max(end.col + 1);
+                rows = rows.max(end.row + 1);
             }
         }
         for (owner, table) in self.tables.iter().enumerate() {
@@ -322,7 +323,8 @@ impl Canvas {
     /// Pans just enough to show a cell the keyboard moved to.
     pub(super) fn keep_in_view(&self, i: usize, pos: Pos) {
         let t = &self.project().tables[i];
-        self.keep_box(i, pos, [t.width(pos.col), t.height(pos.row)]);
+        let pos = t.holder(pos);
+        self.keep_box(i, pos, t.cell_size(pos));
     }
 
     pub(super) fn keep_box(&self, i: usize, pos: Pos, size: [f32; 2]) {
@@ -351,7 +353,8 @@ impl Canvas {
         let [px, py] = p.pan.get();
         let [w, h] = self.world_viewport();
         let ([x, y], [left, top]) = self.cell_place(i, pos);
-        let (right, bottom) = (x + table.width(pos.col), y + table.height(pos.row));
+        let [width, height] = table.cell_size(pos);
+        let (right, bottom) = (x + width, y + height);
         if x < left || right > w || y < top || bottom > h {
             p.pan_to([
                 px - x + left.max(80.0).min(w / 2.0),
@@ -370,7 +373,7 @@ impl Canvas {
             (_, Some(&i)) => (p.tables[i].position.get()[0] + px, p.tables[i].size()[0]),
             _ => {
                 let (i, at) = p.active;
-                (self.cell_place(i, at).0[0], p.tables[i].width(at.col))
+                (self.cell_place(i, at).0[0], p.tables[i].cell_size(at)[0])
             }
         };
         let [room, before] = [self.viewport[0], before].map(|v| v / p.zoom);
@@ -760,6 +763,9 @@ impl Canvas {
         let changed = (t.cols, t.rows) != size;
         let row_changed = t.rows != size.1;
         (t.cols, t.rows) = size;
+        if let Some(before) = &self.put_away.2 {
+            t.cut_merges(&before.merges);
+        }
         t.keep_some();
         if d.phase == Phase::Up {
             self.resizing = None;

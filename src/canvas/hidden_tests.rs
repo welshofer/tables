@@ -17,7 +17,7 @@ impl Window {
     }
 
     /// What was typed in these cells of a table.
-    fn reads(&self, table: usize, cells: &str) -> String {
+    pub(super) fn reads(&self, table: usize, cells: &str) -> String {
         let sheet = &self.rt.state.project().tables[table].sheet;
         let inputs = cells.split(' ').map(|at| sheet.input(pos(at)));
         inputs.collect::<Vec<_>>().join("|")

@@ -870,6 +870,7 @@ pub(super) fn duplicate(source: &Project) -> Project {
     copy.order.clone_from(&source.order);
     copy.active = source.active;
     copy.far = source.far;
+    copy.keep_heading(source.by_heading());
     copy.selected.clone_from(&source.selected);
     copy.charts.clone_from(&source.charts);
     let mut layers: HashMap<_, _> = ids

@@ -141,7 +141,7 @@ impl Canvas {
                 }
             } else {
                 let p = self.project();
-                of(p.results.format(p.active.0, p.active.1))
+                of(p.results.format(p.active.0, p.cell()))
                     .ok_or("The format changed. Choose Duration again.")?
             };
             match id {

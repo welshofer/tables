@@ -8,6 +8,8 @@ mod agent_connections;
 #[cfg(target_os = "macos")]
 mod agent_picture;
 mod agent_settings;
+#[cfg(target_os = "macos")]
+mod applescript;
 mod borders;
 mod calc;
 mod canvas_order;
@@ -54,6 +56,8 @@ mod layout;
 mod links;
 mod locks;
 mod menus;
+mod merged_blocks;
+mod merges;
 mod mixed;
 mod moving;
 mod names;
@@ -101,6 +105,7 @@ mod totals;
 mod transpose;
 mod view;
 mod xlsx;
+mod xlsx_formulas;
 mod xlsx_looks;
 mod xlsx_parts;
 mod xlsx_read;
@@ -159,6 +164,10 @@ struct Table {
     /// Rows and columns that someone hid.
     hidden_rows: BTreeSet<u32>,
     hidden_cols: BTreeSet<u32>,
+    /// Cells that are one.
+    merges: merges::Merges,
+    /// Those that just came apart and why, until someone hears about it.
+    apart: Vec<(Rect, &'static str)>,
     /// Rows that wrapped text makes higher, worked out again with every change.
     fitted: BTreeMap<u32, f32>,
     /// What it summarizes, if it is a pivot table, and whether that can't be shown right now.
@@ -211,6 +220,8 @@ impl Table {
             heights: BTreeMap::new(),
             hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
+            merges: Default::default(),
+            apart: vec![],
             fitted: BTreeMap::new(),
             pivot: None,
             failed: false,
@@ -262,6 +273,8 @@ impl Table {
             heights,
             hidden_rows,
             hidden_cols,
+            merges,
+            apart: _,
             fitted: _,
             pivot,
             failed: _,
@@ -287,6 +300,7 @@ impl Table {
             && *sort == other.sort
             && *heights == other.heights
             && (hidden_rows, hidden_cols) == (&other.hidden_rows, &other.hidden_cols)
+            && *merges == other.merges
             && *pivot == other.pivot
     }
 }
@@ -320,6 +334,8 @@ impl Clone for Table {
             heights: self.heights.clone(),
             hidden_rows: self.hidden_rows.clone(),
             hidden_cols: self.hidden_cols.clone(),
+            merges: self.merges.clone(),
+            apart: vec![],
             fitted: self.fitted.clone(),
             pivot: self.pivot.clone(),
             failed: self.failed,
@@ -346,7 +362,10 @@ pub(super) fn run() {
             #[cfg(target_os = "macos")]
             let s = s.with_google(app.handle());
             #[cfg(target_os = "macos")]
-            tables_macos_auth::scrolling::watch();
+            {
+                tables_macos_auth::scrolling::watch();
+                applescript::listen(app.handle());
+            }
             #[cfg(unix)]
             let app = {
                 let handle = app.handle();
@@ -453,6 +472,10 @@ struct Project {
     zoomed_here: Cell<bool>,
     active: (usize, Pos),
     far: Option<Pos>,
+    /// What of these came from the headings.
+    headed: Option<((usize, Pos), Option<Pos>)>,
+    grown: std::cell::RefCell<Option<merges::Grown>>,
+    stand: std::cell::RefCell<Option<merges::Stand>>,
     // Empty when working with cells. Otherwise these are whole tables.
     selected: Vec<usize>,
     charts: Vec<charts::Chart>,
@@ -492,6 +515,9 @@ impl Project {
             zoomed_here: Cell::new(false),
             active: (0, Pos::new(0, 0)),
             far: None,
+            headed: None,
+            grown: Default::default(),
+            stand: Default::default(),
             selected: vec![],
             charts: vec![],
             chart: None,
@@ -500,8 +526,11 @@ impl Project {
         project
     }
 
-    fn range(&self) -> Rect {
-        Rect::new(self.active.1, self.far.unwrap_or(self.active.1))
+    fn new_table_name(&self) -> String {
+        (1..)
+            .map(|n| format!("Table{n}"))
+            .find(|name| !self.tables.iter().any(|t| names::same(&t.name, name)))
+            .unwrap()
     }
 
     fn summary(&self) -> crate::engine::sheet::Summary {
@@ -510,11 +539,11 @@ impl Project {
     }
 
     fn style(&self) -> Style {
-        let (i, pos) = self.active;
-        self.tables[i].sheet.style(pos)
+        self.tables[self.active.0].sheet.style(self.cell())
     }
 
     fn recalculate(&mut self) {
+        self.settle_merges();
         self.results.run(&self.tables);
         self.refresh();
     }
@@ -531,6 +560,7 @@ impl Project {
         self.refresh_pivots();
         self.refresh_filters();
         self.fit_rows();
+        self.anchor();
     }
 
     fn cells_selected(&self) -> bool {
@@ -538,7 +568,7 @@ impl Project {
     }
 
     fn active_visible(&self) -> bool {
-        self.tables[self.active.0].visible(self.active.1)
+        self.tables[self.active.0].visible(self.cell())
     }
 }
 
@@ -700,6 +730,7 @@ struct Canvas {
     // A reference being picked with the pointer, and where it starts in the editor.
     picking: Option<(usize, Rect, usize)>,
     tab_run: Option<keys::TabRun>,
+    entry: Option<keys::Entry>,
 }
 
 impl Canvas {
@@ -840,6 +871,7 @@ impl Canvas {
             chart_data: None,
             picking: None,
             tab_run: None,
+            entry: None,
         }
     }
 
@@ -983,11 +1015,7 @@ impl Canvas {
     }
 
     fn new_table_name(&self) -> String {
-        let tables = &self.project().tables;
-        (1..)
-            .map(|n| format!("Table{n}"))
-            .find(|name| !tables.iter().any(|t| names::same(&t.name, name)))
-            .unwrap()
+        self.project().new_table_name()
     }
 
     fn add_table(&mut self, tx: &mut Tx) {
@@ -1148,7 +1176,7 @@ impl Canvas {
 
     fn raw(&self) -> Cow<'_, str> {
         let p = self.project();
-        let (sheet, at) = (&p.tables[p.active.0].sheet, p.active.1);
+        let (sheet, at) = (&p.tables[p.active.0].sheet, p.cell());
         editable(sheet.input(at), sheet.style(at).format)
     }
 
@@ -1162,15 +1190,15 @@ impl Canvas {
             place
         };
         if place == Place::Cell {
-            let (i, at) = self.project().active;
-            self.reveal_cell(i, at);
+            let p = self.project();
+            self.reveal_cell(p.active.0, p.cell());
         }
         self.end_rename(true);
         let starting = self.editing.is_none();
         if starting {
             self.replacing = typed.is_some();
             self.spelling.document = false;
-            self.project_mut().far = None;
+            self.project_mut().select_cell();
             let text = typed.map_or_else(|| self.raw(), Cow::Borrowed).into_owned();
             self.input = TextEdit::new(text);
             self.input.set_caret(self.input.text.len());
@@ -1195,8 +1223,7 @@ impl Canvas {
     }
 
     fn write_in(project: &mut Project, text: &str) {
-        let (i, p) = project.active;
-        let range = project.range();
+        let (i, p, range) = (project.active.0, project.cell(), project.range());
         let table = &mut project.tables[i];
         if text.is_empty() {
             for at in table.sheet.filled(range) {
@@ -1204,7 +1231,7 @@ impl Canvas {
                     table.sheet.clear(Rect::cell(at));
                 }
             }
-        } else if table.row_visible(p.row) {
+        } else if table.visible(p) {
             let blank = table.before_entry([p.row]);
             table.sheet.enter(p, text);
             table.after_entry(blank, |_| false);
@@ -1527,6 +1554,7 @@ impl Canvas {
             let p = self.project();
             let (i, at) = p.active;
             let target = match p.whole() {
+                _ if p.one_cell() && !p.range().is_single() => commands::Target::Cell(at),
                 _ if p.range().is_single()
                     && p.cell_link(i, at).is_some()
                     && tx

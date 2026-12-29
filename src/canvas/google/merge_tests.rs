@@ -104,6 +104,17 @@ impl Canvas {
 }
 
 #[test]
+fn a_spreadsheet_waits_for_a_script_whose_undo_would_take_it_along() {
+    let mut s = Canvas::new();
+    s.initial_layout = false;
+    s.begin_script_step("Report".into());
+    let import = book(1, &[sales("1", "2")]);
+    let why = s.google_import(import, &mut Tx::default()).unwrap_err();
+    assert!(why.starts_with("A script is running."), "{why}");
+    assert_eq!(s.projects.len(), 1);
+}
+
+#[test]
 fn object_locks_allow_google_updates_without_unlocking() {
     let mut s = Canvas::imports(&[sales("10", "20")]);
     let mut tx = Tx::default();
@@ -1283,4 +1294,36 @@ fn notes_come_from_google_and_change_there_unless_they_were_changed_here() {
         (t.rows, t.sheet.note(Pos::new(0, 3))),
         (4, Some("More to come"))
     );
+}
+
+#[test]
+fn merged_cells_stay_here_and_never_hide_what_comes_from_google() {
+    let rows = |note: &str, pens: &str| {
+        tab(
+            0,
+            "Sales",
+            &[&["Item", "Amount"], &["Pens", pens], &["Notes", note]],
+        )
+    };
+    let mut s = Canvas::imports(&[rows("", "10")]);
+    let mut tx = Tx::default();
+    s.project_mut().active = (0, Pos::new(0, 2));
+    s.project_mut().far = Some(B3);
+    s.act("merge-cells", &mut tx);
+    let said = |s: &Canvas| s.said.as_ref().unwrap().message.clone();
+    assert_eq!(
+        said(&s),
+        "Merged A3:B3. They stay separate cells in Google Sheets."
+    );
+    // Nothing to send: the cells themselves are as they were.
+    assert_eq!(s.agreed(), (1, false));
+    s.arrives(2, &[rows("", "15")]).unwrap();
+    s.poll(0.0, &mut tx);
+    let areas = |s: &Canvas| s.project().tables[0].merges.saved();
+    assert_eq!((areas(&s), s.cell(0, B2)), (vec![[0, 2, 1, 2]], "15"));
+    s.arrives(3, &[rows("Late", "15")]).unwrap();
+    s.poll(0.0, &mut tx);
+    assert_eq!((areas(&s), s.cell(0, B3)), (vec![], "Late"));
+    assert!(said(&s).starts_with("Updated 1 cell from Google Sheets. Unmerged A3:B3 in “Sales”"));
+    assert_eq!(s.agreed(), (3, false));
 }

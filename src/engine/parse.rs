@@ -435,7 +435,12 @@ impl Parser<'_> {
                 let name = functions::find(&name).map_or(name, |f| f.name.into());
                 let mut args = Vec::new();
                 if self.eat(&Tok::Close) {
-                    return Ok(Expr::Call(name, args));
+                    // Files have these as functions.
+                    return Ok(match name.as_str() {
+                        "TRUE" => Expr::Bool(true),
+                        "FALSE" => Expr::Bool(false),
+                        _ => Expr::Call(name, args),
+                    });
                 }
                 loop {
                     args.push(match self.peek() {
@@ -574,6 +579,6 @@ pub fn reordered(
 }
 
 /// The input after rows or columns are inserted or deleted.
-pub fn splice_input(input: &str, edit: Splice) -> String {
-    rewrite(input, |r| r.spliced(edit))
+pub fn splice_input(input: &str, edits: &[Splice]) -> String {
+    rewrite(input, |r| r.spliced_by(edits))
 }

@@ -59,6 +59,15 @@ pub(super) fn apply(s: &mut Canvas, a: Settings, who: &str, tx: &mut Tx) -> Repl
     if let Some(on) = a.footer_row {
         t.footer_growth(on)?;
     }
+    let settings = [
+        ("header", a.header_row),
+        ("header-col", a.header_column),
+        ("footer", a.footer_row),
+    ];
+    let settings = settings.into_iter().filter_map(|(id, on)| Some((id, on?)));
+    if t.is_cut_by(&settings.collect::<Vec<_>>()) {
+        return Err(crate::canvas::merges::HALF.into());
+    }
     if let Some(name) = &a.name
         && let Some(error) = project.table_name_error(i, name)
     {

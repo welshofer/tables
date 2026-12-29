@@ -112,6 +112,7 @@ pub mod javascript {
             state: *mut c_void,
             line: *mut u32,
             stop: extern "C" fn(*mut c_void) -> bool,
+            result: *mut *mut c_char,
         ) -> *mut c_char;
         fn free(ptr: *mut c_void);
         fn tables_script_interrupt_begin() -> *mut c_void;
@@ -163,6 +164,18 @@ pub mod javascript {
         call: F,
         stop: G,
     ) -> Result<(), (u32, String)> {
+        run_for_result(setup, source, call, stop, false).map(drop)
+    }
+
+    /// The same, and if someone wants to know, what the script comes to as JSON: what it returns,
+    /// or else its last statement.
+    pub fn run_for_result<F: FnMut(&str, &str) -> Result<String, String>, G: Fn() -> bool>(
+        setup: &str,
+        source: &str,
+        call: F,
+        stop: G,
+        wanted: bool,
+    ) -> Result<Option<String>, (u32, String)> {
         struct State<F, G> {
             call: F,
             reply: CString,
@@ -199,8 +212,20 @@ pub mod javascript {
             stop,
         };
         let mut line = 1;
+        let mut result: *mut c_char = std::ptr::null_mut();
+        let into = match wanted {
+            true => &mut result as *mut _,
+            false => std::ptr::null_mut(),
+        };
+        let owned = |text: *mut c_char| {
+            // SAFETY: what comes back is a malloc-owned string or null, copied and freed here.
+            (!text.is_null()).then(|| unsafe {
+                let copy = CStr::from_ptr(text).to_string_lossy().into_owned();
+                free(text.cast());
+                copy
+            })
+        };
         // SAFETY: evaluation is synchronous. The callback and its borrowed state cannot escape.
-        // A returned error is a malloc-owned string, freed after copying it.
         let error = unsafe {
             tables_script_run(
                 setup.as_ptr(),
@@ -209,24 +234,88 @@ pub mod javascript {
                 (&mut state as *mut State<F, G>).cast(),
                 &mut line,
                 stopped::<F, G>,
+                into,
             )
         };
-        if error.is_null() {
+        let (error, result) = (owned(error), owned(result));
+        let Some(message) = error else {
             if (state.stop)() {
                 return Err((0, "The script was stopped.".into()));
             }
-            return Ok(());
-        }
-        let message = unsafe { CStr::from_ptr(error) }
-            .to_string_lossy()
-            .into_owned();
-        unsafe { free(error.cast()) };
+            return Ok(result);
+        };
         let message = if (state.stop)() {
             "The script was stopped.".into()
         } else {
             message
         };
         Err((line, message))
+    }
+}
+
+/// Apple events, such as AppleScript sends. They and their answers are JSON here, as described in
+/// applescript.m.
+#[cfg(target_os = "macos")]
+pub mod applescript {
+    use super::*;
+    use std::ffi::CStr;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    unsafe extern "C" {
+        fn tables_events_listen(
+            codes: *const c_char,
+            take: extern "C" fn(*mut c_void, *const c_char, *mut c_void),
+            state: *mut c_void,
+        );
+        fn tables_events_answer(question: *mut c_void, json: *const c_char);
+    }
+
+    /// Whoever sent an event waits until this is answered.
+    pub struct Question(NonNull<c_void>);
+
+    // SAFETY: AppKit made it, and only the main thread hands it back to AppKit.
+    unsafe impl Send for Question {}
+
+    impl Question {
+        /// What the reply holds, by its four-letter words, such as `----` for the result.
+        pub fn answer(self, json: &str) {
+            self.send(json);
+            std::mem::forget(self);
+        }
+
+        fn send(&self, json: &str) {
+            let json = CString::new(json).unwrap_or_default();
+            // SAFETY: the text is copied at once, and each question is answered just once.
+            unsafe { tables_events_answer(self.0.as_ptr(), json.as_ptr()) }
+        }
+    }
+
+    impl Drop for Question {
+        fn drop(&mut self) {
+            self.send(r#"{"errn":-10000}"#);
+        }
+    }
+
+    /// Takes these events for as long as the app runs, each named by its class and ID as in
+    /// `coregetd`. Call it on the main thread, where `take` runs as well.
+    pub fn listen<F: Fn(&str, Question) + 'static>(events: &[&str], take: F) {
+        extern "C" fn taken<F: Fn(&str, Question)>(
+            state: *mut c_void,
+            event: *const c_char,
+            question: *mut c_void,
+        ) {
+            let Some(question) = NonNull::new(question).map(Question) else {
+                return;
+            };
+            // SAFETY: the state is never freed, and the text lives during this call.
+            let (take, event) = unsafe { (&*state.cast::<F>(), CStr::from_ptr(event)) };
+            let take = || take(&event.to_string_lossy(), question);
+            _ = catch_unwind(AssertUnwindSafe(take));
+        }
+        let codes = CString::new(events.concat()).unwrap_or_default();
+        let state = Box::into_raw(Box::new(take)).cast();
+        // SAFETY: AppKit keeps the state, which is leaked for it, and calls back with it only.
+        unsafe { tables_events_listen(codes.as_ptr(), taken::<F>, state) }
     }
 }
 

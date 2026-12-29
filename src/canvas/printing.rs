@@ -70,6 +70,20 @@ fn ink(
     json!({"r":r,"text":text,"size":size,"bold":bold,"shade":shade,"right":right,"pad":pad})
 }
 
+/// What a page break shouldn't go through, from top to bottom.
+fn bands(mut intervals: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut bands: Vec<(f32, f32)> = Vec::new();
+    for (a, b) in intervals {
+        // Touching row edges are valid breaks; only overlapping interiors are merged.
+        match bands.last_mut() {
+            Some(last) if a < last.1 - 0.01 => last.1 = last.1.max(b),
+            _ => bands.push((a, b)),
+        }
+    }
+    bands
+}
+
 pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Json, &'static str> {
     let (width, height) = options.effective_page_points();
     let [left, top, right, bottom] = p.bounds();
@@ -131,20 +145,18 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                 .map(|&(_, y, h)| y + h + p.tables[i].caption_height())
         })
         .fold(bottom, f32::max);
-    let mut intervals: Vec<_> = lines
-        .iter()
-        .flatten()
-        .map(|&(_, y, h)| (y, y + h))
-        .collect();
-    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut bands: Vec<(f32, f32)> = Vec::new();
-    for (a, b) in intervals {
-        // Touching row edges are valid breaks; only overlapping interiors are merged.
-        match bands.last_mut() {
-            Some(last) if a < last.1 - 0.01 => last.1 = last.1.max(b),
-            _ => bands.push((a, b)),
-        }
-    }
+    let edges = lines.iter().flatten().map(|&(_, y, h)| (y, y + h));
+    let merged = p.tables.iter().zip(&lines).flat_map(|(t, lines)| {
+        t.merges.iter().filter_map(move |area| {
+            let from = lines.partition_point(|line| line.0 < area.min.row);
+            let end = lines.partition_point(|line| line.0 <= area.max.row);
+            let within = &lines[from..end];
+            let (first, last) = (within.first()?, within.last()?);
+            Some((first.1, last.1 + last.2))
+        })
+    });
+    let whole = bands(edges.clone().chain(merged).collect());
+    let bands = bands(edges.collect());
     let lead = p
         .tables
         .iter()
@@ -202,13 +214,13 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
         }
         let available = room - extra;
         let edge = (start + available).min(bottom);
-        let at = bands.partition_point(|&(a, _)| a < edge);
-        let end = at
-            .checked_sub(1)
-            .and_then(|at| bands.get(at))
-            .filter(|&&(a, b)| b > edge + 0.01 && a > start && b - a <= available)
-            .map(|&(a, _)| a)
-            .unwrap_or(edge);
+        let before = |bands: &[(f32, f32)]| {
+            let at = bands.partition_point(|&(a, _)| a < edge).checked_sub(1)?;
+            let &(a, b) = bands.get(at)?;
+            (b > edge + 0.01 && a > start && b - a <= available).then_some(a)
+        };
+        // A merged cell that is higher than a page goes on over the next.
+        let end = before(&whole).or_else(|| before(&bands)).unwrap_or(edge);
         for column in 0..across {
             let x = left + column as f32 * printable / scale;
             let body_y = 64.0 + extra * scale;
@@ -271,11 +283,17 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                 }
                 let t = &p.tables[i];
                 let [tx, ty] = t.position.get();
-                let cells = |row: u32, y: f32, h: f32, into: &mut Vec<Json>| {
+                let cells = |row: u32, above: Option<u32>, y: f32, h: f32, into: &mut Vec<Json>| {
+                    let mut left = None;
                     for col in t.visible_cols() {
-                        let cx = tx + view::GUTTER + t.x(col);
-                        let w = t.width(col);
+                        let place = [tx + view::GUTTER + t.x(col), 0.0, t.width(col), h];
+                        let before = [left.replace(col), above];
                         let at = Pos::new(col, row);
+                        let Some(drawn) = t.drawn(at, before, [0, 0], place) else {
+                            continue;
+                        };
+                        let (at, [cx, top, w, h]) = (drawn.at, drawn.place());
+                        let (row, y) = (at.row, y + top * scale);
                         let style = t.sheet.style(at);
                         let value = p.results.value(i, at);
                         let mut shown = if t.failed && at != Pos::new(0, 0) {
@@ -321,6 +339,7 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                             json!([(cx + offset - x) * scale + 36.0, y, room * scale, h * scale]);
                         op["table"] = json!(i);
                         op["strike"] = json!(style.strike);
+                        op["center"] = json!(style.align == Some(HAlign::Center));
                         into.push(op);
                     }
                 };
@@ -340,13 +359,15 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                         0.0,
                     ));
                 }
+                let mut above = None;
                 for &(row, y, h) in &lines[i] {
                     if y + h > start && y < end {
-                        cells(row, (y - start) * scale + body_y, h, &mut body);
+                        let y = (y - start) * scale + body_y;
+                        cells(row, above.replace(row), y, h, &mut body);
                     }
                 }
                 if let Some((_, h)) = repeated.iter().find(|(table, _)| *table == i) {
-                    cells(0, 64.0, *h, &mut header);
+                    cells(0, None, 64.0, *h, &mut header);
                 }
                 let y = lines[i]
                     .last()

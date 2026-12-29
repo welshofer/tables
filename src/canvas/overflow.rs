@@ -32,8 +32,9 @@ pub(super) fn fit(
     cols: &Range<u32>,
     busy: Option<Pos>,
 ) -> Fit {
-    let sheet = &p.tables[i].sheet;
-    let own = sheet.width(at.col);
+    let table = &p.tables[i];
+    let sheet = &table.sheet;
+    let [own, _] = table.cell_size(at);
     let padding = PADDING
         + if style.control.is_some() && p.active == (i, at) {
             26.0
@@ -53,7 +54,6 @@ pub(super) fn fit(
             false => Fit::Short(short),
         };
     }
-    let table = &p.tables[i];
     let free = |c: u32| {
         if !table.col_visible(c) {
             return true;
@@ -61,12 +61,14 @@ pub(super) fn fit(
         let at = Pos::new(c, at.row);
         let blank = sheet.input(at).is_empty() && p.results.value(i, at) == Value::Empty;
         blank
+            && table.area(at).is_single()
             && busy != Some(at)
             && !controls::known(sheet.style(at).format)
             && sheet.style(at).control.is_none()
     };
     let side = alignment(style.align, value);
-    if side == HAlign::Center || matches!(style.format, Format::Menu(_)) {
+    let merged = !table.area(at).is_single();
+    if merged || side == HAlign::Center || matches!(style.format, Format::Menu(_)) {
         return Fit::Cut;
     }
     let (mut left, mut width, mut c) = (0.0, own, at.col);

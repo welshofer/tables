@@ -14,6 +14,8 @@ mod chart_tools;
 mod formatting;
 #[path = "agent_inspect.rs"]
 mod inspect;
+#[path = "agent_merges.rs"]
+mod merging;
 #[path = "agent_organize.rs"]
 mod organize;
 #[path = "agent_plots.rs"]
@@ -26,6 +28,11 @@ mod structural;
 mod table_format;
 #[path = "agent_text.rs"]
 mod text_tools;
+
+#[cfg(target_os = "macos")]
+pub(super) use formatting::cleared;
+#[cfg(target_os = "macos")]
+pub(super) use structural::delete as delete_lines;
 
 use super::filters::Keep;
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
@@ -46,6 +53,8 @@ use std::borrow::Cow;
 #[path = "agent_scripts.rs"]
 mod script_tools;
 use std::collections::BTreeMap;
+#[cfg(target_os = "macos")]
+use std::collections::BTreeSet;
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -144,7 +153,8 @@ fn all_tools() -> Vec<Json> {
             "read_table",
             "Read a table's cells. `rows` holds what each cell shows. `inputs` holds what was \
              entered, such as the formula, for cells where that differs. With a header row, \
-             headings names the whole table and range_headings names the returned columns.",
+             headings names the whole table and range_headings names the returned columns. \
+             `merged` lists cells that are one; what they hold is in the first of them.",
             true,
             &["table"],
             json!({
@@ -259,6 +269,7 @@ fn all_tools() -> Vec<Json> {
         ),
     ];
     tools.push(formatting::tool());
+    tools.push(merging::tool());
     tools.push(table_format::tool());
     tools.extend(chart_tools::tools());
     tools.push(plot_tools::tool());
@@ -275,7 +286,7 @@ fn all_tools() -> Vec<Json> {
     protocol::describe(tools)
 }
 
-/// Runs one tool.
+/// Runs one tool for an agent, if this Mac lets it.
 pub(super) fn call(
     s: &mut Canvas,
     tool: &str,
@@ -283,11 +294,24 @@ pub(super) fn call(
     client: Option<&str>,
     tx: &mut Tx,
 ) -> Reply {
-    let spec = all_tools()
-        .into_iter()
-        .find(|t| t["name"] == tool)
-        .ok_or_else(|| format!("There is no tool named {tool}."))?;
+    let spec = spec(tool)?;
     s.agents.check(&spec)?;
+    perform(s, &spec, args, client, tx)
+}
+
+fn spec(tool: &str) -> Reply {
+    let spec = all_tools().into_iter().find(|t| t["name"] == tool);
+    spec.ok_or_else(|| format!("There is no tool named {tool}."))
+}
+
+/// Runs one tool for someone else than an agent, whom this Mac let in already.
+#[cfg(target_os = "macos")]
+pub(super) fn run(s: &mut Canvas, tool: &str, args: Json, who: &str, tx: &mut Tx) -> Reply {
+    perform(s, &spec(tool)?, args, Some(who), tx)
+}
+
+fn perform(s: &mut Canvas, spec: &Json, args: Json, client: Option<&str>, tx: &mut Tx) -> Reply {
+    let tool = spec["name"].as_str().expect("tool name");
     let fields = spec["inputSchema"]["properties"]
         .as_object()
         .expect("tool fields");
@@ -347,6 +371,7 @@ pub(super) fn call(
         "write_cells"
             | "add_rows"
             | "format_cells"
+            | "merge_cells"
             | "format_table"
             | "edit_rows"
             | "edit_columns"
@@ -388,6 +413,7 @@ pub(super) fn call(
         "add_rows" => append(s, from(args)?, &who, tx),
         "create_table" => create(s, from(args)?, &who, tx),
         "format_cells" => formatting::cells(s, from(args)?, &who, tx),
+        "merge_cells" => merging::call(s, from(args)?, &who, tx),
         "format_table" => table_format::apply(s, from(args)?, &who, tx),
         "create_chart" | "change_chart" => chart_tools::call(s, tool, from(args)?, &who, tx),
         "create_plot" => plot_tools::create(s, from(args)?, &who, tx),
@@ -544,7 +570,7 @@ fn open(s: &Canvas, table: &str, tx: &Tx) -> Result<(usize, usize), String> {
 }
 
 /// All cells of a table, also the empty ones.
-fn all(t: &Table) -> Rect {
+pub(super) fn all(t: &Table) -> Rect {
     Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1))
 }
 
@@ -569,7 +595,7 @@ fn within(t: &Table, range: &str) -> Result<Rect, String> {
     Ok(Rect::new(r.min, max))
 }
 
-fn exact(t: &Table, range: &str) -> Result<Rect, String> {
+pub(super) fn exact(t: &Table, range: &str) -> Result<Rect, String> {
     if let Some(r) = parse::address(range.trim()) {
         for corner in [r.start, r.end.unwrap_or(r.start)] {
             if corner.col.is_some_and(|a| a.at >= t.cols)
@@ -628,7 +654,7 @@ struct Read {
 }
 
 /// What was entered, as someone would type it again. Not even a split second gets lost.
-fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
+pub(super) fn entered(t: &Table, at: Pos) -> Cow<'_, str> {
     let input = t.sheet.input(at);
     let text = editable(input, t.sheet.style(at).format);
     match [input, &text].map(|text| parse_literal(text).0) {
@@ -689,7 +715,7 @@ fn number(n: f64) -> Json {
     }
 }
 
-fn plain(value: &Value, format: Format) -> Json {
+pub(super) fn plain(value: &Value, format: Format) -> Json {
     match value {
         Value::Empty => Json::Null,
         Value::Bool(on) => json!(on),
@@ -762,7 +788,7 @@ fn read(s: &Canvas, a: Read) -> Reply {
             if input != shown {
                 inputs.insert(at.to_string(), json!(input));
             }
-            if a.styles && t.sheet.style(at) != Style::default() {
+            if a.styles && t.sheet.style(at) != Style::default() && !t.is_covered(at) {
                 styles.insert(at.to_string(), json!(t.sheet.style(at)));
             }
             if let Some(note) = t.sheet.note(at) {
@@ -784,6 +810,9 @@ fn read(s: &Canvas, a: Read) -> Reply {
     }
     if !notes.is_empty() {
         out["notes"] = Json::Object(notes);
+    }
+    if t.merges.touching(r).next().is_some() {
+        out["merged"] = merging::merged(t, r);
     }
     hidden(t, r, &mut out);
     if r.max.row < last {
@@ -1261,6 +1290,7 @@ fn write(s: &mut Canvas, a: Write, who: &str, tx: &mut Tx) -> Reply {
             t.rows, t.name
         ));
     }
+    merging::writable(t, start, &a.rows, t.rows)?;
     let before = s.project().active;
     s.record();
     let what = count(filled(&a.rows), "cell");
@@ -1371,6 +1401,23 @@ fn enter_block(project: &mut Project, i: usize, wrote: Rect, rows: &Rows, exact:
     formulas
 }
 
+/// Enters what a script has for cells of a table, wherever they are. An empty row goes on like the
+/// ones above it, but not because of a cell that is to be empty, and not in such a cell.
+#[cfg(target_os = "macos")]
+pub(super) fn enter_cells(project: &mut Project, i: usize, cells: BTreeMap<Pos, Json>) {
+    if cells.is_empty() {
+        return;
+    }
+    let t = &mut project.tables[i];
+    let entries = cells.iter().filter(|(_, value)| *value != "");
+    let blank = t.before_entry(entries.map(|(at, _)| at.row).collect::<BTreeSet<_>>());
+    for (at, value) in &cells {
+        enter(&mut t.sheet, *at, &vec![vec![value.clone()]], false);
+    }
+    t.after_entry(blank, |at| cells.contains_key(&at));
+    project.recalculate();
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Append {
@@ -1383,7 +1430,8 @@ fn end(t: &Table, body: u32) -> u32 {
     let cells = t.sheet.cells().iter();
     let cells =
         cells.filter(|(at, cell)| at.row < body && at.col < t.cols && !cell.input.is_empty());
-    let filled = cells.map(|(at, _)| at.row + 1).max().unwrap_or(0);
+    let filled = cells.map(|(at, _)| t.area(*at).max.row + 1);
+    let filled = filled.max().unwrap_or(0);
     filled.max(u32::from(t.sheet.header)).min(body)
 }
 
@@ -1404,6 +1452,7 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
     if wrote.max.col >= limit.0 || t.rows.saturating_add(added) > limit.1 {
         return Err(beyond(t, limit));
     }
+    merging::writable(t, start, &a.rows, body)?;
     let before = s.project().active;
     s.record();
     let project = &mut s.projects[p];
@@ -1430,7 +1479,7 @@ fn append(s: &mut Canvas, a: Append, who: &str, tx: &mut Tx) -> Reply {
 }
 
 /// Ends what is one step to undo. `before` is what was selected when it began.
-fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
+pub(super) fn done(s: &mut Canvas, said: String, before: (usize, Pos), tx: &mut Tx) {
     if s.agent_staging {
         return;
     }
@@ -1466,7 +1515,7 @@ fn create(s: &mut Canvas, a: Create, who: &str, tx: &mut Tx) -> Reply {
     }
     if project.tables.iter().any(|t| names::same(&t.name, name)) {
         return Err(format!(
-            "“{}” already has a table named {name:?}. Choose another name.",
+            "“{}” already has a table named “{name}”. Choose another name.",
             project.name
         ));
     }

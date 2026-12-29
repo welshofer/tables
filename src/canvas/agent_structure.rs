@@ -56,12 +56,12 @@ fn range(t: &Table, name: &str, cols: bool) -> Result<Rect, String> {
 }
 
 fn selected<R>(p: &mut Project, i: usize, r: Rect, f: impl FnOnce(&mut Project) -> R) -> R {
-    let old = (p.active, p.far, p.selected.clone(), p.chart);
+    let old = (p.active, p.far, p.headed, p.selected.clone(), p.chart);
     (p.active, p.far) = ((i, r.min), Some(r.max));
     p.selected.clear();
     p.chart = None;
     let result = f(p);
-    (p.active, p.far, p.selected, p.chart) = old;
+    (p.active, p.far, p.headed, p.selected, p.chart) = old;
     result
 }
 
@@ -127,8 +127,10 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         None
     };
     let t = &s.projects[p].tables[i];
+    // A merged cell keeps its content for as long as a part of it is left.
+    let gone = |at: Pos| r.contains(at) && r.contains(t.area(at).max);
     let deleted_count = if a.action == "delete" {
-        t.sheet.cells().keys().filter(|at| r.contains(**at)).count()
+        t.sheet.cells().keys().filter(|at| gone(**at)).count()
     } else {
         0
     };
@@ -136,7 +138,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         t.sheet
             .cells()
             .iter()
-            .filter(|(at, _)| r.contains(**at))
+            .filter(|(at, _)| gone(**at))
             .take(REPORT_LIMIT)
             .map(|(at, c)| {
                 (
@@ -154,10 +156,15 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     let kept = command == "delete-rows" && selected(project, i, r, |p| p.whole_body(r));
     if changes_cells {
         selected(project, i, r, |p| {
+            let header = p.tables[i].sheet.header;
             if !cols && a.action == "delete" && names::same(&a.range, "header") {
                 p.tables[i].sheet.header = false;
             }
-            p.change_structure_range(command, r)
+            let done = p.change_structure_range(command, r);
+            if done.is_err() {
+                p.tables[i].sheet.header = header;
+            }
+            done
         })
         .map_err(String::from)?;
     } else if a.action == "hide" {
@@ -171,7 +178,7 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         project.tables[i].show_range(cols, which);
         project.recalculate();
     }
-    reconcile(project, i, edit);
+    project.following(|p| reconcile(p, i, edit.as_slice()));
     let name = project.tables[i].name.clone();
     let verb = match a.action.as_str() {
         "delete" => "deleted",
@@ -211,7 +218,66 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
     Ok(out)
 }
 
-fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
+/// Deletes some rows or columns for a script. However many there are, it calculates once.
+#[cfg(target_os = "macos")]
+pub(in crate::canvas) fn delete(
+    p: &mut Project,
+    i: usize,
+    cols: bool,
+    gone: &BTreeSet<u32>,
+) -> Result<(), &'static str> {
+    let t = &p.tables[i];
+    let (whole, length) = (all(t), if cols { t.cols } else { t.rows });
+    let left = length - gone.len() as u32;
+    if left == 0 {
+        return Err("A table needs at least one row and one column.");
+    }
+    if left == 1 && !cols && t.is_footer(length - 1) && !gone.contains(&(length - 1)) {
+        return Err("Keep at least two rows while the table has a footer.");
+    }
+    let mut runs: Vec<(u32, u32)> = vec![];
+    for &n in gone {
+        match runs.last_mut().filter(|(_, last)| *last + 1 == n) {
+            Some((_, last)) => *last = n,
+            None => runs.push((n, n)),
+        }
+    }
+    let edits = selected(p, i, whole, |p| {
+        // From the last to the first, so that the others keep their numbers until it is their turn.
+        let edits = runs.into_iter().rev().map(|(first, last)| {
+            let mut r = whole;
+            if cols {
+                (r.min.col, r.max.col) = (first, last);
+                p.restructuring_range("delete-cols", r)
+            } else {
+                (r.min.row, r.max.row) = (first, last);
+                p.restructuring_range("delete-rows", r)
+            }
+        });
+        let edits = edits.filter_map(Result::transpose);
+        let edits = edits.collect::<Result<Vec<_>, _>>()?;
+        let t = &p.tables[i];
+        let [first, last] = [0, length - 1].map(|n| !gone.contains(&n));
+        let on = match cols {
+            true => [t.sheet.header, t.header_col && first, t.footer],
+            false => [t.sheet.header && first, t.header_col, t.footer && last],
+        };
+        let size = if cols { (left, t.rows) } else { (t.cols, left) };
+        t.keeps_parts(&edits, on, size.1)?;
+        p.splice_all(&edits);
+        let t = &mut p.tables[i];
+        [t.sheet.header, t.header_col, t.footer] = on;
+        (t.cols, t.rows) = size;
+        p.far = None;
+        p.recalculate();
+        Ok(edits)
+    })?;
+    reconcile(p, i, &edits);
+    Ok(())
+}
+
+/// Keeps the same cells selected after a change of rows or columns, as far as they are there.
+fn reconcile(p: &mut Project, target: usize, edits: &[Splice]) {
     let (i, at) = p.active;
     let far = p.far.unwrap_or(at);
     let forward = [at.col <= far.col, at.row <= far.row];
@@ -222,10 +288,8 @@ fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
         return;
     }
     let mut r = Rect::new(at, far);
-    if i == target
-        && let Some(e) = edit
-    {
-        let address = parse::address(&format!("{at}:{far}")).expect("cell addresses");
+    for &e in edits.iter().filter(|_| i == target) {
+        let address = parse::address(&format!("{}:{}", r.min, r.max)).expect("cell addresses");
         r = address.spliced(e).map(|r| r.rect()).unwrap_or_else(|| {
             let mut next = at;
             if e.cols {
@@ -233,7 +297,7 @@ fn reconcile(p: &mut Project, target: usize, edit: Option<Splice>) {
             } else {
                 next.row = e.at;
             }
-            Rect::cell(t.clamp(next))
+            Rect::cell(next)
         });
     }
     r = Rect::new(t.clamp(r.min), t.clamp(r.max));

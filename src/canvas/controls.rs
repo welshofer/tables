@@ -192,7 +192,7 @@ impl Canvas {
     /// Space works the control in the selected cells.
     pub(super) fn control_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let p = self.project();
-        let (i, at) = p.active;
+        let (i, at) = (p.active.0, p.cell());
         let space = matches!(&ev.key, Key::Text(t) if t == " ");
         if !space || !p.cells_selected() || self.editing.is_some() {
             return false;

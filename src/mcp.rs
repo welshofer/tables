@@ -28,7 +28,7 @@ const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
 pub const BEHIND: &str = "--behind";
 
 /// How long the window has to answer. A dialog holds it up.
-const ANSWER: Duration = Duration::from_secs(30);
+pub(crate) const ANSWER: Duration = Duration::from_secs(30);
 const LAUNCH: Duration = Duration::from_secs(15);
 
 /// How a tool is described to agents.
@@ -134,12 +134,16 @@ fn answer<S: 'static>(
 
 /// Whether nobody has decided yet: the window begins with a call, or its agent gives up. An agent
 /// tries again after that, and what it asked for must not happen twice.
-fn take(turn: &AtomicBool) -> bool {
+pub(crate) fn take(turn: &AtomicBool) -> bool {
     !turn.swap(true, Ordering::AcqRel)
 }
 
 /// The answer to a call, or whether the call had begun when the time was up.
-fn wait<T>(reply: &mpsc::Receiver<T>, turn: &AtomicBool, time: Duration) -> Result<T, bool> {
+pub(crate) fn wait<T>(
+    reply: &mpsc::Receiver<T>,
+    turn: &AtomicBool,
+    time: Duration,
+) -> Result<T, bool> {
     match reply.recv_timeout(time) {
         Ok(reply) => Ok(reply),
         Err(_) if take(turn) => Err(false),

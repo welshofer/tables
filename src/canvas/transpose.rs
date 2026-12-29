@@ -1,6 +1,6 @@
 //! Turn a plain table on its side without guessing at dependencies.
 
-use super::{Canvas, layout::MAX_TABLE_COLS, names};
+use super::{Canvas, layout::MAX_TABLE_COLS, merged_blocks::flipped, merges, names};
 use crate::engine::{
     Pos, Sheet,
     parse::{self, Tok},
@@ -52,6 +52,10 @@ impl Canvas {
         }
         if t.rows > MAX_TABLE_COLS || t.rows > t.cols + p.free_columns() {
             return Some("The transposed table would exceed the column limit.");
+        }
+        let parts = merges::Parts::new([t.header_col, t.sheet.header, false], t.cols);
+        if t.merges.iter().any(|area| !parts.keep(flipped(area))) {
+            return Some(merges::HALF);
         }
         if self.cut_from(i) {
             return Some("Finish the cut-and-paste operation before transposing this table.");
@@ -124,6 +128,8 @@ impl Canvas {
         }
         t.header_col = t.sheet.header;
         t.sheet = sheet;
+        let flip = |at: Pos| Pos::new(at.row, at.col);
+        t.merges = before.merges.map(|area| Some(flipped(area)));
         std::mem::swap(&mut t.rows, &mut t.cols);
         std::mem::swap(&mut t.freeze_row, &mut t.freeze_col);
         t.fitted.clear();
@@ -132,10 +138,11 @@ impl Canvas {
             self.say("The table already has this arrangement.".into(), tx);
             return;
         }
-        let flip = |at: Pos| Pos::new(at.row, at.col);
         if p.active.0 == i {
-            p.active.1 = flip(p.active.1);
-            p.far = p.far.map(flip);
+            p.following(|p| {
+                p.active.1 = flip(p.active.1);
+                p.far = p.far.map(flip);
+            });
         }
         p.reshaped += 1;
         p.recalculate();

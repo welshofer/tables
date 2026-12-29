@@ -180,6 +180,11 @@ impl Table {
                 .unwrap_or(false)
     }
 
+    /// The rows that a filter leaves out, by their place.
+    pub(super) fn filtered(&self) -> &[bool] {
+        self.filter.as_ref().map_or(&[], |filter| &filter.hidden)
+    }
+
     pub(super) fn visible_rows(&self) -> impl DoubleEndedIterator<Item = u32> {
         (0..self.rows).filter(|&r| self.row_visible(r))
     }
@@ -253,10 +258,11 @@ impl Project {
         t.dress_columns(first, t.cols - first);
         let rows = t.rows;
         self.go_on(i, last, rows - last);
-        let t = &self.tables[i];
-        if let Some(far) = self.far.as_mut().filter(|_| whole) {
-            far.row = t.rows - 1;
-        }
+        self.following(|p| {
+            if let Some(far) = p.far.as_mut().filter(|_| whole) {
+                far.row = rows - 1;
+            }
+        });
     }
 
     /// Whether whole columns and whole rows are selected, as far as they show. Where nothing else
@@ -275,10 +281,14 @@ impl Project {
 
     pub(super) fn structure_range(&self) -> Rect {
         let mut r = self.range();
-        if self.whole_columns() {
-            r.min.row = 0;
+        if !self.whole_columns() {
+            return r;
         }
-        r
+        r.min.row = 0;
+        match self.by_heading() {
+            true => r,
+            false => self.tables[self.active.0].merges.grown(r),
+        }
     }
 
     pub(super) fn clear_filter(&mut self, i: usize) {
@@ -286,14 +296,15 @@ impl Project {
         let columns = self.active.0 == i && self.whole_columns();
         self.tables[i].filter = None;
         if columns {
-            self.active.1.row = self.tables[i].first_row();
+            let row = self.tables[i].first_row();
+            self.following(|p| p.active.1.row = row);
         }
         self.refresh_filters();
     }
 
     pub(super) fn refresh_filters(&mut self) {
         for _ in 0..=self.tables.len() {
-            self.filter_pass();
+            self.following(Self::filter_pass);
             if !self.results.ready() || self.results.rows_match(&self.tables) {
                 break;
             }
@@ -357,7 +368,10 @@ impl Project {
             }
         }
         let t = &self.tables[self.active.0];
-        if t.hidden_cols.contains(&self.active.1.col) {
+        // One of the cells of a merged one may be hidden while others aren't.
+        let at = t.holder(self.active.1);
+        let shows = !t.area(at).is_single() && t.visible(at);
+        if t.hidden_cols.contains(&self.active.1.col) && !shows {
             self.active.1.col = t.first_col();
             self.far = None;
         }
@@ -366,7 +380,7 @@ impl Project {
         }
         if columns {
             self.active.1.row = t.first_row();
-        } else if !t.row_visible(self.active.1.row.min(t.rows - 1)) {
+        } else if !t.row_visible(self.active.1.row.min(t.rows - 1)) && !shows {
             self.active.1.row = t.first_row();
             self.far = None;
         } else if self.far.is_some_and(|p| !t.row_visible(p.row)) {
@@ -411,7 +425,7 @@ impl Project {
         self.tables[i].filter = (!filter.columns.is_empty()).then_some(filter);
         if self.active.0 == i {
             if columns {
-                self.active.1.row = 0;
+                self.following(|p| p.active.1.row = 0);
             } else {
                 self.active.1.col = col;
                 self.far = None;

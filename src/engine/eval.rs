@@ -87,16 +87,21 @@ impl Env<'_> {
         }));
         env
     }
+    /// Whole columns and rows end with the last one in use.
+    pub(super) fn bounded(&self, r: Rect) -> Rect {
+        let open = r.rows() >= super::refs::MAX_ROWS || r.cols() >= super::refs::MAX_COLS;
+        match open {
+            true => self.clip(r).unwrap_or(Rect::cell(r.min)),
+            false => r,
+        }
+    }
+
     pub fn grid(&self, a: &Arg) -> Res<Grid> {
         match a {
             Arg::Grid(g) => Ok(g.clone()),
             Arg::Range(r) => {
                 self.read(*r);
-                let r = if r.rows() >= super::refs::MAX_ROWS || r.cols() >= super::refs::MAX_COLS {
-                    self.clip(*r).unwrap_or(Rect::cell(r.min))
-                } else {
-                    *r
-                };
+                let r = self.bounded(*r);
                 Grid::size(r.cols(), r.rows())?;
                 Ok(Grid::new(
                     r.cols(),
@@ -781,7 +786,7 @@ fn time_kind(format: Format) -> TimeKind {
     }
 }
 
-pub(super) fn several(a: &Arg) -> bool {
+pub(crate) fn several(a: &Arg) -> bool {
     matches!(a, Arg::Grid(g) if g.cells.len() > 1) || matches!(a, Arg::Range(r) if !r.is_single())
 }
 trait Pipe: Sized {

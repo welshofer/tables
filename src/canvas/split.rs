@@ -123,7 +123,9 @@ impl Canvas {
             .filter_map(|r| {
                 let at = Pos::new(column, r);
                 let cell = t.sheet.cell(at)?;
-                if cell.is_formula()
+                // The new columns go through a cell that spans this one and the next.
+                if t.area(at).cols() > 1
+                    || cell.is_formula()
                     || cell.style.control.is_some()
                     || matches!(
                         cell.style.format,
@@ -252,6 +254,9 @@ impl Canvas {
                     continue;
                 }
                 let at = Pos::new(draft.column + n, 0);
+                if t.is_covered(at) {
+                    continue;
+                }
                 let input = if label.is_empty() {
                     String::new()
                 } else if t.sheet.style(at).format == Format::Text {
@@ -397,7 +402,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .absolute((w - width) / 2.0, (h - height) / 2.0).size(width, height)
         .padding(16.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.edge)
         .child(text("Split Column").font(font(16.0, 650.0)).color(t.text))
-        .child(text("Split visible text values into new columns on the right. The first part stays in this column with its note. Headers, footers, hidden rows, formulas, numbers and controls stay as they are. Separators are literal text; quotes have no special meaning.")
+        .child(text("Split visible text values into new columns on the right. The first part stays in this column with its note. Headers, footers, hidden rows, formulas, numbers, controls and cells that span columns stay as they are. Separators are literal text; quotes have no special meaning.")
             .font(font(12.0, 400.0)).color(t.muted).max_lines(5))
         .child(row().gap(8.0)
             .child(button(t, "split-comma", "Comma", |s, tx| s.split_separator(",", tx)))

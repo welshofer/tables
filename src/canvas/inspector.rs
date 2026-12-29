@@ -73,8 +73,8 @@ impl Canvas {
             }
         }
         self.inspector = !self.inspector;
-        // The fields of functions and images are in there.
-        if self.project().curves().is_some() || self.project().image().is_some() {
+        // The fields of objects are in there.
+        if self.wording.is_some() && !self.typing_words() {
             self.done_typing(tx);
         }
         self.go_on_typing(tx);
@@ -85,7 +85,7 @@ impl Canvas {
 
 pub(super) fn quick_format(s: &Canvas, t: &Theme, compact: bool, alignment: bool) -> El {
     let p = s.project();
-    let (i, pos) = p.active;
+    let (i, pos) = (p.active.0, p.cell());
     let style = p.style();
     let align = view::alignment(style.align, &p.results.value(i, pos));
     // The cells of a pivot table look like the ones they come from.
@@ -205,7 +205,7 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
         (
             "cell-inspector",
             "",
-            format!("{}  ·  {}", p.tables[p.active.0].name, p.range()),
+            format!("{}  ·  {}", p.tables[p.active.0].name, p.address()),
             match s.organizing {
                 true => organize::page(s, t),
                 false => cells(s, t),
@@ -275,18 +275,24 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
 
 fn cells(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let (i, pos) = p.active;
+    let (i, pos) = (p.active.0, p.cell());
     let style = p.style();
     let current = p.results.format(i, pos);
-    let section = |label| text(label).font(font(12.0, 550.0)).color(t.muted);
+    let section = |label| {
+        text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted)
+    };
     let rule = || el().w_full().h(1.0).my(8.0).fill(t.edge);
-    let button = |key: &'static str, label: &str, w, on| {
-        el().key(key)
+    let made = |key: &'static str, label: &str, w, state: Option<bool>| {
+        let on = state == Some(true);
+        let button = el()
+            .key(key)
             .role("button")
             .label(label)
             .focusable(true)
             .tab_always(true)
-            .checked(on)
             .size(w, 30.0)
             .center()
             .radius(6.0)
@@ -298,8 +304,15 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                     .font(font(12.0, 500.0))
                     .color(if on { t.accent } else { t.text }),
             )
-            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(key, tx))
+            .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(key, tx));
+        match state {
+            Some(on) => button.checked(on),
+            None => button,
+        }
     };
+    // VoiceOver only calls those a switch that stay on.
+    let button = |key, label: &str, w, on| made(key, label, w, Some(on));
+    let action = |key, label: &str, w| made(key, label, w, None);
     let kind = data_formats::selected(s);
     let menu = match style.format {
         Format::Menu(own) if kind == "choices" => Some(own),
@@ -344,13 +357,13 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                     .gap(6.0)
                     .child(section("Decimals").grow(1.0))
                     .child(
-                        button("fewer-decimals", "−", 34.0, false)
+                        action("fewer-decimals", "−", 34.0)
                             .label("Fewer Decimals")
                             .help("Fewer Decimals")
                             .disabled(!s.available("fewer-decimals")),
                     )
                     .child(
-                        button("more-decimals", "+", 34.0, false)
+                        action("more-decimals", "+", 34.0)
                             .label("More Decimals")
                             .help("More Decimals")
                             .disabled(!s.available("more-decimals")),
@@ -398,25 +411,31 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         let now = if fill { style.fill } else { style.color };
         let prefix = if fill { "fill" } else { "text" };
         let colors: Vec<_> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();
-        col().gap(9.0).children(colors.chunks(5).map(|group| {
-            row().gap(16.0).children(group.iter().map(|&tint| {
-                let name = tint.map_or_else(|| "default".to_owned(), Tint::name);
-                ui::tint_button(t, fill, now, tint)
-                    .key(format!("{prefix}-{name}"))
-                    .on_press(move |s: &mut Canvas, tx: &mut Tx| {
-                        s.restyle(
-                            |st| {
-                                if fill {
-                                    st.fill = tint;
-                                } else {
-                                    st.color = tint;
-                                }
-                            },
-                            tx,
-                        )
-                    })
+        let about = if fill { "Cell Fill" } else { "Text Color" };
+        let colors = colors.chunks(5);
+        col()
+            .role("group")
+            .label(about)
+            .gap(9.0)
+            .children(colors.map(|group| {
+                row().gap(16.0).children(group.iter().map(|&tint| {
+                    let name = tint.map_or_else(|| "default".to_owned(), Tint::name);
+                    ui::tint_button(t, fill, now, tint)
+                        .key(format!("{prefix}-{name}"))
+                        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                            s.restyle(
+                                |st| {
+                                    if fill {
+                                        st.fill = tint;
+                                    } else {
+                                        st.color = tint;
+                                    }
+                                },
+                                tx,
+                            )
+                        })
+                }))
             }))
-        }))
     };
     col()
         .w_full()
@@ -461,9 +480,9 @@ fn cells(s: &Canvas, t: &Theme) -> El {
         .child(
             row()
                 .gap(6.0)
-                .child(button("copy-style", "Copy Style", 99.0, false).help("Copy Style (⌥⌘C)"))
+                .child(action("copy-style", "Copy Style", 99.0).help("Copy Style (⌥⌘C)"))
                 .child({
-                    let paste = button("paste-style", "Paste Style", 99.0, false);
+                    let paste = action("paste-style", "Paste Style", 99.0);
                     match s.can_paste_style() {
                         true => paste.help("Paste Style (⌥⌘V)"),
                         false => paste
@@ -473,14 +492,14 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                     }
                 }),
         )
-        .child(button("clear-style", "Clear Formatting", 204.0, false))
+        .child(action("clear-style", "Clear Formatting", 204.0))
         .child(rule())
         .child(
             row()
                 .items_center()
                 .gap(6.0)
                 .child(section("Text Size").grow(1.0))
-                .child(button("smaller", "−", 34.0, false).help("Smaller"))
+                .child(action("smaller", "−", 34.0).help("Smaller"))
                 .child(
                     text(style.points().to_string())
                         .key("text-size")
@@ -489,7 +508,7 @@ fn cells(s: &Canvas, t: &Theme) -> El {
                         .font(font(12.0, 500.0))
                         .color(t.text),
                 )
-                .child(button("bigger", "+", 34.0, false).help("Bigger")),
+                .child(action("bigger", "+", 34.0).help("Bigger")),
         )
         .child(
             row()

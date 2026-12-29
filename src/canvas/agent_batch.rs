@@ -1,11 +1,12 @@
 use super::*;
 use crate::engine::sheet::DEFAULT_COL_WIDTH;
 
-const EDITS: [&str; 14] = [
+const EDITS: [&str; 15] = [
     "write_cells",
     "add_rows",
     "create_table",
     "format_cells",
+    "merge_cells",
     "format_table",
     "create_chart",
     "create_plot",
@@ -78,7 +79,9 @@ pub(super) fn run(s: &mut Canvas, a: Batch, who: &str, tx: &mut Tx) -> Reply {
         .map_err(|e| format!("Couldn’t prepare the batch: {e}"))?;
     let mut results = vec![];
     for (n, call) in a.calls.into_iter().enumerate() {
-        let reply = super::call(&mut staged, &call.tool, call.arguments, Some(who), tx)
+        // Whoever asks was let in for the whole batch. AppleScript is, whatever agents may do.
+        let reply = super::spec(&call.tool)
+            .and_then(|tool| super::perform(&mut staged, &tool, call.arguments, Some(who), tx))
             .map_err(|e| format!("Call {} failed. Nothing changed. {e}", n + 1))?;
         results.push(reply);
     }

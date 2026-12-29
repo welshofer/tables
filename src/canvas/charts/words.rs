@@ -39,7 +39,7 @@ pub(in crate::canvas) enum Part {
     Words,
     Function(usize),
     End(usize),
-    /// What VoiceOver reads for an image, its width or height, and where it is.
+    /// What VoiceOver reads for an image, the width or height of an object, and where it is.
     Description,
     Side(usize),
     Place(usize),
@@ -153,12 +153,18 @@ impl Canvas {
         tx.instant();
     }
 
+    /// Whether someone types in a text box or shape itself, and not in a field of the inspector.
+    pub(in crate::canvas) fn typing_words(&self) -> bool {
+        let draft = self.wording.as_ref();
+        draft.is_some_and(|draft| draft.part == Part::Words)
+    }
+
     /// Keeps what was typed.
     pub(in crate::canvas) fn end_text(&mut self, tx: &mut Tx) -> bool {
         let Some(draft) = self.wording.take() else {
             return true;
         };
-        let (mut wrong, mut step) = (None, None);
+        let (mut wrong, mut step) = (None, None::<String>);
         self.spelling.document = false;
         let charts = &mut self.project_mut().charts;
         if let Some(chart) = charts.iter_mut().find(|c| c.id == draft.chart) {
@@ -167,12 +173,12 @@ impl Canvas {
                 (Part::Function(n), Some(plot)) => plot.set(n, words.trim()),
                 (Part::End(n), Some(plot)) => {
                     if !plot.set_end(n, &words, chart.size) {
-                        wrong = Some(super::curves::BAD_AXIS);
+                        wrong = Some(super::curves::BAD_AXIS.to_owned());
                     }
                 }
                 (part @ (Part::Description | Part::Side(_) | Part::Place(_)), _) => {
-                    wrong = chart.set_image_part(part, &words).err();
-                    step = images::step(part);
+                    step = images::step(chart, part);
+                    wrong = chart.set_part(part, &words).err();
                 }
                 _ => {
                     chart.title = Some(words).filter(|words| !words.trim().is_empty());
@@ -182,15 +188,16 @@ impl Canvas {
         }
         self.changed();
         if let Some(step) = step {
-            self.history.name = Some(step.into());
+            self.history.name = Some(step);
         }
         // What comes next is a step of its own.
         self.record();
+        let valid = wrong.is_none();
         if let Some(why) = wrong {
-            self.say(why.into(), tx);
+            self.say(why, tx);
             self.said.as_mut().expect("just said").waits = true;
         }
-        wrong.is_none()
+        valid
     }
 
     /// Changes how the selected text box looks. Whoever is typing in it can go on.
@@ -273,9 +280,16 @@ impl Canvas {
                 Key::Tab if matches!(part, Part::End(_) | Part::Side(_) | Part::Place(_)) => {
                     let valid = self.end_text(tx);
                     tx.blur();
-                    match part.next(ev.mods.shift).filter(|_| valid) {
+                    let chart = self.project().chart.map(|i| &self.project().charts[i]);
+                    let mut next = part.next(ev.mods.shift).filter(|_| valid);
+                    while let Some(hidden) = next
+                        && chart.is_some_and(|chart| !chart.has_part(hidden))
+                    {
+                        next = hidden.next(ev.mods.shift);
+                    }
+                    match next {
                         Some(next @ Part::End(_)) => self.edit_part(next, tx),
-                        Some(next) => self.edit_image_part(next, tx),
+                        Some(next) => self.edit_object_part(next, tx),
                         None => {}
                     }
                     tx.instant();
@@ -323,7 +337,8 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
         || s.project()
             .mixed
             .contains(&crate::canvas::layers::Layer::Chart(chart.id));
-    let draft = s.wording.as_ref().filter(|draft| draft.chart == chart.id);
+    let draft = s.wording.as_ref();
+    let draft = draft.filter(|draft| draft.chart == chart.id && draft.part == Part::Words);
     let (style, [w, mut h]) = (&chart.style, chart.size);
     let ink = style
         .color
@@ -460,33 +475,46 @@ pub(super) fn view(s: &Canvas, t: &Theme, i: usize) -> El {
 /// What the inspector offers for a text box.
 pub(in crate::canvas) fn controls(s: &Canvas, t: &Theme) -> El {
     let style = s.project().charts[s.project().chart.unwrap()].style;
-    let act = |key: &'static str, label: &'static str, width: f32, on: bool| {
-        let ink = if on { t.accent } else { t.text };
+    let action = |key: &'static str, label: &'static str, width: f32, ink| {
         button(t, key, label, ink)
-            .checked(on)
             .w(width)
             .on_press(move |s: &mut Canvas, tx: &mut Tx| s.act(key, tx))
     };
-    let section = |label: &'static str| text(label).font(font(12.0, 550.0)).color(t.muted);
+    let act = |key, label, width, on: bool| {
+        let ink = if on { t.accent } else { t.text };
+        action(key, label, width, ink).checked(on)
+    };
+    let section = |label: &'static str| {
+        text(label)
+            .role("heading")
+            .font(font(12.0, 550.0))
+            .color(t.muted)
+    };
     let align = |at| style.align.unwrap_or(HAlign::Left) == at;
     let swatches = |fill: bool| {
         let now = if fill { style.fill } else { style.color };
         let colors: Vec<_> = std::iter::once(None).chain(Tint::ALL.map(Some)).collect();
-        col().gap(9.0).children(colors.chunks(5).map(|group| {
-            row().gap(16.0).children(group.iter().map(|&tint| {
-                let name = tint.map_or_else(|| "default".to_owned(), Tint::name);
-                let kind = if fill { "fill" } else { "text" };
-                ui::tint_button(t, fill, now, tint)
-                    .key(format!("words-{kind}-{name}"))
-                    .on_press(move |s: &mut Canvas, tx: &mut Tx| {
-                        let paint = |style: &mut Style| match fill {
-                            true => style.fill = tint,
-                            false => style.color = tint,
-                        };
-                        s.restyle(paint, tx);
-                    })
+        let about = if fill { "Fill" } else { "Text Color" };
+        let colors = colors.chunks(5);
+        col()
+            .role("group")
+            .label(about)
+            .gap(9.0)
+            .children(colors.map(|group| {
+                row().gap(16.0).children(group.iter().map(|&tint| {
+                    let name = tint.map_or_else(|| "default".to_owned(), Tint::name);
+                    let kind = if fill { "fill" } else { "text" };
+                    ui::tint_button(t, fill, now, tint)
+                        .key(format!("words-{kind}-{name}"))
+                        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+                            let paint = |style: &mut Style| match fill {
+                                true => style.fill = tint,
+                                false => style.color = tint,
+                            };
+                            s.restyle(paint, tx);
+                        })
+                }))
             }))
-        }))
     };
     let size = text(style.points().to_string())
         .key("words-size")
@@ -497,9 +525,9 @@ pub(in crate::canvas) fn controls(s: &Canvas, t: &Theme) -> El {
     col()
         .w_full()
         .gap(10.0)
-        .child(match s.wording {
-            Some(_) => button(t, "words-done", "Done", t.accent).on_press(Canvas::done_typing),
-            None => button(t, "words-edit", "Edit Text", t.accent).on_press(Canvas::edit_text),
+        .child(match s.typing_words() {
+            true => button(t, "words-done", "Done", t.accent).on_press(Canvas::done_typing),
+            false => button(t, "words-edit", "Edit Text", t.accent).on_press(Canvas::edit_text),
         })
         .child(
             row()
@@ -520,9 +548,9 @@ pub(in crate::canvas) fn controls(s: &Canvas, t: &Theme) -> El {
                 .items_center()
                 .gap(6.0)
                 .child(section("Text Size").grow(1.0))
-                .child(act("smaller", "−", 34.0, false))
+                .child(action("smaller", "−", 34.0, t.text).label("Smaller"))
                 .child(size)
-                .child(act("bigger", "+", 34.0, false)),
+                .child(action("bigger", "+", 34.0, t.text).label("Bigger")),
         )
         .child(section("Text Color"))
         .child(swatches(false))

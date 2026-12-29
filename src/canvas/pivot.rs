@@ -2006,8 +2006,8 @@ impl Project {
 }
 
 /// Commands that change the cells of a table, their look, or which rows and columns there are.
-const CHANGES: &str = "paste-values delete clear cut paste function note delete-notes row-above \
-    row-below col-left col-right delete-rows delete-cols hide-rows hide-cols fill-down fill-right \
+const CHANGES: &str = "paste-values delete clear cut paste function note delete-notes merge-cells \
+    unmerge-cells row-above row-below col-left col-right delete-rows delete-cols hide-rows hide-cols fill-down fill-right \
     filter-more header header-col footer highlight paste-style clear-style bold italic underline \
     strike bigger smaller left center right top middle bottom wrap auto number currency percent \
     date text checkbox rating choices fraction numerals duration custom-format more-decimals fewer-decimals";

@@ -80,7 +80,7 @@ impl Canvas {
             }
             let drag = [local[0] - view::GUTTER - pin[0], local[1] - top - pin[1]];
             let at = Target::Cell(Pos::new(0, 0)).endpoints(t, pan, Some(drag)).1;
-            return t.visible(at).then_some((i, at));
+            return t.in_grid(at).then_some((i, at));
         }
         None
     }
@@ -94,6 +94,10 @@ impl Canvas {
         let (i, mut at) =
             self.cell_under([c.pointer[0] + c.offset[0], c.pointer[1] + c.offset[1]])?;
         let t = &self.project().tables[i];
+        if c.size == [1, 1] {
+            // A merged cell takes a single one as it is.
+            return Some((i, t.area(at)));
+        }
         at.col = t.next_col(at.col, -(c.grab.col as i32));
         at.row = t.next_row(at.row, -(c.grab.row as i32));
         let cols = t.landing(at.col, MAX_TABLE_COLS, c.size[0], true);
@@ -286,6 +290,8 @@ pub(super) fn grips(s: &Canvas, i: usize, r: Rect) -> Vec<El> {
         let top = y.max(table.title_height() + view::HEAD);
         el().key(format!("table-{i}-move-cells-{side}"))
             .label("Move Selected Cells")
+            // VoiceOver can’t drag, but cut and paste.
+            .a11y_hidden()
             .help("Drag to move these cells. Drop on empty canvas to make a new table. Hold Option to copy within a table.")
             .absolute(left, top)
             .size(x + w - left, y + h - top)

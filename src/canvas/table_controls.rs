@@ -6,7 +6,10 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::Checkbox;
 
 fn label(t: &Theme, title: &str) -> El {
-    text(title).font(font(12.0, 550.0)).color(t.muted)
+    text(title)
+        .role("heading")
+        .font(font(12.0, 550.0))
+        .color(t.muted)
 }
 
 // The same two bars against a guide, transposed for top/middle/bottom.
@@ -205,58 +208,39 @@ fn table_style(s: &Canvas, t: &Theme) -> El {
             .w_full()
             .h(24.0)
     };
+    // The same as in the menus, with their reasons for not doing it.
+    let setting = |id: &'static str, title: &'static str| {
+        let get = super::menus::setting(id).unwrap().0;
+        let on = selected().all(get);
+        Checkbox::new(on)
+            .indeterminate(!on && selected().any(get))
+            .label(title)
+            .on_toggle(move |s: &mut Canvas| s.toggle_setting(id))
+            .build(&kit)
+            .key(format!("table-{id}"))
+            .w_full()
+            .h(24.0)
+    };
     col()
         .w_full()
         .gap(8.0)
         .child(text("Table Style").font(font(13.0, 600.0)).color(t.text))
         .child(super::table_styles::gallery(s, t))
-        .children(
-            [
-                ("show-title", "Show Title"),
-                ("show-caption", "Show Caption"),
-            ]
-            .map(|(id, title)| {
-                let get = super::menus::setting(id).unwrap().0;
-                let on = selected().all(get);
-                Checkbox::new(on)
-                    .indeterminate(!on && selected().any(get))
-                    .label(title)
-                    .on_toggle(move |s: &mut Canvas| s.toggle_setting(id))
-                    .build(&kit)
-                    .key(format!("table-{id}"))
-                    .w_full()
-                    .h(24.0)
-            }),
-        )
+        .child(setting("show-title", "Show Title"))
+        .child(setting("show-caption", "Show Caption"))
         .child(label(t, "Header Color").mt(4.0))
-        .child(row().w_full().gap(3.0).children(swatches).mb(4.0))
-        .children(own.then(|| {
-            toggle(
-                "table-header",
-                "Header Row",
-                |t| t.sheet.header,
-                |t, on| t.sheet.header = on,
-            )
-        }))
-        .children(own.then(|| {
-            toggle(
-                "table-header-col",
-                "Header Column",
-                |t| t.header_col,
-                |t, on| t.header_col = on,
-            )
-        }))
-        .children(own.then(|| {
-            let on = selected().all(|table| table.footer);
-            Checkbox::new(on)
-                .indeterminate(!on && selected().any(|table| table.footer))
-                .label("Footer Row")
-                .on_toggle(|s: &mut Canvas| s.toggle_setting("footer"))
-                .build(&kit)
-                .key("table-footer")
+        .child(
+            row()
+                .role("group")
+                .label("Table Color")
                 .w_full()
-                .h(24.0)
-        }))
+                .gap(3.0)
+                .children(swatches)
+                .mb(4.0),
+        )
+        .children(own.then(|| setting("header", "Header Row")))
+        .children(own.then(|| setting("header-col", "Header Column")))
+        .children(own.then(|| setting("footer", "Footer Row")))
         .child(toggle(
             "table-banded",
             "Alternating Rows",

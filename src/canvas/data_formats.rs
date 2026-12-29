@@ -30,7 +30,7 @@ const MENU: &[Row] = &[
 
 pub(super) fn selected(s: &Canvas) -> &'static str {
     let p = s.project();
-    let f = p.results.format(p.active.0, p.active.1);
+    let f = p.results.format(p.active.0, p.cell());
     if s.custom_format.is_some() {
         return "custom-format";
     }
@@ -142,7 +142,7 @@ fn show(s: &Canvas, menu: PopupMenu, anchor: &'static str, tx: &mut Tx) {
 
 pub(super) fn grouping(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
-    let f = p.results.format(p.active.0, p.active.1);
+    let f = p.results.format(p.active.0, p.cell());
     let on = pattern(f).text().contains("#,##")
         || (f == Format::Percent && p.style().decimals.is_some());
     Checkbox::new(on)

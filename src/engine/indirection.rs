@@ -23,6 +23,8 @@ pub(crate) struct References {
     /// Address-only reads do not participate in calculation order.
     pub addresses: BTreeMap<Pos, Vec<Rect>>,
     pub owners: BTreeMap<Pos, Pos>,
+    /// Cells that are one. An array would be hidden in them.
+    pub merged: Vec<Rect>,
 }
 
 fn integer(a: &Args<'_, '_>, i: usize, default: f64) -> Res<i64> {

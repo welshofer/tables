@@ -1,9 +1,11 @@
+#[cfg(test)]
+pub(super) use super::xlsx_formulas::formula;
+use super::xlsx_formulas::{Formula, formula_at};
 use super::{Project, Table, names, view};
-use crate::engine::eval::{Arg, Env};
-use crate::engine::parse::{self, Expr, Tok};
 use crate::engine::value::ErrorKind;
-use crate::engine::{Format, HAlign, Pos, Style, VAlign, Value, functions, pattern::Pattern};
+use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -26,7 +28,7 @@ fn xml(s: &str) -> String {
         .replace('\n', "&#10;")
         .replace('\t', "&#9;")
 }
-fn forbidden(c: char) -> bool {
+pub(super) fn forbidden(c: char) -> bool {
     (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{fffe}' | '\u{ffff}')
 }
 fn text(s: &str) -> Result<String, &'static str> {
@@ -75,283 +77,29 @@ pub(super) fn sheet_names(tables: &[Table]) -> Vec<String> {
     }
     out
 }
-fn function(name: &str) -> Option<String> {
-    let name = match functions::find(name)?.name {
-        "COUNTUNIQUE" | "JOIN" | "SPARK" | "COLUMN" | "FORMULATEXT" | "ASEC" | "ASECH" | "ACSC"
-        | "ACSCH" | "SUBTOTAL" | "AGGREGATE" | "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE" => {
-            return None;
-        }
-        "CHAR" => "UNICHAR",
-        "DURATION" | "DUR2DAYS" | "DUR2HOURS" | "DUR2MILLISECONDS" | "DUR2MINUTES"
-        | "DUR2SECONDS" | "DUR2WEEKS" | "STRIPDURATION" => return None,
-        "CODE" => "UNICODE",
-        "CONCATENATE" => "CONCAT",
-        name => name,
+/// What is in a cell of a workbook besides its value.
+enum Holds {
+    Entry,
+    Formula(Formula, Rect),
+    /// A part of the result of a formula in another cell.
+    Result,
+}
+fn cell(at: Pos, value: &Value, holds: &Holds, style: usize, format: Format) -> Written<String> {
+    let string = match holds {
+        Holds::Entry => "inlineStr",
+        _ => "str",
     };
-    let newer = name.contains('.')
-        || matches!(name, "ACOT" | "ACOTH" | "COMBINA" | "COT" | "COTH" | "CSC" | "CSCH" | "PERMUTATIONA" | "SEC" | "SECH" | "SEQUENCE")
-        || "ARABIC|BASE|BITAND|BITLSHIFT|BITOR|BITRSHIFT|BITXOR|CONCAT|DAYS|DECIMAL|FORMULATEXT|GAMMA|IFNA|IFS|ISOWEEKNUM|LET|MAXIFS|MINIFS|SWITCH|TEXTJOIN|UNICHAR|UNICODE|XLOOKUP|XMATCH|XOR".split('|').any(|n| n == name);
-    Some(format!("{}{name}", if newer { "_xlfn." } else { "" }))
-}
-fn takes_range(n: &str, i: usize) -> bool {
-    let all = "SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|PRODUCT|SUMSQ|STDEV|STDEVP|VAR|VARP|AVEDEV|DEVSQ|GEOMEAN|HARMEAN|MEDIAN|MODE|SKEW|KURT|GCD|LCM|CONCAT|CONCATENATE|AND|OR|XOR|SUMPRODUCT";
-    let first = "COUNTBLANK|COUNTIF|FORMULATEXT|ROWS|COLUMNS|INDEX|IRR|LARGE|SMALL|PERCENTILE|PERCENTILE.EXC|QUARTILE|QUARTILE.EXC|PERCENTRANK|PERCENTRANK.EXC|PERCENTRANK.INC|TRIMMEAN";
-    let pair = "CORREL|COVAR|COVARIANCE.P|COVARIANCE.S|INTERCEPT|SLOPE|RSQ|STEYX|SUMX2MY2|SUMX2PY2|SUMXMY2|XIRR";
-    match n {
-        "COUNTIFS" => i % 2 == 0,
-        "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" => i == 0 || i % 2 == 1,
-        "SUMIF" | "AVERAGEIF" => i == 0 || i == 2,
-        "LOOKUP" | "XLOOKUP" | "XNPV" | "FORECAST" => i == 1 || i == 2,
-        "MATCH" | "XMATCH" | "VLOOKUP" | "HLOOKUP" | "RANK" | "RANK.AVG" => i == 1,
-        "TEXTJOIN" => i > 1,
-        "NPV" => i > 0,
-        "NETWORKDAYS" | "WORKDAY" => i == 2,
-        "NETWORKDAYS.INTL" | "WORKDAY.INTL" => i == 3,
-        "SERIESSUM" => i == 3,
-        "MULTINOMIAL" => true,
-        _ => {
-            all.split('|').any(|s| s == n)
-                || i == 0 && first.split('|').any(|s| s == n)
-                || i < 2 && pair.split('|').any(|s| s == n)
-        }
-    }
-}
-fn exact(e: &Expr, range: bool, env: &Env<'_>, dates: bool) -> bool {
-    match e {
-        Expr::Call(n, a)
-            if n == "XMATCH" && a.iter().take(2).any(|e| matches!(env.arg(e), Arg::Grid(_))) =>
-        {
-            false
-        }
-        Expr::Call(n, _) if matches!(&**n, "WRAPROWS" | "WRAPCOLS" | "EXPAND" | "FREQUENCY") => {
-            false
-        }
-        Expr::Apply(_, _) => false,
-        Expr::Call(n, _) if crate::engine::lambda::known(n) => false,
-        Expr::Call(n, _) if crate::engine::text_arrays::known(n) => false,
-        Expr::Ref(r) => range || r.rect().is_single(),
-        Expr::Name(_) => !matches!(env.arg(e), Arg::Range(r) if !range && !r.is_single()),
-        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => exact(a, false, env, dates),
-        Expr::Binary(_, a, b) => exact(a, false, env, dates) && exact(b, false, env, dates),
-        Expr::Call(n, a) => {
-            let Some(f) = functions::find(n) else {
-                return false;
-            };
-            if n == "INDIRECT" {
-                return false;
-            }
-            let fields = f
-                .args
-                .split(',')
-                .filter(|s| !s.is_empty() && !s.contains('…'));
-            let least = fields.clone().filter(|s| !s.contains('[')).count();
-            let most = fields.count();
-            if a.len() < least || a.len() > 255 || (!f.args.contains('…') && a.len() > most) {
-                return false;
-            }
-            if n == "LET" {
-                let safe = std::cell::Cell::new(true);
-                let bound = env.naming(a, |env, value| {
-                    safe.set(safe.get() && exact(value, true, env, dates));
-                    (env.arg(value), env.format_of(value))
-                });
-                return safe.get()
-                    && bound.is_ok_and(|(env, last)| exact(last, range, &env, dates));
-            }
-            let values: Vec<_> = a.iter().map(|e| env.eval(e)).collect();
-            let value = |i: usize| values.get(i).cloned().unwrap_or(Value::Empty);
-            let paired = matches!(&**n, "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS");
-            let clipped = a
-                .get(usize::from(paired))
-                .is_some_and(|e| matches!(env.arg(e), Arg::Range(r) if env.clip(r) != Some(r)));
-            let blanks = |i| functions::matches_criterion(&Value::Empty, &value(i));
-            let excluded = |from: usize, to: usize| {
-                matches!((env.arg(&a[from]), env.arg(&a[to])),
-                (Arg::Range(c), Arg::Range(t)) if env.filled(t).any(|(p,v)|
-                    matches!(v, Value::Num(_) | Value::Err(_)) && !env.clip(c).is_some_and(|r|
-                        r.contains(Pos::new(c.min.col + p.col - t.min.col, c.min.row + p.row - t.min.row)))))
-            };
-            let empty_text = |i: usize| {
-                matches!(env.arg(&a[i - 1]), Arg::Range(r) if
-                    env.filled(r).any(|(_, v)| functions::different_criterion(v, &value(i))))
-            };
-            let valid = match &**n {
-                "SEC" | "CSC" | "COT" => value(0).as_num().is_ok_and(|x| !crate::engine::everyday::pole(n,x)),
-                "GETPIVOTDATA" => false,
-                "COUNT" | "AND" | "OR" | "XOR" => a.iter().all(|e| {
-                    !matches!(env.arg(e), Arg::Val(Value::Text(_) | Value::Bool(_)) if n == "COUNT")
-                        && !matches!(env.arg(e), Arg::Val(Value::Text(_)))
-                }),
-                "SEARCH" => !value(0)
-                    .as_text()
-                    .unwrap_or_default()
-                    .contains(['?', '*', '~']),
-                "DATEVALUE" | "TIMEVALUE" => !dates || !matches!(value(0), Value::Num(_) | Value::Bool(_) | Value::Empty),
-                "DAY" | "MONTH" | "YEAR" => !dates || value(0).as_num() != Ok(0.0),
-                "TEXT" => {
-                    let format = value(1).as_text().unwrap_or_default();
-                    let format = crate::engine::pattern::zero_section(&format);
-                    // Seven has zero's weekday and time, but different calendar fields.
-                    !dates || value(0).as_num() != Ok(0.0) ||
-                        crate::engine::pattern::Pattern::new(format).kind() != Format::Date ||
-                        crate::engine::date::elapsed(format) ||
-                        crate::engine::date::pattern(0.0, format) == crate::engine::date::pattern(7.0, format)
-                }
-                "COUNTIF" | "SUMIF" | "AVERAGEIF" => value(1) != Value::Empty &&
-                    !(blanks(1) && if n == "COUNTIF" { clipped } else { excluded(0, if a.len() == 3 { 2 } else { 0 }) } || empty_text(1)),
-                "IFS" => a.len() % 2 == 0,
-                "COUNTIFS" => a.len() % 2 == 0 && !(clipped &&
-                    (1..a.len()).step_by(2).all(blanks))
-                    && !(1..a.len()).step_by(2).any(empty_text),
-                "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS" => a.len() % 2 == 1 &&
-                    (1..a.len()).step_by(2).all(|i| matches!((env.arg(&a[0]), env.arg(&a[i])),
-                        (Arg::Range(t), Arg::Range(r)) if (r.cols(),r.rows()) == (t.cols(),t.rows())))
-                    && !(excluded(1, 0) && (2..a.len()).step_by(2).all(blanks)),
-                "CEILING" | "FLOOR" => !matches!(value(1), Value::Num(n) if n < 0.0),
-                "INDEX" => {
-                    (1..a.len()).all(|i| value(i).as_num().map_or(true, |n| n.trunc() != 0.0))
-                        && (a.len() == 3
-                            || matches!(env.arg(&a[0]), Arg::Range(r) if r.cols() == 1 || r.rows() == 1))
-                }
-                "XLOOKUP" => {
-                    (a.len() < 6 || matches!(a[5], Expr::Missing) || matches!(value(5), Value::Num(1.0 | -1.0)))
-                        && matches!((env.arg(&a[1]), env.arg(&a[2])), (Arg::Range(k), Arg::Range(r))
-                        if (k.cols() == 1 || k.rows() == 1) && r.cols() <= k.cols() && r.rows() <= k.rows())
-                }
-                "XMATCH" => {
-                    a.len() < 4 || matches!(a[3], Expr::Missing) || matches!(value(3), Value::Num(1.0 | -1.0))
-                }
-                _ => true,
-            };
-            valid
-                && a.iter().enumerate().all(|(i, e)| {
-                    let criteria = n == "COUNTIFS" && i % 2 == 1
-                        || matches!(&**n, "SUMIFS" | "AVERAGEIFS" | "MAXIFS" | "MINIFS")
-                            && i > 1
-                            && i % 2 == 0;
-                    let active = dates
-                        && (n != "IF"
-                            || i == 0
-                            || value(0).as_bool().ok().map(|b| 1 + usize::from(!b)) == Some(i));
-                    (!criteria || value(i) != Value::Empty && !empty_text(i))
-                        && exact(e, takes_range(n, i), env, active)
-                })
-        }
-        _ => true,
-    }
-}
-
-#[cfg(test)]
-pub(super) fn formula(input: &str, p: &Project, owner: usize, sheets: &[String]) -> Option<String> {
-    formula_at(input, p, owner, Pos::new(0, 0), sheets)
-}
-fn formula_at(
-    input: &str,
-    p: &Project,
-    owner: usize,
-    at: Pos,
-    sheets: &[String],
-) -> Option<String> {
-    if input.strip_prefix('=')?.chars().any(forbidden) {
-        return None;
-    }
-    let refs = names::references(input);
-    let mut edits = vec![];
-    for r in refs.iter().rev() {
-        let (i, rect) = r.target(&p.tables, owner)?;
-        if p.tables[i].failed {
-            return None;
-        }
-        let start = r.reference.start;
-        let end = r.reference.end.unwrap_or(start);
-        let address = if start.row.is_none() {
-            let [a, b] = [start, end].map(|c| {
-                if c.col.is_some_and(|a| a.abs) {
-                    "$"
-                } else {
-                    ""
-                }
-            });
-            format!(
-                "{start}{a}{}:{end}{b}{}",
-                rect.min.row + 1,
-                rect.max.row + 1
-            )
-        } else if start.col.is_none() {
-            format!(
-                "{}{start}:{}{end}",
-                crate::engine::col_name(rect.min.col),
-                crate::engine::col_name(rect.max.col)
-            )
+    let (mut f, mut list) = (String::new(), "");
+    if let Holds::Formula(formula, area) = holds {
+        let text = xml(&formula.text);
+        if formula.lists {
+            // The mark leads to the metadata, which says that the result fills what it needs.
+            list = " cm=\"1\"";
+            append!(f => "<f t=\"array\" ref=\"{area}\">{text}</f>");
         } else {
-            r.reference.to_string()
-        };
-        let address = if r.name.is_some() {
-            format!("'{}'!{address}", sheets[i].replace('\'', "''"))
-        } else {
-            address
-        };
-        edits.push((r.span.clone(), address));
-    }
-    if !p.results.inspect(&p.tables, owner, at, input, |expr, env| {
-        exact(expr, false, env, true)
-    }) {
-        return None;
-    }
-    let masked = names::masked(input);
-    let given = parse::given(&masked);
-    let tokens = parse::tokenize(&masked).0;
-    let mut calls = vec![];
-    for (i, token) in tokens.iter().enumerate() {
-        match token.tok {
-            Tok::Open => calls.push((tokens[i.saturating_sub(1)].tok.clone(), 0)),
-            Tok::Comma => {
-                if let Some((_, count)) = calls.last_mut() {
-                    *count += 1;
-                }
-            }
-            Tok::Close => {
-                if let Some((Tok::Name(n), count)) = calls.pop() {
-                    let default = match (&*n, count) {
-                        ("ROUND" | "ROUNDUP" | "ROUNDDOWN", 0) => Some(",0"),
-                        ("CEILING" | "FLOOR", 0) => Some(",1"),
-                        ("CUMIPMT" | "CUMPRINC", 4) => Some(",0"),
-                        _ => None,
-                    };
-                    if let Some(default) = default {
-                        edits.push((token.span.start..token.span.start, default.into()));
-                    }
-                }
-            }
-            _ => {}
+            append!(f => "<f>{text}</f>");
         }
-        if token.span.start == 0 || refs.iter().any(|r| r.span.contains(&token.span.start)) {
-            continue;
-        }
-        let called = tokens.get(i + 1).is_some_and(|t| t.tok == Tok::Open);
-        let replacement = match &token.tok {
-            Tok::Name(n) if called => function(n)?,
-            Tok::Name(n) if matches!(n.as_str(), "TRUE" | "FALSE") => n.clone(),
-            Tok::Name(n) if given.iter().any(|g| names::same(n, g)) => format!("_xlpm.{n}"),
-            Tok::Name(_) => return None,
-            Tok::Err(ErrorKind::Circular | ErrorKind::Parse) => return None,
-            Tok::Comma => ",".into(),
-            Tok::Op(_) => parse::plain(&input[token.span.clone()]).into(),
-            _ => continue,
-        };
-        edits.push((token.span.clone(), replacement));
     }
-    edits.sort_by_key(|(span, _)| span.start);
-    let mut out = input.to_owned();
-    // Byte spans, not text replacement: quoted literals never become references.
-    for (span, value) in edits.into_iter().rev() {
-        out.replace_range(span, &value);
-    }
-    (out[1..].encode_utf16().count() <= 8192).then(|| out[1..].into())
-}
-fn cell(at: Pos, value: &Value, f: Option<&str>, style: usize, format: Format) -> Written<String> {
-    let string = if f.is_some() { "str" } else { "inlineStr" };
-    let f = f.map_or(String::new(), |f| format!("<f>{}</f>", xml(f)));
     let (kind, value) = match value {
         Value::Empty => ("n", String::new()),
         Value::Num(n) if !n.is_finite() => ("e", "#NUM!".into()),
@@ -363,7 +111,10 @@ fn cell(at: Pos, value: &Value, f: Option<&str>, style: usize, format: Format) -
             ("n", n.to_string())
         }
         Value::Bool(b) => ("b", u8::from(*b).to_string()),
-        Value::Err(ErrorKind::Circular | ErrorKind::Parse) => ("e", "#VALUE!".into()),
+        // Excel knows no others in a file.
+        Value::Err(ErrorKind::Circular | ErrorKind::Parse | ErrorKind::Spill) => {
+            ("e", "#VALUE!".into())
+        }
         Value::Err(e) => ("e", e.text().into()),
         v => (string, text(&v.as_text().unwrap_or_default())?),
     };
@@ -373,7 +124,7 @@ fn cell(at: Pos, value: &Value, f: Option<&str>, style: usize, format: Format) -
         format!("{f}<v>{value}</v>")
     };
     Ok(format!(
-        "<c r=\"{at}\" s=\"{style}\" t=\"{kind}\">{body}</c>"
+        "<c r=\"{at}\" s=\"{style}\" t=\"{kind}\"{list}>{body}</c>"
     ))
 }
 fn number_format(style: Style, value: &Value) -> String {
@@ -494,11 +245,22 @@ struct Writer<'a> {
     names: Vec<String>,
     paints: Vec<Paint>,
     skipped: [bool; 4],
+    /// Whether a formula works with lists.
+    lists: bool,
+    /// The tables' formulas with lists, whose results are formulas in Excel as well.
+    filling: BTreeSet<(usize, Pos)>,
 }
 impl Writer<'_> {
     fn cell(&mut self, i: usize, at: Pos, slot: u32) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
+        // All of a merged cell looks like its first, which alone has the content.
+        let (part, at) = (at, t.holder(at));
+        let slot = if part.row == at.row {
+            slot
+        } else {
+            t.row_slot(at.row)
+        };
         let value = if t.failed && at != Pos::new(0, 0) {
             Value::Empty
         } else {
@@ -536,6 +298,9 @@ impl Writer<'_> {
         if self.paints.len() > 60_000 {
             return Err(LARGE);
         }
+        if part != at {
+            return cell(part, &Value::Empty, &Holds::Entry, index, style.format);
+        }
         let is_formula =
             !t.failed && t.pivot.is_none() && t.sheet.cell(at).is_some_and(|c| c.is_formula());
         let f = is_formula
@@ -544,7 +309,19 @@ impl Writer<'_> {
             .filter(|_| !matches!(value, Value::Err(ErrorKind::Name | ErrorKind::Circular)));
         self.skipped[3] |= is_formula && f.is_none();
         self.skipped[1] |= t.sheet.cell(at).is_some_and(|c| c.note.is_some());
-        cell(at, &value, f.as_deref(), index, style.format)
+        let area = p.results.area(i, at);
+        let holds = match f {
+            Some(f) => {
+                if f.lists {
+                    self.lists = true;
+                    self.filling.insert((i, at));
+                }
+                Holds::Formula(f, area)
+            }
+            None if at != area.min && self.filling.contains(&(i, area.min)) => Holds::Result,
+            None => Holds::Entry,
+        };
+        cell(at, &value, &holds, index, style.format)
     }
     fn sheet(&mut self, i: usize) -> Written<String> {
         let p = self.project;
@@ -589,7 +366,17 @@ impl Writer<'_> {
             }
             out += "</row>";
         }
-        Ok(out + "</sheetData></worksheet>")
+        out += "</sheetData>";
+        let merged: Vec<_> = t.merges.iter().collect();
+        if !merged.is_empty() {
+            let count = merged.len();
+            append!(out => "<mergeCells count=\"{count}\">");
+            for area in merged {
+                append!(out => "<mergeCell ref=\"{area}\"/>");
+            }
+            out += "</mergeCells>";
+        }
+        Ok(out + "</worksheet>")
     }
 }
 pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
@@ -601,6 +388,8 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
         names: sheet_names(&p.tables),
         paints: vec![(Style::default(), None, 0x1d1d1f, "General".into())],
         skipped: [!p.charts.is_empty(), false, false, false],
+        lists: false,
+        filling: BTreeSet::new(),
     };
     let (mut entries, mut sheets, mut rels, mut types) =
         (vec![], String::new(), String::new(), String::new());
@@ -614,6 +403,15 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     }
     let id = p.tables.len() + 1;
     append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/styles\" Target=\"styles.xml\"/>");
+    if writer.lists {
+        let (id, main) = (
+            id + 1,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml",
+        );
+        append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/sheetMetadata\" Target=\"metadata.xml\"/>");
+        append!(types => "<Override PartName=\"/xl/metadata.xml\" ContentType=\"{main}.sheetMetadata+xml\"/>");
+        entries.push(("xl/metadata.xml".into(), format!("<metadata xmlns=\"{NS}\" xmlns:xda=\"http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray\"><metadataTypes count=\"1\"><metadataType name=\"XLDAPR\" minSupportedVersion=\"120000\" copy=\"1\" pasteAll=\"1\" pasteValues=\"1\" merge=\"1\" splitFirst=\"1\" rowColShift=\"1\" clearFormats=\"1\" clearComments=\"1\" assign=\"1\" coerce=\"1\" cellMeta=\"1\"/></metadataTypes><futureMetadata name=\"XLDAPR\" count=\"1\"><bk><extLst><ext uri=\"{{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}}\"><xda:dynamicArrayProperties fDynamic=\"1\" fCollapsed=\"0\"/></ext></extLst></bk></futureMetadata><cellMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk></cellMetadata></metadata>")));
+    }
     let package = "http://schemas.openxmlformats.org/package/2006";
     entries.push(("xl/workbook.xml".into(), format!("<workbook xmlns=\"{NS}\" xmlns:r=\"{REL}\"><workbookPr date1904=\"0\"/><bookViews><workbookView/></bookViews><sheets>{sheets}</sheets><calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>")));
     entries.push((

@@ -28,7 +28,7 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             && matches!((&args[1],&args[2]), (Expr::Ref(k),Expr::Ref(r))
             if k.rect().cols() == r.rect().cols() && k.rect().rows() == r.rect().rows())
         {
-            return functions::computed(env, name, args).map(Arg::One);
+            return super::words::xlookup(&a);
         }
         if name == "XMATCH"
             && matches!(&args[1], Expr::Ref(_))
@@ -61,9 +61,19 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             let out = Grid::new(queries.cols, cells);
             return Ok(if array { Arg::Grid(out) } else { out.arg() });
         }
-        let results = a.grid(2)?;
-        let vertical = keys.cols == 1 && keys.rows() == results.rows();
-        if !vertical && (keys.rows() != 1 || keys.cols != results.cols) {
+        let results = match env.arg(&args[2]) {
+            Arg::Range(area) => {
+                env.read(area);
+                Ok(env.bounded(area))
+            }
+            arg => Err(env.grid(&arg)?),
+        };
+        let (width, height) = match &results {
+            Ok(area) => (area.cols(), area.rows()),
+            Err(g) => (g.cols, g.rows()),
+        };
+        let vertical = keys.cols == 1 && keys.rows() == height;
+        if !vertical && (keys.rows() != 1 || keys.cols != width) {
             return Err(bad);
         }
         let index = match functions::grid_seek(&a.val(0)?, &keys, mode, search) {
@@ -71,29 +81,17 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             Err(ErrorKind::NA) if a.has(3) => return Ok(env.arg(&args[3])),
             Err(e) => return Err(e),
         };
-        let rows = if vertical {
-            vec![index]
-        } else {
-            (0..results.rows()).collect()
+        let (from, to) = match vertical {
+            true => ([0, index], [width - 1, index]),
+            false => ([index, 0], [index, height - 1]),
         };
-        let cols = if vertical {
-            (0..results.cols).collect()
-        } else {
-            vec![index]
-        };
-        let out = super::ranges::select(&results, &rows, &cols);
-        let cells = out
-            .cells
-            .iter()
-            .cloned()
-            .map(|mut c| {
-                if c.value == Value::Empty {
-                    c.value = Value::Num(0.0);
-                }
-                c
-            })
-            .collect();
-        return Ok(Grid::new(out.cols, cells).arg());
+        return Ok(match results {
+            Ok(area) => Arg::Range(area.within(from, to)),
+            Err(g) => {
+                let span = |axis: usize| (from[axis]..=to[axis]).collect::<Vec<_>>();
+                super::ranges::select(&g, &span(1), &span(0)).arg()
+            }
+        });
     }
     let g = a.grid(0)?;
     if name == "FREQUENCY" {

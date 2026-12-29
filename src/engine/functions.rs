@@ -878,10 +878,7 @@ impl Args<'_, '_> {
     /// The cell some way along a row or a column.
     pub(super) fn along(&self, r: Rect, at: u32) -> Value {
         let (dc, dr) = if r.cols() == 1 { (0, at) } else { (at, 0) };
-        match self.env.offset(r, dc, dr) {
-            Value::Empty => Value::Num(0.0),
-            v => v,
-        }
+        self.env.offset(r, dc, dr)
     }
 
     /// The index of a value along a row or a column.
@@ -1322,8 +1319,7 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
         return Err(ErrorKind::Name);
     }
     let ranges = matches!(name, "COUNTBLANK" | "SUMPRODUCT" | "ROW" | "COLUMN")
-        || matches!(name, "INDEX" | "MATCH" | "XMATCH" | "LOOKUP")
-        || matches!(name, "VLOOKUP" | "HLOOKUP" | "XLOOKUP")
+        || matches!(name, "MATCH" | "XMATCH" | "LOOKUP" | "VLOOKUP" | "HLOOKUP")
         || matches!(name, "CORREL" | "SLOPE" | "INTERCEPT")
         || matches!(name, "FORECAST" | "RSQ" | "STEYX" | "XIRR" | "XNPV")
         || matches!(name, "COVARIANCE.P" | "COVARIANCE.S")
@@ -1332,18 +1328,16 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
     let (mut cached, mut values, mut used) = (args.to_vec(), None, env.used);
     let mut left = MAX_COLS;
     for (i, e) in args.iter().enumerate() {
-        if name == "XLOOKUP" && i == 3
-            || matches!(
-                e,
-                Expr::Ref(_)
-                    | Expr::Num(_)
-                    | Expr::Str(_)
-                    | Expr::Bool(_)
-                    | Expr::Err(_)
-                    | Expr::Missing
-                    | Expr::Cached(_, _)
-            )
-        {
+        if matches!(
+            e,
+            Expr::Ref(_)
+                | Expr::Num(_)
+                | Expr::Str(_)
+                | Expr::Bool(_)
+                | Expr::Err(_)
+                | Expr::Missing
+                | Expr::Cached(_, _)
+        ) {
             continue;
         }
         let arg = env.arg(e);
@@ -1385,12 +1379,7 @@ pub(super) fn computed(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Computed
         }
         .conditional_result(name);
     }
-    if name == "XLOOKUP" {
-        return words::xlookup(&Args {
-            env: &env,
-            args: &cached,
-        });
-    }
+
     let value = call(&env, name, &cached)?;
     let format = env.format_of(&Expr::Call(name.into(), cached));
     Ok(Computed { value, format })
@@ -1625,52 +1614,9 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
         }
 
         // Logic
-        "IF" => {
-            let branch = if env.control(|| a.val(0))?.as_bool()? {
-                1
-            } else {
-                2
-            };
-            if branch == 2 && a.len() < 3 {
-                Ok(Value::Bool(false))
-            } else {
-                zero_if_empty(a.raw(branch)?)
-            }
-        }
-        "IFS" => {
-            for i in (0..a.len()).step_by(2) {
-                if env.control(|| a.val(i))?.as_bool()? {
-                    return zero_if_empty(a.raw(i + 1)?);
-                }
-            }
-            Err(ErrorKind::NA)
-        }
-        "SWITCH" => {
-            let v = env.control(|| a.val(0))?;
-            let mut i = 1;
-            while i + 1 < a.len() {
-                if env.control(|| a.val(i))?.compare(&v).is_eq() {
-                    return a.raw(i + 1);
-                }
-                i += 2;
-            }
-            if i < a.len() {
-                a.raw(i)
-            } else {
-                Err(ErrorKind::NA)
-            }
-        }
         "AND" => Ok(Value::Bool(a.bools()?.into_iter().all(|b| b))),
         "OR" => Ok(Value::Bool(a.bools()?.into_iter().any(|b| b))),
         "NOT" => Ok(Value::Bool(!a.val(0)?.as_bool()?)),
-        "IFERROR" => match env.control(|| a.raw(0))? {
-            Value::Err(_) => a.raw(1),
-            v => zero_if_empty(v),
-        },
-        "IFNA" => match env.control(|| a.raw(0))? {
-            Value::Err(ErrorKind::NA) => a.raw(1),
-            v => zero_if_empty(v),
-        },
         "NA" => Err(ErrorKind::NA),
         "ISBLANK" => Ok(Value::Bool(a.raw(0)? == Value::Empty)),
         "ISNUMBER" => Ok(Value::Bool(matches!(a.raw(0)?, Value::Num(_)))),
@@ -1702,7 +1648,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 )
             };
             let i = a.position(&want, keys, approx)?;
-            zero_if_empty(env.get(at(r, i, k)))
+            Ok(env.get(at(r, i, k)))
         }
         "MATCH" => {
             let (want, r) = (a.val(0)?, a.range(1)?);
@@ -1717,30 +1663,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 .last();
             let (p, _) = last.ok_or(ErrorKind::NA)?;
             num(f64::from(p.row - r.min.row + p.col - r.min.col) + 1.0)
-        }
-        "INDEX" => {
-            let r = a.range(0)?;
-            let (row, col) = if a.has(2) || r.rows() > 1 {
-                (a.int(1)?, if a.has(2) { a.int(2)? } else { 1 })
-            } else {
-                (1, a.int(1)?)
-            };
-            env.control(|| Ok(()))?;
-            if row < 1 || col < 1 || row > i64::from(r.rows()) || col > i64::from(r.cols()) {
-                return Err(ErrorKind::Ref);
-            }
-            zero_if_empty(env.get(Pos::new(
-                r.min.col + col as u32 - 1,
-                r.min.row + row as u32 - 1,
-            )))
-        }
-        "CHOOSE" => {
-            let i = env.control(|| a.int(0))?;
-            if i < 1 || i as usize >= a.len() {
-                Err(BAD)
-            } else {
-                a.raw(i as usize)
-            }
         }
         "ROW" => num(f64::from(if a.has(0) {
             a.range(0)?.min.row
@@ -1900,15 +1822,6 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             .or_else(|| money::call(&a, name))
             .unwrap_or(Err(ErrorKind::Name)),
     }
-}
-
-/// A formula that lands on an empty cell reads 0, as `=A1` does.
-fn zero_if_empty(v: Value) -> Res<Value> {
-    Ok(if v == Value::Empty {
-        Value::Num(0.0)
-    } else {
-        v
-    })
 }
 
 fn random(env: &Env<'_>) -> f64 {

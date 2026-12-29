@@ -123,6 +123,13 @@ pub(super) fn metadata(t: &mut SavedTable, r: &mut Repairs) {
     r.set(&mut t.hidden_rows, hidden, "hidden rows");
     let hidden = t.hidden_cols.range(..cols).copied().collect();
     r.set(&mut t.hidden_cols, hidden, "hidden columns");
+    let inputs = t.sheet.cells.iter().filter(|c| !c.2.is_empty());
+    let inputs = inputs.map(|c| Pos::new(c.0, c.1));
+    let notes = t.sheet.notes.iter().map(|n| Pos::new(n.0, n.1));
+    let parts = merges::Parts::new([t.sheet.header, t.header_col, t.footer], rows);
+    let sound = Merges::sound(&t.merges, [cols, rows], parts, inputs.chain(notes)).saved();
+    let sound: HashSet<_> = sound.into_iter().filter(|_| t.pivot.is_none()).collect();
+    r.retain(&mut t.merges, "merged cells", |area| sound.contains(area));
 }
 impl Workspace {
     pub(super) fn read(bytes: &[u8], r: &mut Repairs) -> io::Result<Self> {
@@ -161,6 +168,9 @@ impl Workspace {
                 or_default(&mut p["id"], Uuid::nil(), r);
                 or_default(&mut p["active"], (0usize, 0u32, 0u32), r);
                 or_default(&mut p["far"], None::<(u32, u32)>, r);
+                if let Some(headed) = p.get_mut("headed") {
+                    or_default(headed, false, r);
+                }
                 or_default(&mut p["chart"], None::<usize>, r);
                 or_default(&mut p["pan"], [0.0f32; 2], r);
                 or_default(&mut p["zoom"], 1.0f32, r);
@@ -182,6 +192,7 @@ impl Workspace {
                         readable::<(u32, bool)>(t.get_mut("sort"), "sort", r);
                         readable::<u32>(t.get_mut("hidden_rows"), "hidden row", r);
                         readable::<u32>(t.get_mut("hidden_cols"), "hidden column", r);
+                        readable::<[u32; 4]>(t.get_mut("merges"), "merged cell", r);
                         if let Some(heights) = t.get_mut("heights").and_then(Value::as_object_mut) {
                             let before = heights.len();
                             heights.retain(|row, h| {

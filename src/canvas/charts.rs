@@ -415,7 +415,7 @@ impl Canvas {
         self.chart_data = None;
         let p = self.project();
         let table = p.selected.first().copied().unwrap_or(p.active.0);
-        let range = if p.range().is_single() || !p.selected.is_empty() {
+        let range = if p.one_cell() || !p.selected.is_empty() {
             default_range(&p.tables[table])
         } else {
             p.range()
@@ -488,21 +488,14 @@ impl Canvas {
         tx.instant();
     }
 
-    pub(super) fn pick_chart_data(
-        &mut self,
-        i: usize,
-        start: Pos,
-        end: Pos,
-        d: Press,
-        tx: &mut Tx,
-    ) -> bool {
+    pub(super) fn pick_chart_data(&mut self, i: usize, range: Rect, d: Press, tx: &mut Tx) -> bool {
         if self.chart_data.is_none() {
             if d.phase == Phase::Down {
                 self.deselect_chart(tx);
             }
             return false;
         }
-        self.chart_data = (!d.cancelled).then(|| (i, Rect::new(start, end)));
+        self.chart_data = (!d.cancelled).then_some((i, range));
         self.changed();
         tx.instant();
         true
@@ -1156,7 +1149,7 @@ pub(super) fn button(t: &Theme, key: &'static str, label: &'static str, ink: Col
 pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
     let p = s.project();
     if p.words().is_some() {
-        let hint = match s.wording {
+        let hint = match s.typing_words() {
             _ if p.locked_selection() => super::locks::LOCKED,
             _ if p.charts[p.chart.unwrap()]
                 .shape
@@ -1164,8 +1157,8 @@ pub(super) fn chart_bar(s: &Canvas, t: &Theme) -> El {
             {
                 "Drag inside to move or drag an edge to resize"
             }
-            Some(_) => "Press Esc when you are done",
-            None => "Double-click the text or press Return to edit it",
+            true => "Press Esc when you are done",
+            false => "Double-click the text or press Return to edit it",
         };
         let hint = text(hint).font(font(13.0, 450.0)).color(t.muted);
         let bar = row().w_full().h(36.0).px(14.0).items_center().gap(12.0);

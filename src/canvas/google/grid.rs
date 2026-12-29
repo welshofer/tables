@@ -544,8 +544,8 @@ pub(super) fn rgb(style: &Value, legacy: &Value) -> Option<[u8; 3]> {
     there.then(|| ["red", "green", "blue"].map(part))
 }
 
-/// The color here that is nearest to one from Google.
-pub(super) fn nearest(rgb: u32) -> Tint {
+/// The color here that is nearest to one from Google, or from a script.
+pub(in crate::canvas) fn nearest(rgb: u32) -> Tint {
     let [_, red, green, blue] = rgb.to_be_bytes();
     let tints = [Tint::Black, Tint::White].into_iter();
     let distance = |tint: &Tint| {

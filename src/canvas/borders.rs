@@ -127,6 +127,7 @@ impl Canvas {
         let p = self.project_mut();
         let (i, range) = (p.active.0, p.range());
         let table = &mut p.tables[i];
+        let merges = table.merges.clone();
         let cols: Vec<_> = table
             .visible_cols()
             .filter(|c| (range.min.col..=range.max.col).contains(c))
@@ -152,11 +153,12 @@ impl Canvas {
         table.restyle_cells(
             Rect::new(Pos::new(left, top), Pos::new(right, bottom)),
             |style, at| {
+                let area = merges.area(at);
                 let outside = [
-                    at.row == top,
-                    at.col == right,
-                    at.row == bottom,
-                    at.col == left,
+                    area.min.row <= top,
+                    area.max.col >= right,
+                    area.max.row >= bottom,
+                    area.min.col <= left,
                 ];
                 for (side, &outer) in outside.iter().enumerate() {
                     let on = match kind {
@@ -198,9 +200,14 @@ pub(super) fn resolved(table: &Table, at: Pos, neighbors: &Neighbors) -> [Option
         rows.1.map(|r| Pos::new(at.col, r)),
         cols.0.map(|c| Pos::new(c, at.row)),
     ];
-    let own = table.sheet.style(at).borders;
+    let area = table.area(at);
+    let own = table.sheet.style(area.min).borders;
     std::array::from_fn(|side| {
-        let other = near[side].and_then(|p| table.sheet.style(p).borders[(side + 2) % 4]);
+        let near = near[side].map(|p| table.area(p));
+        if near == Some(area) {
+            return None;
+        }
+        let other = near.and_then(|near| table.sheet.style(near.min).borders[(side + 2) % 4]);
         own[side].into_iter().chain(other).max_by_key(|b| b.order)
     })
 }

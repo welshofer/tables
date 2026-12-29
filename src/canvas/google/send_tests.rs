@@ -951,6 +951,64 @@ fn automatic_sync_takes_updates_and_only_sends_when_asked_to() {
 }
 
 #[test]
+fn merging_and_unmerging_leave_how_the_covered_cells_look_in_google_alone() {
+    let look = json!({
+        "textFormat": {"bold": true},
+        "horizontalAlignment": "CENTER",
+        "backgroundColorStyle": {"rgbColor": {"red": 1.0, "green": 0.95, "blue": 0.8}}
+    });
+    let rows: &[&[&str]] = &[&["Sales", "", "", ""], &["Pens", "10", "x", "y"]];
+    let mut sheet = tab(0, "Sales", rows);
+    let title = sheet["data"][0]["rowData"][0]["values"].as_array_mut();
+    for cell in title.unwrap() {
+        cell["userEnteredFormat"] = look.clone();
+    }
+    let (mut s, mut google) = Canvas::linked(&[sheet]);
+    s.syncs(Auto::Both);
+    let act = |s: &mut Canvas, id: &str| {
+        let p = s.project_mut();
+        (p.active, p.far) = ((0, A1), Some(Pos::new(3, 0)));
+        s.act(id, &mut Tx::default());
+        s.record();
+    };
+    let quiet = |s: &mut Canvas, google: &mut Google| {
+        assert_eq!((s.listed(), s.agreed().1), (0, false));
+        assert!(s.round(google));
+        assert_eq!((google.writes, s.footer()), (0, Some("Synced")));
+    };
+    let merged = |s: &Canvas| s.project().tables[0].merges.saved();
+    act(&mut s, "merge-cells");
+    assert_eq!(merged(&s), [[0, 0, 3, 0]]);
+    quiet(&mut s, &mut google);
+    assert_eq!(google.cell(0, 2, 0)["userEnteredFormat"], look);
+    // Someone gives a covered cell another color there. It stays covered, and nothing goes back.
+    let blue = json!({"rgbColor": {"red": 0.8, "green": 0.9, "blue": 1.0}});
+    google.cell(0, 2, 0)["userEnteredFormat"]["backgroundColorStyle"] = blue;
+    google.version += 1;
+    assert!(s.round(&mut google));
+    assert_eq!(merged(&s), [[0, 0, 3, 0]]);
+    quiet(&mut s, &mut google);
+    let fill = |s: &Canvas, col| s.project().tables[0].sheet.style(Pos::new(col, 0)).fill;
+    act(&mut s, "unmerge-cells");
+    assert!(merged(&s).is_empty() && fill(&s, 2).is_some() && fill(&s, 2) != fill(&s, 0));
+    assert_eq!(fill(&s, 1), fill(&s, 0));
+    quiet(&mut s, &mut google);
+    // Only what was in a covered cell goes, and its look stays there too.
+    let p = s.project_mut();
+    (p.active, p.far) = ((0, A2), Some(Pos::new(2, 1)));
+    s.act("bold", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(3, 0));
+    s.act("merge-cells", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(3, 0));
+    assert_eq!(google.value(0, 2, 1), Value::Null);
+    // A new look is for all of its cells, there as well.
+    s.act("italic", &mut Tx::default());
+    assert_eq!(s.sends(&mut google), done(3, 0));
+    let text = &google.cell(0, 2, 1)["userEnteredFormat"]["textFormat"];
+    assert_eq!([&text["bold"], &text["italic"]], [true, true]);
+}
+
+#[test]
 fn a_cell_changed_on_both_sides_stops_sending_until_someone_chose() {
     let (mut s, mut google) = Canvas::linked(&[sales("12", "30")]);
     s.syncs(Auto::Both);

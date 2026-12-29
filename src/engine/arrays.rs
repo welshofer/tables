@@ -56,7 +56,7 @@ impl Grid {
     }
 }
 
-pub(super) fn known(name: &str) -> bool {
+pub(crate) fn known(name: &str) -> bool {
     super::ranges::known(name)
         || matches!(
             name,
@@ -70,8 +70,22 @@ pub(super) fn lazy(name: &str) -> bool {
     )
 }
 
+/// What a function passes on. Cells stay cells, so that a blank one doesn't become a zero and
+/// others can tell them from values.
 fn chosen(env: &Env<'_>, e: &Expr) -> Arg {
-    chosen_arg(env, env.arg(e), e)
+    match env.arg(e) {
+        Arg::Range(r) => {
+            if r.is_single() {
+                env.read(r);
+            }
+            Arg::Range(r)
+        }
+        a @ Arg::Grid(_) => a,
+        a => Arg::One(Computed {
+            value: env.scalar(&a),
+            format: env.arg_format(&a, e),
+        }),
+    }
 }
 
 pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
@@ -88,53 +102,45 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             {
                 return Err(e);
             }
-            let g = env.grid(&arg)?;
-            let (r, c) = if a.has(2) || g.rows() > 1 {
-                (a.int(1)?, if a.has(2) { a.int(2)? } else { 1 })
-            } else {
-                (1, a.int(1)?)
+            let from = match arg {
+                Arg::Range(area) => {
+                    env.read(area);
+                    Ok(area)
+                }
+                ref arg => Err(env.grid(arg)?),
             };
-            if r < 0 || c < 0 || r > i64::from(g.rows()) || c > i64::from(g.cols) {
+            let (cols, rows) = match &from {
+                Ok(area) => (area.cols(), area.rows()),
+                Err(g) => (g.cols, g.rows()),
+            };
+            // A column that is left out after a comma stands for all of them, as a row does.
+            let (r, c) = match args.len() > 2 || rows > 1 {
+                true => (a.int(1)?, if args.len() > 2 { a.int(2)? } else { 1 }),
+                false => (1, a.int(1)?),
+            };
+            if r < 0 || c < 0 || r > i64::from(rows) || c > i64::from(cols) {
                 return Err(ErrorKind::Ref);
             }
-            if r == 0 || c == 0 {
-                let rows = if r == 0 {
-                    (0..g.rows()).collect()
-                } else {
-                    vec![r as u32 - 1]
-                };
-                let cols = if c == 0 {
-                    (0..g.cols).collect()
-                } else {
-                    vec![c as u32 - 1]
-                };
-                let out = super::ranges::select(&g, &rows, &cols);
-                let cells = out
-                    .cells
-                    .iter()
-                    .cloned()
-                    .map(|mut c| {
-                        if c.value == Value::Empty {
-                            c.value = Value::Num(0.0);
-                        }
-                        c
-                    })
-                    .collect();
-                return Ok(Arg::Grid(Grid::new(out.cols, cells)));
-            }
-            return Ok(zero(Arg::One(g.at(r as u32 - 1, c as u32 - 1).clone())));
+            let span = |at: i64, all: u32| match at as u32 {
+                0 => (0, all - 1),
+                at => (at - 1, at - 1),
+            };
+            let ((top, bottom), (left, right)) = (span(r, rows), span(c, cols));
+            return Ok(match from {
+                Ok(area) => Arg::Range(area.within([left, top], [right, bottom])),
+                Err(g) if r > 0 && c > 0 => Arg::One(g.at(top, left).clone()),
+                Err(g) => {
+                    let (rows, cols): (Vec<_>, Vec<_>) =
+                        ((top..=bottom).collect(), (left..=right).collect());
+                    Arg::Grid(super::ranges::select(&g, &rows, &cols))
+                }
+            });
         }
         "IF" => {
             let yes = args.get(1).ok_or(bad)?;
             let no = args.get(2).unwrap_or(&Expr::Bool(false));
-            return Ok(zero(chosen(
-                env,
-                if env.control(|| a.val(0))?.as_bool()? {
-                    yes
-                } else {
-                    no
-                },
-            )));
+            let yes = env.control(|| a.val(0))?.as_bool()?.then_some(yes);
+            return Ok(chosen(env, yes.unwrap_or(no)));
         }
         "IFERROR" | "IFNA" => {
             let e = args.first().ok_or(bad)?;
@@ -145,7 +151,10 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
                 return Ok(if error(&env.control(|| Ok(env.scalar(&arg)))?) {
                     chosen(env, args.get(1).ok_or(bad)?)
                 } else {
-                    zero(chosen_arg(env, arg, e))
+                    Arg::One(Computed {
+                        value: env.scalar(&arg),
+                        format: env.arg_format(&arg, e),
+                    })
                 });
             }
             let g = env.grid(&arg)?;
@@ -180,7 +189,7 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
             }
             for pair in args.chunks_exact(2) {
                 if env.control(|| Ok(env.eval(&pair[0])))?.as_bool()? {
-                    return Ok(zero(chosen(env, &pair[1])));
+                    return Ok(chosen(env, &pair[1]));
                 }
             }
             return Err(ErrorKind::NA);
@@ -322,23 +331,4 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
         _ => return Err(bad),
     }
     Ok(Arg::Grid(g))
-}
-
-fn chosen_arg(env: &Env<'_>, a: Arg, e: &Expr) -> Arg {
-    if matches!(a, Arg::Grid(_)) || several(&a) {
-        return a;
-    }
-    Arg::One(Computed {
-        value: env.scalar(&a),
-        format: env.arg_format(&a, e),
-    })
-}
-
-fn zero(mut a: Arg) -> Arg {
-    if let Arg::One(c) = &mut a
-        && c.value == Value::Empty
-    {
-        c.value = Value::Num(0.0);
-    }
-    a
 }

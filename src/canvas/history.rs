@@ -27,6 +27,7 @@ pub(super) struct Place {
     order: Vec<usize>,
     active: (usize, Pos),
     far: Option<Pos>,
+    headed: bool,
     selected: Vec<usize>,
     mixed: Vec<super::layers::Layer>,
     chart: Option<usize>,
@@ -42,6 +43,10 @@ struct Page {
 }
 
 pub(super) struct Gesture(Page);
+
+/// Every canvas as it was, for a change of several parts that mustn’t stay half done.
+#[cfg(target_os = "macos")]
+pub(super) struct Kept(State);
 
 #[derive(Clone)]
 struct State {
@@ -258,6 +263,7 @@ impl Place {
     pub(super) fn restore_selection(&self, p: &mut Project) {
         p.active = self.active;
         p.far = self.far;
+        p.keep_heading(self.headed);
         p.selected.clone_from(&self.selected);
         p.chart = self.chart;
         p.mixed.clone_from(&self.mixed);
@@ -267,6 +273,7 @@ impl Place {
             order: p.order.clone(),
             active: p.active,
             far: p.far,
+            headed: p.by_heading(),
             selected: p.selected.clone(),
             mixed: p.mixed.clone(),
             chart: p.chart,
@@ -460,6 +467,23 @@ impl Canvas {
             gesture.0.restore(p);
         }
         self.changed();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn keep(&self) -> Kept {
+        Kept(self.state())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn put_back(&mut self, kept: &Kept) {
+        for p in &mut self.projects {
+            if let Some(page) = kept.0.page(p.id)
+                && !page.content.matches(p)
+            {
+                page.restore(p);
+                p.moves.clear();
+            }
+        }
     }
 
     fn state(&self) -> State {

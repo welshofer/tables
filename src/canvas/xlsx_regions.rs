@@ -1,6 +1,6 @@
 //! Independent worksheet regions become tables without changing their references.
 
-use super::{Project, Table, names};
+use super::{Project, Table, merges::inside, names};
 use crate::engine::{Format, Pos, Rect, Sheet, Style, parse::Tok, refs::MAX_COLS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +18,8 @@ fn runs(values: BTreeSet<u32>) -> Vec<(u32, u32)> {
     }
     out
 }
-fn regions(t: &Table) -> Vec<Rect> {
+fn regions(p: &Project, i: usize) -> Vec<Rect> {
+    let t = &p.tables[i];
     let cells: Vec<_> = t
         .sheet
         .cells()
@@ -37,7 +38,16 @@ fn regions(t: &Table) -> Vec<Rect> {
             style.color = None;
             !c.input.is_empty() || style != Style::default()
         })
-        .map(|(&p, _)| p)
+        .flat_map(|(&at, c)| {
+            // All of a merged cell belongs together, whether its other cells have something or
+            // not, and so does all that a formula fills.
+            let cell = match t.is_covered(at) {
+                true => Rect::cell(at),
+                false => t.area(at),
+            };
+            let filled = c.is_formula().then(|| p.results.area(i, at).iter());
+            cell.iter().chain(filled.into_iter().flatten())
+        })
         .collect();
     if cells.is_empty() {
         return vec![full(t)];
@@ -80,7 +90,7 @@ pub(super) fn split(p: Project) -> Project {
     {
         return p;
     }
-    let mut areas: Vec<_> = p.tables.iter().map(regions).collect();
+    let mut areas: Vec<_> = (0..p.tables.len()).map(|i| regions(&p, i)).collect();
     for (i, regions) in areas.iter_mut().enumerate() {
         let t = &p.tables[i];
         if regions.iter().any(|r| {
@@ -200,6 +210,12 @@ pub(super) fn split(p: Project) -> Project {
                 t.heights.insert(row - a.range.min.row, h);
             }
         }
+        let there = |p: Pos| Pos::new(p.col - a.range.min.col, p.row - a.range.min.row);
+        let areas = source.merges.touching(a.range);
+        let areas = areas.filter(|area| inside(a.range, *area));
+        t.merges = areas
+            .map(|area| Rect::new(there(area.min), there(area.max)))
+            .collect();
         t.keep_some();
         tables.push(t);
     }

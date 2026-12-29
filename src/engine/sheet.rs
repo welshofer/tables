@@ -483,34 +483,41 @@ impl Sheet {
 
     /// Inserts or deletes whole rows or columns, and every formula follows the cells it named.
     pub fn splice(&mut self, edit: Splice) {
+        self.splice_all(&[edit]);
+    }
+
+    /// Makes several edits, one after the other, but goes through the formulas only once.
+    pub fn splice_all(&mut self, edits: &[Splice]) {
         let old = std::mem::take(Rc::make_mut(&mut self.cells));
         let cells = old
             .into_iter()
             .filter_map(|(p, mut c)| {
-                let p = edit.moved_pos(p)?;
+                let p = edits.iter().try_fold(p, |p, edit| edit.moved_pos(p))?;
                 if c.is_formula() {
-                    c.input = parse::splice_input(&c.input, edit).into();
+                    c.input = parse::splice_input(&c.input, edits).into();
                 }
                 (p.col < MAX_COLS && p.row < MAX_ROWS).then_some((p, c))
             })
             .collect();
         self.cells = Rc::new(cells);
         self.refresh_used_rows();
-        if edit.cols {
-            self.widths = Rc::new(
-                self.widths
-                    .iter()
-                    .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
-                    .collect(),
-            );
-        }
-        let resize = |n: u32, min: u32, max: u32| {
-            (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
-        };
-        if edit.cols {
-            self.cols = resize(self.cols, START_COLS, MAX_COLS);
-        } else {
-            self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
+        for edit in edits {
+            if edit.cols {
+                self.widths = Rc::new(
+                    self.widths
+                        .iter()
+                        .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
+                        .collect(),
+                );
+            }
+            let resize = |n: u32, min: u32, max: u32| {
+                (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
+            };
+            if edit.cols {
+                self.cols = resize(self.cols, START_COLS, MAX_COLS);
+            } else {
+                self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
+            }
         }
         self.grow();
     }
@@ -671,16 +678,17 @@ impl Sheet {
     /// Extends `src` over `dst` (which contains it) as dragging the fill handle does: formulas
     /// shift, sequences continue, and anything else repeats.
     pub fn fill(&mut self, src: Rect, dst: Rect) {
-        self.fill_with(src, dst, true, parse::shift_input);
+        self.fill_with(src, dst, true, |_| false, parse::shift_input);
     }
 
     /// [`Self::fill`] with sequences only if asked for, and with the caller's way to shift a
-    /// formula.
+    /// formula. Cells to `skip` are part of others: they get nothing and are no step on the way.
     pub fn fill_with(
         &mut self,
         src: Rect,
         dst: Rect,
         series: bool,
+        skip: impl Fn(Pos) -> bool,
         shift: impl Fn(&str, i64, i64) -> String,
     ) {
         let border_order = super::borders::next_order(self);
@@ -707,20 +715,26 @@ impl Sheet {
                 }
             };
             let ((s0, s1), (d0, d1)) = (span(src), span(dst));
-            let cells: Vec<Cell> = (s0..=s1)
-                .map(|i| self.cells.get(&at(i)).cloned().unwrap_or_default())
-                .collect();
+            let steps = (s0.min(d0)..=s1.max(d1)).filter(|i| !skip(at(*i)));
+            let steps: Vec<u32> = steps.collect();
+            let own = steps.iter().copied().filter(|i| (s0..=s1).contains(i));
+            let (own, cells): (Vec<_>, Vec<_>) = own
+                .map(|i| (i, self.cells.get(&at(i)).cloned().unwrap_or_default()))
+                .unzip();
+            let Some(first) = own.first().and_then(|i| steps.binary_search(i).ok()) else {
+                continue;
+            };
             let series = series.then(|| Series::detect(&cells)).flatten();
-            let n = i64::from(s1 - s0 + 1);
-            for i in (d0..=d1).filter(|i| !(s0..=s1).contains(i)) {
-                let offset = i64::from(i) - i64::from(s0);
-                let from = offset.rem_euclid(n);
-                let mut cell = cells[from as usize].clone();
+            let new = |i: &u32| (d0..=d1).contains(i) && !(s0..=s1).contains(i);
+            for (step, &i) in steps.iter().enumerate().filter(|(_, i)| new(i)) {
+                let offset = step as i64 - first as i64;
+                let from = offset.rem_euclid(own.len() as i64) as usize;
+                let mut cell = cells[from].clone();
                 super::borders::stamp(&mut cell.style, border_order, border_first);
                 // A note is about its own cell.
                 cell.note = self.cells.get(&at(i)).and_then(|cell| cell.note.clone());
                 if cell.is_formula() {
-                    let d = offset - from;
+                    let d = i64::from(i) - i64::from(own[from]);
                     let (dc, dr) = if vertical { (0, d) } else { (d, 0) };
                     cell.input = shift(&cell.input, dc, dr).into();
                 } else if let Some(s) = &series {

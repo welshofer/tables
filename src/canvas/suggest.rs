@@ -159,13 +159,7 @@ fn signature(s: &Canvas, t: &Theme) -> Option<El> {
         let on = i == at.min(last);
         let ink = if on { t.accent } else { t.muted };
         line = line.child(
-            small(arg, if on { 650.0 } else { 400.0 }, ink)
-                .key(format!("signature-arg-{i}"))
-                .label(if on {
-                    format!("{arg}, current argument")
-                } else {
-                    (*arg).to_owned()
-                }),
+            small(arg, if on { 650.0 } else { 400.0 }, ink).key(format!("signature-arg-{i}")),
         );
         if i < last {
             line = line.child(small(",\u{a0}", 400.0, t.muted));
@@ -184,8 +178,14 @@ fn signature(s: &Canvas, t: &Theme) -> Option<El> {
             .px(10.0)
             .py(7.0)
             .gap(3.0)
-            .child(line)
-            .child(small(f.help, 400.0, t.muted).w(330.0).wrap_anywhere()),
+            // The label has all of it, so that VoiceOver says it once.
+            .child(line.a11y_hidden())
+            .child(
+                small(f.help, 400.0, t.muted)
+                    .w(330.0)
+                    .wrap_anywhere()
+                    .a11y_hidden(),
+            ),
     )
 }
 

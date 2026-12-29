@@ -9,6 +9,7 @@ use rune::{
 };
 use rune_kit::{CodeEditor, GutterMarker, MarkerTone};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +56,8 @@ pub(super) struct State {
     pub saved: Vec<Script>,
     pub editor: Option<Editor>,
     pub choice: bool,
+    /// Files to open when the script is done, and where they were dropped.
+    pub files: Vec<(Vec<PathBuf>, Option<[f32; 2]>)>,
     #[cfg(target_os = "macos")]
     pub run: Option<super::script_run::Run>,
     #[cfg(target_os = "macos")]
@@ -65,6 +68,9 @@ pub(super) struct State {
     pub agent_client: Option<String>,
     #[cfg(target_os = "macos")]
     pub last: Option<serde_json::Value>,
+    /// What waits for the script that runs, in AppleScript.
+    #[cfg(target_os = "macos")]
+    pub asked: Option<super::applescript::Asked>,
 }
 
 impl State {
@@ -244,6 +250,9 @@ impl Canvas {
             let running = self.scripts.running();
             self.stop_script(tx);
             self.scripts.run = None;
+            if let Some(asked) = self.scripts.asked.take() {
+                asked.stopped();
+            }
             if running {
                 if let Some(e) = &mut self.scripts.editor {
                     e.error = Some((0, "The script was stopped.".into()));
@@ -257,7 +266,8 @@ impl Canvas {
         }
         self.commit_script_name(tx);
         self.scripts.editor = None;
-        let (i, at) = self.project().active;
+        let p = self.project();
+        let (i, at) = (p.active.0, p.cell());
         tx.focus(format!("table-{i}-{at}"), true);
         tx.instant();
     }

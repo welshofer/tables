@@ -333,10 +333,10 @@ fn with_rows(input: &str, table: &str, change: impl Fn(&mut u32, &mut u32, bool)
     })
 }
 
-pub(super) fn spliced(input: &str, target: &str, local: bool, edit: Splice) -> String {
+pub(super) fn spliced(input: &str, target: &str, local: bool, edits: &[Splice]) -> String {
     rewrite(input, |r| {
         if r.name.as_deref().map_or(local, |name| same(name, target)) {
-            r.reference.spliced(edit)
+            r.reference.spliced_by(edits)
         } else {
             Some(r.reference)
         }
@@ -449,11 +449,11 @@ mod tests {
         };
         let input = "=$A$3+'Net sales'::A2+SUM('Net sales'::B2:B5)+A1::C3";
         assert_eq!(
-            spliced(input, "NET SALES", false, edit),
+            spliced(input, "NET SALES", false, &[edit]),
             "=$A$3+#REF!+SUM('Net sales'::B2:B4)+A1::C3"
         );
         assert_eq!(
-            spliced(input, "A1", true, edit),
+            spliced(input, "A1", true, &[edit]),
             "=$A$2+'Net sales'::A2+SUM('Net sales'::B2:B5)+A1::C2"
         );
     }

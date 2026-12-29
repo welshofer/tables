@@ -25,8 +25,11 @@ impl Table {
                 && at.col < self.cols
                 && (!cell.input.is_empty() || self.sheet.note(*at).is_some())
         });
-        let add =
-            on && !self.footer && (self.rows < 2 || (occupied && self.closing_row() != Some(last)));
+        let occupied = occupied && self.closing_row() != Some(last);
+        // A merged cell isn't half a footer.
+        let merged = |col| self.area(Pos::new(col, last)).rows() > 1;
+        let taken = self.rows < 2 || occupied || (0..self.cols).any(merged);
+        let add = on && !self.footer && taken;
         if add && self.rows == MAX_TABLE_ROWS {
             return Err("Adding a footer would exceed this table’s row limit.");
         }
@@ -104,6 +107,10 @@ impl Project {
                 self.move_destination(id)?;
                 return Ok(None);
             }
+            "merge-cells" | "unmerge-cells" => {
+                self.merging(id == "merge-cells", r)?;
+                return Ok(None);
+            }
             _ => {
                 if let Some((col, _)) = self.sorting(id)? {
                     self.sorted_rows(col)?;
@@ -168,6 +175,10 @@ impl Project {
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
         if count != 0 {
+            // Another row can take the place of the header.
+            let on = [table.sheet.header, header_col, footer];
+            let rows = if cols { table.rows } else { new_length as u32 };
+            table.keeps_parts(&[splice], on, rows)?;
             self.splice(splice);
         }
         let table = &mut self.tables[self.active.0];
@@ -260,10 +271,12 @@ impl Project {
             self.tables[i].rows += count;
             self.go_on(i, last, count);
             if active.0 == i {
-                let corners = std::iter::once(&mut self.active.1).chain(&mut self.far);
-                for corner in corners.filter(|corner| corner.row == last) {
-                    corner.row += count;
-                }
+                self.following(|p| {
+                    let corners = std::iter::once(&mut p.active.1).chain(&mut p.far);
+                    for corner in corners.filter(|corner| corner.row == last) {
+                        corner.row += count;
+                    }
+                });
             }
             return true;
         }
@@ -295,12 +308,18 @@ impl Project {
     }
 
     pub(super) fn splice(&mut self, edit: Splice) {
+        self.splice_all(&[edit]);
+    }
+
+    /// Moves what a table has besides its cells.
+    fn splice_around(&mut self, edit: Splice) {
         let target = self.active.0;
         self.moves.push((
             self.tables[target].id,
             super::clipboard::CellMove::Splice(edit),
         ));
         self.reshaped += u64::from(edit.cols);
+        self.splice_merges(target, edit);
         self.splice_charts(target, edit);
         self.tables[target].splice_rules(edit);
         if !edit.cols {
@@ -323,10 +342,19 @@ impl Project {
         } = &mut self.tables[target];
         let hidden = if edit.cols { hidden_cols } else { hidden_rows };
         *hidden = hidden.iter().filter_map(|&n| edit.moved(n)).collect();
+    }
+
+    /// Makes several edits of one table, each of what the ones before it left. It goes through the
+    /// formulas only once, which is what takes long.
+    pub(super) fn splice_all(&mut self, edits: &[Splice]) {
+        for &edit in edits {
+            self.splice_around(edit);
+        }
+        let target = self.active.0;
         let name = self.tables[target].name.clone();
         for (i, table) in self.tables.iter_mut().enumerate() {
             let local = i == target;
-            // Sheet::splice moves cells, widths and ordinary references. It
+            // Sheet::splice_all moves cells, widths and ordinary references. It
             // doesn't know qualifiers, so rewrite those formulas from their
             // original inputs and restore them at their new addresses.
             let qualified: Vec<_> = table
@@ -335,13 +363,18 @@ impl Project {
                 .iter()
                 .filter(|(_, cell)| cell.is_formula() && cell.input.contains("::"))
                 .filter_map(|(&pos, cell)| {
-                    let pos = if local { edit.moved_pos(pos)? } else { pos };
-                    let input = names::spliced(&cell.input, &name, local, edit);
+                    let pos = match local {
+                        true => edits
+                            .iter()
+                            .try_fold(pos, |pos, edit| edit.moved_pos(pos))?,
+                        false => pos,
+                    };
+                    let input = names::spliced(&cell.input, &name, local, edits);
                     (local || input != *cell.input).then_some((pos, input))
                 })
                 .collect();
             if local {
-                table.sheet.splice(edit);
+                table.sheet.splice_all(edits);
             }
             for (pos, input) in qualified {
                 table.sheet.enter(pos, &input);
@@ -437,6 +470,7 @@ impl Project {
             return Err(super::moving::LINKED);
         }
         let table = &self.tables[i];
+        table.can_sort(region)?;
         let sheet = &table.sheet;
         // Sort on the calculated values before moving any cells. Keep ties
         // stable and blanks last in either direction.
@@ -510,6 +544,16 @@ impl Project {
                 next.sheet.put(Pos::new(c, to), cell);
             }
         }
+        next.merges = table.merges.map(|area| {
+            let row = |row| mapping.get(&row).copied().unwrap_or(row);
+            Some(match region.contains(area.min) {
+                true => Rect::new(
+                    Pos::new(area.min.col, row(area.min.row)),
+                    Pos::new(area.max.col, row(area.max.row)),
+                ),
+                false => area,
+            })
+        });
         for (at, input) in &changes[i] {
             if !region.contains(*at) || mapping.get(&at.row).is_none_or(|to| *to == at.row) {
                 let mut cell = next.sheet.cell(*at).cloned().unwrap_or_default();
@@ -582,6 +626,69 @@ mod tests {
         p.change_structure("delete-cols").unwrap();
         assert_eq!(p.tables[0].sheet.input(Pos::new(2, 1)), "=#REF!+A1::B2");
         assert_eq!(p.results.display(1, A1), "#REF!");
+    }
+
+    #[test]
+    fn several_edits_at_once_are_the_same_as_one_after_the_other() {
+        let row = |at, count| Splice {
+            cols: false,
+            at,
+            count,
+        };
+        let edits = [row(7, -2), row(4, -1), row(1, 2), row(2, -2)];
+        let formulas = [
+            "=SUM(B2:B9)",
+            "=B$5+A1::B5",
+            "=SUM(B9:B2, 'Bob''s sales'::B8:B9)",
+            "=B7&B8&B1",
+        ];
+        let [mut together, mut each] = [pair(), pair()];
+        for p in [&mut together, &mut each] {
+            for (n, input) in formulas.iter().enumerate() {
+                for (table, row) in [(0, n), (0, n + 6), (1, n)] {
+                    p.tables[table].sheet.enter(Pos::new(2, row as u32), input);
+                }
+            }
+        }
+        together.splice_all(&edits);
+        edits.into_iter().for_each(|edit| each.splice(edit));
+        for (a, b) in together.tables.iter().zip(&each.tables) {
+            assert_eq!(a.sheet.cells(), b.sheet.cells());
+        }
+        assert_eq!(together.tables[0].sheet.cells().len(), 5);
+    }
+
+    #[test]
+    fn merged_cells_follow_when_scattered_rows_go_at_once() {
+        // From the last to the first, as scattered rows are deleted.
+        let edits = [(7, -2), (4, -1), (1, -1)].map(|(at, count)| Splice {
+            cols: false,
+            at,
+            count,
+        });
+        let pos = |at: &str| {
+            let row: u32 = at[1..].parse().unwrap();
+            Pos::new(u32::from(at.as_bytes()[0] - b'A'), row - 1)
+        };
+        let [mut together, mut each] = [pair(), pair()];
+        for p in [&mut together, &mut each] {
+            let t = &mut p.tables[0];
+            (t.cols, t.rows) = (4, 12);
+            for (n, area) in ["B2:C3", "B5:B6", "B7:B9", "C8:C9"].iter().enumerate() {
+                let (min, max) = area.split_once(':').unwrap();
+                let area = Rect::new(pos(min), pos(max));
+                t.sheet.enter(area.min, &format!("merged {n}"));
+                t.sheet
+                    .enter(Pos::new(3, area.min.row), &format!("={}", area.min));
+                t.merge(area);
+            }
+        }
+        together.splice_all(&edits);
+        edits.into_iter().for_each(|edit| each.splice(edit));
+        let [a, b] = [&together, &each].map(|p| &p.tables[0]);
+        assert_eq!((&a.merges, a.sheet.cells()), (&b.merges, b.sheet.cells()));
+        let inputs = ["B2", "B4", "B5", "C5"].map(|at| a.sheet.input(pos(at)));
+        assert_eq!(inputs, ["merged 0", "merged 1", "merged 2", ""]);
     }
 
     #[test]

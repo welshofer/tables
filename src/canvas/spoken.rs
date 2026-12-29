@@ -6,7 +6,7 @@ use super::{
     commands::{Press, Target},
     names,
 };
-use crate::engine::{Format, Pos, Value, col_name};
+use crate::engine::{Format, Pos, Rect, Value, col_name};
 use rune::a11y::Action;
 use rune::{El, LiveRegion, Phase, Tx};
 
@@ -51,7 +51,12 @@ impl Project {
             Some(crate::engine::NumericKind::Slider) => ", slider",
             None => "",
         };
-        format!("{p}, {shown}{formula}{link}{note}{control}")
+        let area = self.tables[i].area(p);
+        let merged = match area.is_single() {
+            true => String::new(),
+            false => format!(", merged through {}", area.max),
+        };
+        format!("{p}, {shown}{merged}{formula}{link}{note}{control}")
     }
 
     /// `Column B, Sales`
@@ -81,7 +86,17 @@ impl Project {
             ));
         }
         let range = self.range();
-        let cells = u64::from(range.rows()) * u64::from(range.cols());
+        let mut cells = u64::from(range.rows()) * u64::from(range.cols());
+        for area in self.tables[self.active.0].merges.touching(range) {
+            let ends = [area.min, area.max].map(|at| {
+                Pos::new(
+                    at.col.clamp(range.min.col, range.max.col),
+                    at.row.clamp(range.min.row, range.max.row),
+                )
+            });
+            let part = Rect::new(ends[0], ends[1]);
+            cells -= u64::from(part.rows()) * u64::from(part.cols()) - 1;
+        }
         match self.selected.len() {
             _ if self.chart.is_some() => None,
             0 if cells > 1 => Some(format!("{range}, {cells} cells selected")),
@@ -98,7 +113,7 @@ impl Canvas {
         let now = match (p.chart, p.selected.last()) {
             (Some(chart), _) => At::Chart(chart),
             (_, Some(&table)) => At::Table(table),
-            _ => At::Cell(p.active.0, p.active.1),
+            _ => At::Cell(p.active.0, p.cell()),
         };
         !self.elsewhere && self.editing.is_none() && now == target
     }
@@ -152,7 +167,7 @@ impl Canvas {
         let now = match self.find.visible && elsewhere && p.active_visible() {
             // Find keeps the keyboard and shows what it found.
             true => {
-                let (i, at) = p.active;
+                let (i, at) = (p.active.0, p.cell());
                 let value = p.results.value(i, at);
                 Some(format!(
                     "{}, {}",

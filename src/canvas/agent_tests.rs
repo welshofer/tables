@@ -99,6 +99,13 @@ fn schema_accepts(schema: &Json, value: &Json) -> bool {
     true
 }
 
+/// Assistants refuse replies that differ from what a tool says it gives.
+pub(super) fn as_described(w: &Window, tool: &str, reply: &Json) -> bool {
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = tools.iter().find(|t| t["name"] == tool).unwrap();
+    schema_accepts(&tool["outputSchema"], reply)
+}
+
 #[test]
 fn mcp_mc11_name_based_table_renames_are_not_advertised_as_idempotent() {
     let mut w = Window::open();
@@ -1459,6 +1466,12 @@ fn mcp_mc6_permissions_filter_tools_and_gate_the_real_call_path() {
         )
         .unwrap_err()
         .contains("Read and Change")
+    );
+    let batch = json!({"calls": [{"tool": "write_cells", "arguments": {"table": "Revenue", "start": "B2", "rows": [[7]]}}]});
+    assert!(
+        w.agent("edit", batch)
+            .unwrap_err()
+            .contains("Read and Change")
     );
     assert!(w.rt.state.project().tables[0].same(&before));
     w.script_menu("agents");
@@ -3983,7 +3996,7 @@ impl Window {
     }
 
     #[cfg(target_os = "macos")]
-    fn saved_script(&mut self, source: &str) -> String {
+    pub(super) fn saved_script(&mut self, source: &str) -> String {
         self.script_menu("script-new");
         self.shortcut('a');
         self.keys(source);
@@ -4018,7 +4031,11 @@ impl Window {
         reply
     }
 
-    fn cli(&mut self, args: &[&str], input: Option<&str>) -> Result<String, (i32, String)> {
+    pub(super) fn cli(
+        &mut self,
+        args: &[&str],
+        input: Option<&str>,
+    ) -> Result<String, (i32, String)> {
         let (code, out, err) = self.cli_output(args, input);
         assert!(code == 0 || out.is_empty());
         if code == 0 { Ok(out) } else { Err((code, err)) }
@@ -6404,6 +6421,29 @@ fn script_one_step_failure_requires_keep_or_undo_and_blocks_other_canvases() {
             assert_eq!([w.input(0, 1, 1), w.input(0, 2, 1)], ["$4800", "$1900"]);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_one_step_failure_keeps_files_waiting_until_its_changes_are_undone() {
+    let folder = persistence_tests::Workspace::new();
+    let fruit = folder.path().with_file_name("Fruit.csv");
+    std::fs::write(&fruit, "Item,Price\nTea,4\n").unwrap();
+    let mut w = Window::open();
+    let id = w.saved_script("canvas.table('Revenue').cell('B2').value=9; throw new Error('No');");
+    w.agent("run_script", json!({"script":id})).unwrap();
+    w.finish_script();
+    w.rt.update(|s, tx| s.open_documents(&[fruit], tx));
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.project().tables.len(), 2);
+    assert_eq!(
+        w.rt.state.said.as_ref().unwrap().message,
+        "Fruit.csv opens after you choose Keep Changes or Undo Changes."
+    );
+    w.rt.click("script-revert");
+    w.rt.frame(FRAME);
+    assert_eq!(w.input(0, 1, 1), "$4800");
+    assert_eq!(w.rt.state.project().tables[2].name, "Fruit");
 }
 
 #[cfg(target_os = "macos")]

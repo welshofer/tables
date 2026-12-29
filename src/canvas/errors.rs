@@ -99,7 +99,7 @@ impl Canvas {
 
 pub(super) fn panel(s: &Canvas, t: &Theme) -> Option<El> {
     let p = s.project();
-    let (i, at) = p.active;
+    let (i, at) = (p.active.0, p.cell());
     if p.tables[i].clamp(at) != at {
         return None;
     }

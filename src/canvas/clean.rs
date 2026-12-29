@@ -38,8 +38,7 @@ impl Canvas {
         for (&at, cell) in t.sheet.cells() {
             if !(range.min.col..=range.max.col).contains(&at.col)
                 || !(range.min.row..=range.max.row).contains(&at.row)
-                || !t.col_visible(at.col)
-                || !t.row_visible(at.row)
+                || !t.visible(at)
                 || (t.sheet.header && at.row == 0)
                 || (t.header_col && at.col == 0)
                 || t.is_footer(at.row)

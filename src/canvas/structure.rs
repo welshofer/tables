@@ -2,7 +2,7 @@
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::{Canvas, Project, Table, names};
-use crate::engine::{Pos, Rect, Splice, Value};
+use crate::engine::{Cell, Pos, Rect, Splice, Value};
 use std::{cmp::Ordering, collections::BTreeMap};
 
 impl Canvas {
@@ -90,6 +90,14 @@ impl Project {
             "row-below" => (false, r.max.row + 1, h),
             "col-left" => (true, r.min.col, w),
             "col-right" => (true, r.max.col + 1, w),
+            "delete-rows" if self.whole_body(r) => {
+                if h == 1 && self.emptied(r).is_empty() {
+                    return Err(
+                        "One row stays above the totals, so that they have something to add up.",
+                    );
+                }
+                (false, r.min.row + 1, 1 - h)
+            }
             "delete-rows" => (false, r.min.row, -h),
             "delete-cols" => (true, r.min.col, -w),
             "move-cols-left" | "move-cols-right" | "move-rows-up" | "move-rows-down" => {
@@ -148,11 +156,24 @@ impl Project {
         let length = if cols { table.cols } else { table.rows };
         let new_length = i64::from(length) + count;
         let above_footer = !cols && count > 0 && table.is_footer(at);
+        let above_all = !cols
+            && count > 0
+            && at == u32::from(table.sheet.header)
+            && table.closing_row().is_some_and(|row| row > at);
+        let (kept, emptied) = match id == "delete-rows" && self.whole_body(r) {
+            true => (Some(r.min.row), self.emptied(r)),
+            false => (None, vec![]),
+        };
         // The row or column that takes the place of a deleted one is an ordinary one.
         let footer = table.footer && (cols || count > 0 || !table.is_footer(r.max.row));
         let header_col = table.header_col && (!cols || count > 0 || at > 0);
-        self.splice(splice);
+        if count != 0 {
+            self.splice(splice);
+        }
         let table = &mut self.tables[self.active.0];
+        for (at, cell) in emptied {
+            table.sheet.put(at, cell);
+        }
         (table.footer, table.header_col) = (footer, header_col);
         if cols {
             table.cols = new_length as u32;
@@ -162,6 +183,12 @@ impl Project {
         if above_footer {
             self.stretch_footer(self.active.0, at, at, count as u32);
         }
+        if above_all {
+            let last = self.tables[self.active.0].rows - 2;
+            self.rewrite_totals(self.active.0, |input, name| {
+                names::stretched_up(input, name, at, count as u32, last)
+            });
+        }
         if !cols && count > 0 {
             self.go_on(self.active.0, at, count as u32);
         }
@@ -169,18 +196,44 @@ impl Project {
         if cols && count > 0 {
             table.dress_columns(at, count as u32);
         }
-        if count < 0 {
+        if count < 0 || kept.is_some() {
             let mut active = self.active.1;
             if cols {
                 active.col = at;
             } else {
-                active.row = at;
+                active.row = kept.unwrap_or(at);
             }
             self.active.1 = table.clamp(active);
             self.far = None;
         }
         self.recalculate();
         Ok(())
+    }
+
+    /// Whether these are all the rows above the totals. One of them stays when they are deleted:
+    /// the totals, a chart and the formulas of new entries need it.
+    pub(super) fn whole_body(&self, r: Rect) -> bool {
+        let table = &self.tables[self.active.0];
+        r.min.row == u32::from(table.sheet.header) && table.closing_row() == Some(r.max.row + 1)
+    }
+
+    /// The cells of the row that stays which change: it only keeps the formulas that all rows have.
+    fn emptied(&self, r: Rect) -> Vec<(Pos, Cell)> {
+        let table = &self.tables[self.active.0];
+        let rows: Vec<_> = (r.min.row..=r.max.row).take(2).collect();
+        let formulas = table.shared(&rows);
+        let cells = (0..table.cols).map(|col| Pos::new(col, r.min.row));
+        cells
+            .filter_map(|at| {
+                let mut cell = table.sheet.cell(at)?.clone();
+                let formula = formulas.iter().any(|(p, _)| *p == at);
+                let typed = !cell.input.is_empty() && !formula;
+                if typed {
+                    cell.input = Default::default();
+                }
+                (typed || cell.note.take().is_some()).then_some((at, cell))
+            })
+            .collect()
     }
 
     /// Adds rows at the end of a table, or above its footer, whose totals then cover them.
@@ -222,6 +275,12 @@ impl Project {
     /// Totals in a footer also cover `count` new rows from `first` on, if they covered those
     /// above them. `below` is the row below the last one that had something in it.
     pub(super) fn stretch_footer(&mut self, i: usize, below: u32, first: u32, count: u32) {
+        self.rewrite_totals(i, |input, name| {
+            names::stretched(input, name, below, first, count)
+        });
+    }
+
+    fn rewrite_totals(&mut self, i: usize, rewrite: impl Fn(&str, &str) -> String) {
         let Table {
             sheet, name, rows, ..
         } = &mut self.tables[i];
@@ -229,7 +288,7 @@ impl Project {
         let row = (0..sheet.used().0).map(|col| Pos::new(col, footer));
         for pos in row.collect::<Vec<_>>() {
             if let Some(cell) = sheet.cell(pos).filter(|cell| cell.is_formula()) {
-                let input = names::stretched(&cell.input, name, below, first, count);
+                let input = rewrite(&cell.input, name);
                 sheet.enter(pos, &input);
             }
         }

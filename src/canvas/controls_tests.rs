@@ -462,6 +462,10 @@ fn fx11_reapplying_a_menu_keeps_unused_choices_without_an_undo_step() {
     w.press(Key::Text(" ".into()));
     w.pick("Waiting");
     assert_eq!(w.holds("A2:A2"), ["Waiting"]);
+    w.press(Key::Text(" ".into()));
+    w.pick("\n");
+    assert_eq!(w.holds("A2:A2"), [""]);
+    w.shortcut('z');
     w.wait_save();
     drop(w);
     let w = file.open();

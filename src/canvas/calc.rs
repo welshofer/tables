@@ -7,6 +7,7 @@ use crate::engine::functions::{FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Calc, Format, Pos, Rect, Sheet, Value};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -20,6 +21,8 @@ pub(super) fn functions() -> impl Iterator<Item = &'static Function> {
 
 #[derive(Default)]
 pub(super) struct Results {
+    pub(super) populations:
+        RefCell<BTreeMap<(uuid::Uuid, [u32; 4], bool), Arc<super::rules::population::Population>>>,
     pub(super) generation: u64,
     sheet: Sheet,
     calc: Calc,
@@ -71,6 +74,50 @@ impl Results {
         self.calc.moment()
     }
 
+    pub(super) fn population(
+        &self,
+        table: &Table,
+        i: usize,
+        area: [u32; 4],
+        headers: bool,
+    ) -> Arc<super::rules::population::Population> {
+        let key = (table.id, area, headers);
+        if let Some(stats) = self.populations.borrow().get(&key) {
+            return stats.clone();
+        }
+        let [left, right, first, last] = area;
+        let end = table.closing_row().unwrap_or(table.rows);
+        let band = self.bands[i];
+        let left = left.max(u32::from(headers && table.header_col));
+        let right = right.min(table.cols - 1).min(band.cols() - 1);
+        let first = first.max(u32::from(table.sheet.header));
+        let last = last.min(end.saturating_sub(1));
+        let values: Vec<_> = if left <= right && first <= last && first < end {
+            self.calc
+                .values()
+                .range(Pos::new(band.min.col + left, first)..=Pos::new(band.min.col + right, last))
+                .filter(|(at, _)| {
+                    (first..=last).contains(&at.row) && !table.hidden_rows.contains(&at.row)
+                })
+                .map(|(_, cell)| cell.value.clone())
+                .collect()
+        } else {
+            vec![]
+        };
+        let stats = Arc::new(super::rules::population::Population::new(
+            values.into_iter(),
+            u32::from(table.sheet.header)..end,
+        ));
+        let mut cache = self.populations.borrow_mut();
+        if cache.len() >= 512
+            || cache.values().map(|v| v.size()).sum::<usize>() + stats.size() > 2_000_000
+        {
+            cache.clear();
+        }
+        cache.insert(key, stats.clone());
+        stats
+    }
+
     fn rows(&mut self, tables: &[Table]) {
         self.calc.references.rows = self
             .bands
@@ -113,6 +160,7 @@ impl Results {
     }
 
     fn prepare(&mut self, tables: &[Table]) -> Option<Vec<Pos>> {
+        self.populations.get_mut().clear();
         let changed = self.cells(tables);
         self.calc.pivots = tables
             .iter()

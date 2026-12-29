@@ -432,7 +432,7 @@ fn polish_columns_leading_insertion_extends_spanning_rules_only() {
     let t = &p.tables[i];
     let at = Pos::new(0, 1);
     let mut style = t.sheet.style(at);
-    t.highlighter()(
+    t.highlighter(&p.results, i)(
         at,
         &p.results.value(i, at),
         &p.results.display(i, at),

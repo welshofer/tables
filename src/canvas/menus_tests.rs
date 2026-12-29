@@ -209,7 +209,7 @@ fn fc2_all_menu_commands_respect_the_active_text_field() {
                 "delete" | "undo" | "redo" | "open" | "settings" | "export-canvas" => true,
                 "share" => true,
                 "sidebar" | "inspector" | "focus-inspector" | "fit" => true,
-                "gather" | "reset" | "help" | "shortcuts" | "quick" => true,
+                "gather" | "reset" | "help" | "shortcuts" | "scripting-guide" | "quick" => true,
                 "find" | "find-replace" | "find-next" | "find-previous" => true,
                 "notices" | "agents" | "spelling" | "spelling-next" | "autocomplete" => true,
                 "zoom-in" | "zoom-out" | "zoom-reset" | "show-references" | "show-formulas" => true,

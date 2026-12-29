@@ -119,6 +119,19 @@ impl Canvas {
         tx.instant();
     }
 
+    fn filter_values(&mut self, i: usize, column: u32, keep: Option<Keep>, tx: &mut Tx) {
+        if self.project().tables[i]
+            .filter
+            .as_ref()
+            .and_then(|f| f.on(column))
+            .is_some_and(|keep| matches!(keep, Keep::Rule(test, _) if test.population()))
+        {
+            self.notice = Some("Clear this rule before choosing individual values.");
+            return;
+        }
+        self.filter_rows(i, column, keep, tx);
+    }
+
     fn add_filter(&mut self, tx: &mut Tx) {
         let (i, at) = self.project().active;
         match self.sift.read() {
@@ -292,7 +305,12 @@ fn filter(s: &Canvas, t: &Theme) -> El {
         .sift
         .fields(t, "filter", "Show Rows", of, Canvas::add_filter);
     let keep = filter.and_then(|f| f.on(column));
-    let values = p.column_values(i, column);
+    let population = matches!(keep, Some(Keep::Rule(test, _)) if test.population());
+    let values = if population {
+        vec![]
+    } else {
+        p.column_values(i, column)
+    };
     let every = values
         .iter()
         .all(|(shown, value)| keep.is_none_or(|keep| keep.passes(value, shown)));
@@ -312,7 +330,7 @@ fn filter(s: &Canvas, t: &Theme) -> El {
                 let p = s.project();
                 let on = p.tables[i].filter.as_ref().and_then(|f| f.on(column));
                 let keep = Keep::toggled(on, shown.clone(), &p.column_values(i, column));
-                s.filter_rows(i, column, keep, tx);
+                s.filter_values(i, column, keep, tx);
             })
             .build(&kit)
             .key(format!("filter-is-{n}"))
@@ -334,7 +352,7 @@ fn filter(s: &Canvas, t: &Theme) -> El {
         )
         .on_press(move |s: &mut Canvas, tx: &mut Tx| {
             let keep = every.then(|| Keep::Values(BTreeSet::new()));
-            s.filter_rows(i, column, keep, tx);
+            s.filter_values(i, column, keep, tx);
         });
     let left = values.len().saturating_sub(MOST);
     col()
@@ -358,14 +376,15 @@ fn filter(s: &Canvas, t: &Theme) -> El {
                     false
                 }),
         )
-        .child(
+        .children(population.then(|| small("Clear the rule to select values.".into(), t.muted)))
+        .children((!population).then(|| {
             row()
                 .w_full()
                 .mt(4.0)
                 .items_center()
                 .child(section("Values".into()).grow(1.0))
-                .child(all),
-        )
+                .child(all)
+        }))
         .children(boxes)
         .children((left > 0).then(|| {
             text(format!("{left} more. Use a rule for these."))

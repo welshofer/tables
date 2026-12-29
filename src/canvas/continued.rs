@@ -149,7 +149,7 @@ impl Table {
     }
 
     /// The formulas that these rows have in common.
-    fn shared(&self, rows: &[u32]) -> Vec<(Pos, Rc<str>)> {
+    pub(super) fn shared(&self, rows: &[u32]) -> Vec<(Pos, Rc<str>)> {
         let Some(&nearest) = rows.first() else {
             return vec![];
         };

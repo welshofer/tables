@@ -72,6 +72,8 @@ mod rules_tests;
 mod spoken_tests;
 #[path = "suggest_tests.rs"]
 mod suggest_tests;
+#[path = "templates_tests.rs"]
+mod templates_tests;
 #[path = "words_tests.rs"]
 mod words_tests;
 #[path = "zoom_tests.rs"]
@@ -857,6 +859,11 @@ impl Window {
     }
 
     fn pick(&mut self, action: &str) {
+        // The app doesn't show a menu with an empty or a repeated id at all.
+        let other = || self.rt.state.menu.as_ref().map(|m| m.menu());
+        let open = self.rt.popup_menu().or_else(other);
+        let checked = open.map(|menu| menu.validate(&mut Default::default()));
+        assert_eq!(checked, Some(Ok(())), "{action}");
         if self.rt.state.menu.is_none() {
             self.rt.resolve_popup(Some(action)).unwrap();
         } else {

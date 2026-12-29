@@ -239,7 +239,10 @@ impl Canvas {
     }
 
     pub(super) fn reading_panel(&self) -> bool {
-        self.quick.is_some() || self.shortcuts.is_some() || self.settings.panel.is_some()
+        self.quick.is_some()
+            || self.shortcuts.is_some()
+            || self.script_guide.is_some()
+            || self.settings.panel.is_some()
     }
 
     fn spots(&self) -> Vec<Spot> {

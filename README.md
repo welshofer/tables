@@ -185,6 +185,7 @@ When a library opens without repairs, Tables keeps an independent last good copy
 ### Canvases and tables
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.
+- **File → New from Template…** starts a canvas from a **Budget**, **Invoice**, **Checklist**, **Planner**, **Grades**, **Trip**, **Loan** or **Inventory**: tables with example entries, working totals and mostly a chart, all of which you can change. Amounts use the currency chosen in Settings. Command-Z takes the new canvas back.
 - After you delete, undo or redo something, the bottom of the window says what happened and which formulas and charts still used what you deleted. The message leaves when you select something else.
 - Click the **i** beside a notice to read the whole message in a scrollable panel, even in a narrow window. **Help → Recent Notices…** keeps the last ten for this app session. Long messages stay longer, and VoiceOver speaks a notice once while it remains on screen; Escape closes the panel.
 - When nothing matches a search, clear the search to see everything again. A message about an empty paste leaves your cells unchanged.
@@ -326,6 +327,7 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 - **Format → Slider** shows a slider beside the selected cell, using the same limits and step. Formulas and charts follow as you drag, the whole drag is one Undo, and Escape cancels it; Space or Return opens arrow-key adjustment, with Escape returning to the cells.
 - **Format → Highlight Cells…** colors cells by their value, such as amounts below zero, dates before a day, or text that contains a word. The first rule that fits wins. Rules from Google Sheets come along. Rules you make here stay here.
   Filters and highlighting also have **Matches Exactly** for text, preserving case, spaces and leading zeroes, and **Today**, **This Week**, **This Month**, **This Year** and **In the Last Days**. Date rules use local calendar days, including timestamps through the last second of a day; weeks begin on Sunday, and the chosen number of days includes today. They update when the day changes, waiting until an unfinished edit ends, and save and undo with the table.
+  **Top Values** and **Bottom Values** use the body of the selected range or filtered column, leaving out headings, closing totals and manually hidden rows. They include ties at the chosen count, and calculated multi-cell results participate too. Clear a group-based rule before choosing individual values.
 
   Large tables draw only the cells near the window. Scrolling reuses how unchanged values are shown, and numeric highlighting rules prepare their comparisons once per table rather than for every cell.
 - **Insert → Note…** (Option-Command-M) writes a note beside a cell. Press Command-Return or click **Done** to keep it. A cell with a note has a mark in its corner; rest the pointer on it to read. Notes stay with their cell when you sort. Those from Google Sheets come along, and yours go there with your edits.
@@ -345,7 +347,7 @@ A row with totals at the end of the source isn’t counted again. Closing Sum, A
 - **Table → Find Empty Rows…** previews the visible body rows with no typed values or notes, including hidden columns, before deleting them in one Undo. Headers, footers, hidden rows, formulas and notes stay; formatting alone does not protect an empty row, and one visible body row is kept if all are empty. Finish any table cut, then copy a cell to clear the table copy before removing rows.
 - **Table → Delete Duplicate Rows…** previews how many visible body rows match by all columns or the columns you check, then keeps the first. Formatting is ignored and text must match exactly. Headers, footers and recognized closing totals stay, including a last filled row labelled “Total” or “Grand Total”. Rows with no checked value stay, and errors in checked columns are counted as skipped. Whole duplicate rows, including their notes, are deleted in one Undo; Google-linked tables and pending cuts must be copied or finished first.
 - Select rows or columns and choose **Table → Hide Rows** or **Hide Columns**, or right-click their headings. A **⋯** in the headings marks the place. Click it to bring back what is hidden there, or choose **Show All Rows** or **Show All Columns**. What is hidden in a spreadsheet from Google is hidden here as well. Formulas go on reading hidden cells. Copying, pasting, deleting, styling, filling, finding, charts and totals leave them out. Sorting takes hidden columns along, so that rows stay together.
-- **Table → Header Row**, **Header Column** and **Footer Row** mark the first row, the first column and the last row. A footer stays last when you sort, filter, paste or add rows, and its totals take in the rows added above it. Charts and the totals of a selection leave it out.
+- **Table → Header Row**, **Header Column** and **Footer Row** mark the first row, the first column and the last row. A footer stays last when you sort, filter, paste or add rows, and its totals take in the rows added above it. Charts and the totals of a selection leave it out. Totals also count a row inserted above the first one. If you delete all rows above a footer or a closing row of totals, one empty row stays and keeps the formulas that the rows shared, so totals, charts and new entries go on working.
   Turning on **Footer Row** keeps an existing closing total or empty last row. If that row is still an entry, Tables adds an empty footer below it instead, with one Undo for the whole change; a table at its row limit asks you to make room first.
 - Right-click a heading to freeze the first row or column while panning. Use **Filter by** on a column to show a single value, blanks or nonblanks. For more, open **Organize** in the inspector: check the values to show, or make a rule such as *Greater than 100*. Rows have to pass the filters of all columns. Click **Clear filter** in the title to restore all rows. The same page sorts by several columns: add them in order, then click **Sort Now**, and again after the table changed. Selection totals, copying and charts use visible rows. Formulas still read hidden cells at their original addresses.
 
@@ -495,6 +497,8 @@ Use `show_canvas` to get a PNG of a canvas, table or chart at a chosen pixel siz
 Choose Help > Agents… to allow local agents to Read and Change (the default), Read Only, or turn them Off on this Mac. Read Only also prevents switching canvases; agents can inspect an inactive table by its id without moving your view. The setting is saved separately from canvases, takes effect on the next call, and hides disallowed tools. The panel works with Tab, Space and Escape; unreadable settings disable agent access rather than replacing the file.
 Access choices share one segmented control; the panel fits its contents and scrolls longer lists, with **Done** always at the bottom right. Return finishes without changing access; Space activates a focused segment.
 
+Tools that read describe their results (`outputSchema`) and return them as `structuredContent` as well as text; a picture comes as an image with its name and size. Every tool has a title and says whether it only reads, whether it can replace or delete something, and whether it is safe to repeat. `format_table` isn’t safe to repeat by name once it renamed the table, so use its id.
+
 The same panel can connect Claude Desktop and an existing Codex configuration, keeping the classic Tables connection and other settings. It backs up each existing file before changing it and never replaces unreadable or malformed settings, unresolved settings links, or a connection whose server fields changed meanwhile. Open Codex once to create its configuration first. Restart the assistant afterward. Copy Command supplies the local MCP command for Claude Code, Cursor, VS Code, Copilot and other assistants; those configurations are not edited automatically.
 
 The same panel keeps the latest 50 agent changes on this Mac, with time (UTC), agent, action and table or canvas; choose a row to go there. It stores identities and tool names, never cell values or arguments. A batch is one record and goes to its unique affected table, or its changed canvas when several tables changed. Agent edits are named in Edit and Quick Actions, such as “Undo Changes by Claude”; each still undoes once and named menu commands wait for unfinished edits. Failed calls, reads and unchanged calls are not recorded. Headless runs keep separate temporary access and audit settings.
@@ -583,17 +587,7 @@ sales.add({Channel: args[0], Sales: rows[0].Sales + rows[1].Sales});
 print("Added", args[0]);
 ```
 
-- `print(…)` prints a line. Objects print as JSON. `args` holds the arguments after the script.
-- `canvases` gives a fresh list of canvases, with names, ids, tables and which one is open. `canvas` is the open one. Use `canvasNamed("Budget")` or `canvases.find(…)` for another.
-- `canvas.table("Revenue")` finds a table. Its `name` and `size` describe it. `cell("B2")` has `value`, `text` and `input`: the value, what shows and what was typed. Dates are text such as `"2026-03-01"`.
-- Set a cell’s `value`, or read and set `range("A2:B4").values` as rows of cells. A number is the value itself. `null` empties a cell.
-- Text set as a value counts as typed: `"=A2*2"` is a formula, `"12%"` a percentage and `"'007"` stays text. A range’s `inputs`, or a cell’s `input`, are what was typed; set them to copy text, numbers and formulas exactly, whatever the format of the cells.
-- `rows` gives one object per row, using the headings as names. Empty or repeated headings use column letters. The header and footer aren’t included. `add({Channel: "Phone", Sales: 900})` adds a row by heading; `add([["Phone", 900]])` adds rows of cells. Headings left out keep the formulas shared by the rows above, just as when you type a new row; an explicit `""` or `null` stays blank.
-- `header` gives the displayed headings. `columns` lists full-column ranges with a `name`; `find("Sales")` finds one by heading or letter, including its header and footer. Empty or repeated headings use column letters, as in `rows`.
-- `range("B2:D5").clear()` empties its cells in one undo step, keeping their formatting and notes. `getTable`, `getTables`, `getRange`, `getCell`, `getValues`, `setValues`, `getValue`, `setValue`, `getDisplayValues`, `getDisplayValue`, `getInputs`, `setInputs`, `clearContent` and `addRows` are equivalent method names. `canvas.tables` and `canvas.charts` give fresh lists of tables and chart titles.
-- `canvas.addTable("Prices", [["Item", "Price"], ["Tea", 4]], {header: true, footer: false})` makes a table in one step. `tool("summarize_table", {table: "Revenue", …})` runs any tool that agents have.
-
-Scripts run outside the app. They have JavaScript and these objects, but no files, network or other programs. A timestamp such as `2026-03-01T14:05` needs a time after the T; `2026-03-01T` stays text. A table is read as a whole, however large it is. Each edit is one Command-Z. Use `try` and `catch` to handle a tool’s error; an unhandled error stops the script and names its file and line.
+The [Scripting Guide](#scripting-guide) below describes all script objects with short examples. **Help → Scripting Guide** shows that same text in the app, with a copy button for each example.
 
 Use `tc run --one-step report.js` (also with `-` or `--eval`) to run in the app as one named undo action without saving a script. Output streams to Terminal; the app shows a short preview. Control-C or **Stop** interrupts the run. After an error with changes, Terminal exits with code 1 (130 after Control-C) and the app asks **Keep Changes** or **Undo Changes**; `tc call resolve_script '{"keep":false}'` makes the same choice. Without `--one-step`, each tool call keeps its usual undo step.
 
@@ -608,3 +602,128 @@ Saved scripts appear by name in **Scripts** and as **Run Name** in Quick Actions
 Click **Run** or press Command-R to run against the open canvas; **Stop** or Escape stops it. Output and errors appear below the editor, with the error line marked. Double-click the name to rename it. The script list has a **+** and a menu for Rename, Duplicate and Delete; deleted scripts stay in **Recently Deleted** until you recover them, and Command-Z in a deleted script brings it back.
 
 **Copy Script** copies the whole script and shows a Terminal command using the app’s full path. Close the editor before running that command. Escape or **Done** returns to the same cells. Scripts save as you type; an empty or repeated name keeps the previous name without losing the script’s text.
+
+### Scripting Guide
+
+Choose **Help → Scripting Guide**, or find it in Quick Actions, to read and copy these examples. Copying never runs a script. Done or Escape returns to the same cells or unfinished text. The app reads this section directly, so there is one source for the guide.
+
+<!-- scripting-guide:start -->
+#### Run and Output
+
+Choose Scripts → New Script…, paste an example and choose Run (Command-R). `print` writes a line and shows objects as JSON; `args` holds the arguments given in Terminal. All changes of one run are one undo step, and Stop or Escape ends it. The examples use the first table on the open canvas, so check names and ranges before you run one that writes.
+
+```js
+print("Hello from Tables.");
+print("Arguments:", args);
+```
+
+#### Canvases and Charts
+
+`canvas` is the open canvas, and `canvases` lists all of them with their names, ids and which one is `open`. `canvasNamed` finds one by name or id; use the id if several have the same name. `tables` lists its tables, `objects` its charts, function plots and text with their ids, kinds and titles, and `charts` just the titles. Every list is a fresh one. Change charts with `tool`, described below.
+
+```js
+for (const page of canvases) {
+    print(page.name, page.id, page.open);
+}
+const page = canvasNamed(canvas.id);
+print(page.tables.map(table => table.name));
+print(page.objects.map(object => [object.kind, object.title, object.id]));
+```
+
+#### Function Plots
+
+`canvas.addPlot` draws one to six functions of x. `xRange` sets both ends of the x axis; in `yRange`, `null` keeps an end automatic. The new plot is in `objects`, too.
+
+```js
+const plot = canvas.addPlot(["sin(x)", "cos(x)"],
+    {xRange: [-5, 5], yRange: [-2, null], title: "Waves"});
+print(plot.id, plot.title);
+```
+
+#### Tables
+
+`canvas.table` finds a table by name or id. A table has a `name`, an `id`, a `size` and the range in use, `used`; `pivot_of` names the source of a pivot table. Tables are read whole, however large they are. Get fresh lists after you change something.
+
+```js
+const table = canvas.table(canvas.tables[0].id);
+print(table.name, table.id, table.size, table.used);
+print(table.header);
+print(table.rows.slice(0, 2));
+```
+
+#### Cells
+
+`cell` gives a single cell. Its `value` is a number, text, `true`, `false` or `null`, and `text` is what the cell shows, which can’t be set. Dates are text such as “2026-03-01”; a timestamp needs a time after the T. Setting `value` works like typing: “=A2*2” is a formula, “12%” a percentage, and an apostrophe keeps text as it is. `null` empties the cell. `input` is what was typed; set it to copy a value or formula exactly, whatever the cell’s format.
+
+```js
+const cell = canvas.tables[0].cell("B2");
+print(cell.value, cell.text, cell.input);
+cell.input = "'007";
+print(cell.value);
+```
+
+#### Ranges
+
+`range` gives a rectangle such as B2:C3. `values` is a list of rows, and `inputs` has what was typed in the same shape. Set either with rows that fit the rectangle. Numbers are values, not formatted text. `clear` empties the cells and keeps their formatting and notes.
+
+```js
+const cells = canvas.tables[0].range("B2:C3");
+print(cells.values);
+cells.values = [[12, true], [null, "Tea"]];
+print(cells.inputs);
+```
+
+#### Headings and Records
+
+`header` has the headings as shown. `columns` lists whole columns with their `name`, and `find` finds one by heading or letter; both include the header and footer. `rows` gives one object per row, without header and footer, using the headings as names. Empty or repeated headings use column letters. `add` takes an object by heading or a list of rows. Headings you leave out keep the formulas shared by the rows above; an empty string or `null` stays blank.
+
+```js
+const table = canvas.tables[0];
+const first = table.columns[0];
+print(first.name, table.find(first.name).values);
+print(table.rows.slice(0, 2));
+table.add({[first.name]: "New Record"});
+```
+
+#### Create a Table
+
+`canvas.addTable` makes a table from a name and rows of values. `header` and `footer` can be `true` or `false`. The name must be a new one, which this example finds. Text counts as typed, so put an apostrophe before text that looks like a formula.
+
+```js
+const names = canvas.tables.map(table => table.name.toLowerCase());
+let name = "Script Report", number = 2;
+while (names.includes(name.toLowerCase())) name = "Script Report " + number++;
+const table = canvas.addTable(name,
+    [["Item", "Price"], ["Tea", 4]], {header: true, footer: false});
+print(table.name);
+```
+
+#### Familiar Method Names
+
+Names from other spreadsheets work, too: `getTable`, `getTables`, `getRange` and `getCell` are `table`, `tables`, `range` and `cell`. `getValues`, `setValues`, `getValue` and `setValue` are `values` and `value`, `getInputs` and `setInputs` are `inputs`, and `getDisplayValues` and `getDisplayValue` give the text shown. `clearContent` is `clear`, and `addRows` is `add`. The set methods return the range, so calls can be chained.
+
+```js
+const table = canvas.getTable(canvas.getTables()[0].id);
+const cells = table.getRange("B2:B3");
+print(cells.getValues(), cells.getInputs(), cells.getDisplayValues());
+print(table.getCell("B2").getValue());
+```
+
+#### Tools and Errors
+
+`tool` runs any tool that agents have, with its name and an object. `tables --canvas tools` in Terminal lists them: inserting rows, sorting, formatting, adding charts and more. `summarize_table` totals rows by group without changing anything. Use `try` and `catch` to handle a tool’s error; otherwise the script stops, its line is marked, and you choose Keep Changes or Undo Changes. A mistake in a formula stays in its cell. Scripts have no access to files, the network or other programs. In Terminal, `tables --canvas run report.js` runs a file; add `--one-step` for a single undo step.
+
+```js
+const table = canvas.tables[0];
+try {
+    const summary = tool("summarize_table", {
+        table: table.id, by: [table.columns[0].name],
+        values: [{column: table.columns[1].name, how: "sum"}],
+        plain: true
+    });
+    print(summary.rows);
+} catch (error) {
+    print(error.message);
+}
+```
+<!-- scripting-guide:end -->

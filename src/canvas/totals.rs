@@ -391,7 +391,7 @@ impl Canvas {
                 (at, cell)
             })
             .collect();
-        if let Some(filter) = &p.tables[i].filter {
+        if p.tables[i].filter.is_some() {
             let mut tables = p.tables.clone();
             for (at, cell) in &entries {
                 tables[i].rows = tables[i].rows.max(at.row + 1);
@@ -400,16 +400,11 @@ impl Canvas {
                     tables[i].sheet.put(*at, cell.clone());
                 }
             }
-            let mut results = super::calc::Results::default();
-            results.at(p.results.moment(), &tables);
-            if entries.iter().any(|(at, _)| {
-                !tables[i].is_footer(at.row)
-                    && !(at.row == 0 && (tables[i].sheet.header || tables[i].freeze_row))
-                    && filter.columns().iter().any(|(col, keep)| {
-                        let at = Pos::new(*col, at.row);
-                        !keep.passes(&results.value(i, at), &results.display(i, at))
-                    })
-            }) {
+            let mut next = Project::bare(p.id, p.name.clone(), tables);
+            (next.active, next.far) = (p.active, p.far);
+            next.results.at(p.results.moment(), &next.tables);
+            next.refresh_filters();
+            if entries.iter().any(|(at, _)| !next.tables[i].visible(*at)) {
                 let why = "This filter would hide the total. Change or clear the filter first.";
                 self.notice = Some(why);
                 tx.announce(why, LiveRegion::Assertive);

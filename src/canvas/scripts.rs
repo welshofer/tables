@@ -518,7 +518,11 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
         .color(t.text)
         .on_edit_opt(|s: &mut Canvas| s.scripts.editor.as_mut().map(|e| &mut e.name))
         .on_input_change(Canvas::save_script)
-        .on_focus_lost(Canvas::commit_script_name)
+        .on_focus_lost(|s: &mut Canvas, tx| {
+            if s.script_guide.is_none() {
+                s.commit_script_name(tx);
+            }
+        })
         .on_input_key(Canvas::script_key);
     let name = if e.naming {
         name

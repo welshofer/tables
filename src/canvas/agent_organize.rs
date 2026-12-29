@@ -8,7 +8,7 @@ pub(super) fn tools() -> Vec<Json> {
     vec![
         mcp::tool(
             "sort_table",
-            "Sort complete visible data rows by several columns, first key first. Headers, footers and hidden rows stay. Empty by clears the saved sort without restoring an earlier order. One undo step.",
+            "Sort complete visible data rows by several columns, first key first. Headers, footers, a closing row of totals and hidden rows stay in place by themselves. Empty by clears the saved sort without restoring an earlier order. One undo step.",
             false,
             &["table", "by"],
             json!({
@@ -21,14 +21,14 @@ pub(super) fn tools() -> Vec<Json> {
         ),
         mcp::tool(
             "filter_table",
-            "Replace the table’s filters; all tests must pass. Use displayed values or the app’s text, number and date rules. Empty filters clears them; manual hides stay. Cell addresses and inputs do not change. One undo step.",
+            "Replace the table’s filters; all tests must pass. Use displayed values or the app’s text, number and date rules. Empty filters clears them; manual hides stay, and a footer is always shown. Cell addresses and inputs do not change. One undo step.",
             false,
             &["table", "filters"],
             json!({
                 "table": {"type": "string"},
                 "filters": {"type": "array", "items": {"type": "object", "properties": {
                     "column": {"type": "string", "description": "Column heading or letter. Use column:B if a heading conflicts with a letter."},
-                    "test": {"enum": Test::ALL.map(|(test, _)| test), "description": "Omit for an exact list of displayed values. Between and Outside need two values; Empty, Filled, Today, ThisWeek, ThisMonth and ThisYear need none; LastDays needs a whole number of days; other tests one."},
+                    "test": {"enum": Test::ALL.map(|(test, _)| test), "description": "Omit for displayed values. Between and Outside need two values; Empty, Filled, Today, ThisWeek, ThisMonth and ThisYear need none; LastDays, Top and Bottom need a positive whole count; other tests one."},
                     "values": {"type": "array", "items": {"type": "string"}, "maxItems": 100, "description": "Displayed choices, or comparison inputs such as 100, $5 or 2026-03-01."}
                 }, "required": ["column", "values"], "additionalProperties": false}}
             }),

@@ -235,12 +235,19 @@ impl Canvas {
                 };
                 if self.project().words().is_some() {
                     self.edit_text(tx);
-                    self.wording.as_mut().unwrap().text.set_selection(a, b);
+                    if let Some(draft) = &mut self.wording {
+                        draft.text.set_selection(a, b);
+                    }
                 } else {
                     self.rename(Rename::Chart(i), tx);
                     self.title.set_selection(a, b);
                 }
             }
+        }
+        // Something locked can't be corrected, which was said. The next check goes on after it.
+        if self.wording.is_none() && self.renaming.is_none() && self.editing.is_none() {
+            tx.instant();
+            return;
         }
         self.spelling.document = true;
         self.say(

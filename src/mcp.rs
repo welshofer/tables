@@ -230,23 +230,19 @@ pub fn respond(service: &Service, request: &Value, client: &mut Option<String>) 
         }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            if !(service.tools)().iter().any(|t| t["name"] == name) {
+            let Some(tool) = (service.tools)().into_iter().find(|t| t["name"] == name) else {
                 return Some(failure(id, -32602, &format!("Unknown tool: {name}")));
-            }
+            };
             let args = match &params["arguments"] {
                 Value::Null => json!({}),
                 args => args.clone(),
             };
             let reply = forward(service, name, &args, client.as_deref());
-            if service.name == "tables-canvas" && name == "show_canvas" {
-                image_result(reply)
-            } else {
-                let (text, failed) = match reply {
-                    Ok(v) => (v.to_string(), false),
-                    Err(e) => (e, true),
-                };
-                json!({"content": [{"type": "text", "text": text}], "isError": failed})
-            }
+            tool_result(
+                &tool,
+                reply,
+                service.name == "tables-canvas" && name == "show_canvas",
+            )
         }
         method => return Some(failure(id, -32601, &format!("Unknown method: {method}"))),
     };
@@ -259,14 +255,44 @@ pub fn respond(service: &Service, request: &Value, client: &mut Option<String>) 
 
 /// An image block and its metadata, without repeating the PNG in a text block.
 pub(crate) fn image_result(reply: Result<Value, String>) -> Value {
+    image_reply(reply, false)
+}
+
+fn image_reply(reply: Result<Value, String>, structured: bool) -> Value {
     match reply {
         Ok(mut image) => {
             let data = image
                 .as_object_mut()
                 .and_then(|v| v.remove("data"))
                 .unwrap_or(Value::Null);
-            json!({"content":[{"type":"image","mimeType":"image/png","data":data},
-                {"type":"text","text":image.to_string()}],"isError":false})
+            let mut result = json!({"content":[{"type":"image","mimeType":"image/png","data":data},
+                {"type":"text","text":image.to_string()}],"isError":false});
+            if structured {
+                result["structuredContent"] = image;
+            }
+            result
+        }
+        Err(error) => json!({"content":[{"type":"text","text":error}],"isError":true}),
+    }
+}
+
+pub(crate) fn tool_result(tool: &Value, reply: Result<Value, String>, image: bool) -> Value {
+    let structured = tool["outputSchema"].is_object();
+    if image {
+        return if structured {
+            image_reply(reply, true)
+        } else {
+            image_result(reply)
+        };
+    }
+    match reply {
+        Ok(value) => {
+            let mut result =
+                json!({"content":[{"type":"text","text":value.to_string()}],"isError":false});
+            if structured {
+                result["structuredContent"] = value;
+            }
+            result
         }
         Err(error) => json!({"content":[{"type":"text","text":error}],"isError":true}),
     }

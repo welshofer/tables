@@ -672,7 +672,7 @@ impl Canvas {
             }
         }
         if !source.rules.is_empty() {
-            let highlight = source.highlighter();
+            let highlight = source.highlighter(&p.results, clip.table);
             for (n, old) in positions(&clip.cols, &clip.rows).enumerate() {
                 let at = Pos::new(n as u32 % table.cols, n as u32 / table.cols);
                 let mut cell = table.sheet.cell(at).cloned().unwrap_or_default();

@@ -41,6 +41,311 @@ use crate::engine::Value;
 use crate::engine::pattern::Pattern;
 use serde_json::{Value as Json, json};
 
+fn schema_accepts(schema: &Json, value: &Json) -> bool {
+    if let Some(choices) = schema["anyOf"].as_array() {
+        return choices.iter().any(|s| schema_accepts(s, value));
+    }
+    let kind = |s: &str| match s {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        "number" => value.is_number(),
+        "integer" => value.as_f64().is_some_and(|n| n.fract() == 0.0),
+        _ => false,
+    };
+    if schema["type"].as_str().is_some_and(|s| !kind(s))
+        || schema["type"]
+            .as_array()
+            .is_some_and(|a| !a.iter().any(|s| kind(s.as_str().unwrap())))
+        || schema["enum"]
+            .as_array()
+            .is_some_and(|a| !a.contains(value))
+    {
+        return false;
+    }
+    if let Some(obj) = value.as_object() {
+        if schema["required"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|key| !obj.contains_key(key.as_str().unwrap())))
+        {
+            return false;
+        }
+        for (key, value) in obj {
+            let property = schema["properties"]
+                .get(key)
+                .unwrap_or(&schema["additionalProperties"]);
+            if property.is_object() && !schema_accepts(property, value) {
+                return false;
+            }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        if schema["minItems"]
+            .as_u64()
+            .is_some_and(|n| items.len() < n as usize)
+            || schema["maxItems"]
+                .as_u64()
+                .is_some_and(|n| items.len() > n as usize)
+        {
+            return false;
+        }
+        if schema["items"].is_object() && items.iter().any(|v| !schema_accepts(&schema["items"], v))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn mcp_mc11_name_based_table_renames_are_not_advertised_as_idempotent() {
+    let mut w = Window::open();
+    let original = w.rt.state.project().id;
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = tools.iter().find(|t| t["name"] == "format_table").unwrap();
+    assert_eq!(tool["annotations"]["idempotentHint"], false);
+    w.agent(
+        "duplicate_canvas",
+        json!({"canvas":original,"name":"February"}),
+    )
+    .unwrap();
+    let args = json!({"table":"Revenue","name":"Net sales"});
+    w.agent("format_table", args.clone()).unwrap();
+    assert_eq!(w.rt.state.projects[0].tables[0].name, "Revenue");
+    w.agent("format_table", args).unwrap();
+    assert_eq!(w.rt.state.projects[0].tables[0].name, "Net sales");
+    assert_eq!(w.rt.state.projects[1].tables[0].name, "Net sales");
+}
+
+#[test]
+fn mcp_mc11_clearing_text_titles_and_formatting_has_destructive_hints() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    for name in [
+        "change_text",
+        "change_chart",
+        "format_cells",
+        "format_table",
+        "rename_canvas",
+    ] {
+        assert_eq!(
+            tools.iter().find(|t| t["name"] == name).unwrap()["annotations"]["destructiveHint"],
+            true,
+            "{name}"
+        );
+    }
+    let text = w.agent("create_text", json!({"text":"Heading"})).unwrap();
+    w.agent("change_text", json!({"text_box":text["id"],"text":""}))
+        .unwrap();
+    assert_eq!(
+        w.rt.state.project().charts[0]
+            .title
+            .as_deref()
+            .unwrap_or_default(),
+        ""
+    );
+    let chart = w
+        .agent("create_chart", json!({"table":"Revenue","title":"Sales"}))
+        .unwrap();
+    w.agent("change_chart", json!({"chart":chart["id"],"title":""}))
+        .unwrap();
+    assert!(w.rt.state.project().charts[1].title.is_none());
+    w.agent(
+        "format_cells",
+        json!({"table":"Revenue","range":"A2","bold":true,"color":"Red"}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        json!({"table":"Revenue","range":"A2","clear":true}),
+    )
+    .unwrap();
+    let style = w.rt.state.project().tables[0].sheet.style(Pos::new(0, 1));
+    assert!(!style.bold && style.color.is_none());
+}
+
+#[test]
+fn mcp_mc11_reading_schemas_match_real_replies_without_changing_legacy_text_or_styles() {
+    let mut w = Window::open();
+    w.agent("create_table", json!({"name":"Empty"})).unwrap();
+    for (tool, args) in [
+        (
+            "create_plot",
+            json!({"functions":["x"], "y_range":[0, null]}),
+        ),
+        ("create_chart", json!({"table":"Revenue"})),
+        ("create_text", json!({"text":"Heading"})),
+    ] {
+        w.agent(tool, args).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    w.saved_script("print('hello');");
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let mut calls = vec![
+        ("list_canvases", json!({})),
+        ("read_table", json!({"table":"Revenue","styles":true})),
+        ("read_table", json!({"table":"Empty","styles":true})),
+        ("read_table", json!({"table":"Revenue","plain":true})),
+        ("summarize_table", json!({"table":"Revenue","by":["A"]})),
+        (
+            "evaluate_function",
+            json!({"function":"sqrt(x)","x":[-1,4]}),
+        ),
+        (
+            "check_formula",
+            json!({"table":"Revenue","cell":"D2","formula":"=1/0"}),
+        ),
+        ("find_cells", json!({"table":"Revenue","query":"Online"})),
+        ("describe_functions", json!({"name":"SUM"})),
+    ];
+    #[cfg(target_os = "macos")]
+    calls.extend([
+        ("list_scripts", json!({})),
+        ("read_script_output", json!({})),
+    ]);
+    for (name, args) in calls {
+        let raw = w.agent(name, args).unwrap();
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert!(tool["outputSchema"].is_object(), "{name}");
+        let reply = crate::mcp::tool_result(tool, Ok(raw.clone()), false);
+        assert!(
+            schema_accepts(&tool["outputSchema"], &reply["structuredContent"]),
+            "{name}"
+        );
+        assert_eq!(
+            reply["content"][0]["text"].as_str().unwrap(),
+            raw.to_string()
+        );
+        assert_eq!(reply["structuredContent"], raw);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc11_picture_metadata_and_errors_keep_original_content_blocks() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let image = tools.iter().find(|t| t["name"] == "show_canvas").unwrap();
+    let raw = w
+        .agent(
+            "show_canvas",
+            json!({"table":"Revenue","width":600,"height":400}),
+        )
+        .unwrap();
+    let reply = crate::mcp::tool_result(image, Ok(raw), true);
+    assert_eq!(reply["content"][0]["type"], "image");
+    assert_eq!(reply["content"][0]["mimeType"], "image/png");
+    assert!(reply["content"][0]["data"].is_string());
+    assert!(reply["structuredContent"].get("data").is_none());
+    assert!(schema_accepts(
+        &image["outputSchema"],
+        &reply["structuredContent"]
+    ));
+    assert_eq!(
+        serde_json::from_str::<Json>(reply["content"][1]["text"].as_str().unwrap()).unwrap(),
+        reply["structuredContent"]
+    );
+    let reader = tools.iter().find(|t| t["name"] == "read_table").unwrap();
+    let error = crate::mcp::tool_result(reader, Err("Not found.".into()), false);
+    assert_eq!(error["isError"], true);
+    assert_eq!(error["content"][0]["text"], "Not found.");
+    assert!(error.get("structuredContent").is_none());
+    let classic = crate::mcp::tool("read_table", "Classic", true, &[], json!({}));
+    let old = crate::mcp::tool_result(&classic, Ok(json!({"name":"Classic"})), false);
+    assert!(old.get("structuredContent").is_none());
+    assert_eq!(old["content"][0]["text"], r#"{"name":"Classic"}"#);
+}
+
+#[test]
+fn mcp_mc11_annotations_describe_actual_navigation_repeated_creation_and_deletion() {
+    let mut w = Window::open();
+    let tools = agent::tools_for(&w.rt.state.agents);
+    let tool = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
+    for t in &tools {
+        assert!(
+            t["annotations"]["title"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        for key in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
+            assert!(t["annotations"][key].is_boolean());
+        }
+    }
+    assert_eq!(tool("read_table")["annotations"]["readOnlyHint"], true);
+    assert_eq!(tool("create_text")["annotations"]["idempotentHint"], false);
+    assert_eq!(tool("create_text")["annotations"]["destructiveHint"], false);
+    for _ in 0..2 {
+        w.agent("create_text", json!({"text":"Heading"})).unwrap();
+    }
+    assert_eq!(w.rt.state.project().charts.len(), 2);
+    assert_eq!(tool("edit_rows")["annotations"]["destructiveHint"], true);
+    assert_eq!(tool("edit_rows")["annotations"]["idempotentHint"], false);
+    let rows = w.rt.state.project().tables[0].rows;
+    for _ in 0..2 {
+        w.agent(
+            "edit_rows",
+            json!({"table":"Revenue","range":"3:3","action":"delete"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(w.rt.state.project().tables[0].rows, rows - 2);
+    assert_eq!(tool("format_cells")["annotations"]["idempotentHint"], true);
+    let args = json!({"table":"Revenue","range":"B2","bold":true});
+    w.agent("format_cells", args.clone()).unwrap();
+    let before = w.rt.state.project().tables[0].clone();
+    assert!(w.agent("format_cells", args).is_err());
+    assert!(w.rt.state.project().tables[0].same(&before));
+    let id = w.rt.state.project().id;
+    w.agent("create_canvas", json!({"name":"Other"})).unwrap();
+    assert_eq!(tool("open_canvas")["annotations"]["readOnlyHint"], false);
+    assert_eq!(tool("open_canvas")["annotations"]["idempotentHint"], true);
+    for _ in 0..2 {
+        w.agent("open_canvas", json!({"canvas":id})).unwrap();
+    }
+    assert_eq!(w.rt.state.project().id, id);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn mcp_mc11_consuming_script_output_is_not_advertised_or_permitted_as_read_only() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let run = w.agent("run_script_source", json!({"source":"print('first'); for (let i=0;i<1000;i++) print('next');","name":"Stream","stream":true})).unwrap();
+    let id = &run["script"];
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let out = w
+            .agent("read_script_output", json!({"script":id,"consume":true}))
+            .unwrap();
+        if out["chunk"].as_str().unwrap().contains("first") {
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let next = w
+        .agent("read_script_output", json!({"script":id,"consume":true}))
+        .unwrap();
+    assert!(!next["chunk"].as_str().unwrap().contains("first"));
+    let settings = file.path().with_file_name("agents.json");
+    w.rt.state.agents.path = Some(settings.clone());
+    std::fs::write(&settings, r#"{"access":"Read Only"}"#).unwrap();
+    assert!(
+        !agent::tools_for(&w.rt.state.agents)
+            .iter()
+            .any(|t| t["name"] == "read_script_output")
+    );
+    assert!(
+        w.agent("read_script_output", json!({"script":id,"consume":true}))
+            .is_err()
+    );
+    std::fs::write(&settings, r#"{"access":"Read and Change"}"#).unwrap();
+    w.agent("stop_script", json!({"script":id})).unwrap();
+    w.finish_script();
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 fn plot_tools_scripts_create_plots_validate_ranges_and_read_current_objects() {
@@ -408,6 +713,86 @@ fn mcp_mc12_bad_selectors_dimensions_and_busy_calls_do_not_change_anything() {
     assert!(w.agent("show_canvas", json!({})).is_err());
     assert_eq!(w.rt.state.title.text, "Draft");
     assert!(crate::mcp::image_result(Err("No picture.".into()))["isError"] == true);
+}
+
+fn tb6b_rows(w: &Window, i: usize) -> Vec<u32> {
+    w.rt.state.project().tables[i].visible_rows().collect()
+}
+
+#[test]
+fn tb6b_population_summary_filters_are_refused_instead_of_silently_empty() {
+    let mut w = Window::open();
+    let args = json!({"table": "Revenue", "values": [{"column": "Sales", "how": "sum"}], "plain": true,
+        "filter": {"Sales": {"Rule": ["Top", ["2"]]}}});
+    let error = w.agent("summarize_table", args).unwrap_err();
+    assert!(!error.contains("filter_table"));
+}
+
+#[test]
+fn tb6b_review_ranks_include_generated_formula_results() {
+    let mut w = Window::open();
+    let rows = json!([["Sales", "Sorted"], [10, "=SORT(A2:A4)"], [20], [30]]);
+    w.agent("create_table", json!({"name": "Spilled", "rows": rows}))
+        .unwrap();
+    let args =
+        json!({"table": "Spilled", "filters": [{"column": "B", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 2), vec![0, 3]);
+}
+
+#[test]
+fn tb6b_agent_ranks_keep_ties_skip_totals_and_validate_counts() {
+    let mut w = Window::open();
+    let rows = json!([
+        ["Item", "Amount"],
+        ["a", 10],
+        ["b", 20],
+        ["c", 20],
+        ["d", 30],
+        ["Total", "=SUM(B2:B5)"]
+    ]);
+    w.agent("create_table", json!({"name": "Amounts", "rows": rows}))
+        .unwrap();
+    for (test, values, seen) in [
+        ("Top", vec!["2"], vec![0, 2, 3, 4, 5]),
+        ("Bottom", vec!["2"], vec![0, 1, 2, 3, 5]),
+    ] {
+        let args = json!({"table": "Amounts", "filters": [{"column": "B", "test": test, "values": values}]});
+        w.agent("filter_table", args).unwrap();
+        assert_eq!(tb6b_rows(&w, 2), seen);
+    }
+    let before = w.rt.state.project().tables[2].clone();
+    for value in ["0", "-1", "1.5", "200001"] {
+        let args = json!({"table": "Amounts", "filters": [{"column": "B", "test": "Top", "values": [value]}]});
+        assert!(w.agent("filter_table", args).is_err());
+        assert!(before.same(&w.rt.state.project().tables[2]));
+    }
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[2].hidden_rows.insert(4);
+        p.refresh();
+    });
+    let args =
+        json!({"table": "Amounts", "filters": [{"column": "B", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 2), vec![0, 2, 3, 5]);
+    let before = w.rt.state.project().tables[2].filter.clone();
+    w.rt.update(|s, tx| {
+        s.project_mut().active = (2, B2);
+        let menu = s
+            .project()
+            .filter_menu(rune::PopupMenu::new(), commands::Target::Column(1));
+        assert!(menu.find("filter:1:1").is_none());
+        s.command("filter:1:1", tx);
+    });
+    assert_eq!(w.rt.state.project().tables[2].filter, before);
+    let rows = json!([["Amount"], ["=0.1+0.2"], [0.3], [0.1]]);
+    w.agent("create_table", json!({"name": "Decimals", "rows": rows}))
+        .unwrap();
+    let args =
+        json!({"table": "Decimals", "filters": [{"column": "A", "test": "Top", "values": ["1"]}]});
+    w.agent("filter_table", args).unwrap();
+    assert_eq!(tb6b_rows(&w, 3), vec![0, 1, 2]);
 }
 
 fn connections_window(file: &super::persistence_tests::Workspace) -> (Window, std::path::PathBuf) {
@@ -5399,6 +5784,290 @@ fn script_panel_escape_on_buttons_stops_and_output_accepts_keyboard_paging() {
     let before = w.rt.scroll_offset_f64("script-output").unwrap().1;
     w.press(Key::PageUp);
     assert!(before > 100.0 && w.rt.scroll_offset_f64("script-output").unwrap().1 < before);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_guide_copies_readme_examples_that_run_in_the_native_model() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    for i in 0..10 {
+        let before = w.rt.state.project().tables.clone();
+        if i == 0 {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        assert!(w.rt.find("scripting-guide").is_some());
+        let copy = format!("guide-copy-{i}");
+        w.rt.update(|_, tx| {
+            tx.focus(copy.clone(), true);
+            tx.scroll_into_view(copy.clone());
+        });
+        w.rt.frame(FRAME);
+        w.press(if i % 2 == 0 {
+            Key::Enter
+        } else {
+            Key::Text(" ".into())
+        });
+        let code = clipboard.text().unwrap().as_str().to_owned();
+        assert!(
+            include_str!("../../README.md").contains(code.as_str()),
+            "{code}"
+        );
+        assert!(
+            w.rt.state
+                .project()
+                .tables
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| a.same(b))
+        );
+        w.press(Key::Escape);
+        w.saved_script(&code);
+        w.choose("script-edit");
+        w.shortcut('r');
+        w.finish_script();
+        assert!(
+            w.rt.state.scripts.editor.as_ref().unwrap().error.is_none(),
+            "{code}"
+        );
+        if i == 9 {
+            let output = &w.rt.state.scripts.editor.as_ref().unwrap().output;
+            assert!(output.trim_start().starts_with('['), "{output}");
+        }
+        w.rt.click("script-done");
+    }
+}
+
+#[test]
+fn script_guide_keeps_cell_drafts_and_returns_after_keyboard_scrolling() {
+    for (quick, filtered) in [(false, false), (true, false), (true, true)] {
+        let mut w = Window::open();
+        if filtered {
+            w.agent(
+                "filter_table",
+                json!({"table":"Revenue","filters":[{"column":"Channel","values":["Online"]}]}),
+            )
+            .unwrap();
+        }
+        w.rt.click("table-0-B2");
+        w.keys("12");
+        let selection = w.rt.state.input.range();
+        let active = w.rt.state.project().active;
+        let before = w.rt.state.project().tables[0].clone();
+        if quick {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        w.press(Key::PageDown);
+        assert!(w.rt.scroll_offset_f64("scripting-guide-list").unwrap().1 > 0.0);
+        w.keys("X");
+        w.press(Key::Escape);
+        assert!(w.rt.state.script_guide.is_none());
+        assert!(w.rt.state.editing.is_some());
+        assert_eq!(w.rt.state.input.text, "12");
+        assert_eq!(w.rt.state.input.range(), selection);
+        assert_eq!(w.rt.state.project().active, active);
+        assert!(before.same(&w.rt.state.project().tables[0]));
+        w.keys("3\n");
+        assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    }
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("12");
+    w.shortcut('k');
+    w.press(Key::Escape);
+    w.keys("3\n");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "123");
+    w.rt.click("table-0-B3");
+    w.keys("12");
+    w.shortcut('k');
+    w.keys("Bold");
+    w.press(Key::Enter);
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.input(Pos::new(1, 2)),
+        "12"
+    );
+    assert!(
+        w.rt.state.project().tables[0]
+            .sheet
+            .style(Pos::new(1, 2))
+            .bold
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn script_guide_keeps_script_and_name_drafts() {
+    let mut w = Window::open();
+    w.saved_script("print('Keep');");
+    w.choose("script-edit");
+    w.shortcut('a');
+    let selection = w.rt.state.scripts.editor.as_ref().unwrap().source.range();
+    w.choose("scripting-guide");
+    w.shortcut('r');
+    assert!(!w.rt.state.scripts.running());
+    w.rt.click("guide-done");
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.text,
+        "print('Keep');"
+    );
+    assert_eq!(
+        w.rt.state.scripts.editor.as_ref().unwrap().source.range(),
+        selection
+    );
+    w.rename_script();
+    w.keys("Pending Name");
+    let old = w.rt.state.scripts.saved[0].name.clone();
+    w.choose("scripting-guide");
+    assert!(w.rt.find("script-name").is_some());
+    assert_eq!(w.rt.state.scripts.saved[0].name, old);
+    w.rt.click("guide-done");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.scripts.saved[0].name, "Pending Name");
+    let mut w = Window::open();
+    let old = w.rt.state.project().name.clone();
+    w.choose("rename-canvas");
+    w.keys("Budget Draft");
+    let selection = w.rt.state.title.range();
+    w.choose("scripting-guide");
+    w.rt.click("guide-done");
+    assert!(w.rt.state.renaming.is_some());
+    assert_eq!(w.rt.state.title.text, "Budget Draft");
+    assert_eq!(w.rt.state.title.range(), selection);
+    assert_eq!(w.rt.state.project().name, old);
+    w.keys(" Name\n");
+    assert_eq!(w.rt.state.project().name, "Budget Draft Name");
+    let store = super::persistence_tests::Workspace::new();
+    let mut w = store.open();
+    w.saved_script("print('Save');");
+    w.choose("script-edit");
+    w.rename_script();
+    w.keys("Kept at Quit");
+    w.choose("scripting-guide");
+    assert_eq!(
+        w.rt.request_quit(rune::QuitReason::User),
+        rune::QuitResponse::Quit
+    );
+    drop(w);
+    assert_eq!(store.open().rt.state.scripts.saved[0].name, "Kept at Quit");
+}
+
+#[test]
+fn script_guide_keeps_caption_drafts_so_backspace_cannot_delete_the_table() {
+    for quick in [false, true] {
+        let mut w = Window::open();
+        w.rt.click("table-0-title");
+        w.choose("show-caption");
+        w.choose("edit-caption");
+        w.keys("Sales");
+        if quick {
+            w.shortcut('k');
+            w.keys("Scripting Guide");
+            w.press(Key::Enter);
+        } else {
+            w.choose("scripting-guide");
+        }
+        w.press(Key::Escape);
+        w.press(Key::Backspace);
+        w.press(Key::Enter);
+        assert_eq!(w.rt.state.project().tables.len(), 2);
+        assert_eq!(w.rt.state.project().tables[0].caption, "Sale");
+    }
+}
+
+#[test]
+fn script_guide_keeps_size_drafts_for_cancel_undo_and_quit() {
+    for route in ["undo", "cancel", "guide", "quit"] {
+        let store = super::persistence_tests::Workspace::new();
+        let mut w = store.open();
+        w.rt.click("table-0-B2");
+        w.keys("42\n");
+        let width = w.rt.state.project().tables[0].sheet.width(1);
+        w.rt.click("inspector-toggle");
+        w.reveal_control("column-width");
+        w.rt.click("column-width");
+        w.shortcut('a');
+        w.keys("180");
+        if route == "guide" || route == "quit" {
+            w.choose("scripting-guide");
+        } else {
+            w.shortcut('k');
+        }
+        if route == "undo" {
+            w.keys("Undo");
+            w.press(Key::Enter);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+            assert_eq!(w.rt.state.project().tables[0].sheet.width(1), width);
+        } else if route == "quit" {
+            assert_eq!(
+                w.rt.request_quit(rune::QuitReason::User),
+                rune::QuitResponse::Quit
+            );
+            drop(w);
+            assert_eq!(
+                store.open().rt.state.project().tables[0].sheet.width(1),
+                180.0
+            );
+        } else {
+            w.press(Key::Escape);
+            assert_eq!(w.rt.state.size_inputs[0].text, "180");
+            w.press(Key::Enter);
+            assert_eq!(w.rt.state.project().tables[0].sheet.width(1), 180.0);
+            assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "42");
+        }
+    }
+}
+
+#[test]
+fn script_guide_fits_windows_and_respects_locks_and_gestures() {
+    for dark in [false, true] {
+        for (width, height) in [(740.0, 440.0), (1330.0, 740.0)] {
+            let rt = build().headless_runtime((width, height), Env::new(dark, 2.0));
+            let mut w = Window { rt };
+            w.rt.frame(FRAME);
+            w.rt.set_system_screen_reader(true);
+            w.choose("scripting-guide");
+            let (rect, _) = w.rt.presented("scripting-guide").unwrap();
+            assert!(rect[0] >= 0.0 && rect[0] + rect[2] <= width);
+            assert!(rect[1] >= view::BAR && rect[1] + rect[3] <= height);
+            let done = w.rt.presented("guide-done").unwrap().0;
+            assert!(done[1] + done[3] <= height);
+            let tree = w.rt.accessibility_tree();
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.author_id() == Some("guide-copy-0")
+                        && node.label() == Some("Copy Run and Output Example"))
+            );
+            w.press(Key::Escape);
+        }
+    }
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.choose("lock");
+    w.choose("scripting-guide");
+    assert!(w.rt.state.script_guide.is_some());
+    assert!(!w.rt.state.available("add-table"));
+    w.press(Key::Escape);
+    let mut w = Window::open();
+    let (x, y) = w.at("table-0-title");
+    w.rt.pointer_down(x, y);
+    w.rt.pointer_move(x + 10.0, y + 8.0);
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.available("scripting-guide"));
+    w.rt.update(|s, tx| s.act("scripting-guide", tx));
+    assert!(w.rt.state.script_guide.is_none());
+    w.rt.pointer_up(x + 10.0, y + 8.0);
+    w.rt.frame(FRAME);
 }
 
 #[cfg(target_os = "macos")]

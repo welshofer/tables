@@ -18,6 +18,8 @@ mod inspect;
 mod organize;
 #[path = "agent_plots.rs"]
 mod plot_tools;
+#[path = "agent_protocol.rs"]
+mod protocol;
 #[path = "agent_structure.rs"]
 mod structural;
 #[path = "agent_table_format.rs"]
@@ -268,7 +270,7 @@ fn all_tools() -> Vec<Json> {
     tools.extend(canvases::tools());
     #[cfg(target_os = "macos")]
     tools.push(super::agent_picture::tool());
-    tools
+    protocol::describe(tools)
 }
 
 /// Runs one tool.
@@ -874,6 +876,12 @@ fn column(project: &Project, i: usize, name: &str) -> Result<u32, String> {
 
 fn summarize(s: &Canvas, a: Summarize) -> Reply {
     for (name, keep) in &a.filter {
+        if matches!(keep, Keep::Rule(test, _) if test.population()) {
+            return Err(
+                "Summaries can’t use this condition. Total only the visible rows explicitly."
+                    .into(),
+            );
+        }
         if let Keep::Rule(test, with) = keep {
             let count = test.values();
             if with.len() != count {

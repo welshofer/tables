@@ -336,6 +336,8 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     root = root.children(super::scripts::panel(s, &t, w, h));
     root = root.children(super::notices::panel(s, &t, w, h));
     root = root.children(super::shortcuts::view(s, &t, w, h));
+    root = root.children(super::script_guide::view(s, &t, w, h));
+    root = root.children(super::templates::view(s, &t, w, h));
     root = root.children(super::settings::view(s, &t, w, h));
     #[cfg(target_os = "macos")]
     {
@@ -1245,7 +1247,8 @@ fn table(
         }
         x += w;
     }
-    let highlight = (!rows.is_empty() && !columns.is_empty()).then(|| table.highlighter());
+    let highlight = (!rows.is_empty() && !columns.is_empty())
+        .then(|| table.highlighter(&s.project().results, i));
     let paint = |p: Pos, slot: usize, style: &Style| palette.paint(t, table, p, slot, style);
     let gap = if table.gridlines { 1.0 } else { 0.0 };
     let border_neighbors = super::borders::neighbors(table);

@@ -1,0 +1,143 @@
+use super::*;
+
+const INVOICE: usize = 1;
+
+/// Starts a canvas from a template, as somebody who picks it.
+fn started(w: &mut Window, template: usize) {
+    w.choose("new-template");
+    w.rt.click(&format!("template-{template}"));
+}
+
+fn shown(w: &Window, cells: &str) -> String {
+    let p = w.rt.state.project();
+    let show = |at: &str| p.results.display(0, hidden_tests::pos(at));
+    cells.split(' ').map(show).collect::<Vec<_>>().join("|")
+}
+
+/// Types entries beside each other, beginning in this cell.
+fn enter(w: &mut Window, cell: &str, entries: [&str; 3]) {
+    w.rt.click(&format!("table-0-{cell}"));
+    for entry in entries {
+        w.keys(entry);
+        w.press(Key::Tab);
+    }
+}
+
+/// Selects rows by their headings, the first ones counting from 1.
+fn rows(w: &mut Window, first: u32, last: u32) {
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (0, Pos::new(0, first - 1));
+        p.far = Some(Pos::new(p.tables[0].cols - 1, last - 1));
+    });
+}
+
+#[test]
+fn every_template_makes_a_canvas_that_works_undoes_and_opens_again() {
+    let file = super::persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let names = [
+        "Budget",
+        "Invoice",
+        "Checklist",
+        "Planner",
+        "Grades",
+        "Trip",
+        "Loan",
+        "Inventory",
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        started(&mut w, i);
+        let p = w.rt.state.project();
+        assert_eq!((&*p.name, p.active), (name, (0, Pos::new(0, 1))));
+        assert_eq!(p.results.errors().count(), 0, "{name}");
+        assert_eq!(p.charts.len(), usize::from(name != "Checklist"));
+        let totals = p.tables[0].closing_row();
+        assert_eq!(totals.is_some(), name != "Loan", "{name}");
+    }
+    assert_eq!(shown(&w, "B5 C5 D5"), "47|50|13");
+    started(&mut w, INVOICE);
+    assert_eq!(w.rt.state.project().name, "Invoice 2");
+    w.act("undo");
+    assert_eq!(w.rt.state.projects.len(), 1 + names.len());
+    w.act("redo");
+    assert_eq!(w.rt.state.project().name, "Invoice 2");
+    assert_eq!(shown(&w, "D2 D5"), "$300.00|$355.00");
+    w.rt.frame(1.0);
+    drop(w);
+    let w = file.open();
+    assert_eq!(w.rt.state.projects.len(), 2 + names.len());
+    assert_eq!(shown(&w, "D2 D5"), "$300.00|$355.00");
+}
+
+#[test]
+fn the_template_chooser_works_with_the_keyboard_and_leaves_things_alone_on_escape() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("7");
+    w.choose("new-template");
+    // What was being typed is entered first, as for a new canvas.
+    let typed = |w: &Window| w.rt.state.projects[0].tables[0].sheet.input(B2).to_owned();
+    assert_eq!(typed(&w), "7");
+    assert!(!w.rt.state.available("add-table") && !w.rt.state.available("undo"));
+    w.press(Key::Escape);
+    assert!(w.rt.state.templates.is_none());
+    assert_eq!(w.rt.state.projects.len(), 1);
+    w.keys("8\n");
+    assert_eq!(typed(&w), "8");
+    w.choose("new-template");
+    w.press(Key::Right);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().name, "Invoice");
+}
+
+#[test]
+fn deleting_all_rows_above_totals_leaves_an_empty_one_with_the_shared_formulas() {
+    let mut w = Window::open();
+    started(&mut w, INVOICE);
+    rows(&mut w, 2, 4);
+    w.act("delete-rows");
+    let input = |w: &Window, at| {
+        let table = &w.rt.state.project().tables[0];
+        table.sheet.input(hidden_tests::pos(at)).to_owned()
+    };
+    assert_eq!(w.rt.state.project().tables[0].rows, 3);
+    assert_eq!(shown(&w, "A2 B2 C2 D3"), "|||$0.00");
+    assert_eq!(
+        [input(&w, "D2"), input(&w, "D3")],
+        ["=B2*C2", "=SUM(D2:D2)"]
+    );
+    assert!(!w.rt.state.project().charts[0].unlinked);
+    // There is nothing left to delete.
+    rows(&mut w, 2, 2);
+    assert!(!w.rt.state.available("delete-rows"));
+    enter(&mut w, "A2", ["Design", "2", "50"]);
+    assert_eq!(shown(&w, "A2 D2 D3"), "Design|$100.00|$100.00");
+    // Entries below it go on like it.
+    w.rt.click("table-0-A2");
+    w.act("row-below");
+    enter(&mut w, "A3", ["Print", "1", "20"]);
+    assert_eq!(shown(&w, "D3 D4"), "$20.00|$120.00");
+
+    // One step takes all of a deletion back.
+    let mut w = Window::open();
+    started(&mut w, INVOICE);
+    let before = w.rt.state.project().tables[0].clone();
+    rows(&mut w, 2, 4);
+    w.act("delete-rows");
+    w.act("undo");
+    assert!(before.same(&w.rt.state.project().tables[0]));
+}
+
+#[test]
+fn totals_take_in_a_row_that_comes_above_the_first_one() {
+    let mut w = Window::open();
+    started(&mut w, INVOICE);
+    // A total of the first row alone stays with that row.
+    w.rt.click("table-0-B5");
+    w.keys("=SUM(B2:C2)\n");
+    rows(&mut w, 2, 2);
+    w.act("row-above");
+    enter(&mut w, "A2", ["Travel", "1", "100"]);
+    assert_eq!(shown(&w, "D2 D6 B6"), "$100.00|$455.00|$79.00");
+}

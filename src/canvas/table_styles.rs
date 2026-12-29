@@ -120,6 +120,13 @@ impl Palette {
     }
 }
 
+impl Table {
+    pub(super) fn wear(&mut self, design: Design) {
+        self.design = design;
+        (self.tint, self.banded, self.gridlines) = design.settings();
+    }
+}
+
 impl Canvas {
     fn choose_design(&mut self, design: Design) {
         if self.command_blocked()
@@ -131,9 +138,7 @@ impl Canvas {
         }
         let p = self.project_mut();
         for &i in &p.selected {
-            let t = &mut p.tables[i];
-            t.design = design;
-            (t.tint, t.banded, t.gridlines) = design.settings();
+            p.tables[i].wear(design);
         }
         p.refresh();
     }

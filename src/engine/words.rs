@@ -167,7 +167,7 @@ pub(super) fn xlookup(a: &Args<'_, '_>) -> Res<Computed> {
             };
             Ok(Computed {
                 value: a.along(results, at),
-                format: a.env.values.get(&p).map_or(Format::Auto, |c| c.format),
+                format: a.env.cell(p).map_or(Format::Auto, |c| c.format),
             })
         }
         Err(_) if a.has(3) => {

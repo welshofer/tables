@@ -393,6 +393,7 @@ impl Results {
         let link = RefCell::new(None);
         let env = crate::engine::eval::Env {
             values: self.calc.values(),
+            scratch: None,
             sheet: &self.sheet,
             references: &self.calc.references,
             trace: None,
@@ -403,6 +404,8 @@ impl Results {
             names: None,
             link: &link,
             pivots: &self.calc.pivots,
+            formulas: None,
+            guesses: None,
         };
         input
             .strip_prefix('=')
@@ -750,6 +753,138 @@ mod tests {
     }
 
     #[test]
+    fn results_that_can_fill_cells_leave_unaffected_formulas_alone() {
+        let mut tables = pair();
+        tables[0].rows = 200;
+        let sheet = &mut tables[0].sheet;
+        for row in 0..200 {
+            sheet.enter(Pos::new(0, row), &row.to_string());
+            sheet.enter(Pos::new(1, row), &format!("=A{}*2", row + 1));
+        }
+        sheet.enter(Pos::new(2, 0), "=INDEX(B1:B200,11)");
+        sheet.enter(Pos::new(3, 0), "=C1+1");
+        let mut results = Results::default();
+        results.run(&tables);
+        for (text, lookup) in [("7", 14.0), ("50", 100.0)] {
+            tables[0].sheet.enter(Pos::new(0, 10), text);
+            results.run(&tables);
+            assert_eq!(results.value(0, Pos::new(3, 0)), Value::Num(lookup + 1.0));
+            assert!(results.calc.evaluated < 10, "{}", results.calc.evaluated);
+        }
+
+        // Neither does one that fills them, while it comes, changes, meets another cell and goes.
+        let [list, next, sum] = [(3, 4), (3, 6), (4, 0)].map(|(c, r)| Pos::new(c, r));
+        for (at, text, shown) in [
+            (list, "=A1:A3", 2.0),
+            (sum, "=SUM(D5:D7)", 2.0),
+            (Pos::new(0, 2), "9", 9.0),
+            (next, "4", 4.0),
+            (next, "", 9.0),
+            (list, "", 0.0),
+        ] {
+            tables[0].sheet.enter(at, text);
+            results.run(&tables);
+            assert!(results.calc.evaluated < 10, "{}", results.calc.evaluated);
+            let value = results.value(0, next).as_num().unwrap();
+            assert_eq!(value, shown, "{at}: {text}");
+            if at != next {
+                let total = if text.is_empty() { 0.0 } else { shown + 1.0 };
+                let expected = [Value::Empty, Value::Num(total)];
+                assert!(expected.contains(&results.value(0, sum)), "{at}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn random_edits_with_results_that_can_fill_cells_match_full_calculation() {
+        let some = [3_u64, 62].map(|n| compare_random_edits(n.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+        let [partial, filled] = [0, 1].map(|i| some[0][i] + some[1][i]);
+        let both = partial > 200 && filled > 100;
+        assert!(both, "{partial} partial, {filled} filled");
+    }
+
+    /// How many of 400 edits took the short way, and after how many a result filled cells.
+    fn compare_random_edits(mut seed: u64) -> [u32; 2] {
+        let mut next = move |n: u32| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as u32 % n
+        };
+        let mut tables: Vec<_> = (0..2)
+            .map(|i| {
+                let mut t = Table::new(&format!("T{i}"), Sheet::default());
+                (t.cols, t.rows) = (7, 24);
+                for row in 0..16 {
+                    t.sheet.enter(Pos::new(0, row), &next(10).to_string());
+                    let double = format!("=A{}*2", row + 1);
+                    t.sheet.enter(Pos::new(1, row), &double);
+                }
+                t
+            })
+            .collect();
+        let all = Rect::new(A1, Pos::new(20, 40));
+        let mut results = Results::default();
+        results.at((1, 46_000.0), &tables);
+        let (mut partial, mut filled) = (0, 0);
+        // What needs a full calculation is soon taken back, so that both ways get their turn.
+        let mut unusual = Vec::new();
+        for n in 0..400_u32 {
+            let (mut i, mut at) = (next(2) as usize, Pos::new(next(7), next(18)));
+            let [r, q] = [1 + next(16), next(10)];
+            let plain = at.col < 2 && next(8) > 0;
+            let mut text = match next(if plain { 5 } else { 24 }) {
+                0 => String::new(),
+                1 | 2 => q.to_string(),
+                16 => format!("{q}0%"),
+                17 => format!("${q}"),
+                18 => format!("=SUMIFS(C1:C16,A1:A16,{q})"),
+                19 => format!("=VLOOKUP({q},A1:C16,{},FALSE)", 1 + r % 4),
+                20 => format!("=IF(A{r}>4,C{r},D{r}*2)"),
+                21 => format!("=ROW(C{r})"),
+                22 => format!("=LET(r,IF(A{r}>4,C1:C4,D1:D4),SUMIF(A1:A9,\">{q}\",r))"),
+                23 => format!("=FORMULATEXT(IF(A{r}>4,C{r},D{r}))"),
+                3 if plain => format!("{q}0%"),
+                4 if plain => format!("${q}"),
+                3 => format!("=INDEX(A1:B16,{r},{})", 1 + q % 2),
+                4 => format!("=INDEX(B1:B16,MATCH({q},A1:A16,0))"),
+                5 => format!("=LET(a,A{r},b,B{r},IF(a>4,a,b))"),
+                6 => format!("=SUM(FILTER(A1:A16,A1:A16>{q},0))"),
+                7 => "=ROWS(UNIQUE(A:A))".into(),
+                8 => "=SUMPRODUCT(--(A:A=\"\"))".into(),
+                9 => format!("=IFERROR(XLOOKUP({q},A1:A16,B1:B16),-1)"),
+                10 => format!("=INDIRECT(\"B\"&{r})"),
+                11 => format!("=T{}::A{r}+RAND()+NOW()", 1 - i),
+                12 => format!("=SUMIF(A1:A9,\">{q}\",B1)+COUNTBLANK(A1:A20)"),
+                13 => format!("=IF(A{r}>7,A{r}:A{},A{r})", r + 1),
+                14 => format!("=SEQUENCE({})", 1 + q % 3),
+                _ => format!("=B{r}+C{r}+D{r}"),
+            };
+            if !unusual.is_empty() && next(2) == 0 {
+                (i, at) = unusual.pop().unwrap();
+                text.clear();
+            }
+            tables[i].sheet.enter(at, &text);
+            let moment = (17 + u64::from(n), 46_000.0 + f64::from(n));
+            results.at(moment, &tables);
+            let evaluated = results.calc.evaluated;
+            let mut full = Results::default();
+            full.at(moment, &tables);
+            assert_eq!(results.calc.values(), full.calc.values(), "{n}: {text}");
+            for p in all.iter() {
+                assert_eq!(results.calc.owner(p), full.calc.owner(p), "{n}: {p}");
+                assert_eq!(results.calc.issue(p), full.calc.issue(p), "{n}: {p}");
+            }
+            filled += u32::from(all.iter().any(|p| full.calc.owner(p).is_some()));
+            if evaluated * 2 < full.calc.evaluated {
+                partial += 1;
+                unusual.clear();
+            } else if !text.is_empty() {
+                unusual.push((i, at));
+            }
+        }
+        [partial, filled]
+    }
+
+    #[test]
     fn sp1_offset_targets_and_blank_counts_refresh() {
         for (formula, expected) in [
             ("=SUMIF(A2:A3,\">0\",B2)", 60.0),
@@ -783,14 +918,15 @@ mod tests {
     }
 
     #[test]
-    fn sp1_blank_counts_follow_occupied_bounds() {
+    fn blank_counts_include_every_cell_of_the_range() {
         for formula in ["=COUNTIF(B2:B3,\"\")", "=COUNTIFS(B2:B3,\"\")"] {
             let mut t = Table::new("Tasks", Sheet::default());
             t.sheet.enter(B2, "Done");
             t.sheet.enter(Pos::new(2, 1), formula);
             let mut results = Results::default();
             results.run(std::slice::from_ref(&t));
-            assert_eq!(results.value(0, Pos::new(2, 1)), Value::Num(0.0));
+            assert_eq!(results.value(0, Pos::new(2, 1)), Value::Num(1.0));
+            // Whatever else is in the table.
             t.sheet.enter(Pos::new(0, 2), "New task");
             results.run(std::slice::from_ref(&t));
             assert_eq!(results.value(0, Pos::new(2, 1)), Value::Num(1.0));
@@ -800,30 +936,33 @@ mod tests {
     #[test]
     #[ignore]
     fn sp1_timing_large_canvas() {
-        let mut table = Table::new("Large", Sheet::default());
-        (table.cols, table.rows) = (51, 2_000);
-        for row in 0..table.rows {
-            table.sheet.enter(Pos::new(0, row), "1");
-            for col in 1..table.cols {
-                table
-                    .sheet
-                    .enter(Pos::new(col, row), &format!("=A{}+{col}", row + 1));
+        // A single formula that could fill cells changes how all of them are calculated.
+        for last in ["=A2000+50", "=IF(A2000>0,A2000+50)"] {
+            let mut table = Table::new("Large", Sheet::default());
+            (table.cols, table.rows) = (51, 2_000);
+            for row in 0..table.rows {
+                table.sheet.enter(Pos::new(0, row), "1");
+                for col in 1..table.cols {
+                    let formula = format!("=A{}+{col}", row + 1);
+                    table.sheet.enter(Pos::new(col, row), &formula);
+                }
             }
+            table.sheet.enter(Pos::new(50, 1_999), last);
+            let mut project = crate::canvas::Project::new("Timing".into(), vec![table]);
+            let mut times = Vec::new();
+            for n in 2..7 {
+                let undo = project.tables[0].sheet.clone();
+                let start = std::time::Instant::now();
+                project.tables[0].sheet.enter(A1, &n.to_string());
+                project.recalculate();
+                times.push(start.elapsed().as_secs_f64() * 1_000.0);
+                std::hint::black_box(undo);
+                assert_eq!(project.results.value(0, B2), Value::Num(2.0));
+                assert_eq!(project.results.calc.evaluated, 50);
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!("SP-1: 100,000 formulas, {last}, edit + recalculate: {times:?} ms");
         }
-        let mut project = crate::canvas::Project::new("Timing".into(), vec![table]);
-        let mut times = Vec::new();
-        for n in 2..7 {
-            let undo = project.tables[0].sheet.clone();
-            let start = std::time::Instant::now();
-            project.tables[0].sheet.enter(A1, &n.to_string());
-            project.recalculate();
-            times.push(start.elapsed().as_secs_f64() * 1_000.0);
-            std::hint::black_box(undo);
-            assert_eq!(project.results.value(0, B2), Value::Num(2.0));
-            assert_eq!(project.results.calc.evaluated, 50);
-        }
-        times.sort_by(f64::total_cmp);
-        eprintln!("SP-1: 100,000 formulas, edit + recalculate: {times:?} ms");
     }
 
     #[test]

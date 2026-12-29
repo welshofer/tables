@@ -128,15 +128,17 @@ fn a_formula_that_comes_out_differently_here_keeps_the_value_google_shows() {
         ("=Other!A1", json!({"numberValue": 7})),
         ("=TRUE", json!({"boolValue": true})),
         ("=IF(TRUE,\"\",\"x\")", json!({"stringValue": ""})),
-        // Blank cells past the last value count in Google. Its 100 is no 100% here.
-        ("=COUNTIF(H1:H99,\"\")", json!({"numberValue": 99})),
+        // Its 99 is no 99% here.
+        ("=LEN(\"abc\")", json!({"numberValue": 99})),
         ("=A11+1", json!({"numberValue": 100})),
         (
-            "=IF(COUNTIF(H1:H99,\"\")=99,\"#done\",1/0)",
+            "=IF(LEN(\"abc\")=99,\"#done\",1/0)",
             json!({"stringValue": "#done"}),
         ),
         ("=\"#\"&\"N/A\"", json!({"errorValue": {"type": "N_A"}})),
         ("=SQRT(-1)", json!({"errorValue": {"type": "VALUE"}})),
+        // Blank cells past the last value count there and here.
+        ("=COUNTIF(H1:H99,\"\")", json!({"numberValue": 99})),
     ];
     let rows: Vec<_> = formulas.iter().map(|(formula, _)| vec![*formula]).collect();
     let rows: Vec<_> = rows.iter().map(Vec::as_slice).collect();
@@ -149,7 +151,7 @@ fn a_formula_that_comes_out_differently_here_keeps_the_value_google_shows() {
     let other = tab(1, "Other", &[&["=3+3"]]);
     let mut s = Canvas::imports(&[sheet.clone(), other.clone()]);
     let cell = |s: &Canvas, r| s.cell(0, Pos::new(0, r)).to_owned();
-    let kept: Vec<_> = (0..15).map(|r| cell(&s, r)).collect();
+    let kept: Vec<_> = (0..16).map(|r| cell(&s, r)).collect();
     let expected = [
         "99",
         "=A1*2",
@@ -166,6 +168,7 @@ fn a_formula_that_comes_out_differently_here_keeps_the_value_google_shows() {
         "#done",
         "#N/A",
         "=SQRT(-1)",
+        "=COUNTIF(H1:H99,\"\")",
     ];
     assert_eq!(kept, expected);
     assert_eq!(s.project().results.display(0, A2), "198");

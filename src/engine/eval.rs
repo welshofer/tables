@@ -8,7 +8,8 @@ pub use super::arrays::Grid;
 use super::functions;
 use super::parse::{Expr, Op};
 use super::pattern::Pattern;
-use super::refs::{Pos, Rect};
+use super::reference_ranges::Trace;
+use super::refs::{MAX_COLS, Pos, Rect};
 use super::value::{ErrorKind, Format, Value};
 
 /// A cell's result and the format it shows in when the user hasn't chosen one.
@@ -23,6 +24,8 @@ pub type Values = BTreeMap<Pos, Computed>;
 #[derive(Clone)]
 pub struct Env<'a> {
     pub values: &'a Values,
+    /// Lists that formulas work out for an argument, in columns past the last real one.
+    pub(crate) scratch: Option<&'a Values>,
     pub(crate) sheet: &'a super::Sheet,
     pub(crate) references: &'a super::indirection::References,
     pub(crate) trace: Option<&'a super::reference_ranges::Trace>,
@@ -37,7 +40,13 @@ pub struct Env<'a> {
     pub names: Option<Rc<Named>>,
     pub link: &'a RefCell<Option<Rc<str>>>,
     pub(crate) pivots: &'a [super::pivot::Pivot],
+    pub(crate) formulas: Option<&'a super::sheet::Parsed>,
+    pub(crate) guesses: Option<&'a Guesses>,
 }
+
+/// Formats of formulas that aren't needed for a value, as far as they have been looked at.
+#[derive(Default)]
+pub(crate) struct Guesses(RefCell<Vec<(Pos, Format)>>);
 
 #[derive(Debug)]
 pub struct Named {
@@ -93,7 +102,7 @@ impl Env<'_> {
                     r.cols(),
                     r.iter()
                         .map(|p| {
-                            self.values.get(&p).cloned().unwrap_or(Computed {
+                            self.cell(p).cloned().unwrap_or(Computed {
                                 value: Value::Empty,
                                 format: Format::Auto,
                             })
@@ -124,10 +133,97 @@ impl Env<'_> {
         match a {
             Arg::One(c) => c.format,
             Arg::Grid(g) => g.at(0, 0).format,
-            Arg::Range(r) if r.is_single() => {
-                self.values.get(&r.min).map_or(Format::Auto, |c| c.format)
-            }
+            Arg::Range(r) if r.is_single() => self.cell_format(r.min),
             _ => self.format_of(e),
+        }
+    }
+
+    fn column(&self, col: u32) -> Option<&Values> {
+        if col < MAX_COLS {
+            Some(self.values)
+        } else {
+            self.scratch
+        }
+    }
+
+    pub(super) fn cell(&self, p: Pos) -> Option<&Computed> {
+        self.column(p.col)?.get(&p)
+    }
+
+    /// The values in part of a column.
+    fn down(&self, col: u32, r: Rect) -> impl Iterator<Item = (&Pos, &Computed)> {
+        let rows = Pos::new(col, r.min.row)..=Pos::new(col, r.max.row);
+        let column = self.column(col).into_iter();
+        column.flat_map(move |values| values.range(rows.clone()))
+    }
+
+    /// Whether the value of a cell is certain. A formula that isn't needed here can be calculated
+    /// and fill other cells before this one or after it.
+    fn certain(&self, p: Pos) -> bool {
+        let typed = |c: &super::Cell| !c.input.is_empty() && !c.is_formula();
+        let known = |trace: &Trace| {
+            p.col >= MAX_COLS || self.sheet.cell(p).is_some_and(typed) || trace.has_read(p)
+        };
+        self.trace.is_none_or(known)
+    }
+
+    /// Whether an argument can be worked out for a format, whatever is calculated already.
+    pub(super) fn fixed(&self, e: &Expr) -> bool {
+        let known = |a: &Arg| match a {
+            Arg::Range(r) => r.is_single() && self.certain(r.min),
+            _ => true,
+        };
+        self.trace.is_none()
+            || match e {
+                Expr::Num(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Err(_) | Expr::Missing => true,
+                Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => self.fixed(a),
+                Expr::Cached(a, _) => known(a),
+                Expr::Ref(r) => known(&Arg::Range(r.rect())),
+                Expr::Name(name) => self.named(name).is_some_and(|named| known(&named.arg)),
+                _ => false,
+            }
+    }
+
+    fn cell_format(&self, p: Pos) -> Format {
+        if self.certain(p) {
+            self.cell(p).map_or(Format::Auto, |c| c.format)
+        } else {
+            self.expected_format(p)
+        }
+    }
+
+    /// The format of a formula that isn't needed for the value, from how it is written. It must not
+    /// depend on whether that formula happens to be calculated already.
+    fn expected_format(&self, p: Pos) -> Format {
+        const MOST: usize = 40;
+        let chosen = self.sheet.style(p).format;
+        if !matches!(chosen, Format::Auto | Format::Menu(_)) {
+            return chosen;
+        }
+        let first = Guesses::default();
+        let guesses = self.guesses.unwrap_or(&first);
+        let known = guesses.0.borrow().iter().find(|g| g.0 == p).map(|g| g.1);
+        let count = guesses.0.borrow().len();
+        let formula = self
+            .sheet
+            .cell(p)
+            .zip(self.formulas)
+            .and_then(|(cell, formulas)| formulas.get(&cell.input));
+        match (known, formula) {
+            (Some(format), _) => format,
+            (None, Some(formula)) if count < MOST => {
+                guesses.0.borrow_mut().push((p, Format::Auto));
+                let env = Env {
+                    at: p,
+                    names: None,
+                    guesses: Some(guesses),
+                    ..self.clone()
+                };
+                let format = env.format_of(&formula.expr);
+                guesses.0.borrow_mut()[count].1 = format;
+                format
+            }
+            _ => Format::Auto,
         }
     }
 
@@ -192,9 +288,7 @@ impl Env<'_> {
 
     pub fn get(&self, p: Pos) -> Value {
         self.read(Rect::cell(p));
-        self.values
-            .get(&p)
-            .map_or(Value::Empty, |c| c.value.clone())
+        self.cell(p).map_or(Value::Empty, |c| c.value.clone())
     }
 
     pub(super) fn offset(&self, range: Rect, col: u32, row: u32) -> Value {
@@ -229,9 +323,9 @@ impl Env<'_> {
         let mut positions = self.sheet.filled(r);
         positions.retain(|p| self.sheet.cell(*p).is_some_and(|c| !c.input.is_empty()));
         for col in r.min.col..=r.max.col.min(self.used.0.max(1) - 1) {
+            let filled = self.down(col, r);
             positions.extend(
-                self.values
-                    .range(Pos::new(col, r.min.row)..=Pos::new(col, r.max.row))
+                filled
                     .filter(|(_, c)| c.value != Value::Empty)
                     .map(|(p, _)| *p),
             );
@@ -246,8 +340,7 @@ impl Env<'_> {
         self.read(r);
         self.clip(r).into_iter().flat_map(move |r| {
             (r.min.col..=r.max.col).flat_map(move |c| {
-                self.values
-                    .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
+                self.down(c, r)
                     .filter(|(_, v)| v.value != Value::Empty)
                     .map(|(p, v)| (*p, &v.value))
             })
@@ -303,7 +396,11 @@ impl Env<'_> {
             Expr::Call(name, args) if name == "LET" => {
                 match self.naming(args, |env, e| {
                     let a = env.arg(e);
-                    let format = env.arg_format(&a, e);
+                    // Those of ranges are looked up when somebody asks, and all has been read.
+                    let format = match a {
+                        Arg::Range(_) => Format::Auto,
+                        _ => env.arg_format(&a, e),
+                    };
                     (a, format)
                 }) {
                     Ok((env, result)) => env.arg(result),
@@ -503,10 +600,14 @@ impl Env<'_> {
 
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
-        match self.trace {
+        // Uses up no random numbers that the value needs.
+        let seed = self.seed.get();
+        let format = match self.trace {
             Some(trace) => trace.formatted(|| self.infer_format(e)),
             None => self.infer_format(e),
-        }
+        };
+        self.seed.set(seed);
+        format
     }
 
     fn infer_format(&self, e: &Expr) -> Format {
@@ -524,9 +625,15 @@ impl Env<'_> {
                 Arg::Range(r) => self.range_format(r),
                 _ => Auto,
             },
-            Expr::Name(name) => self.named(name).map_or(Auto, |named| named.format),
+            Expr::Name(name) => self.named(name).map_or(Auto, |named| match named.arg {
+                Arg::Range(r) => self.range_format(r),
+                _ => named.format,
+            }),
             Expr::Call(name, args) if name == "LET" => {
-                match self.naming(args, |env, e| (env.plain(e), env.format_of(e))) {
+                match self.naming(args, |env, e| match env.plain(e) {
+                    a @ Arg::Range(_) => (a, Auto),
+                    a => (a, env.format_of(e)),
+                }) {
                     Ok((env, result)) => env.format_of(result),
                     Err(_) => Auto,
                 }
@@ -567,6 +674,7 @@ impl Env<'_> {
                         .unwrap_or(Auto)
                 };
                 match name.as_str() {
+                    "GETPIVOTDATA" if !args.iter().all(|a| self.fixed(a)) => Auto,
                     "GETPIVOTDATA" => super::pivot::get(self, args).map_or(Auto, |c| c.format),
                     "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "MODE" | "IFERROR" | "IFNA" => {
                         first(0, args.len())
@@ -583,24 +691,22 @@ impl Env<'_> {
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
                     "XLOOKUP" => first(2, 3),
-                    "VLOOKUP" => match [1, 2].map(|i| {
-                        args.get(i).map(|a| {
-                            if i == 2 {
-                                Arg::Val(self.eval(a))
-                            } else {
-                                self.plain(a)
+                    "VLOOKUP" => {
+                        let range = args.get(1).map(|a| self.plain(a));
+                        let col = args.get(2).filter(|a| self.fixed(a)).map(|a| self.eval(a));
+                        match (range, col) {
+                            (Some(Arg::Range(r)), Some(Value::Num(n)))
+                                if n >= 1.0 && n < f64::from(r.cols()) + 1.0 =>
+                            {
+                                let col = r.min.col + n as u32 - 1;
+                                self.range_format(Rect::new(
+                                    Pos::new(col, r.min.row),
+                                    Pos::new(col, r.max.row),
+                                ))
                             }
-                        })
-                    }) {
-                        [Some(Arg::Range(r)), Some(Arg::Val(Value::Num(n)))] if n >= 1.0 => {
-                            let col = r.min.col + n as u32 - 1;
-                            self.range_format(Rect::new(
-                                Pos::new(col, r.min.row),
-                                Pos::new(col, r.max.row),
-                            ))
+                            _ => Auto,
                         }
-                        _ => Auto,
-                    },
+                    }
                     "TODAY" | "NOW" | "DATE" | "DATEVALUE" | "EDATE" | "EOMONTH" | "WORKDAY"
                     | "WORKDAY.INTL" => Date,
 
@@ -619,12 +725,40 @@ impl Env<'_> {
 
     /// The first format found near the top of a range, which is enough for a column of like values.
     fn range_format(&self, r: Rect) -> Format {
-        self.filled(r)
-            .take(8)
-            .filter_map(|(p, _)| self.values.get(&p))
-            .filter(|c| matches!(c.value, Value::Num(_)))
-            .map(|c| c.format)
-            .find(|f| *f != Format::Auto && !f.is_general())
+        const NEAR: usize = 8;
+        let own = |f: &Format| *f != Format::Auto && !f.is_general();
+        let Some(trace) = self.trace.filter(|_| r.min.col < MAX_COLS) else {
+            let formats = self.filled(r).take(NEAR).filter_map(|(p, _)| self.cell(p));
+            return formats
+                .filter(|c| matches!(c.value, Value::Num(_)))
+                .map(|c| c.format)
+                .find(own)
+                .unwrap_or_default();
+        };
+        let Some(r) = self.clip(r) else {
+            return Format::Auto;
+        };
+        // The cells that will have a value, and not only those that have one by now.
+        let column = |col: u32| {
+            let ends = [r.min.row, r.max.row].map(|row| Pos::new(col, row));
+            let typed = self.sheet.cells().range(ends[0]..=ends[1]);
+            let typed = typed.filter(|(_, c)| !c.input.is_empty()).map(|(p, _)| *p);
+            let mut rows: Vec<_> = typed.take(NEAR).collect();
+            let full = |p: &Pos| self.cell(*p).is_some_and(|c| c.value != Value::Empty);
+            rows.extend(trace.filled(&self.references.owners, ends, NEAR, full));
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        };
+        (r.min.col..=r.max.col)
+            .flat_map(column)
+            .take(NEAR)
+            .filter(|&p| {
+                let number = |c: &Computed| matches!(c.value, Value::Num(_));
+                !self.certain(p) || self.cell(p).is_some_and(number)
+            })
+            .map(|p| self.cell_format(p))
+            .find(own)
             .unwrap_or_default()
     }
 }

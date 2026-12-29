@@ -12,7 +12,7 @@ use rune::{
 };
 
 const WIDTH: f32 = 280.0;
-const EDGE: f32 = 8.0;
+pub(in crate::canvas) const EDGE: f32 = 8.0;
 /// What an empty one shows, so that nobody loses it.
 const EMPTY: &str = "Text";
 pub(in crate::canvas) const LEAST: f32 = 48.0;

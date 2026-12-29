@@ -171,7 +171,7 @@ fn number_format(style: Style, value: &Value) -> String {
         .text()
         .into()
 }
-fn rgb(c: rune::Color) -> u32 {
+pub(super) fn rgb(c: rune::Color) -> u32 {
     u32::from_str_radix(&c.hex()[1..7], 16).unwrap()
 }
 fn share<T: PartialEq>(all: &mut Vec<T>, value: T) -> usize {

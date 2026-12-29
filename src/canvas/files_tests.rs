@@ -2496,3 +2496,106 @@ fn excel_font_and_fill_limits_are_checked_across_the_workbook() {
     p.recalculate();
     assert!(xlsx::workbook(&p).err().is_some_and(|e| e.contains("256")));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn paper_shows_cells_and_shapes_as_the_canvas_does() {
+    use crate::engine::VAlign;
+    use crate::engine::borders::{Border, Line};
+    use serde_json::{Value as Json, json};
+    let mut w = Window::open();
+    let rows = [
+        ["Task", "Owner", "Done", "Stars"],
+        ["Paint", "Ana", "TRUE", "4"],
+        ["Tiles", "Ben", "FALSE", ""],
+        ["Total", "", "", "=1/0"],
+    ];
+    let i = w.with_table("Kitchen", &rows);
+    w.run("shape-oval");
+    w.press(Key::Escape);
+    w.run("add-text");
+    w.keys("Note");
+    w.press(Key::Escape);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[i];
+        (t.footer, t.banded, t.gridlines) = (true, true, false);
+        let mut look = |cells: [u32; 4], change: &dyn Fn(&mut Style)| {
+            let [left, top, right, bottom] = cells;
+            let r = Rect::new(Pos::new(left, top), Pos::new(right, bottom));
+            t.sheet.restyle(r, change);
+        };
+        look([0, 1, 0, 1], &|s| {
+            (s.fill, s.italic, s.valign) = (Some(Tint::Yellow), true, Some(VAlign::Top));
+        });
+        look([1, 1, 1, 1], &|s| {
+            (s.color, s.underline) = (Some(Tint::Red), true)
+        });
+        look([2, 1, 2, 2], &|s| s.format = Format::Checkbox);
+        look([3, 1, 3, 2], &|s| s.format = Format::Rating);
+        look([0, 3, 3, 3], &|s| {
+            let (line, color, order) = (Line::Thick, Tint::Blue, 1);
+            s.borders[0] = Some(Border { line, color, order });
+        });
+        p.charts.last_mut().unwrap().style.fill = Some(Tint::Purple);
+        p.recalculate();
+    });
+    let light = crate::theme::theme(false, false);
+    let rgb = |color| json!(xlsx::rgb(color));
+    let plan = printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap();
+    let ops = plan["pages"][0]["body"].as_array().unwrap();
+    let own = |op: &&Json| op["table"] == i && !op["borders"].is_array();
+    let cells: Vec<_> = ops.iter().filter(own).collect();
+    let shown = |row: usize| {
+        let row = cells[row * 4..row * 4 + 4].iter();
+        row.map(|op| op["text"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(1), ["Paint", "Ana", "☑", "★★★★☆"]);
+    assert_eq!(shown(2), ["Tiles", "Ben", "☐", "☆☆☆☆☆"]);
+    let header = rgb(light.fill(w.rt.state.project().tables[i].tint));
+    assert!(cells[0]["fill"] == header && cells[0]["line"].is_null());
+    let paint = cells[4];
+    assert_eq!(paint["fill"], rgb(light.fill(Tint::Yellow)));
+    assert_eq!(
+        (&paint["italic"], &paint["valign"]),
+        (&json!(true), &json!(0.0))
+    );
+    let owner = cells[5];
+    assert_eq!(owner["color"], rgb(light.ink(Tint::Red)));
+    assert_eq!(
+        (&owner["underline"], &owner["valign"]),
+        (&json!(true), &json!(0.5))
+    );
+    assert_ne!(cells[8]["fill"], cells[5]["fill"], "stripes");
+    assert_eq!(cells[15]["color"], rgb(light.danger));
+    let lines: Vec<_> = ops.iter().filter(|op| op["borders"].is_array()).collect();
+    // The same line, below the last task and above the total.
+    assert_eq!(lines.len(), 8);
+    assert!(lines[0]["borders"][2][2] == rgb(light.ink(Tint::Blue)));
+    assert_eq!(lines[4]["borders"][0], lines[0]["borders"][2]);
+    let title = ops.iter().find(|op| op["text"] == "Kitchen").unwrap();
+    assert!(title["fill"].is_null());
+    assert_eq!(ops.iter().filter(|op| op["rgba"].is_string()).count(), 1);
+    let note = ops.iter().find(|op| op["text"] == "Note").unwrap();
+    assert_eq!(note["fill"], rgb(light.fill(Tint::Purple)));
+    // The colors get to the page.
+    let bytes = tables_macos_auth::pdf::render(&plan.to_string()).unwrap();
+    let pdf = rune::PdfPreview::open(bytes.into()).unwrap();
+    let image = pdf.rasterize(0, 792).unwrap();
+    let at = |op: &Json, dx: f64| {
+        let [x, y, w, h] = [0, 1, 2, 3].map(|n| op["r"][n].as_f64().unwrap());
+        let (x, y) = ((x + w * dx) as usize, (y + h * 0.8) as usize);
+        let i = (y * image.width as usize + x) * 4;
+        [0, 1, 2].map(|n| i32::from(image.rgba[i + n]))
+    };
+    let near = |a: [i32; 3], b: rune::Color| {
+        let b = xlsx::rgb(b) as i32;
+        let b = [b >> 16 & 255, b >> 8 & 255, b & 255];
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 12)
+    };
+    let seen = at(paint, 0.8);
+    assert!(near(seen, light.fill(Tint::Yellow)), "{seen:?}");
+    let oval = ops.iter().find(|op| op["rgba"].is_string()).unwrap();
+    assert!(at(oval, 0.5) != [255; 3] && at(oval, 0.02) == [255; 3]);
+}

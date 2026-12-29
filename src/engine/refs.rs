@@ -65,6 +65,13 @@ impl Rect {
         self.min == self.max
     }
 
+    /// A part of it, from one column and row to another. Its own corner is `[0, 0]`.
+    pub fn within(&self, from: [u32; 2], to: [u32; 2]) -> Self {
+        let [from, to] =
+            [from, to].map(|[col, row]| Pos::new(self.min.col + col, self.min.row + row));
+        Self::new(from, to)
+    }
+
     /// Every position, row by row.
     pub fn iter(&self) -> impl Iterator<Item = Pos> + use<> {
         let r = *self;

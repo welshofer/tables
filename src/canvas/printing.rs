@@ -4,12 +4,22 @@ mod options;
 pub(super) use options::{Panel, view};
 
 use super::{
-    Canvas, Project, charts::ChartKind, controls, overflow, persistence::write_over, view,
+    Canvas, Project,
+    charts::{Chart, ChartKind},
+    controls,
+    images::{Digest, Files},
+    layers::Layer,
+    overflow,
+    persistence::write_over,
+    view,
 };
 use crate::engine::{HAlign, Pos, Value};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{FileDialogOptions, PrintJob, PrintMargins, PrintOptions, PrintOutcome, Tx};
 use serde_json::{Value as Json, json};
+
+/// Pixels per point that make an image sharp on paper, at 300 to an inch.
+const SHARP: f32 = 300.0 / 72.0;
 
 fn chart_view(s: &Canvas, _: &mut rune::Cx<Canvas>) -> rune::El {
     let c = &s.project().charts[0];
@@ -29,10 +39,7 @@ fn chart_view(s: &Canvas, _: &mut rune::Cx<Canvas>) -> rune::El {
         )
 }
 
-pub(super) fn chart_pixels(
-    p: &Project,
-    c: &super::charts::Chart,
-) -> Result<rune::Pixels, &'static str> {
+pub(super) fn chart_pixels(p: &Project, c: &Chart) -> Result<rune::Pixels, &'static str> {
     let mut copy = Project::bare(p.id, p.name.clone(), p.tables.clone());
     copy.charts = vec![c.clone()];
     copy.charts[0].position.set([0.0, 0.0]);
@@ -87,7 +94,7 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
         .charts
         .iter()
         .map(|c| {
-            if c.kind == ChartKind::Text {
+            if c.kind == ChartKind::Text || c.image.is_some() {
                 return Ok(None);
             }
             let (w, h, rgba) = chart_pixels(p, c)?
@@ -152,6 +159,26 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
         scale = scale.min((height - 100.0) / (b - top));
     }
     let room = (height - 100.0) / scale;
+    let mut images: Vec<(Digest, f32)> = Vec::new();
+    for (image, size) in p
+        .charts
+        .iter()
+        .filter_map(|c| Some((c.image.as_ref()?, c.size)))
+    {
+        let most = (size[0].max(size[1]) * scale * SHARP).ceil().min(8192.0);
+        match images.iter_mut().find(|(hash, _)| *hash == image.hash) {
+            Some((_, other)) => *other = other.max(most),
+            None => images.push((image.hash, most)),
+        }
+    }
+    let layers: Vec<_> = p
+        .layer_order()
+        .into_iter()
+        .filter_map(|layer| match layer {
+            Layer::Table(id) => Some((true, p.tables.iter().position(|t| t.id == id)?)),
+            Layer::Chart(id) => Some((false, p.charts.iter().position(|c| c.id == id)?)),
+        })
+        .collect();
     let mut pages = Vec::new();
     let mut start = top;
     while start < bottom - 0.01 {
@@ -196,7 +223,52 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                 0.0,
             )];
             let mut body = Vec::new();
-            for &i in &p.order {
+            let object = |i: usize| {
+                let c = &p.charts[i];
+                let [tx, ty] = c.position.get();
+                if ty + c.size[1] <= start
+                    || ty >= end
+                    || tx + c.size[0] <= x
+                    || tx >= x + printable / scale
+                {
+                    return None;
+                }
+                let place = [
+                    (tx - x) * scale + 36.0,
+                    (ty - start) * scale + body_y,
+                    c.size[0] * scale,
+                    c.size[1] * scale,
+                ];
+                if let Some(image) = &c.image {
+                    let words = "This image is missing.".into();
+                    let mut op = ink(place, words, 12.0 * scale, false, None, false, 8.0 * scale);
+                    op["image"] = json!(images.iter().position(|(hash, _)| *hash == image.hash));
+                    op["opacity"] = json!(f64::from(image.opacity) / 100.0);
+                    return Some(op);
+                }
+                let mut op = ink(
+                    place,
+                    c.title.clone().unwrap_or_default(),
+                    f32::from(c.style.points()) * scale,
+                    c.style.bold,
+                    None,
+                    false,
+                    0.0,
+                );
+                if let Some((w, h, picture)) = &pictures[i] {
+                    op["text"] = json!("");
+                    op["rgba"] = json!(picture);
+                    op["width"] = json!(w);
+                    op["height"] = json!(h);
+                }
+                op["strike"] = json!(c.style.strike);
+                Some(op)
+            };
+            for &(table, i) in &layers {
+                if !table {
+                    body.extend(object(i));
+                    continue;
+                }
                 let t = &p.tables[i];
                 let [tx, ty] = t.position.get();
                 let cells = |row: u32, y: f32, h: f32, into: &mut Vec<Json>| {
@@ -296,37 +368,6 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
                     ));
                 }
             }
-            for (i, c) in p.charts.iter().enumerate() {
-                let [tx, ty] = c.position.get();
-                if ty + c.size[1] > start
-                    && ty < end
-                    && tx + c.size[0] > x
-                    && tx < x + printable / scale
-                {
-                    let mut op = ink(
-                        [
-                            (tx - x) * scale + 36.0,
-                            (ty - start) * scale + body_y,
-                            c.size[0] * scale,
-                            c.size[1] * scale,
-                        ],
-                        c.title.clone().unwrap_or_default(),
-                        f32::from(c.style.points()) * scale,
-                        c.style.bold,
-                        None,
-                        false,
-                        0.0,
-                    );
-                    if let Some((w, h, picture)) = &pictures[i] {
-                        op["text"] = json!("");
-                        op["rgba"] = json!(picture);
-                        op["width"] = json!(w);
-                        op["height"] = json!(h);
-                    }
-                    op["strike"] = json!(c.style.strike);
-                    body.push(op);
-                }
-            }
             pages.push(json!({"clip":clip,"header":header,"body":body}));
         }
         start = end;
@@ -343,14 +384,32 @@ pub(super) fn pages(p: &Project, options: &PrintOptions, fit: bool) -> Result<Js
             0.0,
         ));
     }
-    Ok(json!({"media":[0.0,0.0,width,height],"pages":pages}))
+    let images: Vec<_> = images
+        .into_iter()
+        .map(|(hash, most)| json!({"hash":hash,"most":most}))
+        .collect();
+    Ok(json!({"media":[0.0,0.0,width,height],"pages":pages,"images":images}))
+}
+
+/// Draws the pages with the images that they name. One that is missing says so on paper too.
+pub(super) fn render(pages: &Json, files: &Files) -> Result<Vec<u8>, &'static str> {
+    let named = pages["images"].as_array().into_iter().flatten();
+    let images: Vec<_> = named
+        .map(|image| {
+            let hash = image["hash"].as_str().and_then(Digest::read);
+            let bytes = hash.and_then(|hash| files.read(hash)).unwrap_or_default();
+            (bytes, image["most"].as_f64().unwrap_or(1.0) as usize)
+        })
+        .collect();
+    let images: Vec<_> = images.iter().map(|(b, most)| (&b[..], *most)).collect();
+    tables_macos_auth::pdf::render_with(&pages.to_string(), &images)
 }
 
 impl Canvas {
     fn print_with(&mut self, options: PrintOptions, fit: bool, printing: bool, tx: &mut Tx) {
         tx.blur();
         let data = pages(self.project(), &options, fit)
-            .and_then(|pages| tables_macos_auth::pdf::render(&pages.to_string()));
+            .and_then(|pages| render(&pages, &self.images.files));
         let bytes = match data {
             Ok(bytes) => bytes,
             Err(why) => return self.refuse(why, tx),

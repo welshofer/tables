@@ -91,11 +91,14 @@ impl Canvas {
             clip.origin = Some((clip.project, clip.reshaped));
             let owned = Arc::new(AtomicBool::new(true));
             let lost = owned.clone();
-            tx.copy_formats(
-                rune::clipboard::ClipboardOffer::new()
-                    .text(clip.text.clone())
-                    .on_lost(move || lost.store(false, Ordering::Release)),
-            );
+            let offer = match self.image_offer(&clip.charts[0].chart) {
+                Some(image) => {
+                    clip.text.clear();
+                    image
+                }
+                None => rune::clipboard::ClipboardOffer::new().text(clip.text.clone()),
+            };
+            tx.copy_formats(offer.on_lost(move || lost.store(false, Ordering::Release)));
             clip.owned = Some(owned);
         } else {
             tx.copy(clip.text.clone());

@@ -99,8 +99,12 @@ impl Project {
     }
 
     pub(super) fn redraw_on_pan(&self) -> bool {
-        // In the overview, names have room as far as the edge of the window.
-        self.zoom < GRID_ZOOM || self.has_frozen() || self.culls_cells()
+        // In the overview, names have room as far as the edge of the window. Images are only read
+        // when they come near it.
+        self.zoom < GRID_ZOOM
+            || self.has_frozen()
+            || self.culls_cells()
+            || self.images().next().is_some()
     }
 
     pub(super) fn free_columns(&self) -> u32 {

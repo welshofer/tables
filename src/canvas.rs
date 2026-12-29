@@ -44,6 +44,7 @@ mod guides;
 mod hidden;
 mod history;
 mod html_copy;
+mod images;
 mod inspector;
 mod inspector_pages;
 mod join;
@@ -386,6 +387,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         families: ("system-ui", "ui-monospace"),
         on_key: Some(Canvas::key),
         poll: Some(Canvas::poll),
+        setup: Some(|s: &mut Canvas, waker| s.images.wake(waker)),
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
     .on_key_capture(Canvas::cancel_copy_key)
@@ -648,7 +650,13 @@ struct Canvas {
     rule_tint: Tint,
     sift: rules::Draft,
     inspector: bool,
-    inspector_arrange: [bool; 5],
+    inspector_arrange: [bool; inspector_pages::Kind::COUNT],
+    /// The files of the images on all canvases, shared with copies of this one.
+    images: std::rc::Rc<images::Store>,
+    /// Images that were added and are still being read.
+    arriving: Vec<images::Arrival>,
+    /// The image whose opacity is being dragged.
+    fading: Option<Uuid>,
     menu: Option<rune::PopupMenuRequest>,
     menus: menus::Bar,
     drag_origins: Vec<(usize, [f32; 2])>,
@@ -797,7 +805,10 @@ impl Canvas {
             rule_tint: Tint::Red,
             sift: Default::default(),
             inspector: false,
-            inspector_arrange: [false; 5],
+            inspector_arrange: Default::default(),
+            images: Default::default(),
+            arriving: vec![],
+            fading: None,
             menu: None,
             menus: Default::default(),
             drag_origins: vec![],
@@ -1205,6 +1216,7 @@ impl Canvas {
 
     fn finish(&mut self, commit: bool, tx: &mut Tx) {
         self.spelling.document = false;
+        self.fading = None;
         self.number_open = None;
         self.end_custom_format(commit, tx);
         self.end_number_field(commit, tx);
@@ -1287,6 +1299,7 @@ impl Canvas {
             || self.menu.is_some()
             || self.functions.is_some()
             || self.slider_drag.is_some()
+            || self.fading.is_some()
             || self.quick.is_some()
             || self.shortcuts.is_some()
             || self.script_guide.is_some()

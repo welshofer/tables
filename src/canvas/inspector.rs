@@ -73,8 +73,8 @@ impl Canvas {
             }
         }
         self.inspector = !self.inspector;
-        // The field of a function is in there.
-        if self.project().curves().is_some() {
+        // The fields of functions and images are in there.
+        if self.project().curves().is_some() || self.project().image().is_some() {
             self.done_typing(tx);
         }
         self.go_on_typing(tx);
@@ -188,6 +188,9 @@ pub(super) fn panel(s: &Canvas, t: &Theme) -> El {
     } else if p.words().is_some() {
         let hint = "Words beside your tables".to_owned();
         ("text-inspector", "Text", hint, charts::controls(s, t))
+    } else if let Some(image) = p.image().and_then(|i| p.charts[i].image.as_ref()) {
+        let pixels = image.pixels();
+        ("image-inspector", "Image", pixels, charts::controls(s, t))
     } else if let Some(j) = p.chart {
         (
             "chart-inspector",

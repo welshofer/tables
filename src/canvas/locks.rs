@@ -46,6 +46,7 @@ fn reading(id: &str) -> bool {
             | "table-from-selection"
             | "add-pivot"
             | "add-text"
+            | "add-image"
             | "quick"
             | "sidebar"
             | "inspector"

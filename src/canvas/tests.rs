@@ -35,6 +35,8 @@ mod hidden_tests;
 mod history_tests;
 #[path = "identity_tests.rs"]
 mod identity_tests;
+#[path = "images_tests.rs"]
+mod images_tests;
 #[path = "keys_tests.rs"]
 mod keys_tests;
 #[path = "menus_tests.rs"]

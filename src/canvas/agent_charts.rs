@@ -1,6 +1,9 @@
 use super::*;
 use crate::canvas::charts::{self, Chart, ChartKind};
 
+pub(super) const IMAGE: &str =
+    "That id belongs to an image. The person can change it in the inspector.";
+
 pub(super) fn tools() -> Vec<Json> {
     let fields = json!({
         "table": {"type": "string", "description": "Table id or name from list_canvases."},
@@ -55,6 +58,13 @@ pub(super) fn describe(p: &Project, i: usize) -> Json {
         out["functions"] = json!(plot.functions.iter().map(|f| &f.text).collect::<Vec<_>>());
         out["x_range"] = json!(plot.x);
         out["y_range"] = json!(plot.y);
+    } else if let Some(image) = &c.image {
+        out["file"] = json!(image.name);
+        out["description"] = json!(image.description);
+        out["position"] = json!(c.position.get());
+        out["size"] = json!(c.size);
+        out["pixels"] = json!(image.size);
+        out["opacity"] = json!(image.opacity);
     } else if c.kind == ChartKind::Text {
         out["text"] = json!(c.title.as_deref().unwrap_or_default());
         out["size"] = json!(c.style.points());
@@ -130,6 +140,9 @@ pub(super) fn call(s: &mut Canvas, tool: &str, a: Args, who: &str, tx: &mut Tx) 
         }
         if s.projects[p].charts[i].plot.is_some() {
             return Err("That id belongs to a function plot. Edit it in the inspector.".into());
+        }
+        if s.projects[p].charts[i].image.is_some() {
+            return Err(IMAGE.into());
         }
         target = Some(i);
         p

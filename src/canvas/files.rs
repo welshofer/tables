@@ -1,16 +1,20 @@
 //! CSV tables and Excel workbooks, opened or exported through native dialogs.
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::persistence::write_over;
+use super::persistence::{document, write_over};
 use super::{Canvas, Table, rows};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// The files that can become tables, by their extension.
 const CSV: [&str; 4] = ["csv", "tsv", "tab", "txt"];
 pub(super) const KINDS: [&str; 6] = ["csv", "tsv", "tab", "txt", "xlsx", "tablescanvas"];
+/// What can be dropped on a canvas, images too.
+pub(super) static DROPPED: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| [&KINDS[..], &super::images::KINDS].concat());
 const LARGEST: u64 = 32 << 20;
 /// So many files can come in at once.
 const MOST: usize = 100;
@@ -151,9 +155,10 @@ impl Canvas {
                 .unwrap();
             let decoded = Self::workbook_bytes(&path, canvas).and_then(|b| {
                 if canvas {
-                    super::persistence::document::read(&b).map(|mut p| {
+                    let read = document::read_with(&b, &self.images);
+                    read.map(|(mut p, missing)| {
                         p.name = name.clone();
-                        (p, 0)
+                        (p, missing)
                     })
                 } else {
                     super::xlsx_read::read(&b, &name)
@@ -174,6 +179,8 @@ impl Canvas {
                     tx.scroll_key_to(format!("project-{}", self.current), 0.0);
                     let limits = match skipped {
                         0 => String::new(),
+                        1 if canvas => " One of its images is missing.".into(),
+                        n if canvas => format!(" {n} of its images are missing."),
                         1 => " 1 formula uses its saved value.".into(),
                         n => format!(" {n} formulas use their saved values."),
                     };
@@ -238,9 +245,14 @@ impl Canvas {
             };
             Self::write_in(&mut p, &text);
         }
-        let bytes = match super::persistence::document::write(&p) {
-            Ok(bytes) => bytes,
+        let (bytes, missing) = match document::write_with(&p, &self.images) {
+            Ok(written) => written,
             Err(e) => return self.refuse(e, tx),
+        };
+        let missing = match missing {
+            0 => String::new(),
+            1 => " One of its images is missing, so it isn’t included.".into(),
+            n => format!(" {n} of its images are missing, so they aren’t included."),
         };
         let name = self.project().name.replace(['/', ':'], "-");
         let options = FileDialogOptions {
@@ -252,7 +264,7 @@ impl Canvas {
         tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
             Ok(Some(path)) if write_over(&path, &bytes, || Ok(())).is_ok() => s.say(
                 format!(
-                    "Exported {}.",
+                    "Exported {}.{missing}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 ),
                 tx,
@@ -279,26 +291,26 @@ impl Canvas {
 
     fn workbook_bytes(path: &Path, canvas: bool) -> Result<Vec<u8>, &'static str> {
         const UNREADABLE: &str = "Check that it is still there and that you may open it.";
-        let large = if canvas {
-            "Canvas files must be smaller than 64 MB."
+        let (max, large) = if canvas {
+            let max = document::MOST as u64;
+            (max, "Canvas files must be smaller than 512 MB.")
         } else {
-            "Excel workbooks must be smaller than 64 MB."
+            (64 << 20, "Excel workbooks must be smaller than 64 MB.")
         };
-        const MAX: u64 = 64 << 20;
         let meta = std::fs::metadata(path).map_err(|_| UNREADABLE)?;
         if !meta.is_file() {
             return Err(UNREADABLE);
         }
-        if meta.len() > MAX {
+        if meta.len() > max {
             return Err(large);
         }
         let mut bytes = vec![];
         std::fs::File::open(path)
             .map_err(|_| UNREADABLE)?
-            .take(MAX + 1)
+            .take(max + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| UNREADABLE)?;
-        if bytes.len() as u64 > MAX {
+        if bytes.len() as u64 > max {
             return Err(large);
         }
         Ok(bytes)

@@ -624,7 +624,10 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
     let limits = [
-        " Charts and text boxes aren’t included.",
+        match p.images().next() {
+            Some(_) => " Charts, text boxes and images aren’t included.",
+            None => " Charts and text boxes aren’t included.",
+        },
         " Notes aren’t included.",
         " Highlighting was exported as colors, not rules.",
         " Some formulas were exported as values.",

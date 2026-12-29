@@ -1901,7 +1901,7 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
         for id in available {
             prepare(&mut w, what, viewport, window);
             let mut dialog;
-            let w = if id.starts_with("import") || id.starts_with("export") {
+            let w = if id.starts_with("import") || id.starts_with("export") || id == "add-image" {
                 dialog = Window::selecting(what);
                 &mut dialog
             } else {

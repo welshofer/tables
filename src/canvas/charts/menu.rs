@@ -21,10 +21,13 @@ impl Canvas {
         }
         let words = self.project().charts[i].kind == ChartKind::Text;
         let plot = self.project().charts[i].plot.is_some();
+        let image = self.project().charts[i].image.is_some();
         let edit = if words {
             "Edit Text"
         } else if plot {
             "Edit Function"
+        } else if image {
+            "Replace Image…"
         } else {
             "Edit Data"
         };
@@ -34,7 +37,11 @@ impl Canvas {
         } else {
             menu.item(PopupItem::new(
                 "rename-chart",
-                if plot { "Rename Plot" } else { "Rename Chart" },
+                match (plot, image) {
+                    (true, _) => "Rename Plot",
+                    (_, true) => "Rename Image",
+                    _ => "Rename Chart",
+                },
             ))
         };
         let menu = menu
@@ -50,8 +57,9 @@ impl Canvas {
             };
             let current_words = s.projects[p].charts[i].kind == ChartKind::Text;
             let current_plot = s.projects[p].charts[i].plot.is_some();
+            let current_image = s.projects[p].charts[i].image.is_some();
             if matches!(picked, "edit-object" | "rename-chart")
-                && (words != current_words || plot != current_plot)
+                && (words, plot, image) != (current_words, current_plot, current_image)
             {
                 s.refuse("This object has changed. Open its menu again.", tx);
                 return;
@@ -69,6 +77,7 @@ impl Canvas {
             }
             match picked {
                 "edit-object" if words => s.edit_text(tx),
+                "edit-object" if image => s.replace_image(tx),
                 "edit-object" => s.edit_chart(tx),
                 "rename-chart" => s.rename(Rename::Chart(i), tx),
                 "duplicate" => s.duplicate_objects(tx),

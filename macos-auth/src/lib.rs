@@ -13,22 +13,86 @@ pub mod pdf {
     use super::*;
 
     unsafe extern "C" {
-        fn tables_pdf_make(json: *const c_char, length: *mut usize) -> *mut u8;
+        fn tables_pdf_make(
+            json: *const c_char,
+            images: *const *const u8,
+            lengths: *const usize,
+            most: *const usize,
+            count: usize,
+            length: *mut usize,
+        ) -> *mut u8;
         fn free(ptr: *mut c_void);
     }
 
     /// Draws validated page instructions as selectable text and lines, without a window.
     pub fn render(json: &str) -> Result<Vec<u8>, &'static str> {
+        render_with(json, &[])
+    }
+
+    /// The same for pages with images. They name them by number: their files, and how many pixels
+    /// the longer side needs at most.
+    pub fn render_with(json: &str, images: &[(&[u8], usize)]) -> Result<Vec<u8>, &'static str> {
         let json = CString::new(json).map_err(|_| "The PDF contains a null character.")?;
+        let bytes: Vec<_> = images.iter().map(|(bytes, _)| bytes.as_ptr()).collect();
+        let lengths: Vec<_> = images.iter().map(|(bytes, _)| bytes.len()).collect();
+        let most: Vec<_> = images.iter().map(|(_, most)| *most).collect();
         let mut length = 0;
-        // SAFETY: native drawing is synchronous and returns one malloc-owned byte buffer.
-        let bytes = unsafe { tables_pdf_make(json.as_ptr(), &mut length) };
+        // SAFETY: native drawing is synchronous, so it only borrows these buffers, and it returns
+        // one malloc-owned byte buffer.
+        let bytes = unsafe {
+            tables_pdf_make(
+                json.as_ptr(),
+                bytes.as_ptr(),
+                lengths.as_ptr(),
+                most.as_ptr(),
+                images.len(),
+                &mut length,
+            )
+        };
         let Some(bytes) = NonNull::new(bytes) else {
             return Err("Couldn’t draw the PDF pages.");
         };
         let result = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length) }.to_vec();
         unsafe { free(bytes.as_ptr().cast()) };
         Ok(result)
+    }
+}
+
+/// Pictures in the formats that only the Mac itself reads, such as HEIC and TIFF.
+#[cfg(target_os = "macos")]
+pub mod image {
+    use super::*;
+
+    unsafe extern "C" {
+        fn tables_image_size(bytes: *const u8, length: usize, size: *mut f64) -> bool;
+        fn tables_image_png(
+            bytes: *const u8,
+            length: usize,
+            most: usize,
+            made: *mut usize,
+        ) -> *mut u8;
+        fn free(ptr: *mut c_void);
+    }
+
+    /// The width and height in pixels, as a camera held upright saw them.
+    pub fn size(bytes: &[u8]) -> Option<[f64; 2]> {
+        let mut size = [0.0; 2];
+        // SAFETY: the bytes are only borrowed during the call, which writes two numbers.
+        unsafe { tables_image_size(bytes.as_ptr(), bytes.len(), size.as_mut_ptr()) }.then_some(size)
+    }
+
+    /// The picture as a PNG, upright and at most this many pixels wide and high.
+    pub fn png(bytes: &[u8], most: usize) -> Option<Vec<u8>> {
+        let mut made = 0;
+        // SAFETY: the bytes are only borrowed during the call. It returns a malloc-owned buffer of
+        // the length it tells, which is copied before it is freed.
+        unsafe {
+            let png = tables_image_png(bytes.as_ptr(), bytes.len(), most, &mut made);
+            let png = NonNull::new(png)?;
+            let copy = std::slice::from_raw_parts(png.as_ptr(), made).to_vec();
+            free(png.as_ptr().cast());
+            Some(copy)
+        }
     }
 }
 

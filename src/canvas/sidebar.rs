@@ -240,7 +240,7 @@ pub(super) fn visible_canvases(s: &Canvas) -> Vec<Uuid> {
 fn search(s: &Canvas, t: &Theme) -> El {
     let field = text_input(&s.search, font(13.0, 400.0))
         .key("canvas-search")
-        .label("Search canvases, tables, charts and text boxes")
+        .label("Search canvases, tables, charts, text boxes and images")
         .placeholder("Search", t.muted)
         .single_line()
         .color(t.text)
@@ -400,7 +400,9 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
         n => format!("{n} tables"),
     };
     let words = ChartKind::Text;
-    match project.charts.iter().filter(|c| c.kind != words).count() {
+    let charts = project.charts.iter();
+    let charts = charts.filter(|c| c.kind != words && c.image.is_none());
+    match charts.count() {
         0 => {}
         1 => count.push_str(" · 1 chart"),
         n => count.push_str(&format!(" · {n} charts")),
@@ -418,6 +420,10 @@ fn project_header(s: &Canvas, t: &Theme, i: usize, expanded: bool) -> El {
     let shapes = project.charts.iter().filter(|c| c.shape.is_some()).count();
     if shapes > 0 {
         count.push_str(&format!(" · {}", super::count(shapes, "shape")));
+    }
+    let images = project.images().count();
+    if images > 0 {
+        count.push_str(&format!(" · {}", super::count(images, "image")));
     }
     let item = row()
         .key(format!("project-{i}"))
@@ -576,6 +582,8 @@ fn chart_row(s: &Canvas, t: &Theme, i: usize, j: usize) -> El {
         &super::shapes::ICON
     } else if chart.kind == ChartKind::Text {
         &view::WORDS
+    } else if chart.image.is_some() {
+        &super::images::ICON
     } else {
         &icons::CHART
     };

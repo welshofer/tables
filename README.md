@@ -104,7 +104,7 @@ In narrow windows, use **More → Alignment** to align cells. The wider toolbar 
 
 **Zoom.** Use Command-Plus and Command-Minus to scale the workspace from 80% to 120%. Command-0 or a click on the zoom percentage restores actual size.
 
-On macOS, the sidebar uses native vibrancy and the selection footer uses Liquid Glass. In short windows, totals float on a solid background to leave space for the grid. **Reduce Transparency** or **Increase Contrast** switches both surfaces to solid backgrounds. Increase Contrast also strengthens grid lines and labels without changing your cell colors.
+On macOS, the sidebar uses native vibrancy. Everything else has a solid background, also the totals that float above the grid in short windows. **Reduce Transparency** or **Increase Contrast** makes the sidebar solid, too. Increase Contrast also strengthens grid lines and labels without changing your cell colors.
 
 ## Google Sheets in Classic
 

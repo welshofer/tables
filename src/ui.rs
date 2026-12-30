@@ -114,7 +114,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(backing)
+        .fill(t.bg)
         .child(toolbar(app, &t, lights, width).fill(t.bg))
         .children(app.save_failed.then(|| {
             let message = "Changes aren’t saved. Keep Tables open and check storage.";
@@ -153,7 +153,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let mut overlay = None;
     if let Some(totals) = summary(app, &t, dock) {
         if dock {
-            main = main.child(material(totals, rune::SystemMaterial::Glass, effects));
+            main = main.child(totals);
         } else {
             overlay = Some(totals);
         }

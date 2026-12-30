@@ -90,7 +90,7 @@ pub(in crate::canvas) fn read_with(
     let mut d: Document = serde_json::from_slice(bytes).map_err(|_| BAD)?;
     d.canvas.google = None;
     for t in &mut d.canvas.tables {
-        t.sheet_id = None;
+        (t.sheet_id, t.places) = (None, Default::default());
     }
     let mut workspace = Workspace {
         version: d.version,

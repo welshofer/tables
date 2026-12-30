@@ -15,6 +15,7 @@ use ureq::{
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "Google returned incomplete information. Please try again.";
 pub(super) const SIGN_IN: &str = "Google access expired or was denied. Please sign in again.";
+pub(super) const REFUSED: &str = "Google didn’t accept these changes, so nothing was sent.";
 const LIST_FIELDS: &str =
     "nextPageToken,incompleteSearch,files(id,name,mimeType,trashed,capabilities(canEdit))";
 const PAGE_SIZE: usize = 100;
@@ -23,7 +24,7 @@ const GRID_FIELDS: &str = concat!(
     "spreadsheetId,properties(title),sheets(",
     "properties(sheetId,title,sheetType,gridProperties(",
     "rowCount,columnCount,frozenRowCount,frozenColumnCount)),",
-    "conditionalFormats(ranges,booleanRule),",
+    "conditionalFormats(ranges,booleanRule),merges,",
     "data(startRow,startColumn,rowMetadata(hiddenByUser),columnMetadata(pixelSize,hiddenByUser),rowData(values(",
     "note,userEnteredValue,effectiveValue,formattedValue,pivotTable,dataValidation(condition,inputMessage,strict,showCustomUi),",
     "userEnteredFormat(numberFormat,textFormat(bold,italic,underline,strikethrough,fontSize,foregroundColorStyle,foregroundColor),",
@@ -193,7 +194,7 @@ pub(super) fn write(access_token: &str, file_id: &str, body: &Value) -> Result<(
 fn written(status: Option<u16>) -> Result<()> {
     match status {
         Some(200) => Ok(()),
-        Some(400) => Err("Google didn’t accept these changes, so nothing was sent."),
+        Some(400) => Err(REFUSED),
         Some(401) => Err(SIGN_IN),
         Some(403) => Err("This Google account can’t edit the spreadsheet, so nothing was sent."),
         Some(404) => Err("This spreadsheet is unavailable, so nothing was sent."),

@@ -6,8 +6,9 @@ use super::grid::Notes;
 use super::import::Import;
 use super::looks::{self, Look};
 use super::merge::{self, Content, MISSING, ONLY_HERE, alike, cells, control, meaning, number};
-use super::{Snapshot, Tab, adding, formula, names};
-use crate::canvas::{controls, count};
+use super::order::{self, Turned};
+use super::{Snapshot, Tab, adding, api, formula, names};
+use crate::canvas::{controls, count, places::Places};
 use crate::engine::{Format, Pos, Value as CellValue};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -30,6 +31,8 @@ pub(super) struct Change {
     pub(super) to: Content,
     /// Its note there and here, if they aren't the same.
     pub(super) note: Option<[Option<String>; 2]>,
+    /// It is the same as before, but goes there again, as Google may change it by itself.
+    pub(super) again: bool,
 }
 
 pub(super) struct Outgoing {
@@ -40,9 +43,22 @@ pub(super) struct Outgoing {
     pub(super) deleted: HashSet<Uuid>,
     /// A table that gets a tab of its own, and that all changes are about.
     pub(super) new: Option<Tab>,
+    /// The tabs whose rows or columns change places first. All changes are about the places they
+    /// have then.
+    pub(super) turns: Vec<Turned>,
 }
 
 impl Outgoing {
+    pub(super) fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.turns.is_empty()
+    }
+
+    /// The order each tab has afterwards.
+    pub(super) fn turning(&self) -> Vec<(i32, Places)> {
+        let turns = self.turns.iter();
+        turns.map(|t| (t.tab, t.places.clone())).collect()
+    }
+
     /// The same number for the same edits.
     pub(super) fn key(&self) -> u64 {
         let mut hash = std::hash::DefaultHasher::new();
@@ -51,6 +67,9 @@ impl Outgoing {
                 tab, at, to, note, ..
             } = change;
             format!("{tab} {at:?} {to:?} {note:?}").hash(&mut hash);
+        }
+        for turned in &self.turns {
+            format!("{} {:?}", turned.tab, turned.orders).hash(&mut hash);
         }
         hash.finish()
     }
@@ -68,7 +87,7 @@ impl Change {
     }
 
     fn value(&self) -> bool {
-        meaning(&self.from) != meaning(&self.to)
+        self.again || meaning(&self.from) != meaning(&self.to)
     }
 
     // Google can't leave the number of decimals open, as this app does for 1E-8. An empty cell
@@ -126,6 +145,8 @@ pub(super) enum Sent {
         sent: usize,
         calculated: usize,
         differ: usize,
+        /// How many tabs have their rows and columns in another order now.
+        turned: usize,
     },
 }
 
@@ -135,11 +156,18 @@ impl Sent {
             sent,
             calculated,
             differ,
+            turned,
         } = self
         else {
             return STALE.into();
         };
-        let mut said = format!("Sent {} to Google Sheets.", count(sent + differ, "cell"));
+        let cells = count(sent + differ, "cell");
+        let mut said = match (turned, sent + differ) {
+            (0, _) => format!("Sent {cells} to Google Sheets."),
+            (1, 0) => "Google Sheets has the new order now.".into(),
+            (_, 0) => format!("Google Sheets has the new order of {turned} tables now."),
+            _ => format!("Sent the new order and {cells} to Google Sheets."),
+        };
         if calculated > 0 {
             let cells = count(calculated, "cell");
             said += &format!(" Skipped {cells} that Google calculates.");
@@ -173,12 +201,13 @@ impl Import {
     }
 
     // The same tabs under the same names, holding what the canvas last saw. A cell Google works
-    // out by itself can change at any time.
+    // out by itself can change at any time. Both are in the order they have here.
     fn holds(&self, out: &Outgoing) -> bool {
+        let seen = order::here(&out.seen.tables, &out.turns);
         let (none, blank) = (Vec::new(), Content::default());
         let same = |(now, notes): (&Tab, &Notes)| {
             let find = |t: &&Tab| t.sheet_id == now.sheet_id && t.name == now.name;
-            let Some(then) = out.seen.tables.iter().find(find) else {
+            let Some(then) = seen.iter().find(find) else {
                 return false;
             };
             // A color that is another one there can still be the same here.
@@ -211,9 +240,14 @@ pub(super) fn send(
     write: impl FnOnce(&Value) -> Result<()>,
 ) -> Result<(Import, Sent)> {
     let mut now = read()?;
+    let (moves, was) = (order::requests(&out.turns, &now), now.turn(&out.turns));
     if !now.holds(out) {
+        if let Some(was) = was {
+            (now.tabs, now.notes) = was;
+        }
         return Ok((now, Sent::Stale));
     }
+    let moves = moves?;
     if let Some(new) = &out.new {
         adding::with(&mut now, new)?;
     }
@@ -222,7 +256,7 @@ pub(super) fn send(
     let sent = out.changes.iter().filter_map(|c| {
         let mut c = c.clone();
         if c.content() && now.calculates(&c) {
-            calculated += 1;
+            calculated += usize::from(!c.again);
             c.note.as_ref()?;
             c.to.clone_from(&c.from);
         }
@@ -230,20 +264,25 @@ pub(super) fn send(
     });
     let sent: Vec<_> = sent.collect();
     let sent: Vec<_> = sent.iter().collect();
-    if sent.is_empty() && out.new.is_none() {
-        let (sent, differ) = (0, 0);
+    if sent.is_empty() && out.new.is_none() && moves.is_empty() {
+        let (sent, differ, turned) = (0, 0, 0);
         let done = Sent::Done {
             sent,
             calculated,
             differ,
+            turned,
         };
         return Ok((now, done));
     }
     let mut all = out.new.as_ref().map_or_else(Vec::new, adding::requests);
-    all.extend(requests(&sent, &now)?);
-    write(&json!({ "requests": all }))?;
+    all.extend(requests(&sent, &now, &out.turns, moves)?);
+    write(&json!({ "requests": all })).map_err(|error| match error {
+        api::REFUSED if !out.turns.is_empty() => order::HELD,
+        error => error,
+    })?;
     // From here on Google has the changes, whatever happens next.
-    let after = read().map_err(|_| UNSURE)?;
+    let mut after = read().map_err(|_| UNSURE)?;
+    after.turned = out.turning();
     let tab = |t: &Tab| (t.sheet_id, cells(t, &Vec::new()));
     let tabs: HashMap<_, _> = after.tabs.iter().map(tab).collect();
     let blank = Content::default();
@@ -257,17 +296,24 @@ pub(super) fn send(
             && c.noted(after.tabs.iter().find(|t| t.sheet_id == Some(c.tab)), true)
     };
     // Google has the formula, but its value came back because it isn't the one here.
-    let (differ, sent): (Vec<_>, Vec<_>) = sent.iter().partition(|c| after.differs(c));
+    let edits = sent.iter().filter(|c| !c.again);
+    let (differ, sent): (Vec<_>, Vec<_>) = edits.partition(|c| after.differs(c));
     let (differ, sent) = (differ.len(), sent.iter().filter(arrived).count());
     let done = Sent::Done {
         sent,
         calculated,
         differ,
+        turned: out.turns.len(),
     };
     Ok((after, done))
 }
 
-pub(super) fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> {
+pub(super) fn requests(
+    changes: &[&Change],
+    now: &Import,
+    turns: &[Turned],
+    moves: Vec<Value>,
+) -> Result<Vec<Value>> {
     const GONE: &str = "A formula reads a table that isn’t in Google Sheets, so nothing was sent.";
     // Google's grid can end before a cell added here, or before one that a formula reads.
     let mut sizes = HashMap::<_, (u32, u32)>::new();
@@ -290,6 +336,11 @@ pub(super) fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> 
             reach(tab, formula::extent(&r.reference));
         }
     }
+    for turned in turns {
+        let (cols, rows) = order::sizes(turned);
+        let size = sizes.entry(Some(turned.tab)).or_default();
+        *size = (size.0.max(cols), size.1.max(rows));
+    }
     let mut out = Vec::new();
     for (tab, notes) in now.tabs.iter().zip(&now.notes) {
         let (cols, rows) = sizes.get(&tab.sheet_id).copied().unwrap_or_default();
@@ -303,6 +354,8 @@ pub(super) fn requests(changes: &[&Change], now: &Import) -> Result<Vec<Value>> 
         grow("COLUMNS", cols, notes.grid.0);
         grow("ROWS", rows, notes.grid.1);
     }
+    // First everything goes to its place. What is written after that is about those places.
+    out.extend(moves);
     // Cells that only get the same look go together, as when someone colors a whole table.
     let mut looks = BTreeMap::<_, BTreeSet<(u32, u32)>>::new();
     for change in changes {

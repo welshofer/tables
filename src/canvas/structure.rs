@@ -6,6 +6,9 @@ use crate::engine::{Cell, Pos, Rect, Splice, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
+const LINKED: &str =
+    "A table from Google Sheets can’t be sorted here yet. Sort it there, then update this canvas.";
+
 impl Canvas {
     pub(super) fn structure(&mut self, id: &str) {
         self.notice = self.project_mut().change_structure(id).err();
@@ -576,10 +579,10 @@ impl Project {
     /// Puts the visible rows of a region in order by its columns, the first one first.
     fn reorder(&mut self, region: Rect, by: &[(u32, bool)]) -> Result<(), &'static str> {
         let i = self.active.0;
-        if self.google.is_some() {
-            return Err(super::moving::LINKED);
-        }
         let table = &self.tables[i];
+        if self.google.is_some() && table.sheet_id.is_some() {
+            return Err(LINKED);
+        }
         table.can_sort(region)?;
         // Sort on the calculated values before moving any cells.
         let visible: Vec<_> = table.sortable(region).collect();

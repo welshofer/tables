@@ -77,6 +77,7 @@ mod painter;
 mod panel_controls;
 mod persistence;
 mod pivot;
+mod places;
 #[cfg(target_os = "macos")]
 mod printing;
 mod references;
@@ -173,6 +174,8 @@ struct Table {
     hidden_cols: BTreeSet<u32>,
     /// Cells that are one.
     merges: merges::Merges,
+    /// Where Google has its rows and columns.
+    places: places::Places,
     /// Those that just came apart and why, until someone hears about it.
     apart: Vec<(Rect, &'static str)>,
     /// Rows that wrapped text makes higher, worked out again with every change.
@@ -230,6 +233,7 @@ impl Table {
             hidden_rows: BTreeSet::new(),
             hidden_cols: BTreeSet::new(),
             merges: Default::default(),
+            places: Default::default(),
             apart: vec![],
             fitted: BTreeMap::new(),
             pivot: None,
@@ -285,6 +289,7 @@ impl Table {
             hidden_rows,
             hidden_cols,
             merges,
+            places,
             apart: _,
             fitted: _,
             pivot,
@@ -313,6 +318,7 @@ impl Table {
             && *heights == other.heights
             && (hidden_rows, hidden_cols) == (&other.hidden_rows, &other.hidden_cols)
             && *merges == other.merges
+            && *places == other.places
             && *pivot == other.pivot
     }
 }
@@ -349,6 +355,7 @@ impl Clone for Table {
             hidden_rows: self.hidden_rows.clone(),
             hidden_cols: self.hidden_cols.clone(),
             merges: self.merges.clone(),
+            places: self.places.clone(),
             apart: vec![],
             fitted: self.fitted.clone(),
             pivot: self.pivot.clone(),

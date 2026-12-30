@@ -1,6 +1,8 @@
-//! What isn't the same here and in Google, cell by cell. Take Google's version, or send this one.
+//! What isn't the same here and in Google, cell by cell, and which rows and columns changed places.
+//! Take Google's version, or send this one.
 
 use super::merge::{Content, Names, Renames, alike, cells, note, noted, renamed};
+use super::order;
 use super::send::{Change, Outgoing};
 use super::{Snapshot, Tab, import::Import, panel::button};
 use crate::canvas::{Canvas, Project, count};
@@ -17,10 +19,13 @@ const HEIGHT: f32 = 34.0;
 
 pub(super) struct Difference {
     table: Uuid,
+    /// It is about the order of columns, or of rows, and not about a cell. This is the first one
+    /// that has another place.
+    pub(super) order: Option<bool>,
     pub(super) at: Pos,
     /// Google's version, in this canvas's names.
     google: Cell,
-    clash: bool,
+    pub(super) clash: bool,
     /// Google works this cell out with something this app can't, so it can change by itself.
     pub(super) calculated: bool,
     /// What sending this version would change in Google, if it can be sent.
@@ -28,14 +33,16 @@ pub(super) struct Difference {
 }
 
 impl Project {
-    /// Compares this canvas with the copy both sides last agreed on. Clashes come first.
+    /// Compares this canvas with the copy both sides last agreed on. Clashes come first, but after
+    /// the order of rows and columns, as each cell is where it is here.
     pub(super) fn google_differences(&self, clashes: &[(Uuid, Pos)]) -> Vec<Difference> {
         let link = self.google.as_ref();
         let Some(base) = link.and_then(|link| link.baseline.as_ref()) else {
             return vec![];
         };
         let clashes: HashSet<_> = clashes.iter().copied().collect();
-        let known = &base.snapshot.tables;
+        let turns = self.google_turns();
+        let known = &order::here(&base.snapshot.tables, &turns);
         let called = Names::new(&self.tables, known, known);
         let here = Snapshot::capture(self);
         let blank = Content::default();
@@ -45,6 +52,19 @@ impl Project {
             let (Some(ours), Some(theirs)) = (find(&here.tables), find(known)) else {
                 continue;
             };
+            let turned = turns.iter().find(|turned| turned.table == t.id);
+            let moved = |cols: bool| turned.and_then(|t| t.reach(cols)).map(|(n, _)| (cols, n));
+            for (cols, n) in [true, false].into_iter().filter_map(moved) {
+                out.push(Difference {
+                    table: t.id,
+                    order: Some(cols),
+                    at: if cols { Pos::new(n, 0) } else { Pos::new(0, n) },
+                    google: Cell::default(),
+                    clash: false,
+                    calculated: false,
+                    change: None,
+                });
+            }
             let sides = [&here.tables[ours], &known[theirs]];
             let ours = cells(sides[0], &called.here);
             let (cols, rows) = (sides[1].cols, sides[1].rows);
@@ -70,9 +90,11 @@ impl Project {
                     from,
                     to,
                     note,
+                    again: false,
                 });
                 out.push(Difference {
                     table: t.id,
+                    order: None,
                     at,
                     google: Cell {
                         input,
@@ -94,7 +116,7 @@ impl Project {
                 });
             }
         }
-        out.sort_by_key(|d| !d.clash);
+        out.sort_by_key(|d| (d.order.is_none(), !d.clash));
         out
     }
 
@@ -102,11 +124,15 @@ impl Project {
         let seen = &self.google.as_ref()?.baseline.as_ref()?.snapshot;
         let gone = |tab: &&Tab| !self.tables.iter().any(|t| t.id == tab.id);
         let changes = self.google_differences(&[]).into_iter();
+        let mut changes: Vec<_> = changes.filter_map(|d| d.change).collect();
+        let turns = self.google_turns();
+        changes.extend(self.google_again(&turns, &changes));
         Some(Outgoing {
-            changes: changes.filter_map(|d| d.change).collect(),
+            changes,
             deleted: seen.tables.iter().filter(gone).map(|t| t.id).collect(),
             seen: seen.clone(),
             new: None,
+            turns,
         })
     }
 }
@@ -123,23 +149,68 @@ impl Canvas {
 
     // Only a download knows which cells Google calculates.
     pub(super) fn google_mark_calculated(&mut self, import: &Import) {
+        let turns = self.project().google_turns();
+        let notes = order::notes_here(&import.notes, &import.tabs, &turns);
         let tables = &self.projects[self.current].tables;
         for d in self.google.review.iter_mut().flatten() {
             let table = tables.iter().find(|t| t.id == d.table);
             let tab = table.and_then(|t| t.sheet_id);
             let i = import.tabs.iter().position(|t| t.sheet_id == tab);
-            let cells = i.map(|i| &import.notes[i].calculated);
+            let cells = i.map(|i| &notes[i].calculated);
             // The look of such a cell can be sent.
             let looks = d.change.as_ref().is_some_and(|change| !change.content());
-            d.calculated =
-                !looks && cells.is_some_and(|cells| cells.contains(&(d.at.col, d.at.row)));
+            d.calculated = !looks
+                && d.order.is_none()
+                && cells.is_some_and(|cells| cells.contains(&(d.at.col, d.at.row)));
         }
     }
 
-    pub(super) fn google_take(&mut self, which: Range<usize>, tx: &mut Tx) {
-        let Some(review) = &mut self.google.review else {
+    /// Puts rows or columns back where they are in Google. The cells in the list go along.
+    fn google_take_order(&mut self, table: Uuid, cols: bool) {
+        let p = self.project_mut();
+        let turns = p.google_turns();
+        let Some(turned) = turns.iter().find(|turned| turned.table == table) else {
             return;
         };
+        let orders = turned.back.iter().filter(|order| order.cols == cols);
+        let orders: Vec<_> = orders.copied().collect();
+        let back = |(id, at): (Uuid, Pos)| match id == table {
+            true => (id, order::cell(&orders, at)),
+            false => (id, at),
+        };
+        p.google_put(table, &orders);
+        p.recalculate();
+        let review = self.google.review.take().unwrap_or_default();
+        let some = |which: fn(&Difference) -> bool| {
+            let cells = review.iter().filter(|d| d.order.is_none() && which(d));
+            cells.map(|d| back((d.table, d.at))).collect::<Vec<_>>()
+        };
+        let (clashes, calculated) = (some(|d| d.clash), some(|d| d.calculated));
+        let calculated: HashSet<_> = calculated.into_iter().collect();
+        let mut review = self.project().google_differences(&clashes);
+        for d in review.iter_mut().filter(|d| d.order.is_none()) {
+            d.calculated = calculated.contains(&(d.table, d.at));
+        }
+        self.google.review = Some(review);
+        self.history.reorder = true;
+    }
+
+    pub(super) fn google_take(&mut self, mut which: Range<usize>, tx: &mut Tx) {
+        let Some(review) = &self.google.review else {
+            return;
+        };
+        let all = which.len() == review.len();
+        let orders = review[which.clone()].iter();
+        let orders = orders.filter_map(|d| d.order.map(|cols| (d.table, cols)));
+        let orders: Vec<_> = orders.collect();
+        for (table, cols) in &orders {
+            self.google_take_order(*table, *cols);
+        }
+        let review = self.google.review.get_or_insert_default();
+        if !orders.is_empty() {
+            // The list is another one now.
+            which = 0..if all { review.len() } else { 0 };
+        }
         let taken: Vec<_> = review.drain(which).collect();
         let mut left = Vec::new();
         let p = self.project_mut();
@@ -162,8 +233,12 @@ impl Canvas {
             t.sheet.put(d.at, cell);
         }
         p.recalculate();
-        let count = count(total - left.len(), "cell");
-        let mut message = format!("Took Google’s version of {count}.");
+        let cells = count(total - left.len(), "cell");
+        let mut message = match (orders.len(), total) {
+            (0, _) => format!("Took Google’s version of {cells}."),
+            (_, 0) => "Took Google’s order.".into(),
+            _ => format!("Took Google’s order and its version of {cells}."),
+        };
         if !left.is_empty() {
             message += " This canvas has no room for the columns the others need.";
         }
@@ -180,7 +255,7 @@ impl Canvas {
         let Some(d) = self.google.review.as_ref().and_then(|list| list.get(i)) else {
             return;
         };
-        let (table, at) = (d.table, d.at);
+        let (table, at, order) = (d.table, d.at, d.order);
         self.google_close(tx);
         if let Some(i) = self.project().tables.iter().position(|t| t.id == table) {
             self.jump_table(i, tx);
@@ -194,6 +269,17 @@ impl Canvas {
                     p.tables[i].filter = None;
                 }
                 p.refresh_filters();
+            }
+            if let Some(cols) = order {
+                let t = &self.project().tables[i];
+                let last = Pos::new(t.cols - 1, t.rows - 1);
+                let last = match cols {
+                    true => Pos::new(at.col, last.row),
+                    false => Pos::new(last.col, at.row),
+                };
+                let p = self.project_mut();
+                p.far = Some(last);
+                p.keep_heading(true);
             }
             self.reveal_cell(i, at);
         }
@@ -224,16 +310,25 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
     let table = s.project().tables.iter().find(|t| t.id == d.table).unwrap();
     let mine = table.sheet.input(d.at);
     let shown = |input: &str| if input.is_empty() { "Empty" } else { input }.to_owned();
-    let place = format!("{} · {}", d.at, table.name);
+    let place = match d.order {
+        Some(true) => format!("Columns · {}", table.name),
+        Some(false) => format!("Rows · {}", table.name),
+        None => format!("{} · {}", d.at, table.name),
+    };
     let notes = [table.sheet.note(d.at), d.google.note.as_deref()];
     let written =
         |note: Option<&str>| note.map_or("No note".into(), |note| format!("Note: {note}"));
     let (here, google) = match mine == &*d.google.input {
+        _ if d.order.is_some() => ("New order".into(), "As before".into()),
         true if notes[0] != notes[1] => (written(notes[0]), written(notes[1])),
         true => (shown(mine), "Other formatting".into()),
         false => (shown(mine), shown(&d.google.input)),
     };
     let (tag, note) = match (d.calculated, d.clash) {
+        _ if d.order.is_some() => (
+            None,
+            " Sending moves them there too, with everything in them.",
+        ),
         (true, _) => (
             Some("Calculated"),
             " Google calculates this cell, so its value can change by itself.",
@@ -280,11 +375,15 @@ fn difference(s: &Canvas, t: &Theme, i: usize) -> El {
 
 pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
     let clashes = review.iter().filter(|d| d.clash).count();
+    let orders = review.iter().filter(|d| d.order.is_some()).count();
     let cells = |n| match n {
         1 => "1 cell is".into(),
         n => format!("{n} cells are"),
     };
-    let intro = match (review.len(), clashes) {
+    let intro = match (review.len() - orders, clashes) {
+        (0, _) if orders > 0 => {
+            "Some rows or columns have another place here since the last update.".into()
+        }
         (0, _) => "Every cell with a tab in Google Sheets matches the last update.".into(),
         (n, 0) => format!("{} different here since the last update.", cells(n)),
         (n, 1) => format!(
@@ -295,6 +394,10 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
             "{} different here. {m} changed in both places, and this canvas has your versions.",
             cells(n)
         ),
+    };
+    let intro = match orders > 0 && review.len() > orders {
+        true => format!("{intro} Some rows or columns have another place, too."),
+        false => intro,
     };
     let p = s.project();
     let known = p.google.as_ref().and_then(|link| link.baseline.as_ref());
@@ -370,9 +473,14 @@ pub(super) fn sheet(s: &Canvas, t: &Theme, review: &[Difference]) -> El {
     }
     let sendable = |d: &&Difference| d.change.is_some() && !d.calculated;
     let sendable = review.iter().filter(sendable).count();
-    if sendable > 0 {
-        let label = format!("Send {}", count(sendable, "Cell"));
-        let help = "Changes these cells in Google Sheets for everyone who uses the spreadsheet";
+    if sendable + orders > 0 {
+        let cells = count(sendable, "Cell");
+        let label = match (orders, sendable) {
+            (0, _) => format!("Send {cells}"),
+            (_, 0) => "Send New Order".into(),
+            _ => format!("Send New Order and {cells}"),
+        };
+        let help = "Changes this in Google Sheets for everyone who uses the spreadsheet";
         let send = button(t, "google-send", &label, false).help(help);
         actions = actions.child(send.on_press(Canvas::google_send));
     }

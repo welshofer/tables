@@ -184,6 +184,7 @@ impl Project {
             self.push_table(Table {
                 id,
                 sheet_id: None,
+                places: Default::default(),
                 name,
                 pivot,
                 ..t

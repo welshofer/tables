@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::{Project, Table};
 use crate::engine::parse::{self, Expr, Tok};
-use crate::engine::refs::{Rect, Reference, Splice};
+use crate::engine::refs::{Axis, Corner, MAX_COLS, MAX_ROWS, Rect, Reference, Splice};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Cell, Sheet};
 
@@ -39,9 +39,19 @@ pub(super) struct ReferenceSpan {
     pub(super) span: Range<usize>,
     cell_start: usize,
     pub(super) reference: Reference,
+    /// Only the first cell of it is written.
+    begun: bool,
 }
 
 impl ReferenceSpan {
+    /// How it is written when it is about these cells.
+    fn written(&self, cells: Reference) -> Reference {
+        Reference {
+            end: cells.end.filter(|_| !self.begun),
+            ..cells
+        }
+    }
+
     pub(super) fn source(&self, tables: &[Table], owner: usize) -> Option<usize> {
         match &self.name {
             Some(name) => tables.iter().position(|t| same(&t.name, name)),
@@ -154,9 +164,71 @@ pub(super) fn references(input: &str) -> Vec<ReferenceSpan> {
             span,
             cell_start: token.span.start,
             reference,
+            begun: false,
         });
     }
     out
+}
+
+/// The same, but where a formula only names the first cell of a range, it is about all of it, as
+/// SUMIF(A2:A9,1,B2) adds up B2:B9.
+pub(super) fn ranges(input: &str) -> Vec<ReferenceSpan> {
+    let mut refs = references(input);
+    let has = |name: &&str| {
+        let mut parts = input.as_bytes().windows(name.len());
+        parts.any(|part| part.eq_ignore_ascii_case(name.as_bytes()))
+    };
+    if refs.len() < 2 || !["SUMIF", "AVERAGEIF"].iter().any(has) {
+        return refs;
+    }
+    let Ok(expr) = parse::parse(&marked(input, &refs)) else {
+        return refs;
+    };
+    let mut begun = vec![];
+    calls(&expr, &mut |name, args| {
+        if let ("SUMIF" | "AVERAGEIF", [Expr::Ref(range), _, Expr::Ref(first)]) = (name, args) {
+            begun.push([range, first].map(|r| r.rect().min.row as usize));
+        }
+    });
+    for [range, first] in begun {
+        let size = refs[range].reference.rect();
+        let r = &mut refs[first];
+        if r.reference.end.is_none() && !size.is_single() {
+            let along = |a: Option<Axis>, count: u32, max: u32| {
+                a.map(|a| Axis {
+                    at: (a.at + count - 1).min(max - 1),
+                    ..a
+                })
+            };
+            let start = r.reference.start;
+            r.reference.end = Some(Corner {
+                col: along(start.col, size.cols(), MAX_COLS),
+                row: along(start.row, size.rows(), MAX_ROWS),
+            });
+            r.begun = true;
+        }
+    }
+    refs
+}
+
+/// Each function in a formula with what it is given.
+fn calls(expr: &Expr, found: &mut impl FnMut(&str, &[Expr])) {
+    match expr {
+        Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => calls(a, found),
+        Expr::Binary(_, a, b) => {
+            calls(a, found);
+            calls(b, found);
+        }
+        Expr::Call(name, args) => {
+            found(name, args);
+            args.iter().for_each(|arg| calls(arg, found));
+        }
+        Expr::Apply(a, args) => {
+            calls(a, found);
+            args.iter().for_each(|arg| calls(arg, found));
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn local_expression(input: &str, table: &str) -> Option<Expr> {
@@ -181,7 +253,7 @@ pub(super) fn reordered(
     area: Rect,
     rows: &BTreeMap<u32, u32>,
 ) -> Option<String> {
-    let refs = references(input);
+    let refs = ranges(input);
     let ordered = vec![true; refs.len()];
     let follow = |r: Reference| r.reordered(area, rows);
     follow_rows(
@@ -204,7 +276,7 @@ pub(super) fn regrouped(
     area: Rect,
     (rows, free): (&BTreeMap<u32, u32>, &BTreeSet<u32>),
 ) -> Option<String> {
-    let refs = references(input);
+    let refs = ranges(input);
     let ordered = ordered(input, &refs);
     let follow = |r: Reference| r.regrouped(area, rows, free);
     follow_rows(
@@ -233,28 +305,14 @@ fn ordered(input: &str, refs: &[ReferenceSpan]) -> Vec<bool> {
         "VAR",
         "SUBTOTAL",
     ];
-    fn visit(expr: &Expr, found: &mut impl FnMut(&Reference)) {
-        match expr {
-            Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => visit(a, found),
-            Expr::Binary(_, a, b) => {
-                visit(a, found);
-                visit(b, found);
-            }
-            Expr::Call(name, args) => {
-                for arg in args {
-                    match arg {
-                        Expr::Ref(r) if ANY_ORDER.contains(&name.as_str()) => found(r),
-                        arg => visit(arg, found),
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
     let mut ordered = vec![true; refs.len()];
     if let Ok(expr) = parse::parse(&marked(input, refs)) {
-        visit(&expr, &mut |r| {
-            ordered[r.rect().min.row as usize] = false;
+        calls(&expr, &mut |name, args| {
+            for arg in args.iter().filter(|_| ANY_ORDER.contains(&name)) {
+                if let Expr::Ref(r) = arg {
+                    ordered[r.rect().min.row as usize] = false;
+                }
+            }
         });
     }
     ordered
@@ -283,12 +341,12 @@ fn follow_rows(
         if r.name.as_ref().map_or(local, |name| same(name, table)) {
             let mut bounded = r.reference;
             if bounded.start.col.is_none() {
-                bounded.start.col = Some(crate::engine::refs::Axis { at: 0, abs: false });
+                bounded.start.col = Some(Axis { at: 0, abs: false });
             }
             if let Some(end) = &mut bounded.end
                 && end.col.is_none()
             {
-                end.col = Some(crate::engine::refs::Axis {
+                end.col = Some(Axis {
                     at: width - 1,
                     abs: false,
                 });
@@ -311,7 +369,8 @@ fn follow_rows(
                 end.col = old.col;
             }
             if next != r.reference {
-                out.replace_range(r.cell_start..r.span.end, &next.to_string());
+                let next = r.written(next).to_string();
+                out.replace_range(r.cell_start..r.span.end, &next);
             }
         } else if ordered && r.reference.rect().rows() > 1 {
             outside = true;
@@ -332,6 +391,18 @@ pub(super) fn rewrite(input: &str, change: impl Fn(&ReferenceSpan) -> Option<Ref
 
             None => out.replace_range(r.span, ErrorKind::Ref.text()),
             _ => {}
+        }
+    }
+    out
+}
+
+/// Follows cells that change places. A cell that only begins a range goes where that begins then.
+pub(super) fn followed(input: &str, change: impl Fn(&ReferenceSpan) -> Reference) -> String {
+    let mut out = input.to_owned();
+    for r in ranges(input).into_iter().rev() {
+        let next = r.written(change(&r));
+        if next != r.written(r.reference) {
+            out.replace_range(r.cell_start..r.span.end, &next.to_string());
         }
     }
     out
@@ -474,6 +545,7 @@ pub(super) fn rewrite_in(sheet: &mut Sheet, change: impl Fn(&str) -> String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Pos;
 
     #[test]
     fn cell_like_names_do_not_become_extra_references() {
@@ -530,6 +602,43 @@ mod tests {
         let expected = r#"=A1::C$1+'Bob''s :: Q2' :: $A3+SUM(D3:E5, $C:$D, 2:3)&"A1::C3""#;
         assert_eq!(shifted(input, 2, 1), expected);
         assert_eq!(shifted("='Net sales'::A1+$B$2", -1, 0), "=#REF!+$B$2");
+    }
+
+    #[test]
+    fn a_cell_that_only_begins_a_range_stays_its_first_wherever_the_rows_go() {
+        let rows = BTreeMap::from([(1, 3), (2, 1), (3, 2)]);
+        let sorted = |input: &str, local, width: u32| {
+            let area = Rect::new(Pos::new(0, 1), Pos::new(width - 1, 3));
+            reordered(input, "Plan", local, 4, area, &rows)
+        };
+        for (input, local, after) in [
+            ("=SUMIF(A2:A4,1,B2)+B2", true, "=SUMIF(A2:A4,1,B2)+B4"),
+            (
+                "=SUM(1,sumif(A2:A4,C2,$B$2))",
+                true,
+                "=SUM(1,sumif(A2:A4,C4,$B$2))",
+            ),
+            (
+                "=AVERAGEIF(Plan::A2:A4,1,Plan::B2)",
+                false,
+                "=AVERAGEIF(Plan::A2:A4,1,Plan::B2)",
+            ),
+            (
+                "=SUMIF(Plan::A:A,1,Plan::B1)",
+                false,
+                "=SUMIF(Plan::A:A,1,Plan::B1)",
+            ),
+            // This one is about a single cell.
+            ("=SUMIF(A2,1,B2)", true, "=SUMIF(A4,1,B4)"),
+        ] {
+            assert_eq!(sorted(input, local, 4).as_deref(), Some(after));
+        }
+        // What belongs together would come apart.
+        assert_eq!(sorted("=SUMIF(A2:A4,1,B2)", true, 1), None);
+        // It moves on with a range that does.
+        let down = |r: &ReferenceSpan| r.reference.shifted(0, 2).unwrap();
+        let moved = followed("=SUMIF(A2:A4,1,Costs::B2)", down);
+        assert_eq!(moved, "=SUMIF(A4:A6,1,Costs::B4)");
     }
 
     #[test]

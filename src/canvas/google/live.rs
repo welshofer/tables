@@ -241,7 +241,7 @@ impl Canvas {
             self.google.rounds.running = false;
             return Step::Stop;
         }
-        let none = |out: Option<Outgoing>| out.is_none_or(|out| out.changes.is_empty());
+        let none = |out: Option<Outgoing>| out.is_none_or(|out| out.is_empty());
         if live == Auto::Paused && !self.in_use() && none(self.project().google_outgoing()) {
             // Whoever compared the two sides left nothing that would replace Google's version.
             if let Some(link) = &mut self.project_mut().google {
@@ -258,10 +258,9 @@ impl Canvas {
             return Step::Wait;
         };
         // What Google wouldn't take the last time isn't tried again until something changes.
-        let edits = |out: &Outgoing| {
-            !out.changes.is_empty() && Some((p.id, out.key())) != self.google.rounds.left
-        };
-        Step::Go(Request {
+        let edits =
+            |out: &Outgoing| !out.is_empty() && Some((p.id, out.key())) != self.google.rounds.left;
+        let request = Request {
             project: p.id,
             account_id: link.account_id.clone(),
             id: link.spreadsheet_id.clone(),
@@ -270,7 +269,9 @@ impl Canvas {
                 .then(|| p.google_outgoing())
                 .flatten()
                 .filter(edits),
-        })
+        };
+        self.google_turning(request.outgoing.as_ref());
+        Step::Go(request)
     }
 
     pub(super) fn live_news(
@@ -306,6 +307,7 @@ impl Canvas {
                     same.any(|t| (&t.to, &t.note) == (&c.to, &c.note))
                 };
                 let left = self.projects[i].google_outgoing();
+                let left = left.filter(|out| out.turns.is_empty());
                 let left = left.filter(|out| out.changes.iter().all(known));
                 self.google.rounds.left = left.map(|out| (project, out.key()));
                 merged

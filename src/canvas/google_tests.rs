@@ -83,6 +83,7 @@ pub(super) fn linked(p: &mut Project) -> Link {
         }),
         live: Auto::Off,
         undone: 0,
+        turning: vec![],
     };
     p.google = Some(link.clone());
     link
@@ -127,6 +128,24 @@ fn library_recovery_stops_automatic_sending_and_refuses_unreadable_google_mappin
         assert!(Canvas::open(file.path()).is_err());
         assert_eq!(fs::read_to_string(file.path()).unwrap(), bytes);
     }
+}
+
+#[test]
+fn an_order_that_google_does_not_have_yet_survives_closing_the_app() {
+    let file = Workspace::new();
+    let mut w = file.open();
+    let link = linked(w.rt.state.project_mut());
+    w.rt.update(|s, _| s.moves(0, false, [2, 2], 1));
+    let moved = w.rt.state.project().tables[0].clone();
+    assert!(link.has_local_changes(w.rt.state.project()));
+    w.rt.frame(1.0);
+    drop(w);
+    let mut w = file.open();
+    assert!(w.rt.state.project().tables[0].same(&moved));
+    // Back in its place, nothing is left to send.
+    w.rt.update(|s, _| s.moves(0, false, [2, 2], 1));
+    let p = w.rt.state.project();
+    assert!(!p.google.as_ref().unwrap().has_local_changes(p));
 }
 
 #[test]

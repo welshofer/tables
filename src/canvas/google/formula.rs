@@ -454,6 +454,7 @@ mod tests {
             rules: vec![],
             notes: vec![],
             finer: Default::default(),
+            places: Default::default(),
         });
         let input = translate(
             "=SUM(Data!C:C,Data!A4,5:7,D1)",

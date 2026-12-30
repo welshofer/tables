@@ -737,21 +737,6 @@ impl Canvas {
         if !redo && self.stop_images(tx) {
             return;
         }
-        let pending = if redo {
-            self.history.redo.last()
-        } else {
-            self.history.undo.back()
-        };
-        if pending.is_some_and(|s| {
-            s.reorder
-                && self
-                    .projects
-                    .iter()
-                    .any(|p| p.id == s.at && p.google.is_some())
-        }) {
-            self.refuse(super::moving::LINKED, tx);
-            return;
-        }
         let step = if redo {
             self.history.redo.pop()
         } else {

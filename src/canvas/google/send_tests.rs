@@ -1,10 +1,13 @@
 use super::*;
 use crate::canvas::google::{Auto, Link, Tab, live, live::Step};
-use crate::canvas::names;
+use crate::canvas::{moving::Order, names};
 use crate::engine::HAlign;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+#[path = "order_tests.rs"]
+mod order_tests;
 
 #[test]
 fn cell_borders_stay_local_through_other_google_format_changes() {
@@ -203,11 +206,123 @@ impl Google {
         }
     }
 
+    /// Rows or columns go somewhere else with all that is in them. Formulas follow their cells,
+    /// also those at the two ends of a range, so that it can cover others than before.
+    fn moves(&mut self, id: i64, order: &Order) -> Result<()> {
+        const NO: &str = "Google didn’t accept these changes, so nothing was sent.";
+        let sheet = self.sheet(id);
+        let title = sheet["properties"]["title"].as_str().unwrap().to_owned();
+        let key = if order.cols {
+            "columnCount"
+        } else {
+            "rowCount"
+        };
+        let size = sheet["properties"]["gridProperties"][key].as_u64();
+        if size.is_some_and(|size| order.reach().1 as u64 >= size) {
+            return Err(NO);
+        }
+        for area in sheet["merges"].as_array_mut().into_iter().flatten() {
+            let edge = |key: &str| area[key].as_u64().unwrap() as u32;
+            let cells = Rect::new(
+                Pos::new(edge("startColumnIndex"), edge("startRowIndex")),
+                Pos::new(edge("endColumnIndex") - 1, edge("endRowIndex") - 1),
+            );
+            let to = order.whole(cells).ok_or(NO)?;
+            *area = json!({
+                "startColumnIndex": to.min.col, "endColumnIndex": to.max.col + 1,
+                "startRowIndex": to.min.row, "endRowIndex": to.max.row + 1
+            });
+        }
+        let turn = |list: &mut Vec<Value>, blank: Value| {
+            let (first, last) = order.reach();
+            list.resize(list.len().max(last as usize + 1), blank);
+            let old = list.clone();
+            for at in first..=last {
+                list[order.axis(at) as usize].clone_from(&old[at as usize]);
+            }
+        };
+        let rows = sheet["data"][0]["rowData"].as_array_mut().unwrap();
+        if order.cols {
+            for row in rows.iter_mut() {
+                turn(row["values"].as_array_mut().unwrap(), json!({}));
+            }
+            if let Some(columns) = sheet["data"][0]["columnMetadata"].as_array_mut() {
+                turn(columns, json!({"pixelSize": 100}));
+            }
+        } else {
+            turn(rows, json!({"values": []}));
+        }
+        for sheet in &mut self.sheets {
+            let own = sheet["properties"]["sheetId"] == id;
+            let rows = sheet["data"][0]["rowData"].as_array_mut().unwrap();
+            let cells = rows
+                .iter_mut()
+                .flat_map(|row| row["values"].as_array_mut().unwrap());
+            for cell in cells {
+                let Some(formula) = cell["userEnteredValue"]["formulaValue"].as_str() else {
+                    continue;
+                };
+                let follow = names::rewrite(&formula.replace('!', "::"), |r| {
+                    let mut to = r.reference;
+                    if r.name
+                        .as_deref()
+                        .map_or(own, |name| names::same(name, &title))
+                    {
+                        let mut ends: Vec<_> = std::iter::once(&mut to.start)
+                            .chain(&mut to.end)
+                            .filter_map(|c| {
+                                if order.cols {
+                                    c.col.as_mut()
+                                } else {
+                                    c.row.as_mut()
+                                }
+                            })
+                            .collect();
+                        ends.iter_mut().for_each(|end| end.at = order.axis(end.at));
+                        if let [a, b] = &mut ends[..]
+                            && a.at > b.at
+                        {
+                            std::mem::swap(&mut a.at, &mut b.at);
+                        }
+                    }
+                    Some(to)
+                });
+                let follow = follow.replace("::", "!");
+                cell["userEnteredValue"] = json!({ "formulaValue": follow });
+            }
+        }
+        Ok(())
+    }
+
+    /// All of it, or nothing.
     fn write(&mut self, body: &Value) -> Result<()> {
+        let before = self.sheets.clone();
+        let done = self.apply(body);
+        if done.is_err() {
+            self.sheets = before;
+        }
+        done
+    }
+
+    fn apply(&mut self, body: &Value) -> Result<()> {
         self.version += 1;
         self.writes += 1;
         let shows = self.shows;
         for request in body["requests"].as_array().unwrap() {
+            if let Some(request) = request.get("moveDimension") {
+                let source = &request["source"];
+                let number = |v: &Value| v.as_u64().unwrap() as u32;
+                let (first, end) = (number(&source["startIndex"]), number(&source["endIndex"]));
+                let to = number(&request["destinationIndex"]);
+                assert!(!(first..=end).contains(&to), "{request}");
+                let order = Order {
+                    cols: source["dimension"] == "COLUMNS",
+                    block: [first, end - 1],
+                    to: if to > first { to + first - end } else { to },
+                };
+                self.moves(source["sheetId"].as_i64().unwrap(), &order)?;
+                continue;
+            }
             if let Some(more) = request.get("appendDimension") {
                 let rows = more["dimension"] == "ROWS";
                 let key = if rows { "rowCount" } else { "columnCount" };
@@ -308,29 +423,28 @@ impl Canvas {
 const STALE: Result<Sent> = Ok(Sent::Stale);
 
 #[test]
-fn move_commands_and_sort_refuse_to_send_half_a_google_calculated_row() {
+fn a_sort_never_sends_half_of_a_row_that_google_calculates() {
     let mut sheet = sales("12", "30");
     let cell = &mut sheet["data"][0]["rowData"][1]["values"][0];
     cell["userEnteredValue"] = json!({"formulaValue": "=GOOGLEFINANCE()"});
     cell["effectiveValue"] = json!({"numberValue": 150});
     let (mut s, google) = Canvas::linked(&[sheet]);
     let before = s.project().tables[0].clone();
-    for cmd in ["move-rows-up", "sort-down:1"] {
-        let p = s.project_mut();
-        (p.active, p.far) = ((0, Pos::new(0, 2)), Some(Pos::new(1, 2)));
-        s.command(cmd, &mut Tx::default());
-        assert!(s.notice.unwrap().contains("Google Sheets"));
-        assert!(s.project().tables[0].same(&before));
-    }
+    let p = s.project_mut();
+    (p.active, p.far) = ((0, Pos::new(0, 2)), Some(Pos::new(1, 2)));
+    s.command("sort-down:1", &mut Tx::default());
+    assert!(s.notice.unwrap().contains("Google Sheets"));
+    assert!(s.project().tables[0].same(&before));
     assert_eq!(google.writes, 0);
 }
 
 const fn done(sent: usize, calculated: usize) -> Result<Sent> {
-    let differ = 0;
+    let (differ, turned) = (0, 0);
     Ok(Sent::Done {
         sent,
         calculated,
         differ,
+        turned,
     })
 }
 
@@ -440,6 +554,7 @@ fn a_formula_google_calculates_differently_is_reported_and_listed() {
         sent: 0,
         calculated: 0,
         differ: 1,
+        turned: 0,
     };
     assert_eq!(s.sends(&mut google), Ok(differ));
     let said = "Sent 1 cell to Google Sheets. Google shows another result for 1 formula.";
@@ -1303,7 +1418,7 @@ fn how_cells_look_goes_to_google_part_by_part() {
     let import = book(google.version, &google.sheets);
     let all: Vec<_> = out.changes.iter().collect();
     // One for the value, one for each of the areas that look the same.
-    let requests = send::requests(&all, &import).unwrap();
+    let requests = send::requests(&all, &import, &[], vec![]).unwrap();
     assert_eq!(requests.len(), 4, "{requests:#?}");
     assert_eq!(s.sends(&mut google), done(6, 0));
     assert_eq!(s.listed(), 0);

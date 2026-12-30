@@ -56,10 +56,14 @@ impl Project {
             from: Content::default(),
             to,
             note: written(at).map(|note| [None, Some(note)]),
+            again: false,
         });
+        // The others keep the order they have there until their own edits are sent.
+        let turns = std::mem::take(&mut out.turns);
+        let turned = |tab: &Tab| turns.iter().any(|turned| turned.is_about(tab));
         // A formula that reads cells another tab may not have yet waits until later, as making
         // room for them would change that tab. Only up to its last cell in use it surely has them,
-        // and only if it is still followed here.
+        // and only if it is still followed here. Where it has another order, they are elsewhere.
         let within = |change: &Change| {
             let formula = meaning(&change.to).0;
             let reads = names::references(&change.to.0).into_iter();
@@ -72,7 +76,8 @@ impl Project {
                     let has = |used: fn(&(u32, u32, String, Style)) -> u32, needed| {
                         tab.cells.iter().any(|cell| used(cell) >= needed)
                     };
-                    tab.id == id || (has(|cell| cell.0 + 1, cols) && has(|cell| cell.1 + 1, rows))
+                    let has_all = has(|cell| cell.0 + 1, cols) && has(|cell| cell.1 + 1, rows);
+                    tab.id == id || (!turned(tab) && has_all)
                 })
             })
         };

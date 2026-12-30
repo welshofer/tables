@@ -5,6 +5,7 @@
 use super::grid;
 use super::import::{self, Import};
 use super::looks::{self, Look, changed, finer_changes};
+use super::order;
 use super::send::{Change, Sent};
 use super::{Auto, Baseline, MAX_COLS, Snapshot, Tab, names};
 use crate::canvas::{Canvas, Project, Table, count, layout::GAP};
@@ -42,6 +43,8 @@ struct Outcome {
     gone: Vec<String>,
     /// Tables from here that now have a tab.
     joined: Vec<String>,
+    /// Tables that have the order of Google again, where other rows or columns moved as well.
+    back: Vec<String>,
 }
 
 impl Outcome {
@@ -65,6 +68,15 @@ impl Outcome {
             said.push(format!(
                 "Kept {}, no longer in Google Sheets.",
                 named(&self.gone)
+            ));
+        }
+        if !self.back.is_empty() {
+            said.push(format!(
+                "{} the order of rows and columns that Google Sheets has, as they changed there too.",
+                match &self.back[..] {
+                    [one] => format!("“{one}” has"),
+                    many => format!("{} have", count(many.len(), "table")),
+                }
             ));
         }
         if !self.clashes.is_empty() {
@@ -545,11 +557,63 @@ impl Project {
     }
 
     fn google_update(&mut self, import: &Import) -> Result<Outcome> {
-        let insertions = columns::insertions(self, import);
-        if !insertions.is_empty() {
-            return columns::update(self, import, &insertions);
+        self.google_settle(import);
+        let sent = self.google.iter().any(|link| !link.turning.is_empty());
+        if self.google_turns().is_empty() && !sent {
+            return self.google_update_ordered(import);
         }
-        self.google_update_plain(import)
+        // All or nothing, also for what goes back to its place first.
+        let before = (
+            (self.tables.clone(), self.charts.clone()),
+            self.google.clone(),
+            (self.active, self.far, self.reshaped),
+        );
+        let inserted = |p: &Self, turns: &[_]| columns::insertions(p, import, turns);
+        let back = self.google_follow_order(import, inserted);
+        let done = self.google_update_ordered(import).map(|mut out| {
+            out.changed |= !back.is_empty();
+            Outcome { back, ..out }
+        });
+        if done.is_err() {
+            ((self.tables, self.charts), self.google) = (before.0, before.1);
+            (self.active, self.far, self.reshaped) = before.2;
+            self.recalculate();
+        }
+        done
+    }
+
+    /// Both sides have the order that Google was given right before.
+    fn google_settle(&mut self, import: &Import) {
+        for (tab, places) in &import.turned {
+            self.google_agree_order(*tab, places);
+        }
+    }
+
+    fn google_update_ordered(&mut self, import: &Import) -> Result<Outcome> {
+        let mut turns = self.google_turns();
+        let insertions = columns::insertions(self, import, &turns);
+        if insertions.is_empty() {
+            return self.google_update_plain(import);
+        }
+        // Where columns came in, what has another place here goes back to its own for a moment.
+        let inserted = |table: Uuid| {
+            let own = insertions.iter().filter(move |(id, _)| *id == table);
+            own.map(|(_, edit)| *edit)
+        };
+        turns.retain(|turned| inserted(turned.table).next().is_some());
+        for turned in &turns {
+            self.google_put(turned.table, &turned.back);
+        }
+        let mut out = columns::update(self, import, &insertions)?;
+        for turned in turns {
+            let orders = turned.beside(inserted(turned.table));
+            self.google_put(turned.table, &orders);
+            self.recalculate();
+            for (_, at) in out.clashes.iter_mut().filter(|c| c.0 == turned.table) {
+                *at = order::cell(&orders, *at);
+            }
+        }
+        Ok(out)
     }
 
     fn google_update_plain(&mut self, import: &Import) -> Result<Outcome> {
@@ -562,6 +626,11 @@ impl Project {
         if import.file.version < base.version {
             return Err("Google returned an older copy. Try again in a moment.");
         }
+        // Everything is compared in the order it has here. Both sides agree on that of Google.
+        let turns = self.google_turns();
+        let seen = order::here(&base.snapshot.tables, &turns);
+        let notes = order::notes_here(&import.notes, &import.tabs, &turns);
+        let tabs = order::here(&import.tabs, &turns);
         let known = &base.snapshot.tables;
         let called = Names::new(&self.tables, known, &import.tabs);
         let here = Snapshot::capture(self);
@@ -580,8 +649,8 @@ impl Project {
         }
         let mut agreed = Vec::with_capacity(import.tabs.len());
         let mut room = MAX_COLS - import.tabs.iter().map(|t| t.cols).sum::<u32>();
-        for old in known {
-            let mut tabs = import.tabs.iter().zip(&import.notes);
+        for (old, original) in seen.iter().zip(known) {
+            let mut tabs = tabs.iter().zip(notes.iter());
             let new = tabs.find(|(new, _)| new.sheet_id == old.sheet_id);
             let t = tables.iter_mut().find(|t| t.id == old.id);
             let (t, (new, notes)) = match (t, new) {
@@ -595,8 +664,8 @@ impl Project {
                 (None, Some((new, _))) => {
                     // Deleted here. Remember what fits of it as it was, so that if undo brings
                     // it back, later edits can still be taken.
-                    let mut tab = old.clone();
-                    tab.cols = old.cols.min(new.cols + room);
+                    let mut tab = original.clone();
+                    tab.cols = original.cols.min(new.cols + room);
                     room -= tab.cols.saturating_sub(new.cols);
                     tab.cells.retain(|cell| cell.0 < tab.cols);
                     tab.widths.retain(|width| width.0 < tab.cols);
@@ -683,19 +752,26 @@ impl Project {
                     t.cols = t.cols.max(c + 1);
                 }
             }
+            // Where the order is another one here, it is remembered as Google has it.
+            let same = |tab: &&Tab| tab.sheet_id == new.sheet_id;
+            let google = import.tabs.iter().find(same).filter(|_| !turns.is_empty());
+            let cells = google.map_or(m.agreed, |tab| tab.cells.clone());
+            let new = google.unwrap_or(new);
             agreed.push(Tab {
                 id: t.id,
                 name: new.name.clone(),
                 widths: new.widths.clone(),
-                cells: m.agreed,
+                cells,
                 rules: new.rules.clone(),
                 notes: new.notes.clone(),
                 finer: new.finer.clone(),
+                places: original.places.clone(),
                 ..*new
             });
         }
 
-        for (tab, notes) in import.tabs.iter().zip(&import.notes) {
+        let google = import.tabs.iter();
+        for ((tab, notes), google) in tabs.iter().zip(notes.iter()).zip(google) {
             if known.iter().any(|old| old.sheet_id == tab.sheet_id) {
                 continue;
             }
@@ -704,7 +780,7 @@ impl Project {
             names::rename_in(&mut t.sheet, &called.local);
             out.added.push(t.name.clone());
             tables.push(t);
-            agreed.push(tab.clone());
+            agreed.push(google.clone());
         }
         agreed.sort_unstable_by_key(|tab| tab.id);
 
@@ -828,6 +904,7 @@ impl Canvas {
         let (sent, changes) = sent.unzip();
         let p = &mut self.projects[i];
         let before = p.google.clone();
+        p.google_settle(import);
         p.google_arrived(import, &changes.unwrap_or_default());
         let out = p.google_update(import);
         if out.is_err() {
@@ -847,7 +924,9 @@ impl Canvas {
                 "Sync paused: {cells} changed here and in Google Sheets. Compare to choose."
             );
             self.say(said, tx);
-        } else if let Some(Sent::Done { sent: 1.., .. } | Sent::Done { differ: 1.., .. }) = sent {
+        } else if let Some(Sent::Done { sent: 1.., .. } | Sent::Done { differ: 1.., .. })
+        | Some(Sent::Done { turned: 1.., .. }) = sent
+        {
             self.say(sent.map_or_else(String::new, Sent::message) + &pivots, tx);
         } else if out.changed || !out.clashes.is_empty() {
             self.say(out.message() + &pivots, tx);

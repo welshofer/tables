@@ -394,14 +394,15 @@ fn safe_range_reorders_keep_local_and_qualified_totals_and_one_undo() {
 }
 
 #[test]
-fn safe_range_reorders_refuse_changed_results_and_conditional_totals() {
+fn a_move_that_changes_results_goes_through_and_says_where() {
     for (cols, conditional) in [(false, false), (true, false), (false, true)] {
-        let mut w = range_move_window(Window::open(), cols, if conditional { "0" } else { "10" });
+        let mut w = range_move_window(Window::open(), cols, "10");
         if conditional {
             w.rt.update(|s, _| {
                 let p = s.project_mut();
                 let input = format!("=SUMIF({}B:B,\">0\")", names::qualifier(&p.tables[2].name));
                 p.tables[1].sheet.enter(B2, &input);
+                p.tables[2].sheet.enter(Pos::new(3, 0), "");
                 p.recalculate();
             });
             w.rt.frame(FRAME);
@@ -409,26 +410,35 @@ fn safe_range_reorders_refuse_changed_results_and_conditional_totals() {
         let heading = |n| format!("table-2-{}-{n}", if cols { "col" } else { "row" });
         w.rt.click(&heading(2));
         let before = w.rt.state.project().tables.clone();
+        let results = |w: &Window| {
+            let p = w.rt.state.project();
+            [B2, Pos::new(2, 1)].map(|at| p.results.display(1, at))
+        };
+        let shown = results(&w);
         let (x, y) = w.at(&heading(7));
         w.drag(
             w.at(&heading(2)),
             if cols { (x + 6.0, y) } else { (x, y + 6.0) },
         );
-        assert!(
-            w.rt.state
-                .project()
-                .tables
-                .iter()
-                .zip(&before)
-                .all(|(a, b)| a.same(b))
-        );
-        assert!(
-            w.rt.state
-                .notice
-                .as_ref()
-                .unwrap()
-                .contains("could change a formula")
-        );
+        let p = w.rt.state.project();
+        let moved = if cols { Pos::new(7, 1) } else { Pos::new(1, 7) };
+        assert_eq!(p.tables[2].sheet.input(moved), "10");
+        assert!(w.rt.state.notice.is_none());
+        let said = w.rt.state.said.as_ref().map(|said| said.message.as_str());
+        if conditional {
+            assert_eq!((said, results(&w)), (None, shown));
+        } else {
+            let first = if cols { "A1" } else { "D1" };
+            let wanted = format!(
+                "This move changed 2 results, the first one in {first}. Undo takes it back."
+            );
+            assert_eq!(said, Some(&*wanted));
+            assert_ne!(results(&w)[0], shown[0]);
+            assert_eq!(results(&w)[1], shown[1]);
+        }
+        w.shortcut('z');
+        let tables = w.rt.state.project().tables.iter();
+        assert!(tables.zip(&before).all(|(a, b)| a.same(b)));
     }
 }
 
@@ -441,7 +451,13 @@ fn move_commands_clear_a_series_that_leaves_its_range_and_save_valid_content() {
     w.keys("1\n2\n=A5\n=SUM(A2:A3)\n");
     w.rt.click("table-0-row-3");
     w.run("move-rows-up");
-    assert_eq!(w.rt.state.project().results.display(0, Pos::new(0, 4)), "3");
+    // A row that reads a sum comes in between the rows of that sum.
+    let total = |w: &Window| w.rt.state.project().results.display(0, Pos::new(0, 4));
+    let said = w.rt.state.said.as_ref().map(|said| said.message.as_str());
+    let wanted = "This move changed the result in A5. Undo takes it back.";
+    assert_eq!((said, &*total(&w)), (Some(wanted), "#CIRC!"));
+    w.shortcut('z');
+    assert_eq!(total(&w), "3");
     w.rt.update(|s, _| {
         let p = s.project_mut();
         p.tables[1].sheet.enter(B2, "=Revenue::C2");
@@ -484,20 +500,18 @@ fn move_commands_clear_a_series_that_leaves_its_range_and_save_valid_content() {
         w.run("move-rows-down");
         let p = w.rt.state.project();
         assert_eq!(p.results.value(0, Pos::new(2, 3)), Value::Num(value));
+        let input = p.tables[0].sheet.input(Pos::new(2, 3));
+        assert_eq!(input, format!("={formula}"));
     }
 }
 
 #[test]
 fn move_commands_invalidate_waiting_cuts_on_undo_and_redo_but_not_untouched_cuts() {
-    let link = |w: &mut Window, on: bool| {
-        let p = w.rt.state.project_mut();
-        p.google = on.then(|| google_tests::linked(p));
-        if !on {
-            p.tables.iter_mut().for_each(|t| t.sheet_id = None);
-        }
-    };
-    for redo in [false, true] {
+    for (redo, linked) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut w = Window::open();
+        if linked {
+            google_tests::linked(w.rt.state.project_mut());
+        }
         w.rt.click("table-0-A2");
         w.rt.update(|s, tx| s.paste("Same\t\t\t\nSame\t\t\t", tx));
         w.rt.click("table-1-A1");
@@ -511,9 +525,6 @@ fn move_commands_invalidate_waiting_cuts_on_undo_and_redo_but_not_untouched_cuts
         }
         w.rt.click(if redo { "table-0-A2" } else { "table-0-A3" });
         w.shortcut('x');
-        link(&mut w, true);
-        w.run(if redo { "redo" } else { "undo" });
-        link(&mut w, false);
         w.run(if redo { "redo" } else { "undo" });
         let p = w.rt.state.project();
         assert_eq!(p.active.1.row, if redo { 2 } else { 1 });

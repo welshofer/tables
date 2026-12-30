@@ -293,6 +293,23 @@ fn a_clash_opens_the_comparison_and_either_version_can_be_chosen() {
     rt.update(|s, tx| s.undo(false, tx));
     assert_eq!(cells(&rt), ["Pencils", "18", "31"]);
 
+    // Columns that changed places can be looked at and put back like a cell.
+    rt.update(|s, tx| {
+        s.moves(0, true, [1, 1], 0);
+        s.act("google-compare", tx);
+    });
+    rt.frame(0.1);
+    rt.click("google-difference-0");
+    rt.frame(0.1);
+    assert!(!rt.state.google.open);
+    assert_eq!(rt.state.project().address(), "A1:A4");
+    rt.update(|s, tx| s.act("google-compare", tx));
+    rt.frame(0.1);
+    rt.click("google-take-0");
+    rt.frame(0.1);
+    assert_eq!(cells(&rt), ["Pencils", "18", "31"]);
+    rt.click("google-keep");
+
     // A long list scrolls, so the buttons stay on screen.
     rt.update(|s, tx| {
         s.project_mut().tables[0].rows = 60;
@@ -764,11 +781,13 @@ fn polish_google_columns_confirmed_local_growth_uses_the_ordinary_sync_path() {
         from: (String::new(), Style::default()),
         to: ("Tax".into(), Style::default()),
         note: None,
+        again: false,
     };
     let sent = Sent::Done {
         sent: 1,
         calculated: 0,
         differ: 0,
+        turned: 0,
     };
     s.google_merge_quietly(&book(2, &[new]), Some((sent, vec![confirmed])), &mut tx)
         .unwrap();

@@ -854,7 +854,7 @@ fn recently_deleted(s: &Canvas, t: &Theme) -> El {
 pub(super) fn duplicate(source: &Project) -> Project {
     let mut tables = source.tables.clone();
     let ids = tables.iter_mut().map(|t| {
-        t.sheet_id = None;
+        (t.sheet_id, t.places) = (None, Default::default());
         (std::mem::replace(&mut t.id, uuid::Uuid::new_v4()), t.id)
     });
     let ids: Vec<_> = ids.collect();

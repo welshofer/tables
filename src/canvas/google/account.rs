@@ -481,6 +481,9 @@ impl Canvas {
             return;
         };
         let selection = (link.account_id.clone(), link.spreadsheet_id.clone());
+        if self.google.busy.is_none() {
+            self.google_turning(outgoing.as_ref());
+        }
         let g = &mut self.google;
         g.open = true;
         g.updating = true;

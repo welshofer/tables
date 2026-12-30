@@ -1,5 +1,6 @@
 //! Match unchanged, unique headings before merging inserted columns by cell address.
 
+use super::super::order::{self, Turned};
 use super::{Import, Outcome, Project, Result, Snapshot, Tab};
 use crate::canvas::charts::{self, ChartKind};
 use crate::canvas::google::{grid, import};
@@ -18,7 +19,11 @@ fn headings(tab: &Tab) -> Vec<Option<&str>> {
     labels
 }
 
-pub(super) fn insertions(project: &Project, import: &Import) -> Vec<(Uuid, Splice)> {
+pub(super) fn insertions(
+    project: &Project,
+    import: &Import,
+    turns: &[Turned],
+) -> Vec<(Uuid, Splice)> {
     let Some(base) = project
         .google
         .as_ref()
@@ -50,13 +55,15 @@ pub(super) fn insertions(project: &Project, import: &Import) -> Vec<(Uuid, Splic
         let mut seen = HashSet::new();
         let mut moved = vec![];
         let (old_headings, new_headings) = (headings(old), headings(new));
+        let own = turns.iter().find(|turned| turned.table == old.id);
+        let place = |at| own.map_or(at, |turned| order::cell(&turned.orders, at));
         for c in 0..used {
             let Some(label) = old_headings[c as usize]
                 .filter(|label| !label.is_empty() && !label.starts_with('='))
             else {
                 break;
             };
-            if !seen.insert(label) || here.sheet.input(Pos::new(c, 0)) != label {
+            if !seen.insert(label) || here.sheet.input(place(Pos::new(c, 0))) != label {
                 break;
             }
             let mut matches = new_headings

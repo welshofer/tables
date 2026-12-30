@@ -5,13 +5,22 @@ use super::{
     merges, names, pivot,
 };
 use crate::engine::{
-    Pos, Rect,
+    Pos, Rect, Value,
     refs::{Corner, Reference},
 };
 use rune::{Drag, Phase, Tx};
 use std::collections::BTreeMap;
-pub(super) const LINKED: &str = "Canvases linked to Google Sheets can’t be reordered safely here.";
+const TWIN: &str =
+    "Google Sheets has a pivot table there, which would lose its place. Move them there instead.";
 const APART: &str = "Only rows or columns next to each other can be moved together.";
+
+/// Whether two results are the same but for the trace that adding in another order leaves.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Num(a), Value::Num(b)) => (a - b).abs() <= (1e-12 * a.abs().max(b.abs())).max(1e-9),
+        _ => a == b,
+    }
+}
 
 fn span(r: Rect, cols: bool) -> (u32, u32) {
     match cols {
@@ -116,14 +125,25 @@ pub(super) struct Stuck {
     said: bool,
 }
 
-struct Order {
-    cols: bool,
-    block: [u32; 2],
-    to: u32,
+/// Some rows or columns next to each other that go somewhere else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Order {
+    pub(super) cols: bool,
+    /// The first and the last of them.
+    pub(super) block: [u32; 2],
+    /// Where the first of them is afterwards.
+    pub(super) to: u32,
 }
 
 impl Order {
-    fn axis(&self, at: u32) -> u32 {
+    /// The first and the last one that is somewhere else afterwards.
+    pub(super) fn reach(&self) -> (u32, u32) {
+        let [first, last] = self.block;
+        (first.min(self.to), last.max(self.to + last - first))
+    }
+
+    /// Where a row or column is afterwards.
+    pub(super) fn axis(&self, at: u32) -> u32 {
         let [first, last] = self.block;
         let count = last - first + 1;
         if (first..=last).contains(&at) {
@@ -131,6 +151,31 @@ impl Order {
         }
         let at = at - if at > last { count } else { 0 };
         at + if at >= self.to { count } else { 0 }
+    }
+
+    /// The same move after `count` others came in at a place, and where those are afterwards.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn beside(&self, at: u32, count: u32) -> (Self, u32) {
+        let ([first, last], to) = (self.block, self.to);
+        let (block, to) = match (first + 1..=last).contains(&at) {
+            // They are among the ones that move. Then those that they pass go the other way.
+            true if to > first => ([last + 1, to + last - first], first),
+            true => ([to, first - 1], to + last - first + 1),
+            false => (self.block, to),
+        };
+        let follow = |n| n + if n >= at { count } else { 0 };
+        // It stays next to the last one that it passes.
+        let more = if to > block[0] {
+            block[1] - block[0]
+        } else {
+            0
+        };
+        let order = Self {
+            cols: self.cols,
+            block: block.map(follow),
+            to: follow(to + more) - more,
+        };
+        (order, order.axis(at))
     }
 
     fn bounds(&self, low: u32, high: u32) -> (u32, u32) {
@@ -151,7 +196,14 @@ impl Order {
         }
     }
 
-    fn rect(&self, mut r: Rect) -> Rect {
+    pub(super) fn cell(&self, at: Pos) -> Pos {
+        match self.cols {
+            true => Pos::new(self.axis(at.col), at.row),
+            false => Pos::new(at.col, self.axis(at.row)),
+        }
+    }
+
+    pub(super) fn rect(&self, mut r: Rect) -> Rect {
         let (low, high) = match self.cols {
             true => (&mut r.min.col, &mut r.max.col),
             false => (&mut r.min.row, &mut r.max.row),
@@ -161,7 +213,7 @@ impl Order {
     }
 
     /// Where cells go that are one and so stay side by side. None if they don't.
-    fn whole(&self, r: Rect) -> Option<Rect> {
+    pub(super) fn whole(&self, r: Rect) -> Option<Rect> {
         let (low, high) = span(r, self.cols);
         let places = || (low..=high).map(|n| self.axis(n));
         let (first, last) = (places().min()?, places().max()?);
@@ -173,7 +225,7 @@ impl Order {
     }
 
     /// The cell of a merged one that becomes its first, and so has to have the content.
-    fn first(&self, r: Rect) -> Pos {
+    pub(super) fn first(&self, r: Rect) -> Pos {
         let (low, high) = span(r, self.cols);
         let n = (low..=high).min_by_key(|n| self.axis(*n)).unwrap_or(low);
         match self.cols {
@@ -182,7 +234,7 @@ impl Order {
         }
     }
 
-    fn reference(&self, mut r: Reference) -> Reference {
+    pub(super) fn reference(&self, mut r: Reference) -> Reference {
         let end = r.end.unwrap_or(r.start);
         let axis = |c: Corner| if self.cols { c.col } else { c.row };
         let ends = axis(r.start).zip(axis(end));
@@ -220,8 +272,8 @@ impl Project {
         if t.pivot.is_some() {
             return Err(pivot::FIXED);
         }
-        if self.google.is_some() {
-            return Err(LINKED);
+        if self.google_keeps(self.active.0, cols, span(r, cols).1) {
+            return Err(TWIN);
         }
         if t.filter.is_some() {
             return Err("Clear the filter before moving rows or columns.");
@@ -262,61 +314,32 @@ impl Project {
         Ok((cols, place))
     }
 
-    fn keeps_move_results(&self, source: usize, order: &Order) -> bool {
-        let mut guarded = Vec::new();
+    /// What the formulas show whose ranges have some of the cells that change places.
+    fn at_stake(&self, source: usize, order: &Order) -> Vec<(usize, Pos, Value)> {
+        let (first, last) = order.reach();
+        let mut out = vec![];
         for (owner, t) in self.tables.iter().enumerate() {
             for (&at, cell) in t.sheet.cells().iter().filter(|(_, c)| c.is_formula()) {
-                let input = cell.input.to_ascii_uppercase();
-                let conditional = ["SUMIF", "AVERAGEIF", "MINIFS", "MAXIFS"]
-                    .iter()
-                    .any(|name| input.contains(name));
-                let mut changed = false;
-                for r in names::references(&cell.input) {
-                    if r.source(&self.tables, owner) != Some(source) {
-                        continue;
-                    }
-                    if conditional {
-                        return false;
-                    }
-                    let (a, b) = span(r.reference.rect(), order.cols);
-                    let (c, d) = span(order.rect(r.reference.rect()), order.cols);
-                    changed |= b - a != d - c;
-                }
-                if changed {
-                    guarded.push((owner, at, self.results.value(owner, at)));
+                let touched = names::ranges(&cell.input).iter().any(|r| {
+                    let (low, high) = span(r.reference.rect(), order.cols);
+                    let own = r.source(&self.tables, owner) == Some(source);
+                    own && low < high && low <= last && high >= first
+                });
+                if touched {
+                    out.push((owner, at, self.results.value(owner, at)));
                 }
             }
         }
-        if guarded.is_empty() {
-            return true;
-        }
-        let mut tables = self.tables.clone();
-        tables[source].sheet.reorder(order.cols, |n| order.axis(n));
-        for (owner, t) in tables.iter_mut().enumerate() {
-            names::rewrite_in(&mut t.sheet, |input| {
-                names::rewrite(input, |r| {
-                    Some(if r.source(&self.tables, owner) == Some(source) {
-                        order.reference(r.reference)
-                    } else {
-                        r.reference
-                    })
-                })
-            });
-        }
-        let mut results = super::calc::Results::default();
-        results.at(self.results.moment(), &tables);
-        guarded.into_iter().all(|(owner, at, before)| {
-            let at = if owner == source {
-                order.rect(Rect::cell(at)).min
-            } else {
-                at
-            };
-            matches!(before, crate::engine::Value::Num(n) if n.is_finite()
-                && results.value(owner, at) == crate::engine::Value::Num(n))
-        })
+        out
     }
 
-    fn move_to(&mut self, cols: bool, to: Place) -> Result<bool, &'static str> {
+    /// Moves the selected rows or columns, unless they are there already. Tells which formulas come
+    /// out differently then.
+    fn move_to(
+        &mut self,
+        cols: bool,
+        to: Place,
+    ) -> Result<Option<Vec<(usize, Pos)>>, &'static str> {
         let (i, r) = (self.active.0, self.moving_range(cols)?);
         let t = &self.tables[i];
         let (first, last) = span(r, cols);
@@ -332,7 +355,7 @@ impl Project {
                 self.tables[i].put_cells(joins);
                 self.recalculate();
             }
-            return Ok(joined);
+            return Ok(joined.then(Vec::new));
         }
         let count = last - first + 1;
         let to = if at > last { at - count } else { at };
@@ -341,6 +364,9 @@ impl Project {
             block: [first, last],
             to,
         };
+        if self.google_keeps(i, cols, order.reach().1) {
+            return Err(TWIN);
+        }
         let total = t.total_row(&self.results, i);
         if !cols && total.is_some_and(|row| order.axis(row) != row) {
             return Err("Footer totals stay in place.");
@@ -350,32 +376,53 @@ impl Project {
         }
         let firsts = t.merges.iter().map(|area| (area.min, order.first(area)));
         let firsts: BTreeMap<_, _> = firsts.filter(|(from, to)| from != to).collect();
-        let before = (!firsts.is_empty()).then(|| self.tables.clone());
+        let at_stake = self.at_stake(i, &order);
         self.carry(i, &firsts);
-        if !self.keeps_move_results(i, &order) {
-            if let Some(before) = before {
-                self.tables = before;
-            }
-            return Err("This move could change a formula’s result. Adjust its ranges first.");
-        }
-        let (t, headed) = (&self.tables[i], self.by_heading());
-        let name = t.name.clone();
+        let headed = self.by_heading();
         self.tables[i].put_cells(joins);
+        self.turn(i, &order);
+        let (r, t) = (order.rect(r), &self.tables[i]);
+        let anchor = Pos::new(
+            (r.min.col..=r.max.col).find(|&c| t.col_visible(c)).unwrap(),
+            (r.min.row..=r.max.row).find(|&r| t.row_shown(r)).unwrap(),
+        );
+        (self.active, self.far) = ((i, anchor), Some(r.max));
+        self.keep_heading(headed);
+        self.recalculate();
+        self.reshaped += u64::from(cols);
+        let changed = at_stake.into_iter().filter_map(|(owner, at, before)| {
+            let at = match owner == i {
+                true => order.cell(*firsts.get(&at).unwrap_or(&at)),
+                false => at,
+            };
+            (!same(&before, &self.results.value(owner, at))).then_some((owner, at))
+        });
+        let mut changed: Vec<_> = changed.collect();
+        changed.sort_unstable_by_key(|(owner, at)| (*owner != i, *owner, at.row, at.col));
+        Ok(Some(changed))
+    }
+
+    /// Takes rows or columns of a table to another place, with all that is about them. What
+    /// merged cells have must be in their new first cell already.
+    pub(super) fn turn(&mut self, i: usize, order: &Order) {
+        let (cols, name) = (order.cols, self.tables[i].name.clone());
         self.tables[i].sheet.reorder(cols, |n| order.axis(n));
         for (owner, t) in self.tables.iter_mut().enumerate() {
             let local = owner == i;
             let change = |r: &names::ReferenceSpan| {
                 let own = r.name.as_deref().map_or(local, |n| names::same(n, &name));
-                Some(if own {
-                    order.reference(r.reference)
-                } else {
-                    r.reference
-                })
+                match own {
+                    true => order.reference(r.reference),
+                    false => r.reference,
+                }
             };
-            names::rewrite_in(&mut t.sheet, |input| names::rewrite(input, change));
+            names::rewrite_in(&mut t.sheet, |input| names::followed(input, change));
         }
         self.reorder_pivots(i, cols, |n| order.axis(n), |rows| order.rect(rows));
         let t = &mut self.tables[i];
+        if self.google.is_some() {
+            t.places.turn(order);
+        }
         let hidden = match cols {
             true => &mut t.hidden_cols,
             false => &mut t.hidden_rows,
@@ -387,6 +434,7 @@ impl Project {
                 *col = order.axis(*col);
             }
             t.categories.moved(|col| Some(order.axis(col)));
+            t.filter = (t.filter.take()).and_then(|f| f.moved(|col| Some(order.axis(col))));
         } else {
             let heights = t.heights.iter().map(|(&n, &h)| (order.axis(n), h));
             t.heights = heights.collect();
@@ -421,16 +469,6 @@ impl Project {
                 }
             }
         }
-        let r = order.rect(r);
-        let anchor = Pos::new(
-            (r.min.col..=r.max.col).find(|&c| t.col_visible(c)).unwrap(),
-            (r.min.row..=r.max.row).find(|&r| t.row_shown(r)).unwrap(),
-        );
-        (self.active, self.far) = ((i, anchor), Some(r.max));
-        self.keep_heading(headed);
-        self.recalculate();
-        self.reshaped += u64::from(cols);
-        Ok(true)
     }
 }
 
@@ -561,15 +599,29 @@ impl Canvas {
         let at = to.at;
         let before = self.project().selected_group();
         match self.project_mut().move_to(cols, to) {
-            Ok(true) => {
+            Ok(Some(changed)) => {
                 self.invalidate_move(cols, [first.min(at), last.max(at.saturating_sub(1))]);
                 self.history.reorder = true;
                 self.record();
                 let p = self.project();
                 let group = p.selected_group().filter(|_| !cols);
                 let joined = group.filter(|group| before.as_ref() != Some(group));
-                if let Some((_, name)) = joined {
-                    self.say(format!("Moved to “{name}”."), tx);
+                let mut said = joined.map(|(_, name)| format!("Moved to “{name}”."));
+                if let Some((owner, at)) = changed.first() {
+                    let at = match *owner == p.active.0 {
+                        true => at.to_string(),
+                        false => format!("{}{at}", names::qualifier(&p.tables[*owner].name)),
+                    };
+                    let told = match changed.len() {
+                        1 => format!("This move changed the result in {at}. Undo takes it back."),
+                        n => format!(
+                            "This move changed {n} results, the first one in {at}. Undo takes it back."
+                        ),
+                    };
+                    said = Some(said.map_or(told.clone(), |said| format!("{said} {told}")));
+                }
+                if let Some(said) = said {
+                    self.say(said, tx);
                 }
                 let p = self.project();
                 let ((i, at), r) = (p.active, p.range());
@@ -584,5 +636,28 @@ impl Canvas {
             _ => (),
         }
         tx.instant();
+    }
+}
+
+#[cfg(test)]
+impl Canvas {
+    /// Moves whole rows or columns of a table so that the first of them comes to a place.
+    pub(super) fn moves(&mut self, i: usize, cols: bool, block: [u32; 2], to: u32) {
+        let p = self.project_mut();
+        let t = &p.tables[i];
+        let [first, last] = block;
+        let at = |n, end| match (cols, end) {
+            (true, false) => Pos::new(n, 0),
+            (true, true) => Pos::new(n, t.rows - 1),
+            (false, false) => Pos::new(t.first_col(), n),
+            (false, true) => Pos::new(t.cols - 1, n),
+        };
+        (p.active, p.far) = ((i, at(first, false)), Some(at(last, true)));
+        p.keep_heading(true);
+        let (at, beside) = match to > first {
+            true => (to + last - first + 1, to + last - first),
+            false => (to, to),
+        };
+        self.move_heading(cols, Place { at, beside }, &mut Tx::default());
     }
 }

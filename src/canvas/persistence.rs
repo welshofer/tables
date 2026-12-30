@@ -17,7 +17,7 @@ use super::layout::{EDGE, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::merges::{self, Merges};
 use super::{
     Canvas, MAX_ZOOM, MIN_ZOOM, Project, Table, categories::Categories, filters::Filter, google,
-    images, images::Image, names, pivot, rows,
+    images, images::Image, names, pivot, places::Places, rows,
 };
 use crate::engine::{Pos, Rect, Style, Tint, refs::MAX_COLS};
 use crate::store::SheetData;
@@ -70,7 +70,8 @@ pub(super) const CANVAS_ID: &str = "com.github.welshofer.tables.canvas.v4";
 // Before 48 pivot tables had no subtotals and always read all rows, and those of Google Sheets came
 // as values.
 // Before 49 a chart showed all columns of its range.
-pub(super) const VERSION: u32 = 49;
+// Before 50 linked tables had the order of Google Sheets.
+pub(super) const VERSION: u32 = 50;
 const SAVE_AFTER: f64 = 0.4;
 const SAVE_WITHIN: f64 = 5.0;
 const RETRY_AFTER: f64 = 3.0;
@@ -306,6 +307,8 @@ struct SavedTable {
     hidden_cols: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     merges: Vec<[u32; 4]>,
+    #[serde(default, skip_serializing_if = "Places::is_usual")]
+    places: Places,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pivot: Option<pivot::Pivot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +353,7 @@ impl SavedProject {
                 hidden_rows: t.hidden_rows.clone(),
                 hidden_cols: t.hidden_cols.clone(),
                 merges: t.merges.saved(),
+                places: t.places.clone(),
                 pivot: t.pivot.clone(),
                 grouped: t.grouped,
             })
@@ -539,6 +543,7 @@ impl SavedProject {
                     Some(_) => Merges::default(),
                     None => merges,
                 },
+                places: Some(t.places).filter(Places::is_sound).unwrap_or_default(),
                 apart: vec![],
                 rules: t.rules,
                 sort: t.sort.into_iter().filter(|(c, _)| *c < t.cols).collect(),

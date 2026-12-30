@@ -7,7 +7,8 @@ use super::{DEFAULT_COL_WIDTH, Finer, MAX_TABLE_COLS, MAX_TABLE_ROWS, Tab, colum
 use crate::canvas::rules::{Rule, Test};
 use crate::canvas::{INITIAL_COLS, INITIAL_ROWS};
 use crate::engine::{
-    Format, HAlign, Style, Tint, VAlign, Value as CellValue, pattern::Pattern, value::parse_literal,
+    Format, HAlign, Pos, Rect, Style, Tint, VAlign, Value as CellValue, pattern::Pattern,
+    value::parse_literal,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -182,6 +183,7 @@ pub(super) fn read(sheet: &Value, names: &[(String, String)]) -> Result<Tab> {
         rules: rules(&sheet["conditionalFormats"], [cols, rows], &mut colors),
         notes,
         finer: Finer(Some(finer)),
+        places: Default::default(),
     })
 }
 
@@ -280,7 +282,7 @@ fn lost_reference(formula: &str) -> bool {
 }
 
 /// Things about cells that their contents don't tell, each as columns and rows.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Notes {
     /// The formula lost a reference in Google, even if it catches the error.
     pub(super) broken: HashSet<(u32, u32)>,
@@ -296,6 +298,8 @@ pub(super) struct Notes {
     pub(super) grid: (u32, u32),
     /// The rows and the columns someone hid there.
     pub(super) hidden: [BTreeSet<u32>; 2],
+    /// Cells that are one there.
+    pub(super) merged: Vec<Rect>,
 }
 
 /// The rows and the columns someone hid there.
@@ -323,9 +327,23 @@ pub(super) fn notes(sheet: &Value, tab: &Tab) -> Notes {
         let size = sheet["properties"]["gridProperties"][key].as_u64();
         size.map_or(u32::MAX, |n| n as u32)
     };
+    let merged = sheet["merges"].as_array().into_iter().flatten();
+    let merged = merged.filter_map(|area| {
+        let edge = |key: &str| Some(area[key].as_u64()? as u32);
+        // What begins with the first row or column can leave that out.
+        let start = |key: &str| edge(key).unwrap_or(0);
+        Some(Rect::new(
+            Pos::new(start("startColumnIndex"), start("startRowIndex")),
+            Pos::new(
+                edge("endColumnIndex")?.checked_sub(1)?,
+                edge("endRowIndex")?.checked_sub(1)?,
+            ),
+        ))
+    });
     let mut out = Notes {
         grid: (size("columnCount"), size("rowCount")),
         hidden: hidden(sheet),
+        merged: merged.collect(),
         ..Notes::default()
     };
     // A formula can also return text that starts with an equals sign.

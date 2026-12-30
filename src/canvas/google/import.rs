@@ -5,7 +5,7 @@ use super::pivots::{self, Found};
 use super::{
     Auto, Baseline, Link, MAX_COLS, Snapshot, Spreadsheet, Tab, agree, formula, grid, names,
 };
-use crate::canvas::{Canvas, Project, Table};
+use crate::canvas::{Canvas, Project, Table, places::Places};
 use crate::engine::{Cell, Pos, Sheet};
 use rune::Tx;
 use serde_json::Value;
@@ -22,6 +22,8 @@ pub(super) struct Import {
     pub(super) pivots: Vec<Found>,
     /// When Google's answer was here.
     pub(super) read_ms: u64,
+    /// The order that tabs were given right before this.
+    pub(super) turned: Vec<(i32, Places)>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -50,6 +52,7 @@ pub(super) fn table(tab: Tab, notes: &grid::Notes, index: usize) -> Table {
     t.tint = Table::tint_for(index);
     t.freeze_col = tab.freeze_col;
     t.freeze_row = tab.freeze_row;
+    t.places = tab.places;
     t.rules = tab.rules;
     [t.hidden_rows, t.hidden_cols] = notes.hidden.clone();
     t.keep_some();
@@ -110,6 +113,7 @@ impl Import {
             tabs,
             notes,
             read_ms: now_ms(),
+            turned: vec![],
         })
     }
 
@@ -148,6 +152,7 @@ impl Import {
             adding: vec![],
             twins: vec![],
             undone: 0,
+            turning: vec![],
         };
         if !link.valid_for(project.id) {
             return Err(INVALID);

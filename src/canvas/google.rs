@@ -2,7 +2,7 @@
 //! advance the baseline. Ordinary saves must keep it intact, even offline.
 
 use super::layout::{MAX_TABLE_COLS, MAX_TABLE_ROWS};
-use super::{Project, names};
+use super::{Project, names, places::Places};
 use crate::engine::{
     Style,
     refs::MAX_COLS,
@@ -35,6 +35,8 @@ mod looks;
 mod merge;
 #[cfg(target_os = "macos")]
 mod oauth;
+#[cfg(target_os = "macos")]
+mod order;
 #[cfg(target_os = "macos")]
 pub(super) mod panel;
 #[cfg(target_os = "macos")]
@@ -71,6 +73,10 @@ pub(super) struct Link {
     /// How many updates from Google were undone here. Sending waits until they are redone.
     #[serde(skip)]
     pub undone: usize,
+    /// The order of rows and columns that was sent last for each tab, as Google’s answer may
+    /// never arrive.
+    #[serde(skip)]
+    pub turning: Vec<(i32, Places)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +163,9 @@ pub(super) struct Tab {
     pub notes: Vec<(u32, u32, String)>,
     #[serde(default, skip_serializing_if = "Finer::is_unknown")]
     pub finer: Finer,
+    /// Which rows and columns of the table here these are about.
+    #[serde(default, skip_serializing_if = "Places::is_usual")]
+    pub places: Places,
 }
 
 /// The exact fill, text color, size and wrapping of cells in Google, which has more of them.
@@ -215,6 +224,7 @@ impl Snapshot {
                 rules: t.rules.clone(),
                 notes: sheet.notes,
                 finer: Finer::default(),
+                places: t.places.clone(),
             });
         }
         // Tab order and canvas stacking are independent of content.
@@ -238,6 +248,7 @@ impl Tab {
                 .widths
                 .iter()
                 .all(|&(c, w)| c < self.cols && w != DEFAULT_COL_WIDTH && w == column_width(w))
+            && self.places.is_sound()
             && self.notes.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1))
             && self.cells.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1))
             && self.cells.iter().all(|(c, r, input, style)| {
@@ -245,6 +256,18 @@ impl Tab {
                     && *r < self.rows
                     && (!input.is_empty() || *style != Style::default())
             })
+    }
+}
+
+impl Project {
+    /// Whether Google has a pivot table in this table’s tab that begins at or before this column
+    /// or row. Nobody knows here how far it goes.
+    pub(super) fn google_keeps(&self, i: usize, cols: bool, n: u32) -> bool {
+        let mut twins = self.google.iter().flat_map(|link| &link.twins);
+        twins.any(|twin| {
+            let begins = if cols { twin.at.0 } else { twin.at.1 };
+            Some(twin.tab) == self.tables[i].sheet_id && begins <= n
+        })
     }
 }
 

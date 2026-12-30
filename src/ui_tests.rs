@@ -345,7 +345,7 @@ fn increased_contrast_strengthens_drawn_grid_rules_in_both_appearances() {
 #[test]
 #[cfg(target_os = "macos")]
 fn mac_materials_follow_selection_visibility_and_transparency_preferences() {
-    use rune::SystemMaterial::{Glass, Sidebar};
+    use rune::SystemMaterial::Sidebar;
     let mut w = Window::open();
     let materials = |w: &Window| {
         w.rt.system_materials().iter().map(|m| m.material).collect::<Vec<_>>()
@@ -355,13 +355,11 @@ fn mac_materials_follow_selection_visibility_and_transparency_preferences() {
     w.frames(4);
     assert_eq!(materials(&w), [Sidebar]);
     w.drag(w.at("B2"), w.at("B5"));
-    assert_eq!(materials(&w), [Sidebar, Glass]);
-    let summary = w.rt.elements().into_iter().find(|e| e.key.as_deref() == Some("summary")).unwrap();
-    let [_, y, _, height] = w.rt.state.viewport;
-    assert!(summary.rect[1] >= y + height, "native glass must not overlap opaque cells");
+    assert!(w.rt.find("summary").is_some());
+    assert_eq!(materials(&w), [Sidebar], "the desktop must not show behind the totals");
     w.cmd('\\');
     w.frames(30);
-    assert_eq!(materials(&w), [Glass]);
+    assert!(materials(&w).is_empty());
     w.rt.set_system_reduced_transparency(true);
     w.frames(4);
     assert!(materials(&w).is_empty());

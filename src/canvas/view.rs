@@ -298,10 +298,13 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     }
     let rule = || el().w_full().h(1.0).fill(t.edge);
     let lights = cx.titlebar_inset();
+    // Beside the sidebar's material the window has no backing of its own. What nothing is painted
+    // on shows the desktop.
     let main = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
+        .fill(t.bg)
         .child(
             toolbar(
                 s,
@@ -317,11 +320,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         .child(rule())
         .child(content)
         .child(rule())
-        .child(ui::material(
-            footer(s, &t).fill(t.panel),
-            rune::SystemMaterial::Glass,
-            effects,
-        ));
+        .child(footer(s, &t).fill(t.panel));
     let mut root = row()
         .w_full()
         .h_full()

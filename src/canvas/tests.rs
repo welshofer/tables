@@ -1699,13 +1699,18 @@ fn fit_selected_columns_only_changes_the_selected_table_and_columns() {
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_canvas_keeps_sheets_accessible_with_native_or_opaque_surfaces() {
-    use rune::SystemMaterial::{Glass, Sidebar};
     let mut w = Window::open();
     w.rt.set_system_reduced_transparency(false);
     w.rt.set_system_increased_contrast(false);
     w.rt.frame(FRAME);
+    // Only the sidebar lets the desktop through. Pictures made in tests don’t show it.
     let materials: Vec<_> = w.rt.system_materials().iter().map(|m| m.material).collect();
-    assert_eq!(materials, [Sidebar, Glass]);
+    assert_eq!(materials, [rune::SystemMaterial::Sidebar]);
+    w.rt.click("sidebar-toggle");
+    w.rt.frame(1.0);
+    assert!(w.rt.system_materials().is_empty());
+    w.rt.click("sidebar-toggle");
+    w.rt.frame(1.0);
     w.rt.set_system_reduced_transparency(true);
     w.rt.frame(FRAME);
     assert!(w.rt.system_materials().is_empty());

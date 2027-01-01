@@ -2194,6 +2194,88 @@ fn generated_book(rows: &str) -> Vec<u8> {
     xlsx::zip(parts.into_iter().collect()).unwrap()
 }
 
+fn annotated_book(notes: &str, mode: &str) -> Vec<u8> {
+    let bytes = generated_book(
+        r#"<row r="1"><c r="A1"><v>7</v></c><c r="B1"><f>1+2</f><v>4</v></c></row>"#,
+    );
+    let mut parts = excel_parts(&bytes);
+    parts.insert(
+        "xl/worksheets/_rels/sheet1.xml.rels".into(),
+        format!(
+            r#"<Relationships><Relationship Id="note" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" TargetMode="{mode}" Target="../comments/notes.xml"/></Relationships>"#
+        ),
+    );
+    parts.insert(
+        "xl/comments/notes.xml".into(),
+        format!("<comments><commentList>{notes}</commentList></comments>"),
+    );
+    xlsx::zip(parts.into_iter().collect()).unwrap()
+}
+
+#[test]
+fn excel_notes_stay_editable_on_values_and_blank_regions_without_being_shared() {
+    let bytes = annotated_book(
+        r#"<comment ref="B1"><text><r><t>Inspect &amp; </t></r><r><t>confirm_x000A_today</t></r></text></comment>
+           <comment ref="D3"><text><t>=literal</t></text></comment>"#,
+        "Internal",
+    );
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let path = folder.0.join("Notes.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+    w.wait_excel();
+    let p = w.rt.state.project();
+    assert_eq!(p.tables.len(), 2);
+    assert_eq!(p.tables[0].sheet.input(Pos::new(1, 0)), "4");
+    assert_eq!(p.tables[1].sheet.note(Pos::new(0, 0)), Some("=literal"));
+    assert_eq!(p.results.value(1, Pos::new(0, 0)), Value::Empty);
+    w.go(0, 1, 0);
+    w.choose("note");
+    assert_eq!(
+        w.rt.state.noting.as_ref().unwrap().text.text,
+        "Inspect & confirm\ntoday"
+    );
+    w.keys("!");
+    w.rt.click("note-done");
+    let p = w.rt.state.project();
+    let copy = persistence::document::write_with(p, &w.rt.state.images)
+        .unwrap()
+        .0;
+    let restored = persistence::document::read(&copy).unwrap();
+    let at = Pos::new(1, 0);
+    assert_eq!(
+        restored.tables[0].sheet.note(at),
+        Some("Inspect & confirm\ntoday!")
+    );
+    let (export, message) = xlsx::workbook(p).unwrap();
+    assert!(message.contains("Notes aren’t included."));
+    assert!(
+        !excel_parts(&export)
+            .values()
+            .any(|v| v.contains("Inspect") || v.contains("=literal"))
+    );
+    w.shortcut('z');
+    assert_eq!(
+        w.rt.state.project().tables[0].sheet.note(at),
+        Some("Inspect & confirm\ntoday")
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn excel_notes_ignore_external_parts_and_refuse_ambiguous_or_oversized_targets() {
+    let note = r#"<comment ref="A1"><text><t>Private</t></text></comment>"#;
+    let (p, _) = xlsx_read::read(&annotated_book(note, "External"), "Notes").unwrap();
+    assert_eq!(p.tables[0].sheet.note(Pos::new(0, 0)), None);
+    for invalid in [
+        note.repeat(2),
+        note.replace("A1", "A2001"),
+        note.replace("A1", "bad"),
+    ] {
+        assert!(xlsx_read::prepare(&annotated_book(&invalid, "Internal")).is_err());
+    }
+}
+
 #[test]
 fn excel_open_waits_for_an_explicit_switch_after_typing_or_moving() {
     let (mut w, folder) = (Window::open(), Folder::new());

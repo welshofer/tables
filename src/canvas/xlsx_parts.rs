@@ -51,15 +51,39 @@ pub(super) fn resolve(owner: &str, target: &str) -> Read<String> {
     }
     Ok(pieces.join("/"))
 }
+fn relationship_path(owner: &str) -> String {
+    let (parent, name) = owner.rsplit_once('/').unwrap_or(("", owner));
+    format!("{parent}/_rels/{name}.rels")
+        .trim_start_matches('/')
+        .to_owned()
+}
+
+/// Worksheets can have links to many unrelated resources. Only resolve classic notes.
+pub(super) fn comments(parts: &Parts, owner: &str) -> Read<Option<String>> {
+    let path = relationship_path(owner);
+    if !parts.contains_key(&path) {
+        return Ok(None);
+    }
+    let root = part(parts, &path, "Relationships")?;
+    let mut links = root.all("Relationship").filter(|e| {
+        e.attr("Type")
+            .is_some_and(|kind| kind.ends_with("/comments"))
+            && e.attr("TargetMode").unwrap_or("Internal") == "Internal"
+    });
+    let Some(link) = links.next() else {
+        return Ok(None);
+    };
+    if links.next().is_some() {
+        return Err(BAD);
+    }
+    resolve(owner, required(link, "Target")?).map(Some)
+}
+
 pub(super) fn relationships(
     parts: &Parts,
     owner: &str,
 ) -> Read<BTreeMap<String, (String, String)>> {
-    let (parent, name) = owner.rsplit_once('/').unwrap_or(("", owner));
-    let path = format!("{parent}/_rels/{name}.rels")
-        .trim_start_matches('/')
-        .to_owned();
-    let root = part(parts, &path, "Relationships")?;
+    let root = part(parts, &relationship_path(owner), "Relationships")?;
     let mut out = BTreeMap::new();
     for e in root.all("Relationship") {
         let id = required(e, "Id")?.to_owned();

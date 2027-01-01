@@ -436,6 +436,8 @@ Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge**
 
 Select a chart and choose **Chart Type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Value Labels** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
 
+On a selected pie or donut chart of an ordinary table, use the arrows beside the title to step through visible series without opening Format. Space goes to the next series and Shift-Space goes back, wrapping at either end. The arrow keys still move the chart. The controls stay off paper and disappear when you edit the data range or lock the chart.
+
 Automatic charts choose amounts rather than dates and times beside them. Dates and times still work as category names, scatter coordinates, an explicit **Values** choice for pie and donut, or the values of a range with no other numbers.
 
 Turn off **Gridlines** in the chart inspector for a cleaner plot; axis labels, marks and the zero axis stay visible. The choice is copied, saved and undone with the chart.

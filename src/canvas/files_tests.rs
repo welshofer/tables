@@ -2238,7 +2238,7 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.keys("export to excel\n");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
-    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
+    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values. Some pop-up menus were exported as values.";
     assert_eq!(said(&w), message);
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
@@ -2739,6 +2739,79 @@ fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
     // What it leaves behind never hides under merged cells.
     let merge = "</sheetData><mergeCells count=\"1\"><mergeCell ref=\"B4:B5\"/></mergeCells>";
     assert_eq!(read("</sheetData>", merge), expected(0));
+}
+
+#[test]
+fn excel_menu_round_trip_keeps_blank_choices_and_dependent_counts_live() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let i = w.with_table(
+        "Tasks",
+        &[
+            ["Item", "Status", "Finished"],
+            ["Tea", "Open", "=COUNTIF(B2:B5,\"Done\")"],
+            ["Milk", "Pending", ""],
+            ["Sugar", "", ""],
+            ["Cake", "Done", ""],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.drag(w.at("table-2-B2"), w.at("table-2-B5"));
+    w.choose("choices");
+    w.go(i, 1, 1);
+    w.press(Key::Text(" ".into()));
+    w.pick("Done");
+    let path = folder.0.join("Tasks.xlsx");
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(!said(&w).contains("pop-up"));
+    let parts = excel_parts(&std::fs::read(&path).unwrap());
+    let sheet = &parts["xl/worksheets/sheet3.xml"];
+    assert!(sheet.contains("<dataValidations count=\"1\">"));
+    assert!(sheet.contains("showErrorMessage=\"0\" sqref=\"B2:B5\""));
+    assert!(sheet.contains("<formula1>\"Open,Pending,Done\"</formula1>"));
+    w.choose("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let count = Pos::new(2, 1);
+    assert_eq!(p.results.value(i, count), Value::num(2.0));
+    assert_eq!(p.results.value(i, Pos::new(1, 3)), Value::Empty);
+    w.go(i, 1, 1);
+    w.press(Key::Text(" ".into()));
+    w.pick("Pending");
+    assert_eq!(
+        w.rt.state.project().results.value(i, count),
+        Value::num(1.0)
+    );
+    w.go(i, 1, 3);
+    w.keys("Other\n");
+    assert_eq!(w.reads(i, "B4"), "Other");
+}
+
+#[test]
+fn excel_menus_do_not_split_commas_retype_values_or_truncate_lists() {
+    use crate::engine::pattern::Pattern;
+    let mut t = Table::new("Pending", Sheet::default());
+    let long = "x".repeat(254);
+    let exact = "x".repeat(253);
+    for (r, list) in ["A,B\nC", "007\n008", "1/5/2026\nToday", &long, &exact]
+        .into_iter()
+        .enumerate()
+    {
+        let at = Pos::new(0, r as u32);
+        t.sheet.enter(at, "Test");
+        t.sheet.restyle(Rect::cell(at), |s| {
+            s.format = Format::Menu(Pattern::new(list))
+        });
+    }
+    let (bytes, notice) = xlsx::workbook(&Project::new("Lists".into(), vec![t])).unwrap();
+    assert!(notice.contains("pop-up menus"));
+    let parts = excel_parts(&bytes);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(sheet.contains("<dataValidations count=\"1\">"));
+    assert!(sheet.contains(&format!("sqref=\"A5\"><formula1>\"{exact}\"</formula1>")));
+    assert_eq!(sheet.matches(">Test</t>").count(), 5);
 }
 
 #[test]

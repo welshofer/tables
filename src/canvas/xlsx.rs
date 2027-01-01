@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(super) use super::xlsx_formulas::formula;
 use super::xlsx_formulas::{Formula, formula_at};
-use super::{Project, Table, borders, names, table_styles::summary, view};
+use super::{Project, Table, borders, controls, names, table_styles::summary, view};
 use crate::engine::borders::{Border, Line};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
@@ -86,9 +86,40 @@ pub(super) struct Report {
     reasons: BTreeMap<&'static str, usize>,
     examples: Vec<String>,
     omitted: BTreeMap<&'static str, usize>,
+    lists: BTreeMap<&'static str, Pattern>,
 }
 
+pub(super) fn plain_choice(word: &str) -> bool {
+    !word.is_empty()
+        && word.trim() == word
+        && word.chars().all(|c| c.is_alphabetic() || c == ' ')
+        && matches!(crate::engine::value::parse_literal(word).0, Value::Text(_))
+}
+
+pub(super) const MAX_LIST_RANGES: usize = 4096;
+
 impl Report {
+    /// Both directions use the same subset. Patterns live until quit, so bound the
+    /// number of distinct lists in a workbook before interning any new one.
+    pub(super) fn menu(&mut self, list: &str) -> Option<Pattern> {
+        if let Some(&known) = self.lists.get(list) {
+            return Some(known);
+        }
+        // Excel counts the delimiting quotes and commas in the 255 UTF-16 units.
+        if self.lists.len() >= 256 || list.encode_utf16().take(254).count() > 253 {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for word in list.split('\n') {
+            if !plain_choice(word) || !seen.insert(word) || seen.len() > controls::MAX_CHOICES {
+                return None;
+            }
+        }
+        let menu = Pattern::new(list);
+        self.lists.insert(menu.text(), menu);
+        Some(menu)
+    }
+
     pub(super) fn value(&mut self, sheet: &str, at: Pos, reason: &'static str) {
         self.saved += 1;
         *self.reasons.entry(reason).or_default() += 1;
@@ -255,6 +286,50 @@ fn border_xml(sides: &[Option<Border>; 4]) -> String {
         append!(xml => "<{tag} style=\"{line}\"><color rgb=\"FF{color:06X}\"/></{tag}>");
     }
     xml + "<diagonal/></border>"
+}
+
+fn write_menus(out: &mut String, p: &Project, i: usize, report: &mut Report) {
+    let t = &p.tables[i];
+    let mut ranges: Vec<(Rect, Pattern)> = Vec::new();
+    // Cells are ordered by column, then by row. Group consecutive choices without
+    // filling holes or applying validation to the result of a formula.
+    for (&at, cell) in t.sheet.cells() {
+        let Format::Menu(list) = cell.style.format else {
+            continue;
+        };
+        if at.col >= t.cols
+            || at.row >= t.rows
+            || (!cell.input.is_empty() && !plain_choice(&cell.input))
+            || cell.style.decimals.is_some()
+            || !t.area(at).is_single()
+            || !p.results.area(i, at).is_single()
+            || t.pivot.is_some()
+            || report.menu(list.text()).is_none()
+        {
+            report.omit("Pop-up menus", 1);
+            continue;
+        }
+        if let Some((area, last)) = ranges.last_mut()
+            && *last == list
+            && area.max.col == at.col
+            && area.max.row + 1 == at.row
+        {
+            area.max = at;
+        } else if ranges.len() < MAX_LIST_RANGES {
+            ranges.push((Rect::cell(at), list));
+        } else {
+            report.omit("Pop-up menus", 1);
+        }
+    }
+    let count = ranges.len();
+    if count > 0 {
+        append!(out => "<dataValidations count=\"{count}\">");
+        for (area, list) in ranges {
+            let choices = xml(&list.text().replace('\n', ","));
+            append!(out => "<dataValidation type=\"list\" allowBlank=\"1\" showErrorMessage=\"0\" sqref=\"{area}\"><formula1>\"{choices}\"</formula1></dataValidation>");
+        }
+        out.push_str("</dataValidations>");
+    }
 }
 
 fn styles(paints: &[Paint]) -> Written<String> {
@@ -480,6 +555,7 @@ impl Writer<'_> {
             }
             out += "</mergeCells>";
         }
+        write_menus(&mut out, p, i, &mut self.report);
         Ok(out + "</worksheet>")
     }
 }
@@ -566,10 +642,8 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if writer.report.saved > 0 {
         notice += " Some formulas were exported as values.";
     }
-    for cell in p.tables.iter().flat_map(|t| t.sheet.cells().values()) {
-        if matches!(cell.style.format, Format::Menu(_)) {
-            writer.report.omit("Pop-up menus", 1);
-        }
+    if writer.report.omitted.contains_key("Pop-up menus") {
+        notice += " Some pop-up menus were exported as values.";
     }
     if writer.omitted_borders > 0 {
         notice += " Borders on hidden or merged cells aren’t included.";

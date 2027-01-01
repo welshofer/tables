@@ -3,8 +3,8 @@
 use super::xlsx_parts::{
     BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
 };
-use super::{Project, Table, layout, names, xlsx::Report, xml, zipped};
-use crate::engine::{Cell, Pos, Rect, Sheet, Style, Value, functions, parse::Expr};
+use super::{Project, Table, layout, names, xlsx, xlsx::Report, xml, zipped};
+use crate::engine::{Cell, Format, Pos, Rect, Sheet, Style, Value, functions, parse::Expr};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LARGE: &str = "A table holds up to 100 columns and 2,000 rows.";
@@ -169,6 +169,69 @@ struct Worksheet {
     wide: u32,
 }
 
+fn read_menus(
+    checks: &xml::Element,
+    t: &mut Table,
+    default: Style,
+    calculated: &BTreeSet<Pos>,
+    report: &mut Report,
+) {
+    let mut remaining = layout::MAX_TABLE_COLS * layout::MAX_TABLE_ROWS;
+    let mut read = |check: &xml::Element| {
+        if yes(check.attr("showErrorMessage")) || yes(check.attr("showDropDown")) {
+            return None;
+        }
+        let target = check.attr("sqref")?;
+        let (a, b) = target.split_once(':').unwrap_or((target, target));
+        let area = Rect::new(position(a).ok()?, position(b).ok()?);
+        if area.max.col >= layout::MAX_TABLE_COLS || area.max.row >= layout::MAX_TABLE_ROWS {
+            return None;
+        }
+        // A finite list can include empty cells that Excel wrote after the last value.
+        if (area.max.col >= t.cols || area.max.row >= t.rows) && t.sheet.cell(area.max).is_none() {
+            return None;
+        }
+        remaining = remaining.checked_sub(area.rows() * area.cols())?;
+        let raw = check.first("formula1")?.text();
+        let words = raw.strip_prefix('"')?.strip_suffix('"')?;
+        if words.contains(['\r', '\n']) || t.merges.touching(area).next().is_some() {
+            return None;
+        }
+        for at in area.iter() {
+            let cell = t.sheet.cell(at);
+            let style = cell.map_or(default, |c| c.style);
+            if !style.format.is_general()
+                || calculated.contains(&at)
+                || cell.is_some_and(|c| !c.input.is_empty() && !xlsx::plain_choice(&c.input))
+            {
+                return None;
+            }
+        }
+        let list = report.menu(&words.replace(',', "\n"))?;
+        for at in area.iter() {
+            let mut cell = t.sheet.cell(at).cloned().unwrap_or_else(|| Cell {
+                style: default,
+                ..Default::default()
+            });
+            cell.style.format = Format::Menu(list);
+            t.sheet.put(at, cell);
+        }
+        t.cols = t.cols.max(area.max.col + 1);
+        t.rows = t.rows.max(area.max.row + 1);
+        Some(())
+    };
+    let checks = checks
+        .all("dataValidation")
+        .filter(|c| c.attr("type") == Some("list"));
+    let mut omitted = 0;
+    for (i, check) in checks.enumerate() {
+        if i >= xlsx::MAX_LIST_RANGES || read(check).is_none() {
+            omitted += 1;
+        }
+    }
+    report.omit("Excel lists", omitted);
+}
+
 fn table(
     root: &xml::Element,
     i: usize,
@@ -223,6 +286,8 @@ fn table(
         }
     }
     let mut shared = BTreeMap::new();
+    let checks = root.first("dataValidations");
+    let mut calculated = BTreeSet::new();
     for &(at, cell) in &cells {
         if let Some(f) = cell
             .first("f")
@@ -272,6 +337,9 @@ fn table(
             values.insert(at, value.clone());
         }
         if let Some(f) = f {
+            if checks.is_some() {
+                calculated.insert(at);
+            }
             let local = if f.attr("t") == Some("shared") && f.text().is_empty() {
                 shared.get(required(f, "si")?).and_then(|(from, body)| {
                     body.as_ref().map(|body| {
@@ -325,6 +393,9 @@ fn table(
         left -= others;
         for at in area.iter().filter(|at| at != from) {
             if let Some(value) = values.remove(&at) {
+                if checks.is_some() {
+                    calculated.insert(at);
+                }
                 saved.push((at, value));
                 let style = t.sheet.style(at);
                 t.sheet.put(
@@ -368,6 +439,9 @@ fn table(
                 t.hidden_cols.insert(col);
             }
         }
+    }
+    if let Some(checks) = checks {
+        read_menus(checks, &mut t, styles[0], &calculated, report);
     }
     Ok(Worksheet {
         table: t,
@@ -903,6 +977,36 @@ mod tests {
         ] {
             assert!(read(&bytes, "Orders").is_err());
         }
+    }
+
+    #[test]
+    fn excel_lists_only_add_choices_to_plain_cells_inside_the_grid() {
+        let bytes = changed("xl/worksheets/summary.xml", |_| {
+            r#"<worksheet><sheetData>
+                <row r="1"><c r="A1" t="str"><v>Open</v></c><c r="B1" t="str"><v>007</v></c></row>
+                <row r="2"><c r="B2" t="str"><f>IF(TRUE,"Open","Done")</f><v>Open</v></c></row>
+                <row r="3"><c r="A3" t="str"><v>Done</v></c><c r="B3"><v>4</v></c></row>
+            </sheetData><dataValidations count="6">
+                <dataValidation type="list" sqref="A1:A3"><formula1>"Open,In progress,Done"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B1"><formula1>"007,008"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B2"><formula1>"Open,Done"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B3"><formula1>Prices</formula1></dataValidation>
+                <dataValidation type="list" sqref="A1:A1048576"><formula1>"A,B"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B3" showErrorMessage="1"><formula1>"A,B"</formula1></dataValidation>
+            </dataValidations></worksheet>"#.into()
+        });
+        let (p, report) = read(&bytes, "Orders").unwrap();
+        let t = &p.tables[1];
+        assert_eq!((t.cols, t.rows), (2, 3));
+        for row in 0..3 {
+            let menu = Format::Menu(Pattern::new("Open\nIn progress\nDone"));
+            assert_eq!(t.sheet.style(Pos::new(0, row)).format, menu);
+            assert!(t.sheet.style(Pos::new(1, row)).format.is_general());
+        }
+        assert_eq!(p.results.value(1, Pos::new(0, 1)), Value::Empty);
+        assert_eq!(p.results.value(1, Pos::new(1, 0)), Value::text("007"));
+        assert!(t.sheet.input(Pos::new(1, 1)).starts_with("=IF("));
+        assert!(report.details().contains("Excel lists not included: 5"));
     }
 
     #[test]

@@ -1452,6 +1452,82 @@ fn excel_regions_open_as_tables_and_undo_and_reopen_together() {
 }
 
 #[test]
+fn excel_layout_survives_edit_export_reopen_and_panning() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let mut table = Table::new("Orders", Sheet::default());
+    table.sheet.header = false;
+    (table.cols, table.rows) = (3, 5);
+    table.gridlines = false;
+    table.freeze_row = true;
+    table.freeze_col = true;
+    table.heights.insert(1, 42.0);
+    for (row, entries) in [
+        ["Item", "Cost", "Count"],
+        ["Tea", "40", "2"],
+        ["Coffee\nbeans", "12", "4"],
+        ["Milk", "8", "1"],
+        ["Total", "=SUM(B2:B4)", "=SUM(C2:C4)"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (col, entry) in entries.into_iter().enumerate() {
+            table.sheet.enter(Pos::new(col as u32, row as u32), entry);
+        }
+    }
+    let bytes = xlsx::workbook(&Project::new("Orders".into(), vec![table]))
+        .unwrap()
+        .0;
+    let path = folder.0.join("Orders.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    let open = |w: &mut Window| {
+        w.run("open");
+        w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
+            .unwrap();
+        w.rt.frame(FRAME);
+        let t = &w.rt.state.project().tables[0];
+        assert!(t.freeze_row && t.freeze_col && !t.gridlines);
+        assert_eq!(t.heights, [(1, 42.0)].into());
+        assert!(!t.sheet.header && !t.header_col);
+    };
+    open(&mut w);
+    w.rt.click("table-0-B2");
+    w.keys("50\n");
+    w.run("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    open(&mut w);
+    let p = w.rt.state.project();
+    let total = Pos::new(1, 4);
+    assert!(p.tables[0].sheet.input(total).starts_with('='));
+    assert_eq!(p.results.value(0, total), Value::num(70.0));
+    let pan = |w: &mut Window, by: f32| {
+        w.rt.update(|s, tx| {
+            s.project().pan_to([-by, -view::TITLE - by]);
+            tx.instant();
+        });
+        w.rt.frame(FRAME);
+    };
+    pan(&mut w, 10.0);
+    let pinned = w.at("table-0-A1");
+    let (x, y) = w.at("table-0-C4");
+    pan(&mut w, 20.0);
+    assert_eq!(w.at("table-0-A1"), pinned);
+    assert_eq!(w.at("table-0-C4"), (x - 10.0, y - 10.0));
+    w.rt.click("table-0-C4");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(2, 3)));
+    let p = w.rt.state.project_mut();
+    let fitted = p.tables[0].height(2);
+    assert!(fitted > view::CELL_H);
+    for r in [1, 2] {
+        p.tables[0].sheet.enter(Pos::new(0, r), "One\nTwo\nThree");
+    }
+    p.recalculate();
+    assert_eq!(p.tables[0].height(1), 42.0);
+    assert!(p.tables[0].height(2) > fitted);
+}
+
+#[test]
 fn excel_looks_open_text_styles_theme_indexed_colors_and_alignment() {
     let (mut w, folder) = (Window::open(), Folder::new());
     let mut parts = zipped::read(include_bytes!("../../tests/fixtures/open-1900.xlsx")).unwrap();

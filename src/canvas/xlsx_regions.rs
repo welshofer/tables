@@ -151,6 +151,9 @@ pub(super) fn split(p: Project) -> Project {
         let source = &p.tables[a.source];
         let mut t = Table::new(&a.name, Sheet::default());
         t.sheet.header = false;
+        t.gridlines = source.gridlines;
+        t.freeze_row = source.freeze_row && a.range.min.row == 0;
+        t.freeze_col = source.freeze_col && a.range.min.col == 0;
         (t.cols, t.rows) = (a.range.cols(), a.range.rows());
         t.tint = Table::tint_for(tables.len());
         let cells = (a.range.min.col..=a.range.max.col).flat_map(|col| {

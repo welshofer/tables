@@ -624,7 +624,7 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     for i in 0..p.tables.len() {
         let id = i + 1;
         let name = text(&writer.names[i])?;
-        let sheet = writer.sheet(i, included.contains(&i))?;
+        let sheet = writer.sheet(i, included.contains_key(&i))?;
         entries.push((format!("xl/worksheets/sheet{id}.xml"), sheet));
         append!(sheets => "<sheet name=\"{name}\" sheetId=\"{id}\" r:id=\"rId{id}\"/>");
         append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet{id}.xml\"/>");
@@ -668,8 +668,13 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         notice += " The workbook includes hidden data, even in filtered rows and collapsed groups.";
     }
     let omitted = p.charts.len() - included.len();
-    if !included.is_empty() {
-        let charts = super::count(included.len(), "editable column chart");
+    if let Some(first) = included.values().next() {
+        let kind = if included.values().all(|kind| kind == first) {
+            first.title().to_ascii_lowercase()
+        } else {
+            "chart".into()
+        };
+        let charts = super::count(included.len(), &format!("editable {kind}"));
         append!(notice => " Included {charts}.");
         if omitted > 0 {
             let others = super::count(omitted, "other canvas object");

@@ -606,11 +606,14 @@ fn cell_borders_choose_styles_and_resolve_shared_lines_after_copy_and_undo() {
     let value = w.rt.state.project().results.value(0, B2);
     w.choose("border:outline");
     assert!(w.rt.find("table-0-borders-0-0").is_some());
+    let (book, notice) = xlsx::workbook(w.rt.state.project()).unwrap();
+    assert!(!notice.contains("borders"));
+    let (copy, _) = xlsx_read::read(&book, "Back").unwrap();
+    let outline = copy.tables[0].sheet.style(B2).borders;
     assert!(
-        xlsx::workbook(w.rt.state.project())
-            .unwrap()
-            .1
-            .contains("Cell borders aren’t included.")
+        outline
+            .iter()
+            .all(|side| side.is_some_and(|b| b.line == Line::Thin))
     );
     w.choose("border:line:Thick");
     w.choose("border:color:Blue");

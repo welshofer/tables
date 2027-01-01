@@ -377,6 +377,37 @@ fn table(
     })
 }
 
+fn trim_borders(t: &mut Table, report: &mut Report) {
+    let cells = t.sheet.cells();
+    let bordered = |c: &Cell| c.style.borders.iter().any(Option::is_some);
+    if !cells.values().any(bordered) {
+        return;
+    }
+    // Border formatting alone must not turn an empty separator into another table.
+    let mut rows = vec![false; t.rows as usize];
+    let mut cols = vec![false; t.cols as usize];
+    for (at, cell) in cells {
+        if !cell.input.is_empty() || cell.style.fill.is_some() {
+            rows[at.row as usize] = true;
+            cols[at.col as usize] = true;
+        }
+    }
+    let omitted: Vec<_> = cells
+        .iter()
+        .filter_map(|(&at, cell)| {
+            let keep = rows[at.row as usize]
+                && cols[at.col as usize]
+                && t.in_grid(at)
+                && t.area(at).is_single();
+            (bordered(cell) && !keep).then_some(at)
+        })
+        .collect();
+    report.omit("Borders on hidden, merged or empty lines", omitted.len());
+    for at in omitted {
+        t.sheet.restyle(Rect::cell(at), |s| s.borders = [None; 4]);
+    }
+}
+
 pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
     let parts = zipped::read(bytes)?;
     let roots = relationships(&parts, "")?;
@@ -397,10 +428,11 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
     let theme = link("/theme")
         .map(|p| part(&parts, p, "theme"))
         .transpose()?;
+    let mut report = Report::default();
     let styles = link("/styles")
         .map(|p| {
             part(&parts, p, "styleSheet")
-                .and_then(|e| super::xlsx_looks::styles(&e, theme.as_ref()))
+                .and_then(|e| super::xlsx_looks::styles(&e, theme.as_ref(), &mut report))
         })
         .transpose()?
         .unwrap_or_else(|| {
@@ -448,7 +480,6 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
         .first("workbookPr")
         .is_some_and(|e| yes(e.attr("date1904")));
     let (mut tables, mut caches) = (vec![], vec![]);
-    let mut report = Report::default();
     let (mut fills, mut wides) = (vec![], vec![]);
     let mut targets = BTreeSet::new();
     for (i, s) in sheets.iter().enumerate() {
@@ -524,9 +555,13 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
             .filter(|p| p.col >= t.cols || p.row >= t.rows)
             .collect();
         for at in blanks {
+            if t.sheet.style(at).borders.iter().any(Option::is_some) {
+                report.omit("Borders outside the table", 1);
+            }
             t.sheet.put(at, Cell::default());
         }
         t.join_opened();
+        trim_borders(t, &mut report);
     }
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {

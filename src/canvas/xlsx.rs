@@ -1,7 +1,8 @@
 #[cfg(test)]
 pub(super) use super::xlsx_formulas::formula;
 use super::xlsx_formulas::{Formula, formula_at};
-use super::{Project, Table, names, table_styles::summary, view};
+use super::{Project, Table, borders, names, table_styles::summary, view};
+use crate::engine::borders::{Border, Line};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
@@ -236,9 +237,30 @@ fn share<T: PartialEq>(all: &mut Vec<T>, value: T) -> usize {
     }
     i
 }
+
+fn border_xml(sides: &[Option<Border>; 4]) -> String {
+    let mut xml = String::from("<border>");
+    for (side, tag) in [(3, "left"), (1, "right"), (0, "top"), (2, "bottom")] {
+        let Some(border) = sides[side].filter(|b| b.line != Line::None) else {
+            append!(xml => "<{tag}/>");
+            continue;
+        };
+        let line = match border.line {
+            Line::Thin => "thin",
+            Line::Thick => "thick",
+            Line::Dashed => "dashed",
+            Line::None => unreachable!(),
+        };
+        let color = crate::theme::on_paper(border.color).1;
+        append!(xml => "<{tag} style=\"{line}\"><color rgb=\"FF{color:06X}\"/></{tag}>");
+    }
+    xml + "<diagonal/></border>"
+}
+
 fn styles(paints: &[Paint]) -> Written<String> {
     let n = paints.len();
     let (mut codes, mut fonts, mut colors, mut xfs) = (vec![], vec![], vec![], String::new());
+    let mut borders = vec![border_xml(&[None; 4])];
     let mut fills = "<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>".to_owned();
     for (s, bg, ink, code) in paints {
         let id = match &**code {
@@ -267,7 +289,8 @@ fn styles(paints: &[Paint]) -> Written<String> {
             _ => "center",
         };
         let wrap = u8::from(s.wrap);
-        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{horizontal}\" vertical=\"{vertical}\" wrapText=\"{wrap}\"/></xf>");
+        let border = share(&mut borders, border_xml(&s.borders));
+        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{horizontal}\" vertical=\"{vertical}\" wrapText=\"{wrap}\"/></xf>");
     }
     let (num_count, font_count, fills_count) = (codes.len(), fonts.len(), colors.len() + 2);
     if num_count > 200 {
@@ -288,8 +311,10 @@ fn styles(paints: &[Paint]) -> Written<String> {
         append!(fills => "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{bg:06X}\"/><bgColor indexed=\"64\"/></patternFill></fill>");
     }
     let fonts = fonts.join("");
+    let border_count = borders.len();
+    let borders = borders.concat();
     Ok(format!(
-        "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+        "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"{border_count}\">{borders}</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
     ))
 }
 struct Writer<'a> {
@@ -299,6 +324,7 @@ struct Writer<'a> {
     report: Report,
     notes: bool,
     highlights: bool,
+    omitted_borders: usize,
     /// Whether a formula works with lists.
     lists: bool,
     /// The tables' formulas with lists, whose results are formulas in Excel as well.
@@ -328,6 +354,16 @@ impl Writer<'_> {
         };
         let input = t.sheet.input(at);
         let mut style = t.sheet.style(at);
+        if style.borders.iter().any(Option::is_some) {
+            if t.in_grid(at) && t.area(at).is_single() {
+                style.borders = borders::for_excel(t, at);
+            } else {
+                if part == at && style.borders.iter().flatten().any(|b| b.line != Line::None) {
+                    self.omitted_borders += 1;
+                }
+                style.borders = [None; 4];
+            }
+        }
         if let Some(highlight) = highlight {
             highlight(at, &value, &p.results.display(i, at), &mut style);
         }
@@ -476,6 +512,7 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         report: Report::default(),
         notes: false,
         highlights: false,
+        omitted_borders: 0,
         lists: false,
         filling: BTreeSet::new(),
     };
@@ -529,24 +566,16 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if writer.report.saved > 0 {
         notice += " Some formulas were exported as values.";
     }
-    let mut bordered = 0;
     for cell in p.tables.iter().flat_map(|t| t.sheet.cells().values()) {
-        if cell
-            .style
-            .borders
-            .into_iter()
-            .flatten()
-            .any(|b| b.line != crate::engine::borders::Line::None)
-        {
-            bordered += 1;
-        }
         if matches!(cell.style.format, Format::Menu(_)) {
             writer.report.omit("Pop-up menus", 1);
         }
     }
-    if bordered > 0 {
-        notice += " Cell borders aren’t included.";
-        writer.report.omit("Cells with borders", bordered);
+    if writer.omitted_borders > 0 {
+        notice += " Borders on hidden or merged cells aren’t included.";
+        writer
+            .report
+            .omit("Borders on hidden or merged cells", writer.omitted_borders);
     }
     Ok((zip(entries)?, notice, writer.report))
 }

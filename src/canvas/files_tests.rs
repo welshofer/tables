@@ -2742,6 +2742,90 @@ fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
 }
 
 #[test]
+fn excel_borders_keep_the_latest_edge_and_reopen_for_editing() {
+    use crate::engine::borders::Line;
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.choose("border:right");
+    w.choose("border:line:Thick");
+    w.choose("border:color:Blue");
+    w.rt.click("table-0-C2");
+    w.choose("border:left");
+    w.choose("border:line:Dashed");
+    for key in ["table-0-B6", "table-0-C6"] {
+        w.rt.click(key);
+        w.choose("border:top");
+    }
+    let (bytes, notice) = xlsx::workbook(w.rt.state.project()).unwrap();
+    assert!(!notice.contains("borders"));
+    let parts = excel_parts(&bytes);
+    let styles = &parts["xl/styles.xml"];
+    assert!(styles.contains("applyBorder=\"1\""));
+    assert!(styles.contains("<right style=\"thick\"><color rgb=\"FF0A62D0\"/>"));
+    assert_eq!(styles.matches("<top style=\"dashed\"").count(), 1);
+    let path = folder.0.join("Invoice.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    let edge = |w: &Window| {
+        let t = &w.rt.state.project().tables[0];
+        borders::resolved(t, B2, &borders::neighbors(t))[1].unwrap()
+    };
+    assert_eq!((edge(&w).line, edge(&w).color), (Line::Thick, Tint::Blue));
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(
+        t.sheet.style(Pos::new(1, 5)).borders[0].unwrap().line,
+        Line::Dashed
+    );
+    assert_eq!(t.sheet.input(Pos::new(1, 5)), "=SUM(B2:B5)");
+    w.rt.click("table-0-C2");
+    w.choose("border:none");
+    let (cleared, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+    let (again, _) = xlsx_read::read(&cleared, "Back").unwrap();
+    let t = &again.tables[0];
+    assert!(borders::resolved(t, B2, &borders::neighbors(t))[1].is_none());
+    w.shortcut('z');
+    assert_eq!(edge(&w).line, Line::Thick);
+}
+
+#[test]
+fn excel_borders_leave_separators_empty_and_report_hidden_and_merged_cells() {
+    use crate::engine::borders::{Border, Line};
+    let mut t = Table::new("Invoice", Sheet::default());
+    (t.cols, t.rows) = (4, 4);
+    t.sheet.header = false;
+    t.sheet.enter(Pos::new(0, 0), "Paper");
+    t.sheet.enter(Pos::new(2, 0), "Tax");
+    t.sheet.enter(Pos::new(0, 1), "Hidden");
+    t.sheet.enter(Pos::new(2, 3), "Total");
+    t.merge(Rect::new(Pos::new(2, 3), Pos::new(3, 3)));
+    t.hidden_rows.insert(1);
+    let border = Border {
+        line: Line::Thin,
+        color: Tint::Gray,
+        order: 1,
+    };
+    for at in [
+        Pos::new(0, 0),
+        Pos::new(1, 0),
+        Pos::new(0, 1),
+        Pos::new(2, 3),
+    ] {
+        t.sheet
+            .restyle(Rect::cell(at), |s| s.borders[1] = Some(border));
+    }
+    let p = Project::new("Invoice".into(), vec![t]);
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.contains("hidden or merged cells"));
+    let (q, report) = xlsx_read::read(&bytes, "Back").unwrap();
+    assert!(report.details().contains("empty lines"));
+    assert_eq!(q.tables.len(), 3);
+    assert_eq!(q.tables[0].cols, 1);
+    assert!(q.tables[0].sheet.style(Pos::new(0, 0)).borders[1].is_some());
+}
+
+#[test]
 fn excel_shared_style_records_and_row_height_limits_prevent_repaired_files() {
     use crate::engine::pattern::Pattern;
     let mut t = Table::new("Limits", Sheet::default());

@@ -32,6 +32,16 @@ impl Notices {
 }
 
 impl Canvas {
+    /// Announce the short version once. Keep the examples behind the info button and in history.
+    pub(super) fn say_file(&mut self, message: String, details: String, tx: &mut Tx) {
+        self.say(message, tx);
+        if !details.is_empty() {
+            let full = &mut self.notices.recent[0];
+            full.push('\n');
+            full.push_str(&details);
+        }
+    }
+
     pub(super) fn observe_notice(&mut self, tx: &mut Tx) -> bool {
         let message = self.name_error().or(self.notice);
         if self.notices.seen == message {
@@ -79,7 +89,14 @@ impl Canvas {
             .name_error()
             .or(self.notice)
             .map(str::to_owned)
-            .or_else(|| self.said.as_ref().map(|said| said.message.clone()));
+            .or_else(|| {
+                let headline = &self.said.as_ref()?.message;
+                let full = self.notices.recent.iter().find(|m| {
+                    m.strip_prefix(headline)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+                });
+                Some(full.unwrap_or(headline).clone())
+            });
         if let Some(message) = message {
             self.open_notices("Notice", vec![message], tx);
         }

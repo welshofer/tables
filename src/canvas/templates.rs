@@ -5,7 +5,7 @@ use super::layout::{EDGE, GAP};
 use super::rules::{Rule, Test};
 use super::table_styles::Design;
 use super::{Canvas, Project, Table, names};
-use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
+use crate::engine::{Format, HAlign, NumericControl, NumericKind, Pos, Rect, Sheet, Style, Tint};
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{El, Key, KeyEvent, LiveRegion, Tx, col, el, row, text};
@@ -32,6 +32,7 @@ enum Look {
     Money,
     Percent,
     Checkbox,
+    Slider([f64; 3]),
     Centered,
     Wide,
     /// Red if less than nothing.
@@ -160,7 +161,7 @@ const ALL: [Template; 8] = [
     },
     Template {
         name: "Loan",
-        about: "Find a monthly payment and see what is left each year",
+        about: "Select Years and drag the slider to compare monthly payments",
         parts: &[
             Part {
                 name: "Loan",
@@ -174,6 +175,7 @@ const ALL: [Template; 8] = [
                     Total interest\t=B5*B4*12-B2",
                 looks: &[
                     (Look::Money, [1, 1, 1, 1]),
+                    (Look::Slider([5.0, 40.0, 1.0]), [1, 1, 3, 3]),
                     (Look::Money, [1, 1, 4, 5]),
                     (Look::Wide, cols(0, 0)),
                 ],
@@ -260,6 +262,13 @@ impl Part {
                 Look::Money => format(money),
                 Look::Percent => format(Format::Percent),
                 Look::Checkbox => format(Format::Checkbox),
+                Look::Slider(limits) => {
+                    let slider = NumericControl::new(NumericKind::Slider, *limits).unwrap();
+                    sheet.restyle(area, |style| {
+                        style.format = Format::Number;
+                        style.control = Some(slider);
+                    });
+                }
                 Look::Centered => sheet.restyle(area, |style| style.align = Some(HAlign::Center)),
                 Look::Wide => (*left..=*right).for_each(|col| sheet.set_width(col, 150.0)),
                 Look::Loss => color(Test::Less, Tint::Red),

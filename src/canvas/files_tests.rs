@@ -64,6 +64,87 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
 }
 
 #[test]
+fn excel_share_warns_about_hidden_data_on_other_tables_without_removing_it() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let i = w.with_table("Orders", &[["Item", "Cost"], ["Tea", "40"], ["Milk", "8"]]);
+    let share = |w: &mut Window, expected: &str| {
+        w.rt.key(rune::KeyEvent {
+            key: Key::Command('e'),
+            mods: Mods::CMD | Mods::SHIFT,
+        });
+        w.rt.frame(FRAME);
+        let menu =
+            w.rt.popup_menu()
+                .or_else(|| w.rt.state.menu.as_ref().map(|m| m.menu()));
+        assert_eq!(
+            menu.unwrap().find("export-excel").unwrap().title(),
+            expected
+        );
+    };
+    let warn = "Excel Workbook (Includes Hidden Data)…";
+    let plain = "Excel Workbook (Tables Only)…";
+    w.rt.update(|s, _| {
+        let values = ["Tea".into(), "Milk".into()].into();
+        s.project_mut()
+            .keep_rows(i, 0, Some(filters::Keep::Values(values)));
+    });
+    w.go(i, 0, 1);
+    share(&mut w, plain);
+    w.dismiss_popup();
+    w.keys("Coffee");
+    share(&mut w, warn);
+    w.dismiss_popup();
+    assert_eq!(w.reads(i, "A2"), "Tea");
+    assert!(w.rt.state.project().tables[i].row_visible(1));
+    assert_eq!(w.rt.state.input.text, "Coffee");
+    w.press(Key::Escape);
+    w.choose("filter-clear");
+    w.go(0, 1, 1);
+    share(&mut w, plain);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i].hidden_cols.insert(1);
+    });
+    w.pick("export-excel");
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+    w.keys("57");
+    share(&mut w, warn);
+    w.dismiss_popup();
+    assert_eq!(w.rt.state.input.text, "57");
+    w.press(Key::Escape);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].hidden_cols.clear();
+        p.tables[i].hidden_rows.insert(1);
+    });
+    share(&mut w, warn);
+    w.dismiss_popup();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].hidden_rows.clear();
+        p.keep_rows(i, 0, Some(filters::Keep::only("Milk".into())));
+    });
+    share(&mut w, warn);
+    w.pick("export-excel");
+    let path = folder.0.join("Orders.xlsx");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(said(&w).contains("includes hidden data"));
+    let parts = excel_parts(&std::fs::read(path).unwrap());
+    assert!(excel_cell(&parts["xl/worksheets/sheet3.xml"], 'A', 2).contains("Tea"));
+    w.go(i, 0, 2);
+    w.choose("filter-clear");
+    w.choose("add-category");
+    w.choose("collapse-groups");
+    w.go(0, 1, 1);
+    share(&mut w, warn);
+    w.dismiss_popup();
+    w.go(i, 0, 0);
+    w.choose("expand-groups");
+    share(&mut w, plain);
+    w.dismiss_popup();
+}
+
+#[test]
 fn polish_first_minutes_share_is_searchable_and_keeps_a_cancelled_cell_draft() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");
@@ -1712,6 +1793,14 @@ fn excel_open_quick_actions_and_drop_use_the_same_path() {
     w.rt.frame(FRAME);
     let message = "Opened Orders. 1 formula uses its saved value.";
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
+    w.rt.click("notice-details");
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label().is_some_and(|label| {
+            label.starts_with(message) && label.contains("'Data & costs'!A3: unsupported formula")
+        })
+    }));
+    w.press(Key::Escape);
     let (x, y) = w.at("canvas");
     w.rt.drop_files(vec![folder.excel("Orders.XLSX")], Some((x, y)));
     w.rt.frame(FRAME);
@@ -2056,6 +2145,44 @@ fn timing_excel_highlighting() {
 }
 
 #[test]
+fn excel_export_recent_notices_count_fallbacks_without_listing_contents() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.update(|s, _| {
+        let mut t = Table::new("Q1 / O'Brien", Sheet::default());
+        t.rows = 8;
+        t.sheet.enter(Pos::new(0, 0), "=SUM(1,2)");
+        for row in 1..8 {
+            t.sheet.enter(Pos::new(0, row), "=COUNTUNIQUE(\"private\")");
+        }
+        let p = s.project_mut();
+        p.tables.push(t);
+        p.recalculate();
+    });
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(folder.0.join("Report.xlsx")))
+        .unwrap();
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.shortcut('k');
+    w.keys("Recent Notices\n");
+    let tree = w.rt.accessibility_tree();
+    let notice = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some("notice-0"))
+        .unwrap()
+        .1
+        .label()
+        .unwrap();
+    assert!(notice.contains("Formulas as values: 7 (not compatible with Excel: 7)."));
+    assert_eq!(notice.matches("'Q1 - O''Brien'!A").count(), 5);
+    assert!(notice.contains("'Q1 - O''Brien'!A2") && notice.contains("and 2 more."));
+    assert!(
+        !notice.contains("!A1") && !notice.contains("private") && !notice.contains("COUNTUNIQUE")
+    );
+}
+
+#[test]
 fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     use crate::engine::VAlign;
     let (mut w, folder) = (Window::open(), Folder::new());
@@ -2111,7 +2238,7 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.keys("export to excel\n");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
-    let message = "Exported 4 tables to Budget.xlsx. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
+    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
     assert_eq!(said(&w), message);
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
@@ -2538,7 +2665,7 @@ fn excel_files_with_results_that_fill_cells_open_as_they_were() {
     ] {
         let (before, _) = excel_with(input);
         let (p, skipped) = xlsx_read::read(&xlsx::workbook(&before).unwrap().0, "Again").unwrap();
-        assert_eq!((skipped, p.tables[0].sheet.input(B2)), (0, input));
+        assert_eq!((skipped.saved, p.tables[0].sheet.input(B2)), (0, input));
         assert_eq!(p.results.area(0, B2), before.results.area(0, B2), "{input}");
         for at in before.results.area(0, B2).iter() {
             assert_eq!(
@@ -2563,7 +2690,7 @@ fn excel_files_with_results_that_fill_cells_open_as_they_were() {
     let (p, skipped) = xlsx_read::read(&xlsx::zip(parts.collect()).unwrap(), "Again").unwrap();
     let inputs = |r| p.tables[0].sheet.input(Pos::new(1, r)).to_owned();
     assert_eq!(
-        (skipped, [1, 2, 3, 4].map(inputs)),
+        (skipped.saved, [1, 2, 3, 4].map(inputs)),
         (1, ["1", "2", "7", "3"].map(String::from))
     );
 }
@@ -2594,7 +2721,7 @@ fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
             .collect();
         let merged = t.merges.iter().count();
         (
-            skipped,
+            skipped.saved,
             inputs(1, 1..5),
             inputs(0, 6..10),
             sums.join(" "),

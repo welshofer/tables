@@ -2355,6 +2355,7 @@ pub(super) fn changes_cells(id: &str) -> bool {
     }
     CHANGES.split(' ').any(|change| change == id)
         || id.starts_with("total-")
+        || id.starts_with("stamp-")
         || [
             "size:",
             "pattern:",

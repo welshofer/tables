@@ -216,6 +216,70 @@ impl Target {
 }
 
 impl Canvas {
+    pub(super) fn can_stamp(&self) -> bool {
+        let p = self.project();
+        let (i, at) = p.active;
+        let t = &p.tables[i];
+        let style = t.sheet.style(at);
+        !self.is_typing()
+            && !self.link_draft
+            && self.renaming.is_none()
+            && self.chart_data.is_none()
+            && p.zoom >= super::layout::GRID_ZOOM
+            && !p.by_heading()
+            && p.one_cell()
+            && t.area(at).is_single()
+            && t.sheet.input(at).is_empty()
+            && p.results.area(i, at).is_single()
+            && style.format != Format::Text
+            && style.control.is_none()
+            && !super::controls::known(style.format)
+    }
+
+    pub(super) fn insert_stamp(&mut self, id: &str, tx: &mut Tx) {
+        use crate::engine::pattern::Pattern;
+        let now = super::rules::dates::now();
+        let day = now.floor();
+        // Recover the clock's milliseconds before dropping the fractional second.
+        let seconds = (now.fract() * 86_400_000.0).round() as u32 / 1_000;
+        let time = f64::from(seconds) / 86_400.0;
+        let (serial, format, action) = match id {
+            "stamp-date" => (day, Format::Date, "Insert Current Date"),
+            "stamp-time" => (
+                time,
+                Format::Custom(Pattern::new("hh:mm:ss")),
+                "Insert Current Time",
+            ),
+            "stamp-both" => (
+                day + time,
+                Format::Custom(Pattern::new("m/d/yy h:mm:ss")),
+                "Insert Timestamp",
+            ),
+            _ => unreachable!(),
+        };
+        self.history.name = Some(action.into());
+        let p = self.project_mut();
+        let (i, at) = p.active;
+        let t = &mut p.tables[i];
+        let fresh = t.before_entry([at.row]);
+        let mut cell = t.sheet.cell(at).cloned().unwrap_or_default();
+        cell.input = serial.to_string().into();
+        cell.style.format = format;
+        cell.style.decimals = None;
+        cell.style.control = None;
+        if id == "stamp-both" && !t.sheet.widths().contains_key(&at.col) {
+            // Leave room for two-digit months and hours in later entries, too.
+            let width = crate::theme::styled_width("12/31/99 23:59:59", &cell.style) + 22.0;
+            if width > t.sheet.width(at.col) {
+                t.sheet.set_width(at.col, width);
+            }
+        }
+        t.sheet.put(at, cell);
+        t.after_entry(fresh, |pos| pos == at);
+        p.recalculate();
+        tx.instant();
+    }
+
     pub(super) fn show_quick(&mut self, tx: &mut Tx) {
         self.quick_focus = tx
             .focused()

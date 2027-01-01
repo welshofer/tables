@@ -64,6 +64,71 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
 }
 
 #[test]
+fn excel_share_warns_about_hidden_data_on_other_tables_without_removing_it() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let i = w.with_table("Orders", &[["Item", "Cost"], ["Tea", "40"], ["Milk", "8"]]);
+    let share = |w: &mut Window, expected: &str| {
+        w.rt.key(rune::KeyEvent {
+            key: Key::Command('e'),
+            mods: Mods::CMD | Mods::SHIFT,
+        });
+        w.rt.frame(FRAME);
+        let menu =
+            w.rt.popup_menu()
+                .or_else(|| w.rt.state.menu.as_ref().map(|m| m.menu()));
+        assert_eq!(
+            menu.unwrap().find("export-excel").unwrap().title(),
+            expected
+        );
+    };
+    let warn = "Excel Workbook (Includes Hidden Data)…";
+    let plain = "Excel Workbook (Tables Only)…";
+    w.go(0, 1, 1);
+    share(&mut w, plain);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[i].hidden_cols.insert(1);
+    });
+    w.pick("export-excel");
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+    w.keys("57");
+    share(&mut w, warn);
+    w.dismiss_popup();
+    assert_eq!(w.rt.state.input.text, "57");
+    w.press(Key::Escape);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].hidden_cols.clear();
+        p.tables[i].hidden_rows.insert(1);
+    });
+    share(&mut w, warn);
+    w.dismiss_popup();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[i].hidden_rows.clear();
+        p.keep_rows(i, 0, Some(filters::Keep::only("Milk".into())));
+    });
+    share(&mut w, warn);
+    w.pick("export-excel");
+    let path = folder.0.join("Orders.xlsx");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(said(&w).contains("includes hidden data"));
+    let parts = excel_parts(&std::fs::read(path).unwrap());
+    assert!(excel_cell(&parts["xl/worksheets/sheet3.xml"], 'A', 2).contains("Tea"));
+    w.go(i, 0, 2);
+    w.choose("filter-clear");
+    w.choose("add-category");
+    w.choose("collapse-groups");
+    w.go(0, 1, 1);
+    share(&mut w, warn);
+    w.dismiss_popup();
+    w.go(i, 0, 0);
+    w.choose("expand-groups");
+    share(&mut w, plain);
+    w.dismiss_popup();
+}
+
+#[test]
 fn polish_first_minutes_share_is_searchable_and_keeps_a_cancelled_cell_draft() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");
@@ -2157,7 +2222,7 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.keys("export to excel\n");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
-    let message = "Exported 4 tables to Budget.xlsx. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
+    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
     assert_eq!(said(&w), message);
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);

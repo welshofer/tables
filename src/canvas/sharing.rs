@@ -56,15 +56,18 @@ impl Canvas {
         let canvas = p.id;
         let table = p.tables[p.selected.first().copied().unwrap_or(p.active.0)].id;
         let focus = tx.focused().map(str::to_owned);
+        let hidden = super::xlsx::includes_hidden(p);
+        let excel = if hidden {
+            "Excel Workbook (Includes Hidden Data)…"
+        } else {
+            "Excel Workbook (Tables Only)…"
+        };
         let mut menu = PopupMenu::new()
             .item(
                 PopupItem::new("export-canvas", "Editable Canvas Copy…")
                     .enabled(self.available("export-canvas")),
             )
-            .item(
-                PopupItem::new("export-excel", "Excel Workbook (Tables Only)…")
-                    .enabled(self.available("export-excel")),
-            );
+            .item(PopupItem::new("export-excel", excel).enabled(self.available("export-excel")));
         #[cfg(target_os = "macos")]
         {
             menu = menu.item(
@@ -88,6 +91,7 @@ impl Canvas {
             };
             let p = s.project();
             if p.id != canvas
+                || id == "export-excel" && !hidden && super::xlsx::includes_hidden(p)
                 || id == "export"
                     && (p.tables[p.selected.first().copied().unwrap_or(p.active.0)].id != table
                         || !s.available(id))

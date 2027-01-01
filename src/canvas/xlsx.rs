@@ -447,6 +447,15 @@ impl Writer<'_> {
         Ok(out + "</worksheet>")
     }
 }
+pub(super) fn includes_hidden(p: &Project) -> bool {
+    p.tables.iter().any(|t| {
+        !t.hidden_cols.is_empty()
+            || !t.hidden_rows.is_empty()
+            || t.filtered().contains(&true)
+            || t.has_folded()
+    })
+}
+
 pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     let (bytes, mut notice, report) = export(p)?;
     if report.saved > 0 {
@@ -501,6 +510,9 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
     let mut notice = String::new();
+    if includes_hidden(p) {
+        notice += " The workbook includes hidden data, even in filtered rows and collapsed groups.";
+    }
     if !p.charts.is_empty() {
         notice += match p.images().next() {
             Some(_) => " Charts, text boxes and images aren’t included.",

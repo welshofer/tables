@@ -1,7 +1,7 @@
 //! Type and single-series choices in the chart inspector.
 use super::{Canvas, Chart, ChartKind, Plot, Rename, swatch};
 use crate::engine::{Pos, Rect};
-use crate::theme::{Theme, font};
+use crate::theme::{Theme, font, icons};
 use crate::ui;
 use rune::{Cursor, El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::Checkbox;
@@ -195,6 +195,66 @@ pub(super) fn options(chart: &Chart, series: usize, preview: bool, t: &Theme) ->
         );
     }
     list
+}
+
+pub(super) fn stepper(plot: &Plot<'_>, chart: &Chart, i: usize, t: &Theme) -> Option<(f32, El)> {
+    let [before, current, after] = plot.adjacent_series(chart)?;
+    let width = (chart.size[0] * 0.42).clamp(132.0, 192.0);
+    let id = chart.id;
+    let button = |next, col| {
+        let (key, label, angle) = if next {
+            ("next", "Next", -std::f32::consts::FRAC_PI_2)
+        } else {
+            ("previous", "Previous", std::f32::consts::FRAC_PI_2)
+        };
+        ui::button(
+            t,
+            &format!("chart-{i}-{key}"),
+            &format!("{label} series: {}", plot.name(col)),
+        )
+        .tab_always(true)
+        .press_on_return()
+        .preserve_focus_on_press(true)
+        .cursor(Cursor::Pointer)
+        .child(
+            icon(&icons::CHEVRON, 18.0)
+                .rotate(angle)
+                .color(t.accent)
+                .inert(),
+        )
+        .on_press(move |s: &mut Canvas, tx: &mut Tx| {
+            s.step_series(id, next, tx);
+        })
+        .on_key(|s: &mut Canvas, ev, tx| {
+            if ev.key == rune::Key::Escape {
+                tx.blur();
+                return true;
+            }
+            crate::grid::arrow(&ev.key).is_some() && s.chart_key(ev, tx)
+        })
+    };
+    let name = plot.name(current);
+    let controls = row()
+        .key(format!("chart-{i}-series-stepper"))
+        .absolute(chart.size[0] - width - 16.0, 10.0)
+        .size(width, 28.0)
+        .items_center()
+        .radius(7.0)
+        .fill(t.field)
+        .child(button(false, before))
+        .child(
+            text(name.clone())
+                .key(format!("chart-{i}-current-series"))
+                .font(font(12.0, 550.0))
+                .color(t.text)
+                .help(name)
+                .align(rune::Align::Center)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_fade(),
+        )
+        .child(button(true, after));
+    Some((width, controls))
 }
 
 pub(super) fn series(plot: &Plot<'_>, chart: &Chart, preview: bool, t: &Theme) -> El {

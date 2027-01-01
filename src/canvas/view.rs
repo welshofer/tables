@@ -1104,6 +1104,41 @@ struct Line {
     h: f32,
 }
 
+fn sparkline(values: &[f64], [w, h]: [f32; 2], right: f32, ink: rune::Color) -> El {
+    let mut plot = el().size(w, h).clip_soft(0.0).inert().a11y_hidden();
+    let width = (w - right - 9.0).max(0.0);
+    let inset = (h * 0.2).min(7.0);
+    let mut points = Vec::with_capacity(values.len());
+    for (i, level) in crate::engine::value::heights(values)
+        .into_iter()
+        .enumerate()
+    {
+        let x = if values.len() == 1 {
+            0.5
+        } else {
+            i as f32 / (values.len() - 1) as f32
+        };
+        points.push([
+            9.0 + width * x,
+            h - inset - (h - 2.0 * inset) * level as f32,
+        ]);
+    }
+    let Some(&[x, y]) = points.last() else {
+        return plot;
+    };
+    if points.len() > 1 {
+        let line = rune::Shape::new().stroke(points, 1.5, ink);
+        plot = plot.child(rune::canvas(line).size(w, h).inert());
+    }
+    plot.child(
+        el().absolute(x - 2.5, y - 2.5)
+            .size(5.0, 5.0)
+            .radius(2.5)
+            .fill(ink)
+            .inert(),
+    )
+}
+
 fn table(
     s: &Canvas,
     i: usize,
@@ -1398,11 +1433,27 @@ fn table(
                 let value = formula.map_or_else(|| calculated.clone(), Value::text);
                 let typing = chosen && s.editing.is_some();
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
+                let arrow = controls::arrow(i, p, style.format, [w - gap, h - gap], t)
+                    .or_else(|| super::numbers::buttons(s, i, p, [w - gap, h - gap], t))
+                    .filter(|_| !typing && formula.is_none());
+                let room = if arrow.is_some() { 26.0 } else { 9.0 };
+                let ink = match (&value, style.color) {
+                    (Value::Err(_), _) => t.danger,
+                    (_, Some(tint)) => t.ink(tint),
+                    _ if linked && style.fill.is_none() => t.accent,
+                    _ => t.text_on(style.fill),
+                };
+                let spark = match &value {
+                    Value::Spark(ns) if !typing && !table.failed => Some(ns),
+                    _ => None,
+                };
                 let (mut fits, mut whole) = (Fit::Whole, None);
                 let label = if chosen && s.editing == Some(Place::Cell) {
                     el()
                 } else if let Some(control) = control.filter(|_| !typing && formula.is_none()) {
                     control
+                } else if let Some(ns) = spark {
+                    sparkline(ns, [w - gap, h - gap], room, ink).key(format!("table-{i}-{p}-spark"))
                 } else {
                     let mut shown = match typing {
                         true => s.input.text.clone(),
@@ -1430,12 +1481,6 @@ fn table(
                         }
                         _ => {}
                     }
-                    let ink = match (&value, style.color) {
-                        (Value::Err(_), _) => t.danger,
-                        (_, Some(tint)) => t.ink(tint),
-                        _ if linked && style.fill.is_none() => t.accent,
-                        _ => t.text_on(style.fill),
-                    };
                     // As many lines as fit. A row someone made lower shows fewer.
                     let fit = rows::room(h, &style);
                     let mut font = styled_font(&style);
@@ -1467,12 +1512,9 @@ fn table(
                         .inert()
                 };
                 let fill = paint(p, slot, &style);
-                let arrow = controls::arrow(i, p, style.format, [w - gap, h - gap], t)
-                    .or_else(|| super::numbers::buttons(s, i, p, [w - gap, h - gap], t))
-                    .filter(|_| !typing && formula.is_none());
-                let room = if arrow.is_some() { 26.0 } else { 9.0 };
                 let above = if h > CELL_H { 8.0 } else { 0.0 };
                 let label = match fits {
+                    _ if spark.is_some() => Some(label),
                     Fit::Over(left, width) => {
                         // It covers the lines between cells that look alike.
                         let (start, end) = (x + left, x + left + width);

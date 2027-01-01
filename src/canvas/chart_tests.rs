@@ -2959,6 +2959,116 @@ fn layout_and_new_objects_respect_a_resized_chart() {
 }
 
 #[test]
+fn chart_stepper_changes_the_plotted_series_without_the_inspector() {
+    use rune::a11y::Action;
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        for (col, month) in [(1, "Jan"), (2, "Feb"), (3, "Mar")] {
+            p.tables[0].sheet.enter(Pos::new(col, 0), month);
+        }
+        p.recalculate();
+    });
+    w.rt.click("table-0-title");
+    w.choose("add-chart-donut");
+    w.choose("inspector");
+    assert!(!w.rt.state.inspector);
+    assert!(chart_says(&w, "Next series: Feb"));
+    let original = w.rt.state.project().charts[0].position.get();
+    w.rt.click("chart-0-next");
+    w.rt.frame(FRAME);
+    assert!(w.rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("chart-0-current-series") && e.text.as_deref() == Some("Feb")
+    }));
+    assert!(w.rt.find("chart-0-slice-C2").is_some());
+    assert!(w.rt.find("chart-0-slice-B2").is_none());
+    assert_eq!(w.rt.state.project().charts[0].position.get(), original);
+    w.shortcut('z');
+    assert!(w.rt.find("chart-0-slice-B2").is_some());
+    let mut back = KeyEvent::from(Key::Text(" ".into()));
+    back.mods.shift = true;
+    w.rt.key(back);
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-slice-D2").is_some());
+    w.press(Key::Text(" ".into()));
+    assert!(w.rt.find("chart-0-slice-B2").is_some());
+    w.press(Key::Text(" ".into()));
+    assert!(w.rt.find("chart-0-slice-C2").is_some());
+    w.press(Key::Right);
+    assert_eq!(
+        w.rt.state.project().charts[0].position.get()[0],
+        original[0] + 1.0
+    );
+    w.rt.set_system_screen_reader(true);
+    assert!(w.rt.accessibility_action("chart-0-previous", Action::Click, None));
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("chart-0-slice-B2").is_some());
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(text, _)| text == "Showing Jan")
+    );
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].hidden_cols.insert(2);
+        p.charts[0].size = charts::MIN_SIZE;
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    assert!(chart_says(&w, "Next series: Mar"));
+    w.rt.update(|_, tx| tx.focus("chart-0-next", true));
+    w.press(Key::Enter);
+    assert!(w.rt.find("chart-0-slice-D2").is_some());
+    w.press(Key::Left);
+    assert_eq!(w.rt.state.project().charts[0].position.get(), original);
+    w.press(Key::Escape);
+    w.choose("inspector");
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.author_id() == Some("chart-series-3")
+            && node.toggled() == Some(rune::rune_a11y::Toggled::True)
+    }));
+    w.rt.click("chart-series-1");
+    w.rt.frame(FRAME);
+    assert!(chart_says(&w, "Next series: Mar"));
+    w.rt.click("chart-0-next");
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    assert!(w.rt.find("chart-0-slice-D2").is_some());
+    assert_eq!(w.reads(0, "D2"), "=B2-C2");
+}
+
+#[test]
+fn chart_stepper_stays_out_of_locked_unselected_and_preview_charts() {
+    let mut w = Window::open();
+    w.rt.click("table-0-title");
+    w.choose("add-chart-pie");
+    let has = |w: &Window| w.rt.find("chart-0-series-stepper").is_some();
+    assert!(has(&w));
+    w.choose("lock");
+    assert!(!has(&w));
+    w.choose("unlock");
+    w.rt.click("chart-edit");
+    w.rt.frame(FRAME);
+    assert!(!has(&w));
+    w.rt.click("chart-cancel");
+    w.rt.frame(FRAME);
+    assert!(has(&w));
+    w.rt.click("table-0-B2");
+    assert!(!has(&w));
+    w.rt.click("chart-0-title");
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].hidden_cols.extend([2, 3]);
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    assert!(!has(&w));
+}
+
+#[test]
 fn chart_slices_follow_visible_positive_values_and_series_tracks_insertions() {
     let mut w = Window::open();
     let p = w.rt.state.project_mut();

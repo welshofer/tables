@@ -605,6 +605,10 @@ impl Canvas {
             return true;
         }
         match ev.key {
+            Key::Text(ref key) if key == " " && !ev.mods.alt => {
+                let id = self.project().charts[i].id;
+                return self.step_series(id, !ev.mods.shift, tx);
+            }
             Key::Enter if self.project().words().is_some() => self.edit_text(tx),
             Key::Enter if self.project().curves().is_some() => self.edit_plot(tx),
             Key::Escape if self.chart_data.is_some() => self.cancel_chart_preview(tx),
@@ -623,6 +627,40 @@ impl Canvas {
                 position.set(at.map(|v| v.max(0.0)));
             }
         }
+        tx.instant();
+        true
+    }
+
+    fn can_step_series(&self, i: usize) -> bool {
+        let p = self.project();
+        let chart = &p.charts[i];
+        p.chart == Some(i)
+            && p.mixed.is_empty()
+            && p.selected.is_empty()
+            && chart.kind.radial()
+            && !chart.locked
+            && !chart.unlinked
+            && self.chart_data.is_none()
+            && self.renaming.is_none()
+            && p.zoom >= super::layout::GRID_ZOOM
+            && p.tables.get(chart.table).is_some_and(|t| t.pivot.is_none())
+    }
+
+    fn step_series(&mut self, id: uuid::Uuid, next: bool, tx: &mut Tx) -> bool {
+        let p = self.project();
+        let Some(i) = p.chart else { return false };
+        let chart = &p.charts[i];
+        if chart.id != id || self.command_blocked() || !self.can_step_series(i) {
+            return false;
+        }
+        let plot = Plot::of(p, chart, chart.kind);
+        let Some([before, _, after]) = plot.adjacent_series(chart) else {
+            return false;
+        };
+        let column = if next { after } else { before };
+        let name = plot.name(column);
+        self.project_mut().charts[i].series = Some(column);
+        tx.announce(format!("Showing {name}"), rune::LiveRegion::Polite);
         tx.instant();
         true
     }
@@ -1043,6 +1081,20 @@ impl<'a> Plot<'a> {
             .or_else(|| self.series.first().copied())
     }
 
+    fn adjacent_series(&self, chart: &Chart) -> Option<[u32; 3]> {
+        let n = self.series.len();
+        if n < 2 {
+            return None;
+        }
+        let current = self.radial_column(chart)?;
+        let i = self.series.iter().position(|&col| col == current)?;
+        Some([
+            self.series[(i + n - 1) % n],
+            current,
+            self.series[(i + 1) % n],
+        ])
+    }
+
     fn draw(mut self, card: El, t: &Theme, i: usize) -> El {
         let p = self.p;
         let chart = &p.charts[i];
@@ -1176,20 +1228,27 @@ pub(super) fn views_matching(
                 "Menu for Chart",
                 move |s: &mut Canvas, tx| s.object_menu(project, id, true, tx),
             );
+            let data = source
+                .filter(|_| plot.is_none())
+                .map(|(table, r)| Plot::for_kind(p, table, r, chart.kind, chart.reads(table, r)));
+            let stepper = data
+                .as_ref()
+                .filter(|_| s.can_step_series(i))
+                .and_then(|plot| picker::stepper(plot, chart, i, t));
+            let title_width = w - 32.0 - stepper.as_ref().map_or(0.0, |(width, _)| width + 12.0);
             let card = card.child(
                 text(title.to_owned())
                     .key(format!("chart-{i}-title"))
                     .absolute(16.0, 12.0)
-                    .size(w - 32.0, 24.0)
+                    .size(title_width, 24.0)
                     .font(font((16.0 * w / SIZE[0]).clamp(15.0, 19.0), 650.0))
                     .color(t.text)
                     .truncate_fade(),
             );
-            let card = match (&plot, source) {
+            let card = card.children(stepper.map(|(_, controls)| controls));
+            let card = match (&plot, data) {
                 (Some(plot), _) => curves::draw(card, t, chart.size, plot, i),
-                (_, Some((table, r))) => {
-                    Plot::for_kind(p, table, r, chart.kind, chart.reads(table, r)).draw(card, t, i)
-                }
+                (_, Some(data)) => data.draw(card, t, i),
                 _ => message(
                     card,
                     t,

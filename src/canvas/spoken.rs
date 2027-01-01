@@ -30,6 +30,18 @@ impl Project {
             (Format::Checkbox, Value::Bool(true)) => "checked".into(),
             (Format::Checkbox, Value::Bool(false)) => "not checked".into(),
             (Format::Rating, Value::Num(n)) => format!("{n} of 5 stars"),
+            (_, Value::Spark(ns)) => {
+                let number = |n| crate::engine::value::general(n, 12);
+                match &**ns {
+                    [] => "sparkline, no numbers".into(),
+                    [n] => format!("sparkline, one value: {}", number(*n)),
+                    [first, .., last] => format!(
+                        "sparkline, starts at {}, ends at {}",
+                        number(*first),
+                        number(*last)
+                    ),
+                }
+            }
             _ => Some(self.results.display(i, p))
                 .filter(|shown| !shown.is_empty())
                 .unwrap_or_else(|| "empty".into()),

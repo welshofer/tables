@@ -426,6 +426,8 @@ Under **Axes**, choose where x and y begin and end with numbers such as `0`, `2p
 
 ### Linked charts
 
+For a trend inside a cell, enter `=SPARK(B2:B6)`. The line follows the numbers, with a dot at the latest value. VoiceOver reads the first and last plotted values. Editing or **View → Show Formulas** shows the formula instead. Text copies, Excel and print keep the small block characters.
+
 Select Revenue A1 through D5 and choose **Insert → Chart → Column** to compare sales, costs and profit by channel. For separate columns, such as only the channel and its profit, Command-click their letters first. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Insert → Chart** uses the table and skips a recognized closing total.
 
 Charts use their source table’s name. If the canvas has only its original **Table1**, they use the canvas name instead; your own chart title always stays.
@@ -433,6 +435,8 @@ Charts use their source table’s name. If the canvas has only its original **Ta
 Drag inside a chart to move it or nudge it with the arrow keys. Drag an **edge** to change one dimension or a **corner** to change both. The opposite side stays fixed. The plot, labels and legend adapt while you drag, and the footer shows the size in points. Press Escape during the drag to undo it.
 
 Select a chart and choose **Chart Type** in the right sidebar. **Column** (the default), horizontal **Bar**, **Line** and **Area** show all numeric series. Columns, bars and areas can be stacked. Turn on **Value Labels** to label each mark where there is room, or hide the **Legend**. **Pie** and **Donut** show one series chosen under **Values**. They use positive values from visible rows. With more than eight categories, the seven largest get their own slices and the rest share **Other**. Switching types keeps the chart in place and preserves its full source range.
+
+On a selected pie or donut chart of an ordinary table, use the arrows beside the title to step through visible series without opening Format. Space goes to the next series and Shift-Space goes back, wrapping at either end. The arrow keys still move the chart. The controls stay off paper and disappear when you edit the data range or lock the chart.
 
 Automatic charts choose amounts rather than dates and times beside them. Dates and times still work as category names, scatter coordinates, an explicit **Values** choice for pie and donut, or the values of a range with no other numbers.
 

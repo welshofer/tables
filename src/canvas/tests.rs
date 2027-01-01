@@ -696,6 +696,58 @@ fn overlapping_tables_route_clicks_to_the_front_table() {
 }
 
 #[test]
+fn sparkline_tracks_edits_inside_a_merged_cell_and_yields_to_formula_text() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        let across = Rect::new(B2, Pos::new(2, 1));
+        t.sheet.clear(across);
+        t.merge(across);
+        t.heights.insert(1, 58.0);
+        t.sheet.enter(B2, "=SPARK(-5,0,B3)");
+        t.sheet.enter(Pos::new(1, 2), "5");
+        t.sheet
+            .restyle(Rect::cell(B2), |style| style.color = Some(Tint::Blue));
+        p.recalculate();
+    });
+    w.rt.frame(1.0);
+    let key = "table-0-B2-spark";
+    let bounds = w.rt.presented(key).unwrap().0;
+    assert!(bounds[2] > 180.0 && bounds[3] > 50.0);
+    let end = |w: &mut Window| {
+        let (width, height, rgba) = w.rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap();
+        let mut dots = Vec::new();
+        for (i, pixel) in rgba.chunks_exact(4).enumerate() {
+            let x = i as u32 % width;
+            if pixel[3] > 150 && pixel[2] > 150 && pixel[0] < 100 {
+                assert!(x > 0 && x + 1 < width);
+                if x > width * 9 / 10 {
+                    dots.push((i as u32 / width) as f32 / height as f32);
+                }
+            }
+        }
+        assert!(!dots.is_empty());
+        dots.iter().sum::<f32>() / dots.len() as f32
+    };
+    assert!(end(&mut w) < 0.3);
+    w.rt.click("table-0-B3");
+    w.keys("-10\n");
+    w.rt.frame(1.0);
+    assert!(end(&mut w) > 0.7);
+    w.rt.click("table-0-B2");
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    w.choose("show-formulas");
+    assert!(w.rt.find(key).is_none());
+    w.choose("show-formulas");
+    w.press(Key::Enter);
+    assert!(w.rt.find(key).is_none());
+    assert_eq!(w.rt.state.input.text, "=SPARK(-5,0,B3)");
+    w.press(Key::Escape);
+    assert!(w.rt.find(key).is_some());
+}
+
+#[test]
 fn inline_and_bar_editors_keep_the_same_draft() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

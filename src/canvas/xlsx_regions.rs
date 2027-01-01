@@ -297,6 +297,24 @@ mod tests {
     }
 
     #[test]
+    fn excel_regions_fit_wrapped_rows_independently_after_a_split() {
+        let mut t = Table::new("Orders", Sheet::default());
+        t.sheet.header = false;
+        (t.cols, t.rows) = (3, 1);
+        let first = Pos::new(0, 0);
+        t.sheet.enter(first, "Coffee\nbeans");
+        t.sheet.enter(Pos::new(2, 0), "Tea");
+        let mut p = opened(&Project::new("Orders".into(), vec![t]));
+        assert_eq!(p.tables.len(), 2);
+        let tall = p.tables[0].height(0);
+        assert!(p.tables[1].height(0) < tall);
+        p.tables[1].sheet.enter(first, "One\nTwo\nThree");
+        p.recalculate();
+        assert!(p.tables[1].height(0) > tall);
+        assert_eq!(p.tables[0].height(0), tall);
+    }
+
+    #[test]
     fn excel_regions_keep_bridging_and_position_sensitive_formulas_live() {
         for p in [
             book("=SUM(North::A1:E6)", "=$D$5*2"),

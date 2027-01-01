@@ -613,13 +613,12 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         }
         p.recalculate();
     }
-    let mut p = super::xlsx_regions::split(p);
-    // An exported row can also carry the exact height of its wrapped text.
-    // Leave it fitted when the contents already give it that height.
+    // A fitted height belongs to the whole worksheet row. Once the sheet splits,
+    // only one of the tables may still contain the text that made the row tall.
     for t in &mut p.tables {
         t.heights.retain(|r, h| t.fitted.get(r) != Some(&*h));
     }
-    Ok((p, skipped))
+    Ok((super::xlsx_regions::split(p), skipped))
 }
 
 #[cfg(test)]

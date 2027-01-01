@@ -250,8 +250,19 @@ impl Canvas {
             return None;
         }
         let p = self.project();
-        let mut copy = super::sidebar::duplicate(p);
-        copy.name.clone_from(&p.name);
+        // Recalculating first can move the selection, e.g. when a Today filter rolls over.
+        let mut copy = Project {
+            active: p.active,
+            far: p.far,
+            headed: p.heading(),
+            order: p.order.clone(),
+            tables_expanded: p.tables_expanded,
+            charts: p.charts.clone(),
+            stacking: p.stacking.clone(),
+            zoom: p.zoom,
+            ..Project::bare(p.id, p.name.clone(), p.tables.clone())
+        };
+        copy.pan_to(p.pan.get());
         let text = if p.style().format == crate::engine::Format::Text {
             self.input.text.clone()
         } else {

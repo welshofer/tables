@@ -1292,6 +1292,34 @@ fn excel_export_keeps_the_focused_draft_through_cancel_failure_and_success() {
 }
 
 #[test]
+fn excel_export_applies_the_draft_before_a_date_filter_moves_the_selection() {
+    let _today = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 1), "2024-02-29");
+        p.tables[0].sheet.enter(Pos::new(0, 2), "2024-03-01");
+        p.recalculate();
+        p.keep_rows(0, 0, Some(filters::Keep::Rule(rules::Test::Today, vec![])));
+    });
+    w.rt.click("table-0-B2");
+    w.keys("50");
+    let _tomorrow = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+    w.rt.frame(65.0);
+    let path = folder.0.join("Today.xlsx");
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let parts = excel_parts(&std::fs::read(path).unwrap());
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(excel_cell(sheet, 'B', 1).contains("Sales"));
+    assert!(excel_cell(sheet, 'B', 2).contains("<v>50</v>"));
+    assert_eq!(w.reads(0, "B1 B2"), "Sales|$4800");
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    assert_eq!(w.rt.state.input.text, "50");
+}
+
+#[test]
 fn excel_export_from_quick_actions_still_finishes_typing() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

@@ -10,7 +10,7 @@ use super::date;
 use super::value::{Format, Value, display, grouped, round_half_up};
 
 /// A cell's own pattern. A canvas uses only a handful, so each is kept until the app quits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Pattern(&'static str);
 
 impl Pattern {

@@ -1,8 +1,9 @@
 //! Limits for a numeric cell control. Its cell still holds an ordinary number.
 
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NumericKind {
     Stepper,
     Slider,
@@ -19,6 +20,17 @@ pub struct NumericControl {
 
 // Construction and deserialization both exclude NaN.
 impl Eq for NumericControl {}
+
+impl Hash for NumericControl {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.kind.hash(state);
+        for n in self.values() {
+            // Equality treats both signs of zero as the same limit.
+            let bits = if n == 0.0 { 0 } else { n.to_bits() };
+            bits.hash(state);
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Saved {

@@ -6,8 +6,9 @@ use crate::engine::borders::{Border, Line};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
+use std::hash::Hash;
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -261,15 +262,19 @@ fn number_format(style: Style, value: &Value) -> String {
 pub(super) fn rgb(c: rune::Color) -> u32 {
     u32::from_str_radix(&c.hex()[1..7], 16).unwrap()
 }
-fn share<T: PartialEq>(all: &mut Vec<T>, value: T) -> usize {
-    let i = all
-        .iter()
-        .position(|old| *old == value)
-        .unwrap_or(all.len());
-    if i == all.len() {
-        all.push(value);
+fn share<T: Eq + Hash>(all: &mut HashMap<T, usize>, value: T) -> usize {
+    let next = all.len();
+    *all.entry(value).or_insert(next)
+}
+
+/// IDs are assigned on first use. Emit records at those IDs, never in hash order.
+fn ordered<T: Default>(all: HashMap<T, usize>) -> Vec<T> {
+    let mut records = Vec::with_capacity(all.len());
+    records.resize_with(all.len(), T::default);
+    for (value, id) in all {
+        records[id] = value;
     }
-    i
+    records
 }
 
 fn border_xml(sides: &[Option<Border>; 4]) -> String {
@@ -335,13 +340,16 @@ fn write_menus(out: &mut String, p: &Project, i: usize, report: &mut Report) {
     }
 }
 
-fn styles(paints: &[Paint]) -> Written<String> {
+fn styles(paints: HashMap<Paint, usize>) -> Written<String> {
     let n = paints.len();
-    let (mut codes, mut fonts, mut colors, mut xfs) = (vec![], vec![], vec![], String::new());
-    let mut borders = vec![border_xml(&[None; 4])];
+    let mut codes = HashMap::new();
+    let mut fonts = HashMap::new();
+    let mut colors = HashMap::new();
+    let mut xfs = String::new();
+    let mut borders = HashMap::from([(border_xml(&[None; 4]), 0)]);
     let mut fills = "<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>".to_owned();
-    for (s, bg, ink, code) in paints {
-        let id = match &**code {
+    for (s, bg, ink, code) in ordered(paints) {
+        let id = match code.as_str() {
             "General" => 0,
             "0" => 1,
             "0.00" => 2,
@@ -350,7 +358,7 @@ fn styles(paints: &[Paint]) -> Written<String> {
             "0%" => 9,
             "0.00%" => 10,
             "@" => 49,
-            _ => share(&mut codes, code.clone()) + 164,
+            _ => share(&mut codes, code) + 164,
         };
         let [bold, italic, strike] = [s.bold, s.italic, s.strike].map(u8::from);
         let underline = if s.underline { "single" } else { "none" };
@@ -381,16 +389,16 @@ fn styles(paints: &[Paint]) -> Written<String> {
         return Err("Excel supports up to 256 fills. Use fewer background colors.");
     }
     let mut nums = String::new();
-    for (i, code) in codes.iter().enumerate() {
+    for (i, code) in ordered(codes).into_iter().enumerate() {
         let id = i + 164;
         append!(nums => "<numFmt numFmtId=\"{id}\" formatCode=\"{code}\"/>");
     }
-    for bg in colors {
+    for bg in ordered(colors) {
         append!(fills => "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{bg:06X}\"/><bgColor indexed=\"64\"/></patternFill></fill>");
     }
-    let fonts = fonts.join("");
+    let fonts = ordered(fonts).concat();
     let border_count = borders.len();
-    let borders = borders.concat();
+    let borders = ordered(borders).concat();
     Ok(format!(
         "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"{border_count}\">{borders}</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
     ))
@@ -398,7 +406,7 @@ fn styles(paints: &[Paint]) -> Written<String> {
 struct Writer<'a> {
     project: &'a Project,
     names: Vec<String>,
-    paints: Vec<Paint>,
+    paints: HashMap<Paint, usize>,
     report: Report,
     notes: bool,
     highlights: bool,
@@ -609,7 +617,7 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     let mut writer = Writer {
         project: p,
         names: sheet_names(&p.tables),
-        paints: vec![(Style::default(), None, 0x1d1d1f, "General".into())],
+        paints: HashMap::from([((Style::default(), None, 0x1d1d1f, "General".into()), 0)]),
         report: Report::default(),
         notes: false,
         highlights: false,
@@ -649,7 +657,7 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     ));
     entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{PACKAGE}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{PACKAGE}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
-    entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
+    entries.push(("xl/styles.xml".into(), styles(writer.paints)?));
     // Sheets come first. Stored ZIP entries are uncompressed, so the package
     // length also bounds the total expanded size. Don't read it all back.
     let (index, largest) = entries

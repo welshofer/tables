@@ -3,7 +3,7 @@
 use super::xlsx_parts::{
     BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
 };
-use super::{Project, Table, layout, names, xml, zipped};
+use super::{Project, Table, layout, names, xlsx::Report, xml, zipped};
 use crate::engine::{Cell, Pos, Rect, Sheet, Style, Value, functions, parse::Expr};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -165,19 +165,20 @@ struct Worksheet {
     table: Table,
     caches: BTreeMap<Pos, Option<Value>>,
     filled: Filled,
-    skipped: usize,
     /// How many columns its merged titles go over.
     wide: u32,
 }
 
 fn table(
     root: &xml::Element,
-    name: &str,
+    i: usize,
     titles: &[(String, String)],
     styles: &[Style],
     strings: &[String],
     later: bool,
+    report: &mut Report,
 ) -> Read<Worksheet> {
+    let (original, name) = &titles[i];
     let mut t = Table::new(name, Sheet::default());
     t.sheet.header = false;
     sheet_view(root, &mut t);
@@ -236,7 +237,7 @@ fn table(
             }
         }
     }
-    let (mut cols, mut rows, mut wide, mut skipped) = (0, 0, 0, 0);
+    let (mut cols, mut rows, mut wide) = (0, 0, 0);
     let (mut seen, mut caches) = (BTreeSet::new(), BTreeMap::new());
     let (mut filled, mut values) = (Filled::new(), BTreeMap::new());
     let fills = cells.iter().any(|(_, cell)| {
@@ -296,7 +297,7 @@ fn table(
                 if cached.is_none() {
                     return Err(REFRESH);
                 }
-                skipped += 1;
+                report.value(original, at, "unsupported formula");
             }
         }
         if !typed.is_empty() || f.is_some() {
@@ -372,12 +373,11 @@ fn table(
         table: t,
         caches,
         filled,
-        skipped,
         wide,
     })
 }
 
-pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
+pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
     let parts = zipped::read(bytes)?;
     let roots = relationships(&parts, "")?;
     let path = roots
@@ -447,10 +447,11 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
     let later = book
         .first("workbookPr")
         .is_some_and(|e| yes(e.attr("date1904")));
-    let (mut tables, mut caches, mut skipped) = (vec![], vec![], 0);
+    let (mut tables, mut caches) = (vec![], vec![]);
+    let mut report = Report::default();
     let (mut fills, mut wides) = (vec![], vec![]);
     let mut targets = BTreeSet::new();
-    for (s, (_, name)) in sheets.iter().zip(&titles) {
+    for (i, s) in sheets.iter().enumerate() {
         let id = s
             .attrs
             .iter()
@@ -465,13 +466,12 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             return Err("This workbook contains a sheet that isn’t a table.");
         }
         let root = part(&parts, path, "worksheet")?;
-        let mut sheet = table(&root, name, &titles, &styles, &strings, later)?;
+        let mut sheet = table(&root, i, &titles, &styles, &strings, later, &mut report)?;
         sheet.table.tint = Table::tint_for(tables.len());
         tables.push(sheet.table);
         caches.push(sheet.caches);
         fills.push(sheet.filled);
         wides.push(sheet.wide);
-        skipped += sheet.skipped;
     }
     let refs: Vec<_> = tables
         .iter()
@@ -530,7 +530,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
     }
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {
-        let mut wrong = vec![BTreeSet::new(); p.tables.len()];
+        let mut all = vec![];
         for (i, cached) in caches.iter().enumerate() {
             for (&at, value) in cached {
                 let safe = names::references(p.tables[i].sheet.input(at))
@@ -554,21 +554,22 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
                     && (saved.len() + 1 == area.iter().count())
                     && saved.iter().all(|(at, v)| same(*at, v));
                 if !safe || !same {
-                    wrong[i].insert(at);
+                    let why = if safe {
+                        "different result"
+                    } else {
+                        "unsupported formula"
+                    };
+                    all.push((i, at, why));
                 }
             }
         }
-        let all: Vec<_> = wrong
-            .iter()
-            .enumerate()
-            .flat_map(|(i, c)| c.iter().map(move |&at| (i, at)))
-            .collect();
         if all.is_empty() {
             break;
         }
         // What a wrong formula fills is as wrong, here and in the file.
-        let mut unsure = wrong.clone();
-        for &(i, at) in &all {
+        let mut unsure = vec![BTreeSet::new(); p.tables.len()];
+        for &(i, at, _) in &all {
+            unsure[i].insert(at);
             let saved = fills[i].get(&at).map(|(area, _)| *area);
             let areas = saved.into_iter().chain([p.results.area(i, at)]);
             unsure[i].extend(areas.flat_map(|area| area.iter()));
@@ -576,7 +577,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         let first: Vec<_> = all
             .iter()
             .copied()
-            .filter(|&(i, at)| {
+            .filter(|&(i, at, _)| {
                 round == 7
                     || !names::references(p.tables[i].sheet.input(at))
                         .iter()
@@ -592,7 +593,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             })
             .collect();
         let fix = if first.is_empty() { all } else { first };
-        for (i, at) in fix {
+        for (i, at, why) in fix {
             let value = caches[i].remove(&at).flatten().ok_or(REFRESH)?;
             let (_, saved) = fills[i].remove(&at).unwrap_or((Rect::cell(at), vec![]));
             for (at, value) in std::iter::once((at, value)).chain(saved) {
@@ -609,7 +610,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
                 };
                 p.tables[i].sheet.put(at, cell);
             }
-            skipped += 1;
+            report.value(&titles[i].0, at, why);
         }
         p.recalculate();
     }
@@ -618,7 +619,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
     for t in &mut p.tables {
         t.heights.retain(|r, h| t.fitted.get(r) != Some(&*h));
     }
-    Ok((super::xlsx_regions::split(p), skipped))
+    Ok((super::xlsx_regions::split(p), report))
 }
 
 #[cfg(test)]
@@ -644,7 +645,7 @@ mod tests {
             r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Settlement</t></is></c><c r="B1" t="inlineStr"><is><t>Maturity</t></is></c><c r="C1" t="inlineStr"><is><t>Duration</t></is></c></row><row r="2"><c r="C2"><f>IF(A2="",0,DURATION(A2,B2,5%,5%,1))</f><v>0</v></c></row></sheetData></worksheet>"#.into()
         });
         let (mut p, skipped) = read(&bytes, "Bonds").unwrap();
-        assert!(skipped > 0);
+        assert!(skipped.saved > 0);
         let at = Pos::new(2, 1);
         assert_eq!(p.tables[0].sheet.input(at), "0");
         p.tables[0].sheet.enter(Pos::new(0, 1), "1/5/2026");
@@ -660,7 +661,10 @@ mod tests {
             "Orders",
         )
         .unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n.saved, 1);
+        let detail = n.details();
+        assert!(detail.contains("'Data & costs'!A3: unsupported formula"));
+        assert!(!detail.contains("B3") && !detail.contains("MYSTERY"));
         assert_eq!(
             p.tables.iter().map(|t| &*t.name).collect::<Vec<_>>(),
             ["Data & costs", "Summary"]
@@ -846,7 +850,8 @@ mod tests {
                 .replace("<v>4.125</v>", "<v>1</v>")
         });
         let (p, n) = read(&bytes, "Orders").unwrap();
-        assert!(n >= 2);
+        assert!(n.saved >= 2);
+        assert!(n.details().contains("'Data & costs'!B3: different result"));
         assert_eq!(p.tables[0].sheet.input(Pos::new(1, 2)), "1");
         let bytes = changed("xl/worksheets/data.xml", |s| s.replace("<v>99</v>", ""));
         assert_eq!(read(&bytes, "Orders").err(), Some(REFRESH));
@@ -863,6 +868,24 @@ mod tests {
         ] {
             assert!(read(&bytes, "Orders").is_err());
         }
+    }
+
+    #[test]
+    fn excel_reports_original_addresses_even_after_splitting_a_sheet() {
+        let bytes = changed("xl/worksheets/summary.xml", |_| {
+            r#"<worksheet><sheetData>
+                <row r="1"><c r="A1"><v>1</v></c></row>
+                <row r="4"><c r="E4"><f>1+1</f><v>3</v></c></row>
+            </sheetData></worksheet>"#
+                .into()
+        });
+        let (p, report) = read(&bytes, "Orders").unwrap();
+        assert_eq!(p.tables.len(), 3);
+        assert_eq!(p.tables[2].sheet.input(Pos::new(0, 0)), "3");
+        assert_eq!(report.saved, 2);
+        let detail = report.details();
+        assert!(detail.contains("'Summary'!E4: different result"));
+        assert!(!detail.contains("Summary (2)") && !detail.contains("1+1"));
     }
 
     #[test]
@@ -895,7 +918,7 @@ mod tests {
             .replace("SUM(B2,4)", "LET(items,B2:B2,SUM(items)+4)")
         });
         let (p, n) = read(&bytes, "Orders").unwrap();
-        assert!(n >= 1);
+        assert!(n.saved >= 1);
         assert_eq!(p.tables[0].sheet.input(Pos::new(0, 2)), "0");
         assert!(p.tables[0].sheet.input(Pos::new(1, 2)).starts_with("=LET("));
     }
@@ -907,7 +930,7 @@ mod tests {
                 .replace("<v>99</v>", "<v>0</v>")
         });
         let (p, n) = read(&bytes, "Orders").unwrap();
-        assert_eq!(n, 1);
+        assert_eq!(n.saved, 1);
         assert_eq!(p.tables[0].sheet.input(Pos::new(0, 2)), "0");
     }
 
@@ -1002,7 +1025,8 @@ mod tests {
         let p = Project::new("Costs".into(), vec![t]);
         let bytes = super::super::xlsx::workbook(&p).unwrap().0;
         let (q, n) = read(&bytes, "Costs").unwrap();
-        assert_eq!(n, 0);
+        assert_eq!(n.saved, 0);
+        assert!(n.details().is_empty());
         assert_eq!(q.results.value(0, Pos::new(0, 0)), Value::text("007"));
         assert_eq!(q.results.value(0, Pos::new(1, 1)), Value::num(2.12));
         assert_eq!(q.tables[0].sheet.width(0), 150.0);

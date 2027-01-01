@@ -5,7 +5,7 @@ use super::{Project, Table, names, table_styles::summary, view};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -77,6 +77,58 @@ pub(super) fn sheet_names(tables: &[Table]) -> Vec<String> {
     }
     out
 }
+
+/// Keep the totals, but only a few original workbook addresses, never the cells' contents.
+#[derive(Default)]
+pub(super) struct Report {
+    pub(super) saved: usize,
+    reasons: BTreeMap<&'static str, usize>,
+    examples: Vec<String>,
+    omitted: BTreeMap<&'static str, usize>,
+}
+
+impl Report {
+    pub(super) fn value(&mut self, sheet: &str, at: Pos, reason: &'static str) {
+        self.saved += 1;
+        *self.reasons.entry(reason).or_default() += 1;
+        if self.examples.len() < 5 {
+            let sheet = sheet.replace(char::is_control, " ").replace('\'', "''");
+            self.examples.push(format!("'{sheet}'!{at}: {reason}"));
+        }
+    }
+
+    pub(super) fn omit(&mut self, what: &'static str, n: usize) {
+        if n > 0 {
+            *self.omitted.entry(what).or_default() += n;
+        }
+    }
+
+    pub(super) fn details(self) -> String {
+        let mut lines = Vec::new();
+        if self.saved > 0 {
+            let reasons: Vec<_> = self
+                .reasons
+                .iter()
+                .map(|(why, n)| format!("{why}: {n}"))
+                .collect();
+            lines.push(format!(
+                "Formulas as values: {} ({}).",
+                self.saved,
+                reasons.join(", ")
+            ));
+            let more = self.saved - self.examples.len();
+            lines.extend(self.examples);
+            if more > 0 {
+                lines.push(format!("and {more} more."));
+            }
+        }
+        for (what, n) in self.omitted {
+            lines.push(format!("{what} not included: {n}."));
+        }
+        lines.join("\n")
+    }
+}
+
 /// What is in a cell of a workbook besides its value.
 enum Holds {
     Entry,
@@ -244,7 +296,9 @@ struct Writer<'a> {
     project: &'a Project,
     names: Vec<String>,
     paints: Vec<Paint>,
-    skipped: [bool; 4],
+    report: Report,
+    notes: bool,
+    highlights: bool,
     /// Whether a formula works with lists.
     lists: bool,
     /// The tables' formulas with lists, whose results are formulas in Excel as well.
@@ -315,8 +369,11 @@ impl Writer<'_> {
             .then(|| formula_at(input, p, i, at, &self.names))
             .flatten()
             .filter(|_| !matches!(value, Value::Err(ErrorKind::Name | ErrorKind::Circular)));
-        self.skipped[3] |= is_formula && f.is_none();
-        self.skipped[1] |= t.sheet.cell(at).is_some_and(|c| c.note.is_some());
+        if is_formula && f.is_none() {
+            self.report
+                .value(&self.names[i], at, "not compatible with Excel");
+        }
+        self.notes |= t.sheet.cell(at).is_some_and(|c| c.note.is_some());
         let area = p.results.area(i, at);
         let holds = match f {
             Some(f) => {
@@ -335,7 +392,7 @@ impl Writer<'_> {
         let p = self.project;
         let t = &p.tables[i];
         let highlight = (!t.rules.is_empty()).then(|| t.highlighter(&p.results, i));
-        self.skipped[2] |= highlight.is_some();
+        self.highlights |= highlight.is_some();
         let last = Pos::new(t.cols - 1, t.rows - 1);
         let grid = u8::from(t.gridlines);
         let mut out = String::new();
@@ -391,6 +448,15 @@ impl Writer<'_> {
     }
 }
 pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
+    let (bytes, mut notice, report) = export(p)?;
+    if report.saved > 0 {
+        notice.push('\n');
+        notice += &report.details();
+    }
+    Ok((bytes, notice))
+}
+
+pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if p.tables.is_empty() {
         return Err("Add a table before exporting to Excel.");
     }
@@ -398,7 +464,9 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
         project: p,
         names: sheet_names(&p.tables),
         paints: vec![(Style::default(), None, 0x1d1d1f, "General".into())],
-        skipped: [!p.charts.is_empty(), false, false, false],
+        report: Report::default(),
+        notes: false,
+        highlights: false,
         lists: false,
         filling: BTreeSet::new(),
     };
@@ -432,32 +500,43 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{package}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
-    let limits = [
-        match p.images().next() {
+    let mut notice = String::new();
+    if !p.charts.is_empty() {
+        notice += match p.images().next() {
             Some(_) => " Charts, text boxes and images aren’t included.",
             None => " Charts and text boxes aren’t included.",
-        },
-        " Notes aren’t included.",
-        " Highlighting was exported as colors, not rules.",
-        " Some formulas were exported as values.",
-    ];
-    let mut notice: String = limits
-        .into_iter()
-        .zip(writer.skipped)
-        .map(|(text, skipped)| if skipped { text } else { "" })
-        .collect();
-    if p.tables.iter().any(|t| {
-        t.sheet.cells().iter().any(|(_, c)| {
-            c.style
-                .borders
-                .into_iter()
-                .flatten()
-                .any(|b| b.line != crate::engine::borders::Line::None)
-        })
-    }) {
-        notice += " Cell borders aren’t included.";
+        };
+        writer.report.omit("Canvas objects", p.charts.len());
     }
-    Ok((zip(entries)?, notice))
+    if writer.notes {
+        notice += " Notes aren’t included.";
+    }
+    if writer.highlights {
+        notice += " Highlighting was exported as colors, not rules.";
+    }
+    if writer.report.saved > 0 {
+        notice += " Some formulas were exported as values.";
+    }
+    let mut bordered = 0;
+    for cell in p.tables.iter().flat_map(|t| t.sheet.cells().values()) {
+        if cell
+            .style
+            .borders
+            .into_iter()
+            .flatten()
+            .any(|b| b.line != crate::engine::borders::Line::None)
+        {
+            bordered += 1;
+        }
+        if matches!(cell.style.format, Format::Menu(_)) {
+            writer.report.omit("Pop-up menus", 1);
+        }
+    }
+    if bordered > 0 {
+        notice += " Cell borders aren’t included.";
+        writer.report.omit("Cells with borders", bordered);
+    }
+    Ok((zip(entries)?, notice, writer.report))
 }
 fn crc(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;

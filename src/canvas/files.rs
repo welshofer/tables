@@ -174,14 +174,26 @@ impl Canvas {
                     let read = document::read_with(&b, &self.images);
                     read.map(|(mut p, missing)| {
                         p.name = name.clone();
-                        (p, missing)
+                        let limits = match missing {
+                            0 => String::new(),
+                            1 => " One of its images is missing.".into(),
+                            n => format!(" {n} of its images are missing."),
+                        };
+                        (p, limits, String::new())
                     })
                 } else {
-                    super::xlsx_read::read(&b, &name)
+                    super::xlsx_read::read(&b, &name).map(|(p, report)| {
+                        let limits = match report.saved {
+                            0 => String::new(),
+                            1 => " 1 formula uses its saved value.".into(),
+                            n => format!(" {n} formulas use their saved values."),
+                        };
+                        (p, limits, report.details())
+                    })
                 }
             });
             match decoded {
-                Ok((p, skipped)) => {
+                Ok((p, limits, details)) => {
                     if !self.finish_command(tx) {
                         return;
                     }
@@ -193,14 +205,7 @@ impl Canvas {
                     self.switch_project(self.projects.len() - 1, tx);
                     self.sidebar = true;
                     tx.scroll_key_to(format!("project-{}", self.current), 0.0);
-                    let limits = match skipped {
-                        0 => String::new(),
-                        1 if canvas => " One of its images is missing.".into(),
-                        n if canvas => format!(" {n} of its images are missing."),
-                        1 => " 1 formula uses its saved value.".into(),
-                        n => format!(" {n} formulas use their saved values."),
-                    };
-                    self.say(format!("Opened {name}.{limits}"), tx);
+                    self.say_file(format!("Opened {name}.{limits}"), details, tx);
                 }
                 Err(why) => self.say(
                     format!(
@@ -275,7 +280,7 @@ impl Canvas {
     pub(super) fn export_excel(&mut self, tx: &mut Tx) {
         let draft = self.export_draft();
         let p = draft.as_ref().unwrap_or_else(|| self.project());
-        let (bytes, limits) = match super::xlsx::workbook(p) {
+        let (bytes, limits, report) = match super::xlsx::export(p) {
             Ok(book) => book,
             Err(message) => return self.refuse(message, tx),
         };
@@ -290,7 +295,11 @@ impl Canvas {
         tx.save_file(options, move |s: &mut Self, picked, tx| match picked {
             Ok(Some(path)) if write_chosen(&path, &bytes).is_ok() => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                s.say(format!("Exported {tables} to {name}.{limits}"), tx);
+                s.say_file(
+                    format!("Exported {tables} to {name}.{limits}"),
+                    report.details(),
+                    tx,
+                );
             }
             Ok(Some(_)) => s.refuse("Couldn’t save the file. Check the destination.", tx),
             Ok(None) => {}

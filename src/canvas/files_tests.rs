@@ -1712,6 +1712,14 @@ fn excel_open_quick_actions_and_drop_use_the_same_path() {
     w.rt.frame(FRAME);
     let message = "Opened Orders. 1 formula uses its saved value.";
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
+    w.rt.click("notice-details");
+    w.rt.frame(FRAME);
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label().is_some_and(|label| {
+            label.starts_with(message) && label.contains("'Data & costs'!A3: unsupported formula")
+        })
+    }));
+    w.press(Key::Escape);
     let (x, y) = w.at("canvas");
     w.rt.drop_files(vec![folder.excel("Orders.XLSX")], Some((x, y)));
     w.rt.frame(FRAME);
@@ -2053,6 +2061,44 @@ fn timing_excel_highlighting() {
     }
     times.sort_by(f64::total_cmp);
     eprintln!("Excel export, 40,000 cells with 8 rules: {times:?} ms");
+}
+
+#[test]
+fn excel_export_recent_notices_count_fallbacks_without_listing_contents() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.update(|s, _| {
+        let mut t = Table::new("Q1 / O'Brien", Sheet::default());
+        t.rows = 8;
+        t.sheet.enter(Pos::new(0, 0), "=SUM(1,2)");
+        for row in 1..8 {
+            t.sheet.enter(Pos::new(0, row), "=COUNTUNIQUE(\"private\")");
+        }
+        let p = s.project_mut();
+        p.tables.push(t);
+        p.recalculate();
+    });
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(folder.0.join("Report.xlsx")))
+        .unwrap();
+    w.rt.frame(FRAME);
+    w.press(Key::Escape);
+    w.shortcut('k');
+    w.keys("Recent Notices\n");
+    let tree = w.rt.accessibility_tree();
+    let notice = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.author_id() == Some("notice-0"))
+        .unwrap()
+        .1
+        .label()
+        .unwrap();
+    assert!(notice.contains("Formulas as values: 7 (not compatible with Excel: 7)."));
+    assert_eq!(notice.matches("'Q1 - O''Brien'!A").count(), 5);
+    assert!(notice.contains("'Q1 - O''Brien'!A2") && notice.contains("and 2 more."));
+    assert!(
+        !notice.contains("!A1") && !notice.contains("private") && !notice.contains("COUNTUNIQUE")
+    );
 }
 
 #[test]
@@ -2538,7 +2584,7 @@ fn excel_files_with_results_that_fill_cells_open_as_they_were() {
     ] {
         let (before, _) = excel_with(input);
         let (p, skipped) = xlsx_read::read(&xlsx::workbook(&before).unwrap().0, "Again").unwrap();
-        assert_eq!((skipped, p.tables[0].sheet.input(B2)), (0, input));
+        assert_eq!((skipped.saved, p.tables[0].sheet.input(B2)), (0, input));
         assert_eq!(p.results.area(0, B2), before.results.area(0, B2), "{input}");
         for at in before.results.area(0, B2).iter() {
             assert_eq!(
@@ -2563,7 +2609,7 @@ fn excel_files_with_results_that_fill_cells_open_as_they_were() {
     let (p, skipped) = xlsx_read::read(&xlsx::zip(parts.collect()).unwrap(), "Again").unwrap();
     let inputs = |r| p.tables[0].sheet.input(Pos::new(1, r)).to_owned();
     assert_eq!(
-        (skipped, [1, 2, 3, 4].map(inputs)),
+        (skipped.saved, [1, 2, 3, 4].map(inputs)),
         (1, ["1", "2", "7", "3"].map(String::from))
     );
 }
@@ -2594,7 +2640,7 @@ fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
             .collect();
         let merged = t.merges.iter().count();
         (
-            skipped,
+            skipped.saved,
             inputs(1, 1..5),
             inputs(0, 6..10),
             sums.join(" "),

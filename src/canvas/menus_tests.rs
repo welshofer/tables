@@ -2016,6 +2016,14 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     w.choose("unmerge-cells");
     assert!(w.rt.state.notice.is_none());
     assert!(missed.remove("unmerge-cells"));
+    for id in ["stamp-date", "stamp-time", "stamp-both"] {
+        let mut w = Window::open();
+        w.choose("add-table");
+        w.go(2, 1, 1);
+        w.choose(id);
+        assert!(!w.rt.state.project().tables[2].sheet.input(B2).is_empty());
+        assert!(missed.remove(id));
+    }
     // The other tables have no empty cells to go on into.
     for way in ["down", "left", "right", "up"] {
         let mut w = Window::selecting("cells");
@@ -2045,6 +2053,93 @@ fn every_menu_command_works_somewhere_and_none_is_a_dead_end() {
     ]
     .concat();
     assert_eq!(missed, expected);
+}
+
+#[test]
+fn stamp_commands_log_fixed_local_values_through_menus_and_quick_actions() {
+    let day = crate::engine::date::serial(2024, 2, 29);
+    let time = 45_296.0 / 86_400.0;
+    let _clock = rules::dates::Clock::at(day + time);
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.choose("add-table");
+    w.go(2, 0, 1);
+    w.choose("stamp-date");
+    w.go(2, 1, 1);
+    w.tool("stamp-time");
+    w.go(2, 2, 1);
+    w.choose("bold");
+    let width = w.rt.state.project().tables[2].sheet.width(2);
+    w.rt.update(|s, _| {
+        s.project_mut().tables[2]
+            .sheet
+            .set_note(Pos::new(2, 1), Some("Logged"))
+    });
+    w.shortcut('k');
+    w.keys("timestamp\n");
+    let at = Pos::new(2, 1);
+    let check = |w: &Window| {
+        let p = w.rt.state.project();
+        for (col, expected) in [(0, day), (1, time), (2, day + time)] {
+            let pos = Pos::new(col, 1);
+            assert_eq!(p.results.value(2, pos), Value::num(expected));
+            assert!(!p.tables[2].sheet.input(pos).starts_with('='));
+        }
+        assert_eq!(p.results.display(2, B2), "12:34:56");
+        assert_eq!(p.tables[2].sheet.note(at), Some("Logged"));
+        assert!(p.tables[2].sheet.style(at).bold);
+        assert!(p.tables[2].sheet.width(2) > width);
+    };
+    check(&w);
+    let _next = rules::dates::Clock::at(day + 1.0);
+    w.shortcut('z');
+    let sheet = &w.rt.state.project().tables[2].sheet;
+    assert!(sheet.input(at).is_empty() && sheet.style(at).bold);
+    assert_eq!(sheet.note(at), Some("Logged"));
+    assert_eq!(sheet.width(2), width);
+    w.choose("redo");
+    w.go(2, 2, 2);
+    w.shortcut('k');
+    w.keys("timestamp\n");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(2, 2)),
+        Value::num(day + 1.0)
+    );
+    w.rt.update(|s, _| s.project_mut().recalculate());
+    check(&w);
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    check(&file.open());
+}
+
+#[test]
+fn stamp_never_replaces_a_value_draft_selection_or_spill() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    assert!(!w.enabled("stamp-date"));
+    w.choose("add-table");
+    w.go(2, 1, 1);
+    w.rt.frame(1.0);
+    w.drag(w.at("table-2-B2"), w.at("table-2-C2"));
+    assert!(!w.enabled("stamp-both"));
+    w.rt.click("table-2-B2");
+    w.keys("=SEQUENCE(2)");
+    assert!(!w.enabled("stamp-time"));
+    w.press(Key::Enter);
+    w.rt.click("table-2-B3");
+    assert_eq!(
+        w.rt.state.project().results.value(2, Pos::new(1, 2)),
+        Value::num(2.)
+    );
+    assert!(!w.enabled("stamp-date"));
+    w.rt.click("table-2-C2");
+    w.rt.update(|s, _| s.project_mut().tables[2].sheet.set_width(2, 80.0));
+    w.choose("stamp-both");
+    assert_eq!(w.rt.state.project().tables[2].sheet.width(2), 80.0);
+    w.go(2, 2, 2);
+    w.choose("lock");
+    assert!(!w.enabled("stamp-time"));
 }
 
 #[test]

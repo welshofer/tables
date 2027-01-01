@@ -153,6 +153,14 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Count", "total-count", ""),
                 ],
             ),
+            More(
+                "Date and Time",
+                &[
+                    Do("Current Date", "stamp-date", ""),
+                    Do("Current Time", "stamp-time", ""),
+                    Do("Timestamp", "stamp-both", ""),
+                ],
+            ),
             Line,
             Do("Function…", "function", ""),
             Do("Note…", "note", "cmd+alt+m"),
@@ -1013,7 +1021,8 @@ impl Canvas {
                     More(group, rows) => {
                         for row in rows {
                             if let Do(title, id, keys) = *row {
-                                let title = match title.starts_with(group) {
+                                let direct = title.starts_with(group) || id.starts_with("stamp-");
+                                let title = match direct {
                                     true => title.to_owned(),
                                     false => format!("{}: {title}", named(group)),
                                 };
@@ -1325,6 +1334,7 @@ impl Canvas {
             "fill-down" | "fill-right" => self.can_fill_selection(id == "fill-right"),
             _ if let Some(way) = Way::of(id) => self.can_autofill(way),
             "function" => cells && p.style().format != Format::Text,
+            "stamp-date" | "stamp-time" | "stamp-both" => cells && self.can_stamp(),
             _ if id.starts_with("total-") => cells && !p.in_pivot(),
             "filter-clear" => p.cells_selected() && p.tables[p.active.0].filter.is_some(),
             "filter-more" => p.cells_selected(),
@@ -1449,6 +1459,7 @@ impl Canvas {
             return;
         }
         match id {
+            "stamp-date" | "stamp-time" | "stamp-both" => self.insert_stamp(id, tx),
             "table-from-selection" => self.table_from_selection(None, tx),
             "share" => self.share_copy(tx),
             "lock" | "unlock" => self.lock(id == "lock", tx),

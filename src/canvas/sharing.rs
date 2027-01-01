@@ -74,8 +74,10 @@ impl Canvas {
         let hidden = self.shares_hidden_data();
         let excel = if hidden {
             "Excel Workbook (Includes Hidden Data)…"
-        } else {
+        } else if p.charts.is_empty() {
             "Excel Workbook (Tables Only)…"
+        } else {
+            "Excel Workbook…"
         };
         let mut menu = PopupMenu::new()
             .item(

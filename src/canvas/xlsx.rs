@@ -11,6 +11,7 @@ use std::fmt::Write;
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PACKAGE: &str = "http://schemas.openxmlformats.org/package/2006";
 const LARGE: &str = "This canvas is too large for Excel.";
 type Written<T> = Result<T, &'static str>;
 type Paint = (Style, Option<u32>, u32, String);
@@ -19,6 +20,8 @@ macro_rules! append {
         let _ = write!($out, $part);
     };
 }
+mod columns;
+
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -499,7 +502,7 @@ impl Writer<'_> {
         };
         cell(at, &value, &holds, index, style.format)
     }
-    fn sheet(&mut self, i: usize) -> Written<String> {
+    fn sheet(&mut self, i: usize, drawing: bool) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
         let highlight = (!t.rules.is_empty()).then(|| t.highlighter(&p.results, i));
@@ -556,6 +559,9 @@ impl Writer<'_> {
             out += "</mergeCells>";
         }
         write_menus(&mut out, p, i, &mut self.report);
+        if drawing {
+            append!(out => "<drawing xmlns:r=\"{REL}\" r:id=\"rId1\"/>");
+        }
         Ok(out + "</worksheet>")
     }
 }
@@ -613,14 +619,18 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     };
     let (mut entries, mut sheets, mut rels, mut types) =
         (vec![], String::new(), String::new(), String::new());
+    let mut drawings = Vec::new();
+    let included = columns::write(p, &writer.names, &mut drawings, &mut types);
     for i in 0..p.tables.len() {
         let id = i + 1;
         let name = text(&writer.names[i])?;
-        entries.push((format!("xl/worksheets/sheet{id}.xml"), writer.sheet(i)?));
+        let sheet = writer.sheet(i, included.contains(&i))?;
+        entries.push((format!("xl/worksheets/sheet{id}.xml"), sheet));
         append!(sheets => "<sheet name=\"{name}\" sheetId=\"{id}\" r:id=\"rId{id}\"/>");
         append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet{id}.xml\"/>");
         append!(types => "<Override PartName=\"/xl/worksheets/sheet{id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
     }
+    entries.extend(drawings);
     let id = p.tables.len() + 1;
     append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/styles\" Target=\"styles.xml\"/>");
     if writer.lists {
@@ -632,14 +642,13 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         append!(types => "<Override PartName=\"/xl/metadata.xml\" ContentType=\"{main}.sheetMetadata+xml\"/>");
         entries.push(("xl/metadata.xml".into(), format!("<metadata xmlns=\"{NS}\" xmlns:xda=\"http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray\"><metadataTypes count=\"1\"><metadataType name=\"XLDAPR\" minSupportedVersion=\"120000\" copy=\"1\" pasteAll=\"1\" pasteValues=\"1\" merge=\"1\" splitFirst=\"1\" rowColShift=\"1\" clearFormats=\"1\" clearComments=\"1\" assign=\"1\" coerce=\"1\" cellMeta=\"1\"/></metadataTypes><futureMetadata name=\"XLDAPR\" count=\"1\"><bk><extLst><ext uri=\"{{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}}\"><xda:dynamicArrayProperties fDynamic=\"1\" fCollapsed=\"0\"/></ext></extLst></bk></futureMetadata><cellMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk></cellMetadata></metadata>")));
     }
-    let package = "http://schemas.openxmlformats.org/package/2006";
     entries.push(("xl/workbook.xml".into(), format!("<workbook xmlns=\"{NS}\" xmlns:r=\"{REL}\"><workbookPr date1904=\"0\"/><bookViews><workbookView/></bookViews><sheets>{sheets}</sheets><calcPr calcId=\"0\" fullCalcOnLoad=\"1\"/></workbook>")));
     entries.push((
         "xl/_rels/workbook.xml.rels".into(),
-        format!("<Relationships xmlns=\"{package}/relationships\">{rels}</Relationships>"),
+        format!("<Relationships xmlns=\"{PACKAGE}/relationships\">{rels}</Relationships>"),
     ));
-    entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{package}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
-    entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
+    entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{PACKAGE}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
+    entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{PACKAGE}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
     // Sheets come first. Stored ZIP entries are uncompressed, so the package
     // length also bounds the total expanded size. Don't read it all back.
@@ -658,13 +667,21 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if includes_hidden(p) {
         notice += " The workbook includes hidden data, even in filtered rows and collapsed groups.";
     }
-    if !p.charts.is_empty() {
+    let omitted = p.charts.len() - included.len();
+    if !included.is_empty() {
+        let charts = super::count(included.len(), "editable column chart");
+        append!(notice => " Included {charts}.");
+        if omitted > 0 {
+            let others = super::count(omitted, "other canvas object");
+            append!(notice => " Left out {others}.");
+        }
+    } else if omitted > 0 {
         notice += match p.images().next() {
             Some(_) => " Charts, text boxes and images aren’t included.",
             None => " Charts and text boxes aren’t included.",
         };
-        writer.report.omit("Canvas objects", p.charts.len());
     }
+    writer.report.omit("Canvas objects", omitted);
     if writer.notes {
         notice += " Notes aren’t included.";
     }

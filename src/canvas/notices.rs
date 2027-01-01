@@ -1,6 +1,6 @@
 //! Full notices and the last ten, kept for this app session without changing saved canvases.
 
-use super::Canvas;
+use super::{Canvas, xlsx_read::Workbook};
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{El, LiveRegion, ScrollSpec, Tx, col, el, row, text};
@@ -18,6 +18,7 @@ pub(super) struct Panel {
     title: &'static str,
     messages: Vec<String>,
     focus: Option<String>,
+    calculation: Option<Box<(String, Workbook)>>,
 }
 
 pub(super) fn duration(message: &str) -> f64 {
@@ -25,6 +26,10 @@ pub(super) fn duration(message: &str) -> f64 {
 }
 
 impl Notices {
+    pub(super) fn awaiting_calculation(&self) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.calculation.is_some())
+    }
+
     pub(super) fn remember(&mut self, message: String) {
         self.recent.push_front(message);
         self.recent.truncate(10);
@@ -74,6 +79,7 @@ impl Canvas {
             title,
             messages,
             focus,
+            calculation: None,
         });
         tx.instant();
     }
@@ -82,6 +88,44 @@ impl Canvas {
         self.observe_notice(tx);
         let messages = self.notices.recent.iter().cloned().collect();
         self.open_notices("Recent Notices", messages, tx);
+    }
+
+    pub(super) fn offer_calculation(&mut self, base: &str, book: Workbook, tx: &mut Tx) {
+        if self.command_blocked() {
+            return self.say(
+                "Finish the current action before opening this workbook.".into(),
+                tx,
+            );
+        }
+        let formulas = super::count(book.missing, "formula");
+        let message = format!(
+            "“{base}” has {formulas} without saved results. Tables can calculate them in a new canvas using arithmetic and SUM. Results may differ from Excel. The original file won’t change."
+        );
+        self.notices.panel = Some(Panel {
+            title: "Calculate missing results?",
+            messages: vec![message.clone(), book.addresses.clone()],
+            focus: tx.focused().map(str::to_owned),
+            calculation: Some(Box::new((format!("{base} (Calculated)"), book))),
+        });
+        tx.announce(message, LiveRegion::Polite);
+        tx.focus("excel-cancel", true);
+        tx.instant();
+    }
+
+    fn calculate_copy(&mut self, tx: &mut Tx) {
+        let Some(pending) = self
+            .notices
+            .panel
+            .as_mut()
+            .and_then(|p| p.calculation.take())
+        else {
+            return;
+        };
+        self.close_notices(tx);
+        let (name, book) = *pending;
+        if let Err(why) = self.open_excel(&name, book, true, tx) {
+            self.say(format!("Couldn’t calculate a copy. {why}"), tx);
+        }
     }
 
     pub(super) fn read_notice(&mut self, tx: &mut Tx) {
@@ -134,7 +178,13 @@ pub(super) fn detail_button(t: &Theme) -> El {
 
 pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
     let panel = s.notices.panel.as_ref()?;
-    let (width, height) = ((w - 48.0).min(580.0), (h - 48.0).min(520.0));
+    let calculate = panel.calculation.is_some();
+    let (wide, tall) = if calculate {
+        (472.0, 246.0)
+    } else {
+        (580.0, 520.0)
+    };
+    let (width, height) = ((w - 48.0).min(wide), (h - 48.0).min(tall));
     let close = el()
         .key("notice-close")
         .role("button")
@@ -173,6 +223,32 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
             stick_bottom: false,
         })
         .scroll_bar(&ui::kit(t));
+    let actions = calculate.then(|| {
+        let button = |key, label: &'static str, primary| {
+            ui::button(t, key, label)
+                .help("")
+                .tab_always(true)
+                .press_on_return()
+                .focus_ring(2.0, 1.0, t.accent)
+                .px(14.0)
+                .min_w(76.0)
+                .fill(if primary { t.accent } else { t.field })
+                .child(text(label).font(font(13.0, 550.0)).color(if primary {
+                    t.on_accent
+                } else {
+                    t.text
+                }))
+        };
+        row()
+            .w_full()
+            .gap(10.0)
+            .justify_end()
+            .child(button("excel-cancel", "Cancel", false).on_press(Canvas::close_notices))
+            .child(
+                button("excel-calculate", "Calculate a Copy", true)
+                    .on_press(Canvas::calculate_copy),
+            )
+    });
     let dialog = ui::panel(t)
         .key("notices-panel")
         .role("dialog")
@@ -197,9 +273,10 @@ pub(super) fn panel(s: &Canvas, t: &Theme, w: f32, h: f32) -> Option<El> {
                                 .color(t.text)
                                 .grow(1.0),
                         )
-                        .child(close),
+                        .children((!calculate).then_some(close)),
                 )
-                .child(body),
+                .child(body)
+                .children(actions),
         );
     Some(
         el().absolute(0.0, 0.0)

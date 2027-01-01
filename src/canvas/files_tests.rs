@@ -2394,6 +2394,39 @@ fn excel_calculate_copy_requires_consent_and_keeps_live_formulas_after_reopening
 }
 
 #[test]
+fn excel_calculate_copy_keeps_numeric_summaries_live_only_after_consent() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let bytes = generated_book(
+        r#"<row r="1"><c r="A1"><v>-2</v></c><c r="B1"><f>AVERAGE(A1:A3)</f></c>
+            <c r="C1"><f>MIN(A1:A3,0)</f></c><c r="D1"><f>MAX(A1:A3)</f></c>
+            <c r="E1"><f>MEDIAN(A1:A3)</f></c><c r="F1"><f>PRODUCT(A1:A3)</f></c>
+            <c r="G1"><f>COUNT(A1:A3,10)</f></c><c r="H1"><f>MAX(B1,E1)-MIN(A1:A3)</f></c></row>
+            <row r="2"><c r="A2"><v>4</v></c></row><row r="3"><c r="A3"><v>7</v></c></row>"#,
+    );
+    let path = folder.0.join("Scores.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+    w.wait_excel();
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert!(w.rt.state.notices.awaiting_calculation());
+    w.rt.click("excel-calculate");
+    w.wait_excel();
+    let check = |w: &Window, expected: [f64; 7]| {
+        let p = w.rt.state.project();
+        for (i, n) in expected.into_iter().enumerate() {
+            let at = Pos::new(i as u32 + 1, 0);
+            assert!(p.tables[0].sheet.input(at).starts_with('='));
+            assert_eq!(p.results.value(0, at), Value::num(n), "{at}");
+        }
+    };
+    check(&w, [3., -2., 7., 4., -56., 4., 6.]);
+    w.rt.click("table-0-A1");
+    w.keys("10\n");
+    check(&w, [7., 0., 10., 7., 280., 4., 3.]);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn excel_calculate_copy_does_not_coerce_text_booleans_dates_or_array_formulas() {
     for cell in [
         r#"<c r="A1" t="inlineStr"><is><t>007</t></is></c>"#,
@@ -2419,6 +2452,12 @@ fn excel_calculate_copy_rejects_ambiguous_chains_and_never_opens_partial_results
     let before = w.rt.state.history.can_undo();
     for (input, formula) in [
         ("", "SUM(A1:A2)"),
+        ("", "AVERAGE(A1:A2)"),
+        ("<v>4</v>", "COUNT(1/0,A1)"),
+        ("<v>4</v>", "MIN(A1:A2*2)"),
+        ("<v>4</v>", "PRODUCT(A1,UNKNOWN(A2))"),
+        ("<v>4</v>", "MEDIAN(A:A)"),
+        ("<v>4</v>", "MAX()"),
         ("<v/>", "A1+1"),
         ("<f>MYSTERY(1)</f><v>7</v>", "A1+1"),
         ("<f>B1+1</f>", "A1*2"),

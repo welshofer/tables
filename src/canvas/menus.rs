@@ -40,6 +40,7 @@ const BAR: &[(&str, &[Row])] = &[
         &[
             Do("New Canvas", "new", "cmd+n"),
             Do("New from Template…", "new-template", ""),
+            Do("Save as Template…", "save-template", ""),
             Do("Duplicate Canvas", "duplicate-canvas", ""),
             Do("Rename Canvas…", "rename-canvas", ""),
             Do("Delete Canvas", "delete-canvas", ""),
@@ -1084,6 +1085,7 @@ impl Canvas {
                     | "duplicate-canvas"
                     | "new"
                     | "new-template"
+                    | "save-template"
                     | "copy"
                     | "cut"
                     | "paste"
@@ -1205,6 +1207,13 @@ impl Canvas {
         }
         match id {
             "share" => true,
+            "save-template" => {
+                !self.is_typing()
+                    && self.renaming.is_none()
+                    && self.chart_data.is_none()
+                    && self.arriving.is_empty()
+                    && !self.history.grouped()
+            }
             "notices" => !self.notices.recent.is_empty(),
             _ if id.starts_with("border:") => cells,
             "script-new" => true,
@@ -1485,6 +1494,7 @@ impl Canvas {
             "undo" | "redo" => self.undo(id == "redo", tx),
             "new" => self.new_project(tx),
             "new-template" => self.show_templates(tx),
+            "save-template" => self.save_template(tx),
             "duplicate-canvas" => self.canvas_action("duplicate", tx),
             "delete-canvas" => self.canvas_action("delete", tx),
             "rename-canvas" => {

@@ -1206,6 +1206,7 @@ impl Canvas {
             Err(err) => return Err(err),
         };
         s.images = images::Store::beside(&path).into();
+        s.personal.folder = Some(path.with_file_name("templates"));
         if known {
             let images = s
                 .projects

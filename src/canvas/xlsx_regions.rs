@@ -36,7 +36,7 @@ fn regions(p: &Project, i: usize) -> Vec<Rect> {
             style.valign = None;
             style.align = None;
             style.color = None;
-            !c.input.is_empty() || style != Style::default()
+            !c.input.is_empty() || c.note.is_some() || style != Style::default()
         })
         .flat_map(|(&at, c)| {
             // All of a merged cell belongs together, whether its other cells have something or

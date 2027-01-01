@@ -3,7 +3,8 @@
 mod local;
 
 use super::xlsx_parts::{
-    BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
+    BAD, Read, comments, input, integer, part, position, relationships, required, rich, text,
+    value, yes,
 };
 use super::{Project, Table, layout, names, xlsx, xlsx::Report, xml, zipped};
 use crate::engine::{Cell, Format, Pos, Rect, Sheet, Style, Value, functions, parse::Expr};
@@ -473,6 +474,28 @@ fn table(
     })
 }
 
+fn read_notes(root: &xml::Element, table: &mut Table) -> Read<()> {
+    let mut seen = BTreeSet::new();
+    for note in root.first("commentList").ok_or(BAD)?.all("comment") {
+        super::opening::check()?;
+        let at = position(required(note, "ref")?)?;
+        if !seen.insert(at) {
+            return Err(BAD);
+        }
+        let body = text(&rich(note.first("text").ok_or(BAD)?))?;
+        if body.is_empty() {
+            continue;
+        }
+        if at.col >= layout::MAX_TABLE_COLS || at.row >= layout::MAX_TABLE_ROWS {
+            return Err(LARGE);
+        }
+        table.cols = table.cols.max(at.col + 1);
+        table.rows = table.rows.max(at.row + 1);
+        table.sheet.set_note(at, Some(&body));
+    }
+    Ok(())
+}
+
 fn trim_borders(t: &mut Table, filled: &Filled, report: &mut Report) {
     let cells = t.sheet.cells();
     let bordered = |c: &Cell| c.style.borders.iter().any(Option::is_some);
@@ -483,7 +506,7 @@ fn trim_borders(t: &mut Table, filled: &Filled, report: &mut Report) {
     let mut rows = vec![false; t.rows as usize];
     let mut cols = vec![false; t.cols as usize];
     for (at, cell) in cells {
-        if !cell.input.is_empty() || cell.style.fill.is_some() {
+        if !cell.input.is_empty() || cell.note.is_some() || cell.style.fill.is_some() {
             rows[at.row as usize] = true;
             cols[at.col as usize] = true;
         }
@@ -604,6 +627,7 @@ pub(super) fn prepare(bytes: &[u8]) -> Read<Workbook> {
     let (mut fills, mut wides) = (vec![], vec![]);
     let (mut checked, mut missing, mut addresses) = (vec![], 0, vec![]);
     let mut targets = BTreeSet::new();
+    let mut note_parts = BTreeSet::new();
     for (i, s) in sheets.iter().enumerate() {
         super::opening::check()?;
         let id = s
@@ -621,6 +645,12 @@ pub(super) fn prepare(bytes: &[u8]) -> Read<Workbook> {
         }
         let root = part(&parts, path, "worksheet")?;
         let mut sheet = table(&root, i, &titles, &styles, &strings, later, &mut report)?;
+        if let Some(notes) = comments(&parts, path)? {
+            if !note_parts.insert(notes.clone()) {
+                return Err(BAD);
+            }
+            read_notes(&part(&parts, &notes, "comments")?, &mut sheet.table)?;
+        }
         if !sheet.checked.is_empty() {
             let mut cells = vec![];
             for (&at, _) in sheet.caches.iter().filter(|(_, v)| v.is_none()) {
@@ -819,13 +849,10 @@ pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project
                     // It would hide this.
                     p.tables[i].unmerge(&[area]);
                 }
-                let style = p.tables[i].sheet.style(at);
-                let cell = Cell {
-                    input: input(&value).into(),
-                    style,
-                    note: None,
-                };
-                p.tables[i].sheet.put(at, cell);
+                let sheet = &mut p.tables[i].sheet;
+                let mut cell = sheet.cell(at).cloned().unwrap_or_default();
+                cell.input = input(&value).into();
+                sheet.put(at, cell);
             }
             report.value(&titles[i].0, at, why);
         }

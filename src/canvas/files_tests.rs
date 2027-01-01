@@ -2899,6 +2899,34 @@ fn excel_borders_leave_separators_empty_and_report_hidden_and_merged_cells() {
 }
 
 #[test]
+fn excel_export_warns_when_escaped_worksheet_xml_will_not_reopen() {
+    let mut t = Table::new("Rates / Q1", Sheet::default());
+    (t.cols, t.rows) = (1, 420);
+    let cell = crate::engine::Cell {
+        input: "&".repeat(8192).into(),
+        ..Default::default()
+    };
+    for row in 0..t.rows {
+        t.sheet.put(Pos::new(0, row), cell.clone());
+    }
+    let mut p = Project::new("Rates".into(), vec![t]);
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(bytes.len() < zipped::MAX_BYTES);
+    assert!(notice.contains("Rates - Q1") && notice.contains("16 MiB"));
+    assert_eq!(notice.matches("can’t reopen").count(), 1);
+    assert!(zipped::read(&bytes).is_err());
+    assert_eq!(p.tables[0].sheet.input(Pos::new(0, 419)), &*cell.input);
+    p.tables[0]
+        .sheet
+        .clear(Rect::new(Pos::new(0, 1), Pos::new(0, 419)));
+    p.recalculate();
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.is_empty());
+    let (copy, _) = xlsx_read::read(&bytes, "Rates").unwrap();
+    assert_eq!(copy.tables[0].sheet.input(Pos::new(0, 0)), &*cell.input);
+}
+
+#[test]
 fn excel_shared_style_records_and_row_height_limits_prevent_repaired_files() {
     use crate::engine::pattern::Pattern;
     let mut t = Table::new("Limits", Sheet::default());

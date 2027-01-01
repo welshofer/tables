@@ -6,7 +6,7 @@ const BAD: &str = "Couldn’t read this workbook. The file may be damaged.";
 const LARGE: &str = "This workbook is too large to open safely.";
 const UNSUPPORTED: &str = "This workbook uses a compression format that isn’t supported.";
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024;
-const MAX_PART: usize = 16 * 1024 * 1024;
+pub(super) const MAX_PART: usize = 16 * 1024 * 1024;
 type Read<T> = Result<T, &'static str>;
 
 fn data(bytes: &[u8], at: usize, len: usize) -> Read<&[u8]> {

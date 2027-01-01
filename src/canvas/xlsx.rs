@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(super) use super::xlsx_formulas::formula;
 use super::xlsx_formulas::{Formula, formula_at};
-use super::{Project, Table, borders, controls, names, table_styles::summary, view};
+use super::{Project, Table, borders, controls, names, table_styles::summary, view, zipped};
 use crate::engine::borders::{Border, Line};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
@@ -577,6 +577,25 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     Ok((bytes, notice))
 }
 
+fn reopen_notice(total: usize, largest: usize, sheet: Option<&str>) -> String {
+    const MIB: usize = 1024 * 1024;
+    let why = if largest > zipped::MAX_PART {
+        let what = sheet.map_or_else(|| "A workbook part".into(), |s| format!("“{s}”"));
+        format!(
+            "{what} exceeds the {} MiB part limit",
+            zipped::MAX_PART / MIB
+        )
+    } else if total > zipped::MAX_BYTES {
+        format!(
+            "The workbook exceeds the {} MiB file limit",
+            zipped::MAX_BYTES / MIB
+        )
+    } else {
+        return String::new();
+    };
+    format!(" {why}. Tables can’t reopen this copy. Keep an editable Canvas copy.")
+}
+
 pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if p.tables.is_empty() {
         return Err("Add a table before exporting to Excel.");
@@ -622,7 +641,20 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{package}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
-    let mut notice = String::new();
+    // Sheets come first. Stored ZIP entries are uncompressed, so the package
+    // length also bounds the total expanded size. Don't read it all back.
+    let (index, largest) = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (_, part))| (i, part.len()))
+        .max_by_key(|&(_, size)| size)
+        .unwrap();
+    let bytes = zip(entries)?;
+    let mut notice = reopen_notice(
+        bytes.len(),
+        largest,
+        writer.names.get(index).map(String::as_str),
+    );
     if includes_hidden(p) {
         notice += " The workbook includes hidden data, even in filtered rows and collapsed groups.";
     }
@@ -651,8 +683,22 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
             .report
             .omit("Borders on hidden or merged cells", writer.omitted_borders);
     }
-    Ok((zip(entries)?, notice, writer.report))
+    Ok((bytes, notice, writer.report))
 }
+
+#[cfg(test)]
+#[test]
+fn excel_reopen_warning_uses_the_readers_inclusive_byte_limits() {
+    let (file, part) = (zipped::MAX_BYTES, zipped::MAX_PART);
+    assert!(reopen_notice(file, part, Some("Orders")).is_empty());
+    assert!(reopen_notice(file + 1, part, None).contains("64 MiB file"));
+    let notice = reopen_notice(file, part + 1, Some("Orders"));
+    assert!(notice.contains("Orders") && notice.contains("16 MiB"));
+    let both = reopen_notice(file + 1, part + 1, None);
+    assert!(both.contains("workbook part") && !both.contains("Orders"));
+    assert_eq!(both.matches("Keep an editable Canvas copy").count(), 1);
+}
+
 fn crc(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for b in bytes {

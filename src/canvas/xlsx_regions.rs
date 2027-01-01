@@ -151,6 +151,9 @@ pub(super) fn split(p: Project) -> Project {
         let source = &p.tables[a.source];
         let mut t = Table::new(&a.name, Sheet::default());
         t.sheet.header = false;
+        t.gridlines = source.gridlines;
+        t.freeze_row = source.freeze_row && a.range.min.row == 0;
+        t.freeze_col = source.freeze_col && a.range.min.col == 0;
         (t.cols, t.rows) = (a.range.cols(), a.range.rows());
         t.tint = Table::tint_for(tables.len());
         let cells = (a.range.min.col..=a.range.max.col).flat_map(|col| {
@@ -291,6 +294,24 @@ mod tests {
         p.tables[1].sheet.enter(Pos::new(0, 0), "7");
         p.recalculate();
         assert_eq!(p.results.value(2, Pos::new(0, 0)), Value::num(17.0));
+    }
+
+    #[test]
+    fn excel_regions_fit_wrapped_rows_independently_after_a_split() {
+        let mut t = Table::new("Orders", Sheet::default());
+        t.sheet.header = false;
+        (t.cols, t.rows) = (3, 1);
+        let first = Pos::new(0, 0);
+        t.sheet.enter(first, "Coffee\nbeans");
+        t.sheet.enter(Pos::new(2, 0), "Tea");
+        let mut p = opened(&Project::new("Orders".into(), vec![t]));
+        assert_eq!(p.tables.len(), 2);
+        let tall = p.tables[0].height(0);
+        assert!(p.tables[1].height(0) < tall);
+        p.tables[1].sheet.enter(first, "One\nTwo\nThree");
+        p.recalculate();
+        assert!(p.tables[1].height(0) > tall);
+        assert_eq!(p.tables[0].height(0), tall);
     }
 
     #[test]

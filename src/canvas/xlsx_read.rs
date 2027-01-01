@@ -131,6 +131,33 @@ fn merged(root: &xml::Element) -> Vec<Rect> {
     areas.filter(begins).collect()
 }
 
+fn sheet_view(root: &xml::Element, t: &mut Table) {
+    let Some(view) = root.first("sheetViews").and_then(|views| {
+        views
+            .all("sheetView")
+            .find(|v| matches!(v.attr("workbookViewId"), None | Some("0")))
+    }) else {
+        return;
+    };
+    t.gridlines = !matches!(view.attr("showGridLines"), Some("0" | "false"));
+    if let Some(pane) = view.first("pane")
+        && matches!(pane.attr("state"), Some("frozen" | "frozenSplit"))
+    {
+        // Only a single frozen row or column has a counterpart on the canvas.
+        let one = |axis| pane.attr(axis).is_some_and(|n| n.parse::<f64>() == Ok(1.0));
+        t.freeze_col = one("xSplit");
+        t.freeze_row = one("ySplit");
+    }
+}
+
+fn dimension(raw: Option<&str>) -> Read<Option<f32>> {
+    let size = raw.map(|s| s.parse::<f32>().map_err(|_| BAD)).transpose()?;
+    if size.is_some_and(|n| !n.is_finite() || n < 0.0) {
+        return Err(BAD);
+    }
+    Ok(size)
+}
+
 /// What a formula fills besides its own cell, as it was saved.
 type Filled = BTreeMap<Pos, (Rect, Vec<(Pos, Value)>)>;
 
@@ -153,6 +180,12 @@ fn table(
 ) -> Read<Worksheet> {
     let mut t = Table::new(name, Sheet::default());
     t.sheet.header = false;
+    sheet_view(root, &mut t);
+    let default_height = dimension(
+        root.first("sheetFormatPr")
+            .and_then(|e| e.attr("defaultRowHeight")),
+    )?
+    .unwrap_or(super::view::CELL_H);
     let mut cells = vec![];
     let mut next_row = 0;
     for row in root
@@ -165,8 +198,18 @@ fn table(
             return Err(BAD);
         }
         next_row = r + 1;
-        if yes(row.attr("hidden")) && r < layout::MAX_TABLE_ROWS {
-            t.hidden_rows.insert(r);
+        if r < layout::MAX_TABLE_ROWS {
+            if yes(row.attr("hidden")) {
+                t.hidden_rows.insert(r);
+            }
+            // Our exporter writes the default height too. Those rows must still fit their text.
+            if yes(row.attr("customHeight"))
+                && let Some(h) = dimension(row.attr("ht"))?
+                && h > 0.0
+                && h != default_height
+            {
+                t.heights.insert(r, h);
+            }
         }
         let mut col = 0;
         for cell in row.all("c") {
@@ -315,13 +358,7 @@ fn table(
         if lo >= hi || hi > 16_384 {
             return Err(BAD);
         }
-        let width = c
-            .attr("width")
-            .map(|w| w.parse::<f32>().map_err(|_| BAD))
-            .transpose()?;
-        if width.is_some_and(|w| !w.is_finite() || w < 0.0) {
-            return Err(BAD);
-        }
+        let width = dimension(c.attr("width"))?;
         for col in lo..hi.min(layout::MAX_TABLE_COLS) {
             if let Some(w) = width {
                 t.sheet.set_width(col, w * 7.5);
@@ -477,6 +514,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
         }
         t.hidden_rows.retain(|r| *r < t.rows);
         t.hidden_cols.retain(|c| *c < t.cols);
+        t.heights = super::rows::sound(std::mem::take(&mut t.heights), t.rows);
         t.keep_some();
         let blanks: Vec<_> = t
             .sheet
@@ -574,6 +612,11 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, usize)> {
             skipped += 1;
         }
         p.recalculate();
+    }
+    // A fitted height belongs to the whole worksheet row. Once the sheet splits,
+    // only one of the tables may still contain the text that made the row tall.
+    for t in &mut p.tables {
+        t.heights.retain(|r, h| t.fitted.get(r) != Some(&*h));
     }
     Ok((super::xlsx_regions::split(p), skipped))
 }
@@ -878,19 +921,70 @@ mod tests {
                 )
                 .replace(
                     "</sheetData>",
-                    "<row r=\"100\" hidden=\"1\"><c r=\"H100\" s=\"1\"/></row></sheetData>",
+                    r#"<row r="100" hidden="1" ht="53" customHeight="1"><c r="H100" s="1"/></row>
+                       <row r="101" ht="47" customHeight="1"/></sheetData>"#,
                 )
         });
         let (p, _) = read(&bytes, "Orders").unwrap();
         let t = &p.tables[0];
         assert_eq!((t.cols, t.rows), (8, 100));
         assert!(t.hidden_rows.contains(&99));
+        assert_eq!(t.heights, [(99, 53.0)].into());
         assert_eq!(t.sheet.width(7), 225.0);
         assert_eq!(t.sheet.width(8), crate::engine::sheet::DEFAULT_COL_WIDTH);
         assert_eq!(
             t.sheet.style(Pos::new(7, 99)).format.kind(),
             crate::engine::Format::Percent
         );
+    }
+
+    #[test]
+    fn excel_layout_follows_the_original_rows_and_columns_when_a_sheet_splits() {
+        let bytes = changed("xl/worksheets/summary.xml", |_| {
+            r#"<worksheet>
+                <sheetViews>
+                    <sheetView workbookViewId="1"/>
+                    <sheetView workbookViewId="0" showGridLines="false">
+                        <pane xSplit="1.0" ySplit="1" state="frozenSplit"/>
+                    </sheetView>
+                </sheetViews>
+                <sheetFormatPr defaultRowHeight="15"/>
+                <sheetData>
+                    <row r="1" ht="15" customHeight="1"><c r="A1"><v>1</v></c><c r="C1"><v>2</v></c></row>
+                    <row r="2" ht="72" customHeight="0"><c r="A2"><v>3</v></c></row>
+                    <row r="4" ht="42.5" customHeight="true"><c r="A4"><v>4</v></c><c r="E4"><v>5</v></c></row>
+                    <row r="40" ht="100" customHeight="1"/>
+                </sheetData>
+            </worksheet>"#.into()
+        });
+        let (p, _) = read(&bytes, "Parts").unwrap();
+        assert_eq!(p.tables.len(), 5);
+        let panes = |t: &Table| (t.freeze_col, t.freeze_row, t.gridlines);
+        assert_eq!(panes(&p.tables[0]), (false, false, true));
+        assert_eq!(panes(&p.tables[1]), (true, true, false));
+        assert_eq!(panes(&p.tables[2]), (false, true, false));
+        assert_eq!(panes(&p.tables[3]), (true, false, false));
+        assert_eq!(panes(&p.tables[4]), (false, false, false));
+        assert!(p.tables[1].heights.is_empty());
+        assert_eq!(p.tables[4].heights, [(0, 42.5)].into());
+    }
+
+    #[test]
+    fn excel_layout_does_not_treat_a_split_or_several_rows_as_one_frozen_row() {
+        for pane in [
+            r#"<pane state="split" xSplit="1" ySplit="1"/>"#,
+            r#"<pane state="frozen" xSplit="1.5" ySplit="2"/>"#,
+        ] {
+            let bytes = changed("xl/worksheets/data.xml", |s| {
+                s.replace(
+                    "<cols>",
+                    &format!("<sheetViews><sheetView workbookViewId=\"0\">{pane}</sheetView></sheetViews><cols>"),
+                )
+            });
+            let (p, _) = read(&bytes, "Orders").unwrap();
+            let t = &p.tables[0];
+            assert!(t.gridlines && !t.freeze_row && !t.freeze_col);
+        }
     }
 
     #[test]

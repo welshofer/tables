@@ -1242,6 +1242,97 @@ fn canvas_file_system_launch_before_first_frame_preserves_layout_and_undo() {
 }
 
 #[test]
+fn excel_export_keeps_the_focused_draft_through_cancel_failure_and_success() {
+    for place in [Place::Cell, Place::Bar] {
+        let (mut w, folder) = (Window::open(), Folder::new());
+        let i = w.with_table(
+            "Costs",
+            &[["Item", "Cost", "Double"], ["Tea", "40", "=B2*2"]],
+        );
+        w.go(i, 1, 1);
+        w.keys("50");
+        if place == Place::Bar {
+            w.rt.click("formula");
+        }
+        let history = |s: &Canvas| (s.history.can_undo(), s.history.can_redo());
+        let before = history(&w.rt.state);
+        let path = folder.file("Costs.xlsx", "Original");
+        for target in [
+            None,
+            Some(folder.0.join("missing/Costs.xlsx")),
+            Some(path.clone()),
+        ] {
+            if place == Place::Bar {
+                w.rt.click("share");
+                w.pick("export-excel");
+            } else {
+                w.choose("export-excel");
+            }
+            let saving = target.as_ref() == Some(&path);
+            w.rt.resolve_file_dialog(target).unwrap();
+            w.rt.frame(FRAME);
+            assert_eq!(w.rt.state.editing, Some(place));
+            w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(place.key())));
+            assert_eq!(w.rt.state.input.text, "50");
+            assert_eq!(w.reads(i, "B2 C2"), "40|=B2*2");
+            assert_eq!(history(&w.rt.state), before);
+            if !saving {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), "Original");
+            }
+        }
+        let bytes = std::fs::read(path).unwrap();
+        let (p, _) = xlsx_read::read(&bytes, "Copy").unwrap();
+        assert_eq!(p.results.value(i, B2), Value::num(50.0));
+        assert_eq!(p.results.value(i, Pos::new(2, 1)), Value::num(100.0));
+        w.keys("0\n");
+        assert_eq!(w.reads(i, "B2"), "500");
+        w.shortcut('z');
+        assert_eq!(w.reads(i, "B2"), "40");
+    }
+}
+
+#[test]
+fn excel_export_applies_the_draft_before_a_date_filter_moves_the_selection() {
+    let _today = rules::dates::Clock::at(crate::engine::date::serial(2024, 2, 29));
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.enter(Pos::new(0, 1), "2024-02-29");
+        p.tables[0].sheet.enter(Pos::new(0, 2), "2024-03-01");
+        p.recalculate();
+        p.keep_rows(0, 0, Some(filters::Keep::Rule(rules::Test::Today, vec![])));
+    });
+    w.rt.click("table-0-B2");
+    w.keys("50");
+    let _tomorrow = rules::dates::Clock::at(crate::engine::date::serial(2024, 3, 1));
+    w.rt.frame(65.0);
+    let path = folder.0.join("Today.xlsx");
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let parts = excel_parts(&std::fs::read(path).unwrap());
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(excel_cell(sheet, 'B', 1).contains("Sales"));
+    assert!(excel_cell(sheet, 'B', 2).contains("<v>50</v>"));
+    assert_eq!(w.reads(0, "B1 B2"), "Sales|$4800");
+    assert_eq!(w.rt.state.project().active, (0, B2));
+    assert_eq!(w.rt.state.input.text, "50");
+}
+
+#[test]
+fn excel_export_from_quick_actions_still_finishes_typing() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("50");
+    w.shortcut('k');
+    w.keys("export to excel\n");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!(w.reads(0, "B2"), "50");
+}
+
+#[test]
 fn canvas_file_export_snapshot_keeps_live_drafts_on_cancel_failure_and_success() {
     let (mut w, folder) = (Window::open(), Folder::new());
     w.rt.click("table-0-B2");
@@ -1449,6 +1540,82 @@ fn excel_regions_open_as_tables_and_undo_and_reopen_together() {
         w.rt.state.project().results.value(1, Pos::new(0, 0)),
         Value::num(6.0)
     );
+}
+
+#[test]
+fn excel_layout_survives_edit_export_reopen_and_panning() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let mut table = Table::new("Orders", Sheet::default());
+    table.sheet.header = false;
+    (table.cols, table.rows) = (3, 5);
+    table.gridlines = false;
+    table.freeze_row = true;
+    table.freeze_col = true;
+    table.heights.insert(1, 42.0);
+    for (row, entries) in [
+        ["Item", "Cost", "Count"],
+        ["Tea", "40", "2"],
+        ["Coffee\nbeans", "12", "4"],
+        ["Milk", "8", "1"],
+        ["Total", "=SUM(B2:B4)", "=SUM(C2:C4)"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (col, entry) in entries.into_iter().enumerate() {
+            table.sheet.enter(Pos::new(col as u32, row as u32), entry);
+        }
+    }
+    let bytes = xlsx::workbook(&Project::new("Orders".into(), vec![table]))
+        .unwrap()
+        .0;
+    let path = folder.0.join("Orders.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    let open = |w: &mut Window| {
+        w.run("open");
+        w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
+            .unwrap();
+        w.rt.frame(FRAME);
+        let t = &w.rt.state.project().tables[0];
+        assert!(t.freeze_row && t.freeze_col && !t.gridlines);
+        assert_eq!(t.heights, [(1, 42.0)].into());
+        assert!(!t.sheet.header && !t.header_col);
+    };
+    open(&mut w);
+    w.rt.click("table-0-B2");
+    w.keys("50\n");
+    w.run("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    open(&mut w);
+    let p = w.rt.state.project();
+    let total = Pos::new(1, 4);
+    assert!(p.tables[0].sheet.input(total).starts_with('='));
+    assert_eq!(p.results.value(0, total), Value::num(70.0));
+    let pan = |w: &mut Window, by: f32| {
+        w.rt.update(|s, tx| {
+            s.project().pan_to([-by, -view::TITLE - by]);
+            tx.instant();
+        });
+        w.rt.frame(FRAME);
+    };
+    pan(&mut w, 10.0);
+    let pinned = w.at("table-0-A1");
+    let (x, y) = w.at("table-0-C4");
+    pan(&mut w, 20.0);
+    assert_eq!(w.at("table-0-A1"), pinned);
+    assert_eq!(w.at("table-0-C4"), (x - 10.0, y - 10.0));
+    w.rt.click("table-0-C4");
+    assert_eq!(w.rt.state.project().active, (0, Pos::new(2, 3)));
+    let p = w.rt.state.project_mut();
+    let fitted = p.tables[0].height(2);
+    assert!(fitted > view::CELL_H);
+    for r in [1, 2] {
+        p.tables[0].sheet.enter(Pos::new(0, r), "One\nTwo\nThree");
+    }
+    p.recalculate();
+    assert_eq!(p.tables[0].height(1), 42.0);
+    assert!(p.tables[0].height(2) > fitted);
 }
 
 #[test]
@@ -1809,6 +1976,83 @@ pub(super) fn excel_parts(bytes: &[u8]) -> BTreeMap<String, String> {
 fn excel_cell(sheet: &str, col: char, row: usize) -> &str {
     let (_, cell) = sheet.split_once(&format!("<c r=\"{col}{row}\"")).unwrap();
     cell.split_once("</c>").unwrap().0
+}
+
+fn highlighted_workbook() -> Project {
+    use rules::{Rule, Test};
+
+    let mut t = Table::new("Sales", Sheet::default());
+    (t.cols, t.rows) = (20, 2_000);
+    t.sheet.header = false;
+    let area = Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1));
+    for at in area.iter() {
+        t.sheet.enter(at, "8");
+    }
+    t.sheet.enter(Pos::new(0, 0), "=25+25");
+    t.sheet.enter(Pos::new(1, 0), "50");
+    t.sheet.enter(Pos::new(0, 1), "100");
+    t.hidden_rows.insert(1);
+    t.rules = (1..=8)
+        .map(|n| Rule {
+            area: [0, area.max.col, 0, area.max.row],
+            test: if n == 1 { Test::Top } else { Test::More },
+            values: vec![n.to_string()],
+            fill: Some(if n == 1 { Tint::Green } else { Tint::Blue }),
+            color: None,
+            bold: false,
+        })
+        .collect();
+    let mut plain = Table::new("Other", Sheet::default());
+    plain.sheet.enter(B2, "50");
+    Project::new("Report".into(), vec![t, plain])
+}
+
+#[test]
+fn excel_highlighting_prepares_rules_once_and_keeps_the_first_matching_colors() {
+    let mut p = highlighted_workbook();
+    rules::NUMBER_READS.with(|n| n.set(0));
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.contains("Highlighting was exported as colors"));
+    let actual = excel_parts(&bytes);
+    assert!(
+        excel_cell(&actual["xl/worksheets/sheet1.xml"], 'A', 1).contains("<f>25+25</f><v>50</v>")
+    );
+    let t = &mut p.tables[0];
+    let reads = rules::NUMBER_READS.with(|n| n.replace(0));
+    assert_eq!(reads, t.rules.len());
+    // The largest visible values tie. The hidden 100 must not win the top-value rule.
+    t.rules.clear();
+    let all = Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1));
+    t.sheet.restyle(all, |s| s.fill = Some(Tint::Blue));
+    let top = Rect::new(Pos::new(0, 0), Pos::new(1, 0));
+    t.sheet.restyle(top, |s| s.fill = Some(Tint::Green));
+    p.recalculate();
+    p.results.displays.set(0);
+    let expected = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    assert_eq!(p.results.displays.get(), 0);
+    for part in [
+        "xl/worksheets/sheet1.xml",
+        "xl/worksheets/sheet2.xml",
+        "xl/styles.xml",
+    ] {
+        assert!(actual[part] == expected[part], "{part}");
+    }
+}
+
+#[test]
+#[ignore = "release timing for Excel export"]
+fn timing_excel_highlighting() {
+    let p = highlighted_workbook();
+    let warm = xlsx::workbook(&p).unwrap();
+    let mut times = [0.0; 20];
+    for ms in &mut times {
+        let start = std::time::Instant::now();
+        let book = xlsx::workbook(&p).unwrap();
+        *ms = start.elapsed().as_secs_f64() * 1_000.0;
+        assert!(book == warm);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!("Excel export, 40,000 cells with 8 rules: {times:?} ms");
 }
 
 #[test]

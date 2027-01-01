@@ -17,9 +17,16 @@ fn simple(e: &Expr, range: bool) -> bool {
         Expr::Binary(Op::Add | Op::Sub | Op::Mul | Op::Div, a, b) => {
             simple(a, false) && simple(b, false)
         }
-        Expr::Call(name, args) => {
-            name == "SUM" && (1..=255).contains(&args.len()) && args.iter().all(|a| simple(a, true))
-        }
+        Expr::Call(name, args) if (1..=255).contains(&args.len()) => match name.as_str() {
+            "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "PRODUCT" => {
+                args.iter().all(|a| simple(a, true))
+            }
+            // COUNT skips errors. Only count literals and cells we verify individually.
+            "COUNT" => args
+                .iter()
+                .all(|a| matches!(a, Expr::Ref(_) | Expr::Num(_)) && simple(a, true)),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -81,7 +88,7 @@ impl Inputs<'_> {
                 if r.max.col >= self.table.cols || r.max.row >= self.table.rows {
                     return Err(INPUT);
                 }
-                // Bound the total work, including overlapping SUM ranges.
+                // Bound the total work, including overlapping ranges.
                 self.remaining = self
                     .remaining
                     .checked_sub((r.cols() * r.rows()) as usize)

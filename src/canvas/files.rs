@@ -386,7 +386,7 @@ impl Canvas {
         });
     }
 
-    fn workbook_bytes(path: &Path, canvas: bool) -> Result<Vec<u8>, &'static str> {
+    pub(super) fn workbook_bytes(path: &Path, canvas: bool) -> Result<Vec<u8>, &'static str> {
         const UNREADABLE: &str = "Check that it is still there and that you may open it.";
         let (max, large) = if canvas {
             let max = document::MOST as u64;

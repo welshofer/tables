@@ -1,5 +1,9 @@
 //! Canvases to start from: tables with example entries and working totals, and a chart of them.
 
+mod own;
+mod review;
+pub(super) use own::Shelf;
+
 use super::charts::{Chart, ChartKind};
 use super::layout::{EDGE, GAP};
 use super::rules::{Rule, Test};
@@ -218,6 +222,9 @@ const ALL: [Template; 8] = [
 ];
 
 pub(super) struct Panel {
+    page: own::Page,
+    name: rune::TextEdit,
+    error: Option<&'static str>,
     previous: Option<(String, bool)>,
     focused: Option<usize>,
     hovered: Option<usize>,
@@ -313,6 +320,13 @@ impl Template {
     }
 }
 
+fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    std::iter::once(base.to_owned())
+        .chain((2..).map(|n| format!("{base} {n}")))
+        .find(|name| !taken(name))
+        .unwrap()
+}
+
 impl Canvas {
     pub(super) fn show_templates(&mut self, tx: &mut Tx) {
         // Resolve the designs once without building the eight example sheets on every draw.
@@ -322,6 +336,9 @@ impl Canvas {
             swatch.tint
         });
         self.templates = Some(Panel {
+            page: own::Page::BuiltIn,
+            name: rune::TextEdit::new(""),
+            error: None,
             previous: tx.focused().map(|key| (key.to_owned(), tx.focus_visible())),
             focused: Some(0),
             hovered: None,
@@ -331,21 +348,24 @@ impl Canvas {
         tx.instant();
     }
 
-    fn start_from(&mut self, template: &Template, tx: &mut Tx) {
+    fn start_copy(&mut self, mut project: Project, tx: &mut Tx) {
         self.templates = None;
-        let base = template.name;
-        let name = std::iter::once(base.to_owned())
-            .chain((2..).map(|n| format!("{base} {n}")))
-            .find(|name| !self.projects.iter().any(|p| names::same(&p.name, name)))
-            .unwrap();
+        project.name = unique(&project.name, |n| {
+            self.projects.iter().any(|p| names::same(&p.name, n))
+        });
+        let said = format!("Created “{}”.", project.name);
+        self.open_new(project, tx);
+        tx.announce(said, LiveRegion::Polite);
+    }
+
+    fn start_from(&mut self, template: &Template, tx: &mut Tx) {
         let mut money = Style::default();
         let command = self.settings.values.currency_command();
         if let Some(change) = crate::actions::style_change(&command, money, String::new) {
             change(&mut money);
         }
-        let said = format!("Created “{name}”.");
-        self.open_new(template.canvas(name, money.format), tx);
-        tx.announce(said, LiveRegion::Polite);
+        let project = template.canvas(template.name.into(), money.format);
+        self.start_copy(project, tx);
     }
 }
 
@@ -536,8 +556,7 @@ fn card(t: &Theme, i: usize, tint: Tint) -> El {
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.start_from(&ALL[i], tx))
 }
 
-pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El> {
-    let panel = s.templates.as_ref()?;
+fn builtins(panel: &Panel, t: &Theme) -> El {
     let about = panel.hovered.or(panel.focused).map_or("", |i| ALL[i].about);
     let cards = [0, 4].map(|first| {
         row()
@@ -554,14 +573,15 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El>
         .fill(t.field)
         .child(text("Cancel").font(font(13.0, 400.0)).color(t.text))
         .on_press(close);
-    let body = col()
+    let title = text("Choose a Template")
+        .font(font(15.0, 600.0))
+        .color(t.text);
+    let mine = super::panel_controls::button(t, "my-templates", "My Templates", false);
+    let header = row().w_full().items_center().justify_between().child(title);
+    col()
         .w_full()
         .gap(12.0)
-        .child(
-            text("Choose a Template")
-                .font(font(15.0, 600.0))
-                .color(t.text),
-        )
+        .child(header.child(mine.on_press(Canvas::my_templates)))
         .child(col().w_full().gap(10.0).directional_focus().children(cards))
         .child(
             row()
@@ -578,13 +598,19 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El>
                         .a11y_hidden(),
                 )
                 .child(cancel),
-        );
+        )
+}
+
+pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El> {
+    let panel = s.templates.as_ref()?;
+    let (title, body) =
+        own::body(s, panel, t, height).unwrap_or_else(|| ("Choose a Template", builtins(panel, t)));
     Some(
         el().absolute(0.0, 0.0).size(width, height).center().child(
             ui::panel(t)
                 .key("templates-panel")
                 .role("dialog")
-                .label("Choose a Template")
+                .label(title)
                 .w(600.0_f32.min(width - 24.0))
                 .padding(16.0)
                 .modal_tx(true, close)

@@ -674,6 +674,7 @@ struct Canvas {
     shortcuts: Option<shortcuts::Panel>,
     script_guide: Option<script_guide::Panel>,
     templates: Option<templates::Panel>,
+    personal: templates::Shelf,
     #[cfg(target_os = "macos")]
     printing: Option<printing::Panel>,
     /// The next choice for a cell with a menu.
@@ -843,6 +844,7 @@ impl Canvas {
             shortcuts: None,
             script_guide: None,
             templates: None,
+            personal: Default::default(),
             #[cfg(target_os = "macos")]
             printing: None,
             choice: TextEdit::new(""),

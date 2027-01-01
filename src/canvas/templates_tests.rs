@@ -8,6 +8,127 @@ fn started(w: &mut Window, template: usize) {
     w.rt.click(&format!("template-{template}"));
 }
 
+fn mine(w: &mut Window) {
+    w.choose("new-template");
+    w.rt.click("my-templates");
+}
+
+#[test]
+fn personal_invoices_keep_only_chosen_inputs_and_survive_removing_the_template() {
+    use std::fs;
+    let file = persistence_tests::Workspace::new();
+    let folder = file.path().with_file_name("templates");
+    let mut w = file.open();
+    started(&mut w, INVOICE);
+    w.choose("add-table");
+    w.choose("add-image");
+    let logo = std::path::PathBuf::from("tests/fixtures/image-turned.jpg");
+    w.rt.resolve_file_dialog_files(Some(vec![logo])).unwrap();
+    w.rt.frame(FRAME);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.hidden_rows.insert(2);
+        t.sheet.enter(Pos::new(0, 2), "Private customer");
+        t.sheet.set_note(Pos::new(0, 1), Some("Private note"));
+        p.recalculate();
+        google_tests::linked(p);
+    });
+    w.choose("save-template");
+    w.rt.click("keep-all");
+    w.press(Key::Escape);
+    assert!(!folder.exists());
+    w.choose("save-template");
+    w.keys("Recurring");
+    w.rt.click("template-input-1");
+    w.rt.click("template-confirm");
+    let entry = fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+    let bytes = fs::read_to_string(entry.path()).unwrap();
+    assert!(bytes.contains("Consulting") && bytes.contains("image-turned.jpg"));
+    for absent in ["Private", "test-account", "sheet_id", "scripts", "google"] {
+        assert!(!bytes.contains(absent), "{absent}");
+    }
+    let mut damaged: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    damaged["images"] = serde_json::json!({});
+    fs::write(entry.path(), damaged.to_string()).unwrap();
+    mine(&mut w);
+    w.rt.click("template-use-0");
+    assert!(w.rt.state.templates.is_some());
+    assert_eq!(w.rt.state.projects.len(), 2);
+    fs::write(entry.path(), bytes).unwrap();
+    drop(w);
+    let mut w = file.open();
+    mine(&mut w);
+    w.rt.click("template-rename-0");
+    w.keys("Monthly\n");
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().name, "Monthly");
+    w.choose("undo");
+    assert_eq!(w.rt.state.project().name, "Invoice");
+    w.choose("redo");
+    enter(&mut w, "A2", ["Design", "3", "20"]);
+    assert_eq!(shown(&w, "D2 D5"), "$60.00|$60.00");
+    mine(&mut w);
+    w.rt.click("template-use-0");
+    assert_eq!(w.rt.state.project().name, "Monthly 2");
+    assert_eq!(shown(&w, "A1 A2 A3 B2 D5"), "Item|Consulting|||$0.00");
+    mine(&mut w);
+    w.rt.click("template-delete-0");
+    drop(w);
+    let mut w = file.open();
+    mine(&mut w);
+    assert!(w.rt.find("template-use-0").is_none());
+    w.rt.click("templates-deleted");
+    w.rt.click("template-recover-0");
+    w.rt.click("templates-deleted");
+    w.rt.click("template-delete-0");
+    w.rt.click("templates-deleted");
+    w.rt.click("template-purge-0");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    w.rt.click("template-confirm");
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    drop(w);
+    let w = file.open();
+    let projects = &w.rt.state.projects;
+    let source = &projects[1];
+    assert!(source.google.is_some());
+    assert_eq!(source.tables[0].sheet.input(B2), "4");
+    assert_eq!(projects[2].tables[0].sheet.input(B2), "3");
+    assert_eq!(shown(&w, "A2 D5"), "Consulting|$0.00");
+    let mut ids = std::collections::HashSet::new();
+    for p in &projects[1..] {
+        assert!(ids.insert(p.id));
+        assert!(p.tables.iter().all(|t| ids.insert(t.id)));
+        assert!(p.charts.iter().all(|c| ids.insert(c.id)));
+        assert_eq!(p.images().next(), source.images().next());
+        if p.id != source.id {
+            assert!(p.google.is_none() && p.tables.iter().all(|t| t.sheet_id.is_none()));
+        }
+    }
+}
+
+#[test]
+fn template_names_never_overwrite_a_copy_and_damaged_files_do_not_open_partly() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    for _ in 0..2 {
+        w.choose("save-template");
+        w.keys("Saved\n");
+    }
+    assert!(w.rt.state.templates.is_some());
+    w.press(Key::Escape);
+    let mut files = std::fs::read_dir(file.path().with_file_name("templates")).unwrap();
+    std::fs::write(files.next().unwrap().unwrap().path(), "{").unwrap();
+    assert!(files.next().is_none());
+    mine(&mut w);
+    w.rt.click("template-use-0");
+    assert!(w.rt.state.templates.is_some());
+    assert_eq!(w.rt.state.projects.len(), 1);
+    w.rt.click("templates-back");
+    w.rt.click("template-0");
+    assert_eq!(w.rt.state.project().name, "Budget");
+}
+
 fn shown(w: &Window, cells: &str) -> String {
     let p = w.rt.state.project();
     let show = |at: &str| p.results.display(0, hidden_tests::pos(at));

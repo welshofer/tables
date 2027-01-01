@@ -13,6 +13,7 @@ fn reading(id: &str) -> bool {
         id,
         "new"
             | "new-template"
+            | "save-template"
             | "open"
             | "print"
             | "settings"

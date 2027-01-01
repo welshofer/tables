@@ -2863,6 +2863,34 @@ fn excel_borders_keep_the_latest_edge_and_reopen_for_editing() {
 }
 
 #[test]
+fn excel_borders_keep_a_line_on_a_row_filled_by_another_cell() {
+    use crate::engine::borders::{Border, Line};
+    let mut t = Table::new("Cities", Sheet::default());
+    (t.cols, t.rows) = (1, 2);
+    t.sheet.header = false;
+    t.sheet
+        .enter(Pos::new(0, 0), "=SORT(VSTACK(\"Newark\",\"New York\"))");
+    let at = Pos::new(0, 1);
+    t.sheet.restyle(Rect::cell(at), |s| {
+        s.borders[2] = Some(Border {
+            line: Line::Thin,
+            color: Tint::Gray,
+            order: 1,
+        });
+    });
+    let p = Project::new("Cities".into(), vec![t]);
+    let bytes = xlsx::workbook(&p).unwrap().0;
+    let (q, report) = xlsx_read::read(&bytes, "Back").unwrap();
+    assert!(report.details().is_empty());
+    assert_eq!(q.results.value(0, at), p.results.value(0, at));
+    assert!(q.tables[0].sheet.input(at).is_empty());
+    assert_eq!(
+        q.tables[0].sheet.style(at).borders[2].unwrap().line,
+        Line::Thin
+    );
+}
+
+#[test]
 fn excel_borders_leave_separators_empty_and_report_hidden_and_merged_cells() {
     use crate::engine::borders::{Border, Line};
     let mut t = Table::new("Invoice", Sheet::default());

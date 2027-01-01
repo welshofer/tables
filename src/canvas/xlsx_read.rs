@@ -451,7 +451,7 @@ fn table(
     })
 }
 
-fn trim_borders(t: &mut Table, report: &mut Report) {
+fn trim_borders(t: &mut Table, filled: &Filled, report: &mut Report) {
     let cells = t.sheet.cells();
     let bordered = |c: &Cell| c.style.borders.iter().any(Option::is_some);
     if !cells.values().any(bordered) {
@@ -462,6 +462,13 @@ fn trim_borders(t: &mut Table, report: &mut Report) {
     let mut cols = vec![false; t.cols as usize];
     for (at, cell) in cells {
         if !cell.input.is_empty() || cell.style.fill.is_some() {
+            rows[at.row as usize] = true;
+            cols[at.col as usize] = true;
+        }
+    }
+    // Spill results no longer have their own inputs, but their rows still have data.
+    for (at, _) in filled.values().flat_map(|(_, saved)| saved) {
+        if at.row < t.rows && at.col < t.cols {
             rows[at.row as usize] = true;
             cols[at.col as usize] = true;
         }
@@ -613,7 +620,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
     if tables.iter().map(|t| t.cols).sum::<u32>() > crate::engine::refs::MAX_COLS {
         return Err("This workbook exceeds the 702-column limit across all sheets.");
     }
-    for t in &mut tables {
+    for (t, filled) in tables.iter_mut().zip(&fills) {
         for c in t.cols..layout::MAX_TABLE_COLS {
             t.sheet.reset_width(c);
         }
@@ -635,7 +642,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
             t.sheet.put(at, Cell::default());
         }
         t.join_opened();
-        trim_borders(t, &mut report);
+        trim_borders(t, filled, &mut report);
     }
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {

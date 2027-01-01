@@ -42,46 +42,41 @@ fn path(dir: &Path, id: Uuid, name: &str, deleted: bool) -> PathBuf {
     dir.join(format!("{id} {name}.{ext}"))
 }
 
-fn files(dir: &Path) -> io::Result<Vec<Kept>> {
-    let mut list = vec![];
-    if !dir.try_exists()? {
-        return Ok(list);
-    }
-    if !dir.symlink_metadata()?.is_dir() {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let file = entry.path();
-        let deleted = match file.extension().and_then(|e| e.to_str()) {
-            Some("tablescanvas") => false,
-            Some("deleted") => true,
-            _ => continue,
-        };
-        let Some((id, name)) = file.file_stem().and_then(|s| s.to_str()?.split_once(' ')) else {
-            continue;
-        };
-        if let Ok(id) = id.parse()
-            && entry.file_type()?.is_file()
-            && path(dir, id, name, deleted) == file
-        {
-            list.push(Kept {
-                id,
-                name: name.into(),
-                deleted,
-                memory: vec![],
-            });
-        }
-    }
-    list.sort_by_cached_key(|f| f.name.to_lowercase());
-    Ok(list)
-}
-
 impl Shelf {
     fn load(&mut self) -> io::Result<()> {
-        if let Some(folder) = &self.folder {
-            self.list = files(folder)?;
+        let Some(dir) = &self.folder else {
+            return Ok(());
+        };
+        self.list.clear();
+        if !dir.try_exists()? {
+            return Ok(());
         }
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let file = entry.path();
+            let deleted = match file.extension().and_then(|e| e.to_str()) {
+                Some("tablescanvas") => false,
+                Some("deleted") => true,
+                _ => continue,
+            };
+            let stem = file.file_stem().and_then(|s| s.to_str());
+            if let Some((id, name)) = stem.and_then(|s| s.split_once(' '))
+                && let Ok(id) = id.parse()
+                && entry.file_type()?.is_file()
+                && path(dir, id, name, deleted) == file
+            {
+                self.list.push(Kept {
+                    id,
+                    name: name.into(),
+                    deleted,
+                    memory: vec![],
+                });
+            }
+        }
+        self.list.sort_by_cached_key(|f| f.name.to_lowercase());
         Ok(())
     }
 
@@ -92,32 +87,28 @@ impl Shelf {
 
     fn add(&mut self, name: String, bytes: Vec<u8>) -> Result<(), &'static str> {
         let id = Uuid::new_v4();
-        let memory = if let Some(dir) = &self.folder {
-            if !dir.try_exists().map_err(|_| WRITE)? {
-                fs::create_dir(dir).map_err(|_| WRITE)?;
-            }
+        if let Some(dir) = &self.folder {
+            fs::create_dir_all(dir).map_err(|_| WRITE)?;
             if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 return Err(WRITE);
             }
-            persistence::write_over(&path(dir, id, &name, false), &bytes, || Ok(()))
-                .map_err(|_| WRITE)?;
-            vec![]
-        } else {
-            bytes
-        };
+            let file = path(dir, id, &name, false);
+            return persistence::write_over(&file, &bytes, || Ok(())).map_err(|_| WRITE);
+        }
         self.list.push(Kept {
             id,
             name,
             deleted: false,
-            memory,
+            memory: bytes,
         });
         Ok(())
     }
 
     fn open(&self, i: usize, store: &images::Store) -> Result<Project, &'static str> {
         let f = &self.list[i];
+        let mut content = &f.memory;
         let bytes;
-        let content = if let Some(dir) = &self.folder {
+        if let Some(dir) = &self.folder {
             let file = path(dir, f.id, &f.name, false);
             if !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
                 || !file.symlink_metadata().is_ok_and(|m| m.is_file())
@@ -125,10 +116,8 @@ impl Shelf {
                 return Err(READ);
             }
             bytes = Canvas::workbook_bytes(&file, true)?;
-            &bytes
-        } else {
-            &f.memory
-        };
+            content = &bytes;
+        }
         let (mut project, missing) = document::read_with(content, store)?;
         if missing > 0 {
             return Err("This template is missing an image. No canvas was created.");

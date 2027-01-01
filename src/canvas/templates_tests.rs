@@ -13,6 +13,28 @@ fn mine(w: &mut Window) {
     w.rt.click("my-templates");
 }
 
+#[cfg(unix)]
+#[test]
+fn cleared_customers_do_not_survive_as_missing_fields_of_a_second_pivot() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    let rows = [
+        ["Item", "Buyer", "Cost"],
+        ["A", "Acme", "3"],
+        ["A", "Bee", "4"],
+    ];
+    w.with_table("Orders", &rows);
+    w.act("add-pivot");
+    w.choose_group("pivot-add-cols", "1");
+    w.act("add-pivot");
+    assert!(w.pivoted()[0].iter().any(|field| field.contains("Acme")));
+    w.choose("save-template");
+    w.rt.click("template-confirm");
+    let mut files = std::fs::read_dir(file.path().with_file_name("templates")).unwrap();
+    let template = std::fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
+    assert!(!template.contains("Acme"));
+}
+
 #[test]
 fn personal_invoices_keep_only_chosen_inputs_and_survive_removing_the_template() {
     use std::fs;

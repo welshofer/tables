@@ -75,6 +75,7 @@ impl Review {
                 cleared = true;
             }
         }
+        let mut rebuilt = None;
         if cleared {
             // Filter choices and collapsed group keys can contain the cleared values too.
             for t in &mut self.snapshot.tables {
@@ -82,11 +83,19 @@ impl Review {
                 t.categories.collapsed.clear();
                 if let Some(p) = &mut t.pivot {
                     p.filter.clear();
-                    p.heads.clear();
                 }
             }
+            // Resolve dependent fields first. Otherwise a second pivot remembers the old labels.
+            if self.snapshot.tables.iter().any(|t| t.pivot.is_some()) {
+                let mut copy = sidebar::duplicate(&self.snapshot);
+                for pivot in copy.tables.iter_mut().filter_map(|t| t.pivot.as_mut()) {
+                    pivot.heads.clear();
+                }
+                rebuilt = Some(copy);
+            }
         }
-        let written = document::write_with(&self.snapshot, store);
+        let source = rebuilt.as_ref().unwrap_or(&self.snapshot);
+        let written = document::write_with(source, store);
         self.snapshot.tables = before;
         match written? {
             (bytes, 0) => Ok(bytes),
@@ -159,24 +168,18 @@ impl Review {
             .children(image_names)
             .child(entries)
             .scroll_bar(&ui::kit(t));
-        let mut controls = row().w_full().gap(8.0).items_center().child(
-            text(&self.summary)
-                .key("template-summary")
-                .role("status")
-                .label(&self.summary)
-                .font(font(13.0, 550.0))
-                .color(t.text)
-                .grow(1.0),
-        );
+        let summary = text(&self.summary).font(font(13.0, 550.0)).color(t.text);
+        let status = summary.key("template-summary").role("status");
+        let mut controls = row().w_full().gap(8.0).items_center();
+        controls = controls.child(status.label(&self.summary).grow(1.0));
         for (key, title, keep) in [
             ("keep-all", "Keep All", true),
             ("clear-all", "Clear All", false),
         ] {
-            controls = controls.child(button(t, key, title, false).on_press(
-                move |s: &mut Canvas| {
-                    Self::change(s, |all| all.iter_mut().for_each(|e| e.keep = keep))
-                },
-            ));
+            let all = move |s: &mut Canvas| {
+                Self::change(s, |entries| entries.iter_mut().for_each(|e| e.keep = keep))
+            };
+            controls = controls.child(button(t, key, title, false).on_press(all));
         }
         col().w_full().grow(1.0).min_h(0.0).gap(8.0)
             .child(text("Check the values and notes to keep on this Mac. Formulas (even hidden ones), formatting, menus, rules, captions, text boxes, charts and images stay. Clearing values resets filters and expands groups. No scripts or Google Sheets connection.")

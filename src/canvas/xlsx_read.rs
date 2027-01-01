@@ -181,27 +181,38 @@ fn read_menus(
     report: &mut Report,
 ) {
     let mut remaining = layout::MAX_TABLE_COLS * layout::MAX_TABLE_ROWS;
+    let mut ranges = xlsx::MAX_LIST_RANGES;
     let mut read = |check: &xml::Element| {
         if yes(check.attr("showErrorMessage")) || yes(check.attr("showDropDown")) {
             return None;
         }
-        let target = check.attr("sqref")?;
-        let (a, b) = target.split_once(':').unwrap_or((target, target));
-        let area = Rect::new(position(a).ok()?, position(b).ok()?);
-        if area.max.col >= layout::MAX_TABLE_COLS || area.max.row >= layout::MAX_TABLE_ROWS {
-            return None;
+        // A single list can cover several separate areas. Check all before changing any cell.
+        let mut areas = Vec::new();
+        for target in check.attr("sqref")?.split_ascii_whitespace() {
+            ranges = ranges.checked_sub(1)?;
+            let (a, b) = target.split_once(':').unwrap_or((target, target));
+            let area = Rect::new(position(a).ok()?, position(b).ok()?);
+            if area.max.col >= layout::MAX_TABLE_COLS || area.max.row >= layout::MAX_TABLE_ROWS {
+                return None;
+            }
+            // A finite list can include empty cells that Excel wrote after the last value.
+            if (area.max.col >= t.cols || area.max.row >= t.rows)
+                && t.sheet.cell(area.max).is_none()
+            {
+                return None;
+            }
+            remaining = remaining.checked_sub(area.rows() * area.cols())?;
+            if t.merges.touching(area).next().is_some() {
+                return None;
+            }
+            areas.push(area);
         }
-        // A finite list can include empty cells that Excel wrote after the last value.
-        if (area.max.col >= t.cols || area.max.row >= t.rows) && t.sheet.cell(area.max).is_none() {
-            return None;
-        }
-        remaining = remaining.checked_sub(area.rows() * area.cols())?;
         let raw = check.first("formula1")?.text();
         let words = raw.strip_prefix('"')?.strip_suffix('"')?;
-        if words.contains(['\r', '\n']) || t.merges.touching(area).next().is_some() {
+        if areas.is_empty() || words.contains(['\r', '\n']) {
             return None;
         }
-        for at in area.iter() {
+        for at in areas.iter().flat_map(Rect::iter) {
             let cell = t.sheet.cell(at);
             let style = cell.map_or(default, |c| c.style);
             if !style.format.is_general()
@@ -212,7 +223,7 @@ fn read_menus(
             }
         }
         let list = report.menu(&words.replace(',', "\n"))?;
-        for at in area.iter() {
+        for at in areas.iter().flat_map(Rect::iter) {
             let mut cell = t.sheet.cell(at).cloned().unwrap_or_else(|| Cell {
                 style: default,
                 ..Default::default()
@@ -220,8 +231,10 @@ fn read_menus(
             cell.style.format = Format::Menu(list);
             t.sheet.put(at, cell);
         }
-        t.cols = t.cols.max(area.max.col + 1);
-        t.rows = t.rows.max(area.max.row + 1);
+        for area in areas {
+            t.cols = t.cols.max(area.max.col + 1);
+            t.rows = t.rows.max(area.max.row + 1);
+        }
         Some(())
     };
     let checks = checks
@@ -1104,6 +1117,39 @@ mod tests {
         assert_eq!(p.results.value(1, Pos::new(1, 0)), Value::text("007"));
         assert!(t.sheet.input(Pos::new(1, 1)).starts_with("=IF("));
         assert!(report.details().contains("Excel lists not included: 5"));
+    }
+
+    #[test]
+    fn excel_lists_keep_separate_ranges_and_reject_partial_rules() {
+        let bytes = changed("xl/worksheets/summary.xml", |_| {
+            r#"<worksheet><sheetData>
+                <row r="1"><c r="A1" t="str"><v>Open</v></c><c r="B1" t="str"><v>Keep</v></c></row>
+                <row r="2"><c r="B2"><f>1+1</f><v>2</v></c></row>
+                <row r="3"><c r="A3" t="str"><v>Gap</v></c></row>
+                <row r="4"><c r="A4" t="str"><v>Done</v></c></row>
+            </sheetData><dataValidations count="3">
+                <dataValidation type="list" sqref="A1:A2  A4"><formula1>"Open,Done"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B1 B2"><formula1>"Yes,No"</formula1></dataValidation>
+                <dataValidation type="list" sqref="B3 A1:A1048576"><formula1>"Yes,No"</formula1></dataValidation>
+            </dataValidations></worksheet>"#.into()
+        });
+        let (p, report) = read(&bytes, "Tasks").unwrap();
+        assert!(report.details().contains("Excel lists not included: 2."));
+        let (copy, _) = xlsx::workbook(&p).unwrap();
+        let (again, _) = read(&copy, "Tasks").unwrap();
+        for project in [&p, &again] {
+            let sheet = &project.tables[1].sheet;
+            for row in [0, 1, 3] {
+                let menu = Format::Menu(Pattern::new("Open\nDone"));
+                assert_eq!(sheet.style(Pos::new(0, row)).format, menu);
+            }
+            assert_eq!(sheet.input(Pos::new(0, 1)), "");
+            assert_eq!(sheet.input(Pos::new(0, 2)), "Gap");
+            assert_eq!(sheet.input(Pos::new(1, 1)), "=1+1");
+            for at in [Pos::new(0, 2), Pos::new(1, 0), Pos::new(1, 2)] {
+                assert!(!matches!(sheet.style(at).format, Format::Menu(_)));
+            }
+        }
     }
 
     #[test]

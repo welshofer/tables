@@ -211,6 +211,10 @@ pub(super) fn resolved(table: &Table, at: Pos, neighbors: &Neighbors) -> [Option
         rows.1.filter(touches).map(|r| Pos::new(at.col, r)),
         cols.0.map(|c| Pos::new(c, at.row)),
     ];
+    shared(table, at, near)
+}
+
+fn shared(table: &Table, at: Pos, near: [Option<Pos>; 4]) -> [Option<Border>; 4] {
     let area = table.area(at);
     let own = table.sheet.style(area.min).borders;
     std::array::from_fn(|side| {
@@ -220,6 +224,25 @@ pub(super) fn resolved(table: &Table, at: Pos, neighbors: &Neighbors) -> [Option
         }
         let other = near.and_then(|near| table.sheet.style(near.min).borders[(side + 2) % 4]);
         own[side].into_iter().chain(other).max_by_key(|b| b.order)
+    })
+}
+
+/// In a file, hidden rows still separate their neighbors. Don't copy a line to an
+/// otherwise empty cell across a gap, or it can join two independent regions.
+pub(super) fn for_excel(table: &Table, at: Pos) -> [Option<Border>; 4] {
+    let near = [(0, -1), (1, 0), (0, 1), (-1, 0)].map(|(dx, dy)| {
+        let p = Pos::new(
+            at.col.checked_add_signed(dx)?,
+            at.row.checked_add_signed(dy)?,
+        );
+        (table.in_grid(p) && table.area(p).is_single()).then_some(p)
+    });
+    let own = table.sheet.style(at).borders;
+    let lines = shared(table, at, near);
+    std::array::from_fn(|side| {
+        own[side]?;
+        let line = lines[side].filter(|b| b.line != Line::None)?;
+        Some(Border { order: 0, ..line })
     })
 }
 

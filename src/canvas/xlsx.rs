@@ -1,7 +1,8 @@
 #[cfg(test)]
 pub(super) use super::xlsx_formulas::formula;
 use super::xlsx_formulas::{Formula, formula_at};
-use super::{Project, Table, names, table_styles::summary, view};
+use super::{Project, Table, borders, controls, names, table_styles::summary, view, zipped};
+use crate::engine::borders::{Border, Line};
 use crate::engine::value::ErrorKind;
 use crate::engine::{Format, HAlign, Pos, Rect, Style, VAlign, Value, pattern::Pattern};
 use crate::theme::theme;
@@ -85,9 +86,40 @@ pub(super) struct Report {
     reasons: BTreeMap<&'static str, usize>,
     examples: Vec<String>,
     omitted: BTreeMap<&'static str, usize>,
+    lists: BTreeMap<&'static str, Pattern>,
 }
 
+pub(super) fn plain_choice(word: &str) -> bool {
+    !word.is_empty()
+        && word.trim() == word
+        && word.chars().all(|c| c.is_alphabetic() || c == ' ')
+        && matches!(crate::engine::value::parse_literal(word).0, Value::Text(_))
+}
+
+pub(super) const MAX_LIST_RANGES: usize = 4096;
+
 impl Report {
+    /// Both directions use the same subset. Patterns live until quit, so bound the
+    /// number of distinct lists in a workbook before interning any new one.
+    pub(super) fn menu(&mut self, list: &str) -> Option<Pattern> {
+        if let Some(&known) = self.lists.get(list) {
+            return Some(known);
+        }
+        // Excel counts the delimiting quotes and commas in the 255 UTF-16 units.
+        if self.lists.len() >= 256 || list.encode_utf16().take(254).count() > 253 {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for word in list.split('\n') {
+            if !plain_choice(word) || !seen.insert(word) || seen.len() > controls::MAX_CHOICES {
+                return None;
+            }
+        }
+        let menu = Pattern::new(list);
+        self.lists.insert(menu.text(), menu);
+        Some(menu)
+    }
+
     pub(super) fn value(&mut self, sheet: &str, at: Pos, reason: &'static str) {
         self.saved += 1;
         *self.reasons.entry(reason).or_default() += 1;
@@ -236,9 +268,74 @@ fn share<T: PartialEq>(all: &mut Vec<T>, value: T) -> usize {
     }
     i
 }
+
+fn border_xml(sides: &[Option<Border>; 4]) -> String {
+    let mut xml = String::from("<border>");
+    for (side, tag) in [(3, "left"), (1, "right"), (0, "top"), (2, "bottom")] {
+        let Some(border) = sides[side].filter(|b| b.line != Line::None) else {
+            append!(xml => "<{tag}/>");
+            continue;
+        };
+        let line = match border.line {
+            Line::Thin => "thin",
+            Line::Thick => "thick",
+            Line::Dashed => "dashed",
+            Line::None => unreachable!(),
+        };
+        let color = crate::theme::on_paper(border.color).1;
+        append!(xml => "<{tag} style=\"{line}\"><color rgb=\"FF{color:06X}\"/></{tag}>");
+    }
+    xml + "<diagonal/></border>"
+}
+
+fn write_menus(out: &mut String, p: &Project, i: usize, report: &mut Report) {
+    let t = &p.tables[i];
+    let mut ranges: Vec<(Rect, Pattern)> = Vec::new();
+    // Cells are ordered by column, then by row. Group consecutive choices without
+    // filling holes or applying validation to the result of a formula.
+    for (&at, cell) in t.sheet.cells() {
+        let Format::Menu(list) = cell.style.format else {
+            continue;
+        };
+        if at.col >= t.cols
+            || at.row >= t.rows
+            || (!cell.input.is_empty() && !plain_choice(&cell.input))
+            || cell.style.decimals.is_some()
+            || !t.area(at).is_single()
+            || !p.results.area(i, at).is_single()
+            || t.pivot.is_some()
+            || report.menu(list.text()).is_none()
+        {
+            report.omit("Pop-up menus", 1);
+            continue;
+        }
+        if let Some((area, last)) = ranges.last_mut()
+            && *last == list
+            && area.max.col == at.col
+            && area.max.row + 1 == at.row
+        {
+            area.max = at;
+        } else if ranges.len() < MAX_LIST_RANGES {
+            ranges.push((Rect::cell(at), list));
+        } else {
+            report.omit("Pop-up menus", 1);
+        }
+    }
+    let count = ranges.len();
+    if count > 0 {
+        append!(out => "<dataValidations count=\"{count}\">");
+        for (area, list) in ranges {
+            let choices = xml(&list.text().replace('\n', ","));
+            append!(out => "<dataValidation type=\"list\" allowBlank=\"1\" showErrorMessage=\"0\" sqref=\"{area}\"><formula1>\"{choices}\"</formula1></dataValidation>");
+        }
+        out.push_str("</dataValidations>");
+    }
+}
+
 fn styles(paints: &[Paint]) -> Written<String> {
     let n = paints.len();
     let (mut codes, mut fonts, mut colors, mut xfs) = (vec![], vec![], vec![], String::new());
+    let mut borders = vec![border_xml(&[None; 4])];
     let mut fills = "<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>".to_owned();
     for (s, bg, ink, code) in paints {
         let id = match &**code {
@@ -267,7 +364,8 @@ fn styles(paints: &[Paint]) -> Written<String> {
             _ => "center",
         };
         let wrap = u8::from(s.wrap);
-        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{horizontal}\" vertical=\"{vertical}\" wrapText=\"{wrap}\"/></xf>");
+        let border = share(&mut borders, border_xml(&s.borders));
+        append!(xfs => "<xf numFmtId=\"{id}\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{horizontal}\" vertical=\"{vertical}\" wrapText=\"{wrap}\"/></xf>");
     }
     let (num_count, font_count, fills_count) = (codes.len(), fonts.len(), colors.len() + 2);
     if num_count > 200 {
@@ -288,8 +386,10 @@ fn styles(paints: &[Paint]) -> Written<String> {
         append!(fills => "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{bg:06X}\"/><bgColor indexed=\"64\"/></patternFill></fill>");
     }
     let fonts = fonts.join("");
+    let border_count = borders.len();
+    let borders = borders.concat();
     Ok(format!(
-        "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+        "<styleSheet xmlns=\"{NS}\"><numFmts count=\"{num_count}\">{nums}</numFmts><fonts count=\"{font_count}\">{fonts}</fonts><fills count=\"{fills_count}\">{fills}</fills><borders count=\"{border_count}\">{borders}</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{n}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
     ))
 }
 struct Writer<'a> {
@@ -299,6 +399,7 @@ struct Writer<'a> {
     report: Report,
     notes: bool,
     highlights: bool,
+    omitted_borders: usize,
     /// Whether a formula works with lists.
     lists: bool,
     /// The tables' formulas with lists, whose results are formulas in Excel as well.
@@ -328,6 +429,16 @@ impl Writer<'_> {
         };
         let input = t.sheet.input(at);
         let mut style = t.sheet.style(at);
+        if style.borders.iter().any(Option::is_some) {
+            if t.in_grid(at) && t.area(at).is_single() {
+                style.borders = borders::for_excel(t, at);
+            } else {
+                if part == at && style.borders.iter().flatten().any(|b| b.line != Line::None) {
+                    self.omitted_borders += 1;
+                }
+                style.borders = [None; 4];
+            }
+        }
         if let Some(highlight) = highlight {
             highlight(at, &value, &p.results.display(i, at), &mut style);
         }
@@ -444,6 +555,7 @@ impl Writer<'_> {
             }
             out += "</mergeCells>";
         }
+        write_menus(&mut out, p, i, &mut self.report);
         Ok(out + "</worksheet>")
     }
 }
@@ -465,6 +577,25 @@ pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
     Ok((bytes, notice))
 }
 
+fn reopen_notice(total: usize, largest: usize, sheet: Option<&str>) -> String {
+    const MIB: usize = 1024 * 1024;
+    let why = if largest > zipped::MAX_PART {
+        let what = sheet.map_or_else(|| "A workbook part".into(), |s| format!("“{s}”"));
+        format!(
+            "{what} exceeds the {} MiB part limit",
+            zipped::MAX_PART / MIB
+        )
+    } else if total > zipped::MAX_BYTES {
+        format!(
+            "The workbook exceeds the {} MiB file limit",
+            zipped::MAX_BYTES / MIB
+        )
+    } else {
+        return String::new();
+    };
+    format!(" {why}. Tables can’t reopen this copy. Keep an editable Canvas copy.")
+}
+
 pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if p.tables.is_empty() {
         return Err("Add a table before exporting to Excel.");
@@ -476,6 +607,7 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         report: Report::default(),
         notes: false,
         highlights: false,
+        omitted_borders: 0,
         lists: false,
         filling: BTreeSet::new(),
     };
@@ -509,7 +641,20 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     entries.push(("_rels/.rels".into(), format!("<Relationships xmlns=\"{package}/relationships\"><Relationship Id=\"rId1\" Type=\"{REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")));
     entries.push(("[Content_Types].xml".into(), format!("<Types xmlns=\"{package}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>{types}</Types>")));
     entries.push(("xl/styles.xml".into(), styles(&writer.paints)?));
-    let mut notice = String::new();
+    // Sheets come first. Stored ZIP entries are uncompressed, so the package
+    // length also bounds the total expanded size. Don't read it all back.
+    let (index, largest) = entries
+        .iter()
+        .enumerate()
+        .map(|(i, (_, part))| (i, part.len()))
+        .max_by_key(|&(_, size)| size)
+        .unwrap();
+    let bytes = zip(entries)?;
+    let mut notice = reopen_notice(
+        bytes.len(),
+        largest,
+        writer.names.get(index).map(String::as_str),
+    );
     if includes_hidden(p) {
         notice += " The workbook includes hidden data, even in filtered rows and collapsed groups.";
     }
@@ -529,27 +674,31 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
     if writer.report.saved > 0 {
         notice += " Some formulas were exported as values.";
     }
-    let mut bordered = 0;
-    for cell in p.tables.iter().flat_map(|t| t.sheet.cells().values()) {
-        if cell
-            .style
-            .borders
-            .into_iter()
-            .flatten()
-            .any(|b| b.line != crate::engine::borders::Line::None)
-        {
-            bordered += 1;
-        }
-        if matches!(cell.style.format, Format::Menu(_)) {
-            writer.report.omit("Pop-up menus", 1);
-        }
+    if writer.report.omitted.contains_key("Pop-up menus") {
+        notice += " Some pop-up menus were exported as values.";
     }
-    if bordered > 0 {
-        notice += " Cell borders aren’t included.";
-        writer.report.omit("Cells with borders", bordered);
+    if writer.omitted_borders > 0 {
+        notice += " Borders on hidden or merged cells aren’t included.";
+        writer
+            .report
+            .omit("Borders on hidden or merged cells", writer.omitted_borders);
     }
-    Ok((zip(entries)?, notice, writer.report))
+    Ok((bytes, notice, writer.report))
 }
+
+#[cfg(test)]
+#[test]
+fn excel_reopen_warning_uses_the_readers_inclusive_byte_limits() {
+    let (file, part) = (zipped::MAX_BYTES, zipped::MAX_PART);
+    assert!(reopen_notice(file, part, Some("Orders")).is_empty());
+    assert!(reopen_notice(file + 1, part, None).contains("64 MiB file"));
+    let notice = reopen_notice(file, part + 1, Some("Orders"));
+    assert!(notice.contains("Orders") && notice.contains("16 MiB"));
+    let both = reopen_notice(file + 1, part + 1, None);
+    assert!(both.contains("workbook part") && !both.contains("Orders"));
+    assert_eq!(both.matches("Keep an editable Canvas copy").count(), 1);
+}
+
 fn crc(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for b in bytes {

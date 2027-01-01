@@ -1,9 +1,11 @@
 //! Excel styles projected onto the formats and colors the canvas can display.
 
 use super::{
+    xlsx::Report,
     xlsx_parts::{self, BAD, Read, integer, required, yes},
     xml::Element,
 };
+use crate::engine::borders::{Border, Line};
 use crate::engine::{HAlign, Style, Tint, VAlign, sheet::TEXT_SIZE};
 use std::collections::BTreeMap;
 
@@ -76,7 +78,7 @@ impl Colors {
         }
         Ok(out)
     }
-    fn color(&mut self, e: Option<&Element>) -> Read<Option<Tint>> {
+    fn rgb(&self, e: Option<&Element>) -> Read<Option<u32>> {
         let Some(e) = e else {
             return Ok(None);
         };
@@ -112,7 +114,15 @@ impl Colors {
             };
             color |= (channel.round() as u32) << shift;
         }
-        let picked = *self.known.entry(color).or_insert_with(|| {
+        Ok(Some(color))
+    }
+
+    fn color(&mut self, e: Option<&Element>) -> Read<Option<Tint>> {
+        Ok(self.rgb(e)?.map(|color| self.nearest(color)))
+    }
+
+    fn nearest(&mut self, color: u32) -> Tint {
+        *self.known.entry(color).or_insert_with(|| {
             let distance = |t: &Tint| {
                 let other = t.fixed().unwrap_or_default();
                 [16, 8, 0]
@@ -127,8 +137,43 @@ impl Colors {
                 .chain([Tint::Black, Tint::White])
                 .min_by_key(distance)
                 .unwrap_or(Tint::Black)
-        });
-        Ok(Some(picked))
+        })
+    }
+
+    fn border(&mut self, e: &Element) -> Read<([Option<Border>; 4], bool)> {
+        let mut sides = [None; 4];
+        let mut omitted = false;
+        for edge in &e.children {
+            let (line, weight) = match edge.attr("style") {
+                None | Some("none") => continue,
+                Some("thin") => (Line::Thin, 2),
+                Some("thick") => (Line::Thick, 3),
+                Some("dashed") => (Line::Dashed, 1),
+                _ => {
+                    omitted = true;
+                    continue;
+                }
+            };
+            let side = match edge.name.rsplit(':').next() {
+                Some("top") => 0,
+                Some("right" | "end") => 1,
+                Some("bottom") => 2,
+                Some("left" | "start") => 3,
+                _ => {
+                    omitted = true;
+                    continue;
+                }
+            };
+            let rgb = self.rgb(edge.first("color"))?.unwrap_or(0);
+            let color = Tint::ALL
+                .into_iter()
+                .find(|&t| crate::theme::on_paper(t).1 == rgb)
+                .unwrap_or_else(|| self.nearest(rgb));
+            // Excel has no edit order. Prefer the stronger line, then the cell above or left.
+            let order = weight * 2 + u64::from(matches!(side, 1 | 2));
+            sides[side] = Some(Border { line, color, order });
+        }
+        Ok((sides, omitted))
     }
 }
 fn on(e: &Element, tag: &str) -> bool {
@@ -136,7 +181,11 @@ fn on(e: &Element, tag: &str) -> bool {
         .is_some_and(|v| v.attr("val").is_none_or(|v| yes(Some(v))))
 }
 
-pub(super) fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>> {
+pub(super) fn styles(
+    root: &Element,
+    theme: Option<&Element>,
+    report: &mut Report,
+) -> Read<Vec<Style>> {
     for kind in ["cellXfs", "cellStyleXfs"] {
         if let Some(all) = root.first(kind) {
             if all.all("xf").count() > 60_000 {
@@ -194,6 +243,20 @@ pub(super) fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>
     if fills.is_empty() {
         fills.push(None);
     }
+    let mut borders = vec![];
+    for e in root
+        .first("borders")
+        .into_iter()
+        .flat_map(|b| b.all("border"))
+    {
+        if borders.len() >= 60_000 {
+            return Err(BAD);
+        }
+        borders.push(colors.border(e)?);
+    }
+    if borders.is_empty() {
+        borders.push(([None; 4], false));
+    }
     let mut effective = root.clone();
     let bases: Vec<_> = root
         .first("cellStyleXfs")
@@ -214,6 +277,7 @@ pub(super) fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>
             for (key, apply) in [
                 ("fontId", "applyFont"),
                 ("fillId", "applyFill"),
+                ("borderId", "applyBorder"),
                 ("numFmtId", "applyNumberFormat"),
             ] {
                 if e.attr(key).is_none() || matches!(e.attr(apply), Some("0" | "false")) {
@@ -228,6 +292,8 @@ pub(super) fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>
                 e.children
                     .extend(base.first("alignment").map(Element::attrs_only));
             }
+        } else if matches!(e.attr("applyBorder"), Some("0" | "false")) {
+            e.attrs.remove("borderId");
         }
     }
     let mut out = xlsx_parts::formats(&effective)?;
@@ -238,6 +304,13 @@ pub(super) fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>
         *st = font;
         st.format = format;
         st.fill = *fills.get(integer(e, "fillId", 0)? as usize).ok_or(BAD)?;
+        let &(sides, omitted) = borders
+            .get(integer(e, "borderId", 0)? as usize)
+            .ok_or(BAD)?;
+        st.borders = sides;
+        if omitted {
+            report.omit("Unsupported border styles", 1);
+        }
         if st.fill.is_none() && st.color == Some(Tint::Black) {
             st.color = None;
         }
@@ -266,7 +339,32 @@ mod tests {
     use super::*;
     use crate::engine::{Format, Value};
 
+    fn styles(root: &Element, theme: Option<&Element>) -> Read<Vec<Style>> {
+        super::styles(root, theme, &mut Report::default())
+    }
+
     const NAMED: &str = "<styleSheet><fonts><font/><font><b/><sz val='18'/><color theme='4'/></font></fonts><fills><fill/><fill><patternFill patternType='solid'><fgColor rgb='FF000000'/></patternFill></fill></fills><cellStyleXfs><xf numFmtId='14' fontId='1' fillId='1'><alignment horizontal='right' wrapText='1'/></xf></cellStyleXfs><cellXfs><xf xfId='0' fontId='0' fillId='0' numFmtId='0' applyFont='false' applyFill='0' applyNumberFormat='0'/></cellXfs></styleSheet>";
+
+    #[test]
+    fn excel_borders_inherit_named_styles_and_report_unsupported_edges() {
+        let raw = r#"<styleSheet>
+            <borders><border/><border><top style="dashed"><color theme="4"/></top>
+            <diagonal style="thin"/></border></borders>
+            <cellStyleXfs><xf borderId="1"/></cellStyleXfs>
+            <cellXfs><xf xfId="0" borderId="0" numFmtId="10" applyBorder="0"/>
+            <xf xfId="0" borderId="0" applyBorder="1"/></cellXfs></styleSheet>"#;
+        let mut report = Report::default();
+        let root = xml::read(raw.as_bytes()).unwrap();
+        let looks = super::styles(&root, None, &mut report).unwrap();
+        let top = looks[0].borders[0].unwrap();
+        assert_eq!(top.line, Line::Dashed);
+        assert_ne!(top.color, Tint::Black);
+        assert_eq!(looks[0].format.kind(), Format::Percent);
+        assert_eq!(looks[1].borders, [None; 4]);
+        assert!(report.details().contains("Unsupported border styles"));
+        let bad = raw.replace("borderId=\"1\"", "borderId=\"5\"");
+        assert!(styles(&xml::read(bad.as_bytes()).unwrap(), None).is_err());
+    }
 
     #[test]
     fn excel_looks_named_styles_and_custom_themes_keep_date_meaning() {

@@ -13,7 +13,7 @@ use rune::{
 use std::collections::HashSet;
 
 const STARS: u8 = 5;
-const MAX_CHOICES: usize = 100;
+pub(super) const MAX_CHOICES: usize = 100;
 
 /// The choices of a menu, one a line.
 /// Empties a cell with choices. None of them can be this one, since they are divided by it.

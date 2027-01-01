@@ -2238,7 +2238,7 @@ fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     w.keys("export to excel\n");
     w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
     w.rt.frame(FRAME);
-    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values.";
+    let message = "Exported 4 tables to Budget.xlsx. The workbook includes hidden data, even in filtered rows and collapsed groups. Charts and text boxes aren’t included. Notes aren’t included. Highlighting was exported as colors, not rules. Some formulas were exported as values. Some pop-up menus were exported as values.";
     assert_eq!(said(&w), message);
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
@@ -2739,6 +2739,219 @@ fn what_uses_a_list_that_only_excel_calculates_stays_a_formula() {
     // What it leaves behind never hides under merged cells.
     let merge = "</sheetData><mergeCells count=\"1\"><mergeCell ref=\"B4:B5\"/></mergeCells>";
     assert_eq!(read("</sheetData>", merge), expected(0));
+}
+
+#[test]
+fn excel_menu_round_trip_keeps_blank_choices_and_dependent_counts_live() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let i = w.with_table(
+        "Tasks",
+        &[
+            ["Item", "Status", "Finished"],
+            ["Tea", "Open", "=COUNTIF(B2:B5,\"Done\")"],
+            ["Milk", "Pending", ""],
+            ["Sugar", "", ""],
+            ["Cake", "Done", ""],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.drag(w.at("table-2-B2"), w.at("table-2-B5"));
+    w.choose("choices");
+    w.go(i, 1, 1);
+    w.press(Key::Text(" ".into()));
+    w.pick("Done");
+    let path = folder.0.join("Tasks.xlsx");
+    w.choose("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(!said(&w).contains("pop-up"));
+    let parts = excel_parts(&std::fs::read(&path).unwrap());
+    let sheet = &parts["xl/worksheets/sheet3.xml"];
+    assert!(sheet.contains("<dataValidations count=\"1\">"));
+    assert!(sheet.contains("showErrorMessage=\"0\" sqref=\"B2:B5\""));
+    assert!(sheet.contains("<formula1>\"Open,Pending,Done\"</formula1>"));
+    w.choose("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    let p = w.rt.state.project();
+    let count = Pos::new(2, 1);
+    assert_eq!(p.results.value(i, count), Value::num(2.0));
+    assert_eq!(p.results.value(i, Pos::new(1, 3)), Value::Empty);
+    w.go(i, 1, 1);
+    w.press(Key::Text(" ".into()));
+    w.pick("Pending");
+    assert_eq!(
+        w.rt.state.project().results.value(i, count),
+        Value::num(1.0)
+    );
+    w.go(i, 1, 3);
+    w.keys("Other\n");
+    assert_eq!(w.reads(i, "B4"), "Other");
+}
+
+#[test]
+fn excel_menus_do_not_split_commas_retype_values_or_truncate_lists() {
+    use crate::engine::pattern::Pattern;
+    let mut t = Table::new("Pending", Sheet::default());
+    let long = "x".repeat(254);
+    let exact = "x".repeat(253);
+    for (r, list) in ["A,B\nC", "007\n008", "1/5/2026\nToday", &long, &exact]
+        .into_iter()
+        .enumerate()
+    {
+        let at = Pos::new(0, r as u32);
+        t.sheet.enter(at, "Test");
+        t.sheet.restyle(Rect::cell(at), |s| {
+            s.format = Format::Menu(Pattern::new(list))
+        });
+    }
+    let (bytes, notice) = xlsx::workbook(&Project::new("Lists".into(), vec![t])).unwrap();
+    assert!(notice.contains("pop-up menus"));
+    let parts = excel_parts(&bytes);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(sheet.contains("<dataValidations count=\"1\">"));
+    assert!(sheet.contains(&format!("sqref=\"A5\"><formula1>\"{exact}\"</formula1>")));
+    assert_eq!(sheet.matches(">Test</t>").count(), 5);
+}
+
+#[test]
+fn excel_borders_keep_the_latest_edge_and_reopen_for_editing() {
+    use crate::engine::borders::Line;
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    w.choose("border:right");
+    w.choose("border:line:Thick");
+    w.choose("border:color:Blue");
+    w.rt.click("table-0-C2");
+    w.choose("border:left");
+    w.choose("border:line:Dashed");
+    for key in ["table-0-B6", "table-0-C6"] {
+        w.rt.click(key);
+        w.choose("border:top");
+    }
+    let (bytes, notice) = xlsx::workbook(w.rt.state.project()).unwrap();
+    assert!(!notice.contains("borders"));
+    let parts = excel_parts(&bytes);
+    let styles = &parts["xl/styles.xml"];
+    assert!(styles.contains("applyBorder=\"1\""));
+    assert!(styles.contains("<right style=\"thick\"><color rgb=\"FF0A62D0\"/>"));
+    assert_eq!(styles.matches("<top style=\"dashed\"").count(), 1);
+    let path = folder.0.join("Invoice.xlsx");
+    std::fs::write(&path, bytes).unwrap();
+    w.run("open");
+    w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
+    w.rt.frame(FRAME);
+    let edge = |w: &Window| {
+        let t = &w.rt.state.project().tables[0];
+        borders::resolved(t, B2, &borders::neighbors(t))[1].unwrap()
+    };
+    assert_eq!((edge(&w).line, edge(&w).color), (Line::Thick, Tint::Blue));
+    let t = &w.rt.state.project().tables[0];
+    assert_eq!(
+        t.sheet.style(Pos::new(1, 5)).borders[0].unwrap().line,
+        Line::Dashed
+    );
+    assert_eq!(t.sheet.input(Pos::new(1, 5)), "=SUM(B2:B5)");
+    w.rt.click("table-0-C2");
+    w.choose("border:none");
+    let (cleared, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+    let (again, _) = xlsx_read::read(&cleared, "Back").unwrap();
+    let t = &again.tables[0];
+    assert!(borders::resolved(t, B2, &borders::neighbors(t))[1].is_none());
+    w.shortcut('z');
+    assert_eq!(edge(&w).line, Line::Thick);
+}
+
+#[test]
+fn excel_borders_keep_a_line_on_a_row_filled_by_another_cell() {
+    use crate::engine::borders::{Border, Line};
+    let mut t = Table::new("Cities", Sheet::default());
+    (t.cols, t.rows) = (1, 2);
+    t.sheet.header = false;
+    t.sheet
+        .enter(Pos::new(0, 0), "=SORT(VSTACK(\"Newark\",\"New York\"))");
+    let at = Pos::new(0, 1);
+    t.sheet.restyle(Rect::cell(at), |s| {
+        s.borders[2] = Some(Border {
+            line: Line::Thin,
+            color: Tint::Gray,
+            order: 1,
+        });
+    });
+    let p = Project::new("Cities".into(), vec![t]);
+    let bytes = xlsx::workbook(&p).unwrap().0;
+    let (q, report) = xlsx_read::read(&bytes, "Back").unwrap();
+    assert!(report.details().is_empty());
+    assert_eq!(q.results.value(0, at), p.results.value(0, at));
+    assert!(q.tables[0].sheet.input(at).is_empty());
+    assert_eq!(
+        q.tables[0].sheet.style(at).borders[2].unwrap().line,
+        Line::Thin
+    );
+}
+
+#[test]
+fn excel_borders_leave_separators_empty_and_report_hidden_and_merged_cells() {
+    use crate::engine::borders::{Border, Line};
+    let mut t = Table::new("Invoice", Sheet::default());
+    (t.cols, t.rows) = (4, 4);
+    t.sheet.header = false;
+    t.sheet.enter(Pos::new(0, 0), "Paper");
+    t.sheet.enter(Pos::new(2, 0), "Tax");
+    t.sheet.enter(Pos::new(0, 1), "Hidden");
+    t.sheet.enter(Pos::new(2, 3), "Total");
+    t.merge(Rect::new(Pos::new(2, 3), Pos::new(3, 3)));
+    t.hidden_rows.insert(1);
+    let border = Border {
+        line: Line::Thin,
+        color: Tint::Gray,
+        order: 1,
+    };
+    for at in [
+        Pos::new(0, 0),
+        Pos::new(1, 0),
+        Pos::new(0, 1),
+        Pos::new(2, 3),
+    ] {
+        t.sheet
+            .restyle(Rect::cell(at), |s| s.borders[1] = Some(border));
+    }
+    let p = Project::new("Invoice".into(), vec![t]);
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.contains("hidden or merged cells"));
+    let (q, report) = xlsx_read::read(&bytes, "Back").unwrap();
+    assert!(report.details().contains("empty lines"));
+    assert_eq!(q.tables.len(), 3);
+    assert_eq!(q.tables[0].cols, 1);
+    assert!(q.tables[0].sheet.style(Pos::new(0, 0)).borders[1].is_some());
+}
+
+#[test]
+fn excel_export_warns_when_escaped_worksheet_xml_will_not_reopen() {
+    let mut t = Table::new("Rates / Q1", Sheet::default());
+    (t.cols, t.rows) = (1, 420);
+    let cell = crate::engine::Cell {
+        input: "&".repeat(8192).into(),
+        ..Default::default()
+    };
+    for row in 0..t.rows {
+        t.sheet.put(Pos::new(0, row), cell.clone());
+    }
+    let mut p = Project::new("Rates".into(), vec![t]);
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(bytes.len() < zipped::MAX_BYTES);
+    assert!(notice.contains("Rates - Q1") && notice.contains("16 MiB"));
+    assert_eq!(notice.matches("can’t reopen").count(), 1);
+    assert!(zipped::read(&bytes).is_err());
+    assert_eq!(p.tables[0].sheet.input(Pos::new(0, 419)), &*cell.input);
+    p.tables[0]
+        .sheet
+        .clear(Rect::new(Pos::new(0, 1), Pos::new(0, 419)));
+    p.recalculate();
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.is_empty());
+    let (copy, _) = xlsx_read::read(&bytes, "Rates").unwrap();
+    assert_eq!(copy.tables[0].sheet.input(Pos::new(0, 0)), &*cell.input);
 }
 
 #[test]

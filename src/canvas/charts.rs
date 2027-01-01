@@ -776,9 +776,8 @@ pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
 
 /// A category column followed by all the plotted series, addressable as one
 /// rectangle in a workbook. Never fill gaps in a plot with unplotted cells.
-pub(super) fn column_source(p: &Project, c: &Chart) -> Option<Rect> {
-    if c.kind != ChartKind::Column
-        || c.unlinked
+pub(super) fn category_source(p: &Project, c: &Chart) -> Option<Rect> {
+    if c.unlinked
         || c.stacked
         || c.trend
         || c.values

@@ -50,7 +50,7 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
     w.rt.resolve_file_dialog(Some(excel.clone())).unwrap();
     w.rt.frame(FRAME);
     assert!(said(&w).contains("Included 1 editable column chart."));
-    let chart = excel_column_chart(&std::fs::read(&excel).unwrap(), 1, 4);
+    let chart = excel_chart(&std::fs::read(&excel).unwrap(), 1, 4);
     assert_eq!(chart.first("title").unwrap().text(), "Monthly Budget");
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![excel])).unwrap();
@@ -66,7 +66,7 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
     );
 }
 
-fn excel_column_chart(bytes: &[u8], sheet: usize, columns: u32) -> xml::Element {
+fn excel_chart(bytes: &[u8], sheet: usize, columns: u32) -> xml::Element {
     let parts = zipped::read(bytes).unwrap();
     let linked = |owner: &str, at: &xml::Element, kind: &str| {
         let links = xlsx_parts::relationships(&parts, owner).unwrap();
@@ -124,7 +124,7 @@ fn excel_budget_chart_links_headings_categories_and_draft_values_without_the_foo
     assert_eq!(w.rt.state.input.text, "925");
     assert_eq!(w.reads(0, "C3"), "325");
     let bytes = std::fs::read(path).unwrap();
-    let chart = excel_column_chart(&bytes, 1, 4);
+    let chart = excel_chart(&bytes, 1, 4);
     assert_eq!(chart.first("title").unwrap().text(), "Spending");
     let drawing = &excel_parts(&bytes)["xl/drawings/drawing1.xml"];
     assert!(drawing.contains("categories in A2:A5 and values in B2:C5"));
@@ -174,6 +174,80 @@ fn excel_budget_chart_links_headings_categories_and_draft_values_without_the_foo
 }
 
 #[test]
+fn excel_category_charts_keep_their_kind_and_live_template_ranges() {
+    let folder = Folder::new();
+    for (template, sheet, columns, kind, label, source, rows) in [
+        ("template-3", 1, 3, "barChart", "bar", "Week", 7),
+        ("template-6", 2, 2, "areaChart", "area", "Balance", 6),
+        ("template-0", 1, 4, "lineChart", "line", "Budget", 4),
+    ] {
+        let mut w = Window::open();
+        w.choose("new-template");
+        w.rt.click(template);
+        if label == "line" {
+            w.rt.click("chart-0-title");
+            if !w.rt.state.inspector {
+                w.rt.click("inspector-toggle");
+            }
+            w.reveal_control("chart-type-line");
+            w.rt.click("chart-type-line");
+        }
+        w.rt.click("share");
+        w.pick("export-excel");
+        let path = folder.0.join(format!("{label}.xlsx"));
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.rt.frame(FRAME);
+        let bytes = std::fs::read(path).unwrap();
+        assert!(
+            said(&w).contains(&format!("Included 1 editable {label} chart.")),
+            "{}",
+            said(&w)
+        );
+        let chart = excel_chart(&bytes, sheet, columns);
+        let plot = chart.first("plotArea").unwrap();
+        let graph = plot.first(kind).unwrap();
+        let series = graph.first("ser").unwrap();
+        let last = rows + 1;
+        assert!(
+            series
+                .text()
+                .contains(&format!("'{source}'!$A$2:$A${last}"))
+        );
+        assert!(
+            series
+                .text()
+                .contains(&format!("'{source}'!$B$2:$B${last}"))
+        );
+        let values = series.first("val").unwrap().first("numRef").unwrap();
+        let points = values.first("numCache").unwrap();
+        assert_eq!(points.all("pt").count(), rows);
+        let (p, _) = xlsx_read::read(&bytes, source).unwrap();
+        for (i, point) in points.all("pt").enumerate() {
+            let n = point.first("v").unwrap().text().parse::<f64>().unwrap();
+            assert_eq!(
+                p.results.value(sheet - 1, Pos::new(1, i as u32 + 1)),
+                Value::num(n)
+            );
+        }
+        let alt = &excel_parts(&bytes)[&format!("xl/drawings/drawing{sheet}.xml")];
+        assert!(alt.contains(&format!("{label} chart with categories")));
+        if label == "bar" {
+            assert_eq!(graph.first("barDir").unwrap().attr("val"), Some("bar"));
+            let axis = plot.first("catAx").unwrap();
+            assert_eq!(axis.first("axPos").unwrap().attr("val"), Some("l"));
+            let scale = axis.first("scaling").unwrap();
+            assert_eq!(
+                scale.first("orientation").unwrap().attr("val"),
+                Some("maxMin")
+            );
+        } else {
+            assert!(series.first("invertIfNegative").is_none());
+            assert_eq!(series.first("marker").is_some(), label == "line");
+        }
+    }
+}
+
+#[test]
 fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
     let mut w = Window::open();
     let i = w.with_table(
@@ -200,15 +274,27 @@ fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
     );
     assert!(notice.contains("Left out 2 other canvas objects."));
     assert_eq!(report.details(), "Canvas objects not included: 2.");
-    let first = excel_column_chart(&bytes, 1, 4);
+    let first = excel_chart(&bytes, 1, 4);
     assert!(first.text().contains("'Revenue'!$B$2:$B$5"));
-    let other = excel_column_chart(&bytes, i + 1, 2);
+    let other = excel_chart(&bytes, i + 1, 2);
     assert_eq!(other.first("title").unwrap().text(), "A < B & C");
     assert!(other.text().contains("'Pat''s A&B-Q1'!$B$2:$B$3"));
     assert!(other.text().contains("A & B"));
     let parts = excel_parts(&bytes);
     assert!(!parts["xl/worksheets/sheet2.xml"].contains("<drawing"));
     assert!(!parts.contains_key("xl/worksheets/_rels/sheet2.xml.rels"));
+    p.charts[1].kind = charts::ChartKind::Line;
+    let (bytes, notice, _) = xlsx::export(p).unwrap();
+    assert!(notice.contains("Included 2 editable charts. Left out 2 other canvas objects."));
+    let other = excel_chart(&bytes, i + 1, 2);
+    assert!(
+        other
+            .first("plotArea")
+            .unwrap()
+            .first("lineChart")
+            .is_some()
+    );
+    assert!(other.text().contains("'Pat''s A&B-Q1'!$B$2:$B$3"));
 }
 
 #[test]

@@ -33,6 +33,9 @@ fn cleared_customers_do_not_survive_as_missing_fields_of_a_second_pivot() {
     let mut files = std::fs::read_dir(file.path().with_file_name("templates")).unwrap();
     let template = std::fs::read_to_string(files.next().unwrap().unwrap().path()).unwrap();
     assert!(!template.contains("Acme"));
+    let copy = persistence::document::read(template.as_bytes()).unwrap();
+    let pivot = copy.tables.last().unwrap().pivot.as_ref().unwrap();
+    assert!(pivot.fields().all(|c| c < layout::MAX_TABLE_COLS));
 }
 
 #[test]

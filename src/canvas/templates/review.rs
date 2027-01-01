@@ -1,5 +1,7 @@
 use super::{Canvas, Pos, Project, Rect, own::Page};
-use crate::canvas::{count, images, panel_controls::button, persistence::document, sidebar};
+use crate::canvas::{
+    count, images, layout, panel_controls::button, persistence::document, sidebar,
+};
 use crate::theme::{Theme, font};
 use crate::ui;
 use rune::{El, GrowthSpec, ScrollSpec, col, el, row, text};
@@ -89,6 +91,7 @@ impl Review {
             if self.snapshot.tables.iter().any(|t| t.pivot.is_some()) {
                 let mut copy = sidebar::duplicate(&self.snapshot);
                 for pivot in copy.tables.iter_mut().filter_map(|t| t.pivot.as_mut()) {
+                    pivot.follow(|col| (col < layout::MAX_TABLE_COLS).then_some(col));
                     pivot.heads.clear();
                 }
                 rebuilt = Some(copy);
@@ -152,10 +155,8 @@ impl Review {
             },
         );
         let image_names = self.snapshot.images().map(|image| {
-            text(format!("Image: {}", image.about()))
-                .font(font(13.0, 500.0))
-                .color(t.text)
-                .wrap_anywhere()
+            let name = text(format!("Image: {}", image.about()));
+            name.font(font(13.0, 500.0)).color(t.text).wrap_anywhere()
         });
         let list = col()
             .key("template-inputs")

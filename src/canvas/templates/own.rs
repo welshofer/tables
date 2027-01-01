@@ -271,13 +271,8 @@ fn list(s: &Canvas, t: &Theme, deleted: bool, h: f32) -> El {
             button(t, &format!("template-{id}-{i}"), label, false)
                 .label(format!("{label} {}", file.name))
         };
-        let name = text(&file.name)
-            .font(font(13.0, 550.0))
-            .color(t.text)
-            .min_w(0.0)
-            .grow(1.0)
-            .truncate()
-            .help(&file.name);
+        let title = text(&file.name).font(font(13.0, 550.0)).color(t.text);
+        let name = title.min_w(0.0).grow(1.0).truncate().help(&file.name);
         let line = row().w_full().items_center().gap(6.0).h(36.0).child(name);
         let edit = move |s: &mut Canvas, tx: &mut Tx| {
             let p = s.templates.as_mut().unwrap();

@@ -55,6 +55,7 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![excel])).unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     assert_eq!(
         w.rt.state.project().results.value(0, Pos::new(2, 4)),
         Value::Num(1870.0)
@@ -685,6 +686,18 @@ impl Drop for Folder {
 
 fn said(w: &Window) -> &str {
     w.rt.state.said.as_ref().map_or("", |said| &said.message)
+}
+
+impl Window {
+    fn wait_excel(&mut self) {
+        use std::time::{Duration, Instant};
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.rt.state.excel.reading() {
+            assert!(Instant::now() < until, "Excel import never finished");
+            std::thread::sleep(Duration::from_millis(1));
+            self.rt.frame(FRAME);
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -1799,6 +1812,7 @@ fn excel_regions_open_as_tables_and_undo_and_reopen_together() {
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     assert_eq!(w.rt.state.project().tables.len(), 2);
     assert_eq!(
         w.rt.state.project().results.value(1, Pos::new(0, 0)),
@@ -1852,6 +1866,7 @@ fn excel_layout_survives_edit_export_reopen_and_panning() {
         w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
             .unwrap();
         w.rt.frame(FRAME);
+        w.wait_excel();
         let t = &w.rt.state.project().tables[0];
         assert!(t.freeze_row && t.freeze_col && !t.gridlines);
         assert_eq!(t.heights, [(1, 42.0)].into());
@@ -1917,6 +1932,7 @@ fn excel_looks_open_text_styles_theme_indexed_colors_and_alignment() {
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     let p = w.rt.state.project();
     let style = p.tables[0].sheet.style(B2);
     assert!(style.bold && style.italic && style.underline && style.wrap);
@@ -1943,6 +1959,7 @@ fn excel_open_keyboard_adds_a_canvas_in_one_step_and_reopens_it() {
     w.rt.resolve_file_dialog_files(Some(vec![folder.excel("Orders.xlsx")]))
         .unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     let p = w.rt.state.project();
     let id = p.id;
     assert_ne!(id, old);
@@ -1986,6 +2003,7 @@ fn excel_open_quick_actions_and_drop_use_the_same_path() {
     w.rt.resolve_file_dialog_files(Some(vec![folder.excel("Orders.xlsx")]))
         .unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     let message = "Opened Orders. 1 formula uses its saved value.";
     assert!(w.rt.take_announcements().iter().any(|(s, _)| s == message));
     w.rt.click("notice-details");
@@ -1999,6 +2017,7 @@ fn excel_open_quick_actions_and_drop_use_the_same_path() {
     let (x, y) = w.at("canvas");
     w.rt.drop_files(vec![folder.excel("Orders.XLSX")], Some((x, y)));
     w.rt.frame(FRAME);
+    w.wait_excel();
     assert_eq!(
         (
             w.rt.state.projects.len(),
@@ -2031,6 +2050,7 @@ fn excel_open_cancel_bad_and_oversized_files_leave_the_workspace_alone() {
     w.rt.resolve_file_dialog_files(Some(vec![folder.file("Broken.xlsx", "broken")]))
         .unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     assert_eq!(w.rt.state.projects.len(), 1);
     assert_eq!(w.rt.state.input.text, "Unfinished");
     assert!(w.rt.state.editing.is_some());
@@ -2045,6 +2065,7 @@ fn excel_open_cancel_bad_and_oversized_files_leave_the_workspace_alone() {
         .set_len((64 << 20) + 1)
         .unwrap();
     w.rt.update(|s, tx| s.receive_files(&[big], None, tx));
+    w.wait_excel();
     assert!(said(&w).ends_with("Excel workbooks must be smaller than 64 MB."));
     let paths = [folder.excel("One.xlsx"), folder.excel("Two.xlsx")];
     w.rt.update(|s, tx| s.receive_files(&paths, None, tx));
@@ -2061,6 +2082,7 @@ fn excel_open_cancel_bad_and_oversized_files_leave_the_workspace_alone() {
         .set_len((64 << 20) + 1)
         .unwrap();
     w.rt.update(|s, tx| s.receive_files(&[retry], None, tx));
+    w.wait_excel();
     assert_eq!(w.rt.state.notice, None);
     assert!(said(&w).ends_with("Excel workbooks must be smaller than 64 MB."));
     let mixed = [
@@ -2087,6 +2109,125 @@ fn generated_book(rows: &str) -> Vec<u8> {
 }
 
 #[test]
+fn excel_open_waits_for_an_explicit_switch_after_typing_or_moving() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let first = w.rt.state.project().id;
+    let release = w.rt.state.excel.pause();
+    w.shortcut('o');
+    w.rt.resolve_file_dialog_files(Some(vec![folder.excel("Orders.xlsx")]))
+        .unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.find("cancel-excel").is_some());
+    w.rt.click("table-0-B2");
+    w.keys("4567");
+    release.send(()).unwrap();
+    w.wait_excel();
+    assert_eq!(w.rt.state.project().id, first);
+    assert_eq!(w.rt.state.input.text, "4567");
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("cell-input")));
+    w.rt.click("cancel-excel");
+    w.keys("8\n");
+    assert_eq!(w.reads(0, "B2"), "45678");
+    assert_eq!(w.rt.state.projects.len(), 1);
+
+    let release = w.rt.state.excel.pause();
+    let here = w.at("canvas");
+    w.rt.drop_files(vec![folder.excel("Orders.xlsx")], Some(here));
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.excel.reading());
+    w.press(Key::Right);
+    let at = w.rt.state.project().active;
+    release.send(()).unwrap();
+    w.wait_excel();
+    assert_eq!(w.rt.state.project().active, at);
+    assert_eq!(w.rt.state.project().id, first);
+    w.rt.click("open-excel");
+    assert_eq!(w.rt.state.project().name, "Orders");
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(1, Pos::new(0, 0)), Value::num(8.25));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().id, first);
+    assert_eq!(w.rt.state.project().active, at);
+    assert_eq!(w.reads(0, "B2"), "45678");
+}
+
+#[test]
+fn excel_cancel_replacement_and_close_discard_even_late_results() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let original = w.rt.state.project().id;
+    let start = |w: &mut Window, path| {
+        w.rt.update(|s, tx| s.open_documents(&[path], tx));
+        w.rt.frame(FRAME);
+    };
+    let gate = w.rt.state.excel.pause();
+    start(&mut w, folder.excel("Cancelled.xlsx"));
+    w.press(Key::Escape);
+    assert!(w.rt.find("cancel-excel").is_none());
+    start(&mut w, folder.file("Broken.xlsx", "broken"));
+    gate.send(()).unwrap();
+    // The old failure has already reached its channel but hasn't been presented yet.
+    let gate = w.rt.state.excel.pause();
+    start(&mut w, folder.excel("Current.xlsx"));
+    gate.send(()).unwrap();
+    w.wait_excel();
+    assert_eq!(w.rt.state.projects.len(), 2);
+    assert_eq!(w.rt.state.project().name, "Current");
+    let notices = &w.rt.state.notices.recent;
+    assert!(!notices.iter().any(|s| s.contains("Broken")));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().id, original);
+    let gate = w.rt.state.excel.pause();
+    start(&mut w, folder.excel("Closing.xlsx"));
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    gate.send(()).unwrap();
+    assert!(!w.rt.state.excel.reading());
+    assert_eq!(w.rt.state.projects.len(), 1);
+}
+
+#[test]
+fn excel_ready_on_the_same_turn_as_an_edit_never_takes_over_that_edit() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.click("table-0-B2");
+    let hold = w.rt.state.excel.pause();
+    w.rt.update(|s, tx| s.open_documents(&[folder.excel("Orders.xlsx")], tx));
+    hold.send(()).unwrap();
+    let done = w.rt.state.excel.pause();
+    w.rt.update(|s, _| s.write("5210"));
+    w.rt.frame(FRAME);
+    w.wait_excel();
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert!(w.rt.find("open-excel").is_some());
+    w.rt.click("open-excel");
+    assert_eq!(w.rt.state.project().name, "Orders");
+    w.shortcut('z');
+    assert_eq!(w.reads(0, "B2"), "5210");
+    w.shortcut('z');
+    assert_eq!(w.reads(0, "B2"), "$4800");
+    done.send(()).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn excel_open_keeps_separate_finder_requests_queued_by_a_script_in_order() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.rt.update(|s, tx| {
+        s.begin_script_step("Batch".into());
+        for name in ["First.xlsx", "Second.xlsx"] {
+            s.open_documents(&[folder.excel(name)], tx);
+        }
+        s.end_script_step(true, tx);
+    });
+    w.rt.frame(FRAME);
+    w.wait_excel();
+    assert_eq!(w.rt.state.projects.len(), 3);
+    assert_eq!(w.rt.state.project().name, "Second");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.project().name, "First");
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 1);
+}
+
+#[test]
 fn excel_calculate_copy_requires_consent_and_keeps_live_formulas_after_reopening() {
     let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
     let mut w = file.open();
@@ -2108,6 +2249,7 @@ fn excel_calculate_copy_requires_consent_and_keeps_live_formulas_after_reopening
         w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
             .unwrap();
         w.rt.frame(FRAME);
+        w.wait_excel();
         assert!(w.rt.find("excel-calculate").is_some());
         assert_eq!(w.rt.state.projects.len(), 1);
         w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("excel-cancel")));
@@ -2135,6 +2277,7 @@ fn excel_calculate_copy_requires_consent_and_keeps_live_formulas_after_reopening
     ask(&mut w);
     w.press(Key::Tab);
     w.press(Key::Enter);
+    w.wait_excel();
     assert_eq!(w.rt.state.project().name, "Orders (Calculated)");
     assert!(said(&w).contains("calculated 5 formulas locally"));
     let detail = &w.rt.state.notices.recent[0];
@@ -2208,6 +2351,7 @@ fn excel_calculate_copy_rejects_ambiguous_chains_and_never_opens_partial_results
         std::fs::write(&path, &bytes).unwrap();
         w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
         w.rt.frame(FRAME);
+        w.wait_excel();
         assert!(w.rt.find("excel-calculate").is_none(), "{formula}");
         assert!(said(&w).contains("Excel first"), "{formula}");
         assert_eq!(w.rt.state.projects.len(), 1);
@@ -2230,8 +2374,11 @@ fn excel_calculate_copy_checks_results_and_uses_only_the_approved_snapshot() {
         std::fs::write(&path, formula(input, calc)).unwrap();
         w.rt.update(|s, tx| s.receive_files(std::slice::from_ref(&path), None, tx));
         w.rt.frame(FRAME);
+        w.wait_excel();
+        assert!(w.rt.state.notices.awaiting_calculation(), "{calc}");
         w.rt.click("excel-calculate");
         w.rt.frame(FRAME);
+        w.wait_excel();
         assert_eq!(w.rt.state.projects.len(), 1);
         assert!(said(&w).starts_with("Couldn’t calculate a copy."));
     }
@@ -2239,9 +2386,11 @@ fn excel_calculate_copy_checks_results_and_uses_only_the_approved_snapshot() {
     let (x, y) = w.at("canvas");
     w.rt.drop_files(vec![path.clone()], Some((x, y)));
     w.rt.frame(FRAME);
+    w.wait_excel();
     std::fs::write(&path, b"Changed on disk").unwrap();
     w.rt.click("excel-calculate");
     w.rt.frame(FRAME);
+    w.wait_excel();
     assert_eq!(
         w.rt.state.project().results.value(0, Pos::new(1, 0)),
         Value::num(3.0)
@@ -3145,6 +3294,7 @@ fn excel_menu_round_trip_keeps_blank_choices_and_dependent_counts_live() {
     w.choose("open");
     w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     let p = w.rt.state.project();
     let count = Pos::new(2, 1);
     assert_eq!(p.results.value(i, count), Value::num(2.0));
@@ -3213,6 +3363,7 @@ fn excel_borders_keep_the_latest_edge_and_reopen_for_editing() {
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![path])).unwrap();
     w.rt.frame(FRAME);
+    w.wait_excel();
     let edge = |w: &Window| {
         let t = &w.rt.state.project().tables[0];
         borders::resolved(t, B2, &borders::neighbors(t))[1].unwrap()

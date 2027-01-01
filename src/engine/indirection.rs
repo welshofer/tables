@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
+    sync::Arc,
 };
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
 
 #[derive(Default)]
 pub(crate) struct References {
-    pub inputs: BTreeMap<Pos, Rc<str>>,
+    pub inputs: BTreeMap<Pos, Arc<str>>,
     pub bands: Vec<Rect>,
     pub tables: Vec<(String, Rect)>,
     pub reads: BTreeMap<Pos, Vec<Rect>>,

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -76,15 +76,15 @@ impl ErrorKind {
 pub enum Value {
     Empty,
     Num(f64),
-    Text(Rc<str>),
+    Text(Arc<str>),
     Bool(bool),
     Err(ErrorKind),
     /// Numbers drawn as a small line.
-    Spark(Rc<[f64]>),
+    Spark(Arc<[f64]>),
 }
 
 impl Value {
-    pub fn text(s: impl Into<Rc<str>>) -> Self {
+    pub fn text(s: impl Into<Arc<str>>) -> Self {
         Self::Text(s.into())
     }
 
@@ -122,7 +122,7 @@ impl Value {
         }
     }
 
-    pub fn as_text(&self) -> Result<Rc<str>, ErrorKind> {
+    pub fn as_text(&self) -> Result<Arc<str>, ErrorKind> {
         match self {
             Self::Empty => Ok("".into()),
             Self::Num(n) => Ok(general(*n, 15).into()),

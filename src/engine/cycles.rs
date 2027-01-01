@@ -1,7 +1,7 @@
 //! Visit dependencies first, keeping every member of a circle together.
 
 use super::{Formula, Pos, Rect, reads_in};
-use std::{collections::BTreeMap, collections::HashMap, rc::Rc};
+use std::{collections::BTreeMap, collections::HashMap, sync::Arc};
 
 struct Visit {
     index: usize,
@@ -10,7 +10,7 @@ struct Visit {
 }
 
 pub(super) fn order(
-    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    formulas: &BTreeMap<Pos, Arc<Formula>>,
     found: &BTreeMap<Pos, Vec<Rect>>,
     used: (u32, u32),
     traced: bool,
@@ -23,7 +23,7 @@ pub(super) fn order(
 }
 
 pub(super) fn components(
-    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    formulas: &BTreeMap<Pos, Arc<Formula>>,
     found: &BTreeMap<Pos, Vec<Rect>>,
     used: (u32, u32),
     traced: bool,
@@ -36,7 +36,7 @@ pub(super) fn components(
 }
 
 fn walk(
-    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    formulas: &BTreeMap<Pos, Arc<Formula>>,
     found: &BTreeMap<Pos, Vec<Rect>>,
     used: (u32, u32),
     traced: bool,

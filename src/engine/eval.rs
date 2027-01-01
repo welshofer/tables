@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub use super::arrays::Grid;
 use super::functions;
@@ -37,8 +37,8 @@ pub struct Env<'a> {
     pub now: f64,
     pub seed: &'a Cell<u64>,
     /// What names mean here, the latest first.
-    pub names: Option<Rc<Named>>,
-    pub link: &'a RefCell<Option<Rc<str>>>,
+    pub names: Option<Arc<Named>>,
+    pub link: &'a RefCell<Option<Arc<str>>>,
     pub(crate) pivots: &'a [super::pivot::Pivot],
     pub(crate) formulas: Option<&'a super::sheet::Parsed>,
     pub(crate) guesses: Option<&'a Guesses>,
@@ -54,14 +54,14 @@ pub struct Named {
     /// A range stays one, so `LET(r, A1:A9, SUM(r))` works.
     arg: Arg,
     format: Format,
-    rest: Option<Rc<Named>>,
+    rest: Option<Arc<Named>>,
 }
 
 /// A function argument: ranges stay ranges so functions can treat blanks and text in them as
 /// spreadsheets do.
 #[derive(Clone, Debug)]
 pub enum Arg {
-    Func(Rc<super::lambda::Lambda>),
+    Func(Arc<super::lambda::Lambda>),
     Val(Value),
     One(Computed),
     Range(Rect),
@@ -79,7 +79,7 @@ impl Env<'_> {
             _ => Format::Auto,
         };
         let mut env = self.clone();
-        env.names = Some(Rc::new(Named {
+        env.names = Some(Arc::new(Named {
             name,
             arg,
             format,
@@ -527,7 +527,7 @@ impl Env<'_> {
             };
             let ((arg, format), rest) = (means(&env, value), env.names.take());
             let name = name.clone();
-            env.names = Some(Rc::new(Named {
+            env.names = Some(Arc::new(Named {
                 name,
                 arg,
                 format,

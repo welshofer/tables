@@ -8,7 +8,7 @@ use crate::engine::{Cell, Pos, Rect};
 use rune::Tx;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Where the rows of a table went, by where they were.
@@ -152,7 +152,7 @@ impl Project {
             went => went,
         };
         if went.is_err() {
-            Rc::make_mut(&mut self.tables[i].sections)
+            Arc::make_mut(&mut self.tables[i].sections)
                 .held
                 .extend(fresh);
         }
@@ -175,7 +175,7 @@ impl Project {
         }
         let free = some.keys().copied().collect();
         let before = t.sections.clone();
-        let sections = Rc::make_mut(&mut self.tables[i].sections);
+        let sections = Arc::make_mut(&mut self.tables[i].sections);
         // They are in place then, even though not all are.
         sections.homes.get_or_insert_default().extend(some.clone());
         let went = self.put_in_order(i, order, &free, false);
@@ -335,7 +335,9 @@ impl Project {
 
     /// Leaves rows where they are until something changes again.
     pub(in crate::canvas) fn leave_rows(&self) {
-        self.tables.iter().for_each(|t| t.sections.tried.set(true));
+        for t in &self.tables {
+            t.sections.tried.get_or_init(|| ());
+        }
     }
 
     /// Where a cell is now that rows may have moved `since` then.

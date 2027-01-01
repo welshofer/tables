@@ -102,7 +102,7 @@ impl Calc {
     /// Whether filled cells reach a formula that could fill cells itself, and could get in the way
     /// of what filled them or change it. A full calculation begins with nothing filled. Then such a
     /// formula sees blank cells first, unless it also names the cell which fills them.
-    fn tangled(&self, all: &BTreeMap<Pos, Rc<Formula>>) -> bool {
+    fn tangled(&self, all: &BTreeMap<Pos, Arc<Formula>>) -> bool {
         let reads = |p: Pos| self.references.reads.get(&p).into_iter().flatten();
         let names = |q: Pos, p: Pos| all[&q].watches.iter().any(|r| r.contains(p));
         let volatile = &self.dependencies.volatile;
@@ -276,9 +276,9 @@ impl Calc {
 
     pub(super) fn dependents(
         &self,
-        all: &BTreeMap<Pos, Rc<Formula>>,
+        all: &BTreeMap<Pos, Arc<Formula>>,
         changed: BTreeSet<Pos>,
-    ) -> BTreeMap<Pos, Rc<Formula>> {
+    ) -> BTreeMap<Pos, Arc<Formula>> {
         let blocked: Vec<_> = changed
             .iter()
             .flat_map(|p| self.fills.blocked.get(p).into_iter().flatten().copied())
@@ -303,9 +303,9 @@ impl Calc {
     /// stay the same, and so aren't calculated again.
     fn around(
         &self,
-        all: &BTreeMap<Pos, Rc<Formula>>,
-        calculated: &BTreeMap<Pos, Rc<Formula>>,
-    ) -> BTreeMap<Pos, Rc<Formula>> {
+        all: &BTreeMap<Pos, Arc<Formula>>,
+        calculated: &BTreeMap<Pos, Arc<Formula>>,
+    ) -> BTreeMap<Pos, Arc<Formula>> {
         let mut around = calculated.clone();
         if around.len() == all.len() {
             return around;
@@ -330,8 +330,8 @@ impl Calc {
         &mut self,
         sheet: &Sheet,
         now: f64,
-        all: &BTreeMap<Pos, Rc<Formula>>,
-        mut dirty: BTreeMap<Pos, Rc<Formula>>,
+        all: &BTreeMap<Pos, Arc<Formula>>,
+        mut dirty: BTreeMap<Pos, Arc<Formula>>,
     ) {
         let mut calculated = dirty.clone();
         let mut stopped = BTreeSet::new();
@@ -403,7 +403,7 @@ impl Calc {
         &mut self,
         sheet: &Sheet,
         now: f64,
-        formulas: &BTreeMap<Pos, Rc<Formula>>,
+        formulas: &BTreeMap<Pos, Arc<Formula>>,
     ) {
         let mut waiting = self.round(sheet, now, formulas);
         while !waiting.is_empty() {

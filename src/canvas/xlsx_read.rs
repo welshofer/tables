@@ -261,6 +261,7 @@ fn table(
         .into_iter()
         .flat_map(|e| e.all("row"))
     {
+        super::opening::check()?;
         let r = integer(row, "r", next_row + 1)?.checked_sub(1).ok_or(BAD)?;
         if r >= 1_048_576 {
             return Err(BAD);
@@ -315,6 +316,7 @@ fn table(
             .is_some_and(|area| area.contains(':'))
     });
     for &(at, e) in &cells {
+        super::opening::check()?;
         if !seen.insert(at) {
             return Err(BAD);
         }
@@ -590,6 +592,7 @@ pub(super) fn prepare(bytes: &[u8]) -> Read<Workbook> {
     let (mut checked, mut missing, mut addresses) = (vec![], 0, vec![]);
     let mut targets = BTreeSet::new();
     for (i, s) in sheets.iter().enumerate() {
+        super::opening::check()?;
         let id = s
             .attrs
             .iter()
@@ -715,6 +718,7 @@ pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project
     } = book;
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {
+        super::opening::check()?;
         let mut all = vec![];
         for (i, cached) in caches.iter().enumerate() {
             for &at in &checked[i] {
@@ -727,6 +731,7 @@ pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project
                 }
             }
             for (&at, value) in cached {
+                super::opening::check()?;
                 let safe = names::references(p.tables[i].sheet.input(at))
                     .iter()
                     .all(|r| r.target(&p.tables, i).is_some())
@@ -811,6 +816,7 @@ pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project
             }
             report.value(&titles[i].0, at, why);
         }
+        super::opening::check()?;
         p.recalculate();
     }
     // A fitted height belongs to the whole worksheet row. Once the sheet splits,
@@ -818,7 +824,8 @@ pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project
     for t in &mut p.tables {
         t.heights.retain(|r, h| t.fitted.get(r) != Some(&*h));
     }
-    Ok((super::xlsx_regions::split(p), report))
+    super::opening::check()?;
+    Ok((super::xlsx_regions::split(p)?, report))
 }
 
 #[cfg(test)]

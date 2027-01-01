@@ -3,13 +3,13 @@ use super::eval::{Arg, Computed, Env, Grid, Named, Res, several};
 use super::functions::Args;
 use super::parse::Expr;
 use super::value::{ErrorKind, Value};
-use std::{cell::Cell, collections::HashSet, rc::Rc};
+use std::{cell::Cell, collections::HashSet, sync::Arc};
 
 #[derive(Debug)]
 pub struct Lambda {
     params: Vec<String>,
     body: Expr,
-    pub(super) names: Option<Rc<Named>>,
+    pub(super) names: Option<Arc<Named>>,
 }
 
 thread_local! {
@@ -74,14 +74,14 @@ pub(super) fn build(env: &Env<'_>, args: &[Expr]) -> Res<Arg> {
     if params.len() > 32 || params.iter().collect::<HashSet<_>>().len() != params.len() {
         return Err(ErrorKind::Value);
     }
-    Ok(Arg::Func(Rc::new(Lambda {
+    Ok(Arg::Func(Arc::new(Lambda {
         params,
         body,
         names: env.names.clone(),
     })))
 }
 
-fn function(arg: Arg) -> Res<Rc<Lambda>> {
+fn function(arg: Arg) -> Res<Arc<Lambda>> {
     match arg {
         Arg::Func(f) => Ok(f),
         Arg::Val(Value::Err(e)) => Err(e),

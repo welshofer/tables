@@ -1262,7 +1262,7 @@ impl Canvas {
     pub(super) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let calendar = super::rules::dates::poll(self, clock, tx);
         #[cfg(target_os = "macos")]
-        let scripted = self.script_poll(clock, tx) | self.open_waiting(tx);
+        let scripted = self.script_poll(clock, tx);
         #[cfg(not(target_os = "macos"))]
         let scripted = false;
         if let Some(super::Rename::Axis(id, _) | super::Rename::AxisTitle(id, _)) = self.renaming
@@ -1284,6 +1284,9 @@ impl Canvas {
         let apart = self.say_apart(tx);
         let grouped = self.release_rows(true, tx);
         let made_way = self.record_in_view();
+        let opened = self.poll_excel(clock, tx);
+        #[cfg(target_os = "macos")]
+        let scripted = scripted | self.open_waiting(tx);
         let moved = self.say_selection(tx);
         let noticed = self.observe_notice(tx);
         self.refresh_menus(tx);
@@ -1301,6 +1304,7 @@ impl Canvas {
             || grouped
             || released
             || arrived
+            || opened
             || pictured
             || scripted
             || noticed
@@ -1505,6 +1509,7 @@ impl Canvas {
     }
 
     pub(super) fn leave(&mut self, tx: &mut Tx) {
+        self.excel.cancel();
         self.script_guide = None;
         self.templates = None;
         self.quick = None;

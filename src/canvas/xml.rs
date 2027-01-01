@@ -154,6 +154,9 @@ pub(super) fn read(bytes: &[u8]) -> Read<Element> {
     let mut count = 0;
     while !p.rest.is_empty() {
         count += 1;
+        if count % 4096 == 0 {
+            super::opening::check()?;
+        }
         if count > 1_000_000 || stack.len() > 64 {
             return Err(LIMIT);
         }

@@ -198,6 +198,7 @@ When a library opens without repairs, Tables keeps an independent last good copy
 
 - Click the compose button in the left sidebar to create a canvas with one blank table. Type a name and press Return. Double-click its name or use the pencil to rename it. Search matches canvas and table names.
 - **File → New from Template…** starts a canvas from a **Budget**, **Invoice**, **Checklist**, **Planner**, **Grades**, **Trip**, **Loan** or **Inventory**: tables with example entries, working totals and mostly a chart, all of which you can change. Amounts use the currency chosen in Settings. Command-Z takes the new canvas back.
+- In a new **Loan** canvas, select the number beside **Years** and drag the slider from 5 to 40 years. The monthly payment, total interest and balance chart change together. You can also type a term or press Return and use the arrow keys.
 - After you delete, undo or redo something, the bottom of the window says what happened and which formulas and charts still used what you deleted. The message leaves when you select something else.
 - Click the **i** beside a notice to read the whole message in a scrollable panel, even in a narrow window. **Help → Recent Notices…** keeps the last ten for this app session. Long messages stay longer, and VoiceOver speaks a notice once while it remains on screen; Escape closes the panel.
 - When nothing matches a search, clear the search to see everything again. A message about an empty paste leaves your cells unchanged.

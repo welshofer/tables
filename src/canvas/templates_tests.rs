@@ -71,6 +71,47 @@ fn every_template_makes_a_canvas_that_works_undoes_and_opens_again() {
 }
 
 #[test]
+fn loan_slider_updates_the_payment_interest_and_chart_in_one_step() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    started(&mut w, 6);
+    let interest = |w: &Window| {
+        let p = w.rt.state.project();
+        p.results.value(0, Pos::new(1, 5)).as_num().unwrap()
+    };
+    let years = |w: &Window| charts::categories(w.rt.state.project(), 0);
+    let original = interest(&w);
+    assert_eq!(shown(&w, "B4 B5"), "30|$1,419.47");
+    assert_eq!(years(&w).last().unwrap(), "Year 30");
+    w.rt.click("table-0-B4");
+    let [x, y, width, height] = w.rt.presented("slider-control").unwrap().0;
+    let point = |year: f32| {
+        let fraction = (year - 5.0) / 35.0;
+        (x + 7.0 + (width - 14.0) * fraction, y + height / 2.0)
+    };
+    w.drag(point(30.0), point(15.0));
+    assert_eq!(shown(&w, "B4 B5"), "15|$2,042.71");
+    assert!(interest(&w) < original);
+    assert_eq!(years(&w).last().unwrap(), "Year 15");
+    w.shortcut('z');
+    assert_eq!(shown(&w, "B4 B5"), "30|$1,419.47");
+    w.rt.click("table-0-B4");
+    w.press(Key::Enter);
+    w.press(Key::Left);
+    w.press(Key::Escape);
+    assert_eq!(w.reads(0, "B4"), "29");
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert!(p.tables[0].sheet.style(Pos::new(1, 3)).control.is_some());
+    let parts = files_tests::excel_parts(&xlsx::workbook(p).unwrap().0);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert!(sheet.contains("<v>29</v>") && sheet.contains("PMT("));
+}
+
+#[test]
 fn the_template_chooser_works_with_the_keyboard_and_leaves_things_alone_on_escape() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

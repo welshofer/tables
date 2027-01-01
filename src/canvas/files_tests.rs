@@ -33,7 +33,7 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
             .unwrap();
     assert_eq!(
         menu.find("export-excel").unwrap().title(),
-        "Excel Workbook (Tables Only)…"
+        "Excel Workbook…"
     );
     w.pick("export-canvas");
     let canvas = folder.0.join("Budget.tablescanvas");
@@ -49,7 +49,9 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
     let excel = folder.0.join("Budget.xlsx");
     w.rt.resolve_file_dialog(Some(excel.clone())).unwrap();
     w.rt.frame(FRAME);
-    assert!(said(&w).contains("Charts and text boxes aren’t included."));
+    assert!(said(&w).contains("Included 1 editable column chart."));
+    let chart = excel_column_chart(&std::fs::read(&excel).unwrap(), 1, 4);
+    assert_eq!(chart.first("title").unwrap().text(), "Monthly Budget");
     w.run("open");
     w.rt.resolve_file_dialog_files(Some(vec![excel])).unwrap();
     w.rt.frame(FRAME);
@@ -61,6 +63,199 @@ fn polish_first_minutes_budget_shares_an_editable_copy_and_an_excel_workbook() {
         w.rt.state.project().results.value(0, Pos::new(3, 4)),
         Value::Num(-120.0)
     );
+}
+
+fn excel_column_chart(bytes: &[u8], sheet: usize, columns: u32) -> xml::Element {
+    let parts = zipped::read(bytes).unwrap();
+    let linked = |owner: &str, at: &xml::Element, kind: &str| {
+        let links = xlsx_parts::relationships(&parts, owner).unwrap();
+        let (ty, target) = &links[at.attr("r:id").unwrap()];
+        assert!(ty.ends_with(&format!("/{kind}")));
+        assert!(!target.is_empty());
+        target.clone()
+    };
+    let worksheet = format!("xl/worksheets/sheet{sheet}.xml");
+    let root = xlsx_parts::part(&parts, &worksheet, "worksheet").unwrap();
+    let drawing = linked(&worksheet, root.first("drawing").unwrap(), "drawing");
+    let shapes = xlsx_parts::part(&parts, &drawing, "wsDr").unwrap();
+    assert_eq!(shapes.children.len(), 1);
+    let anchor = shapes.first("oneCellAnchor").unwrap();
+    let from = anchor.first("from").unwrap();
+    assert!(from.first("col").unwrap().text().parse::<u32>().unwrap() > columns);
+    let frame = anchor.first("graphicFrame").unwrap();
+    let chart = ["graphic", "graphicData", "chart"]
+        .into_iter()
+        .fold(frame, |e, tag| e.first(tag).unwrap());
+    let path = linked(&drawing, chart, "chart");
+    let types = xlsx_parts::part(&parts, "[Content_Types].xml", "Types").unwrap();
+    for (part, suffix) in [(&drawing, ".drawing+xml"), (&path, ".chart+xml")] {
+        let name = format!("/{part}");
+        assert!(types.all("Override").any(|e| {
+            e.attr("PartName") == Some(&name)
+                && e.attr("ContentType").is_some_and(|ty| ty.ends_with(suffix))
+        }));
+    }
+    let space = xlsx_parts::part(&parts, &path, "chartSpace").unwrap();
+    assert!(space.first("externalData").is_none());
+    let chart = space.first("chart").unwrap();
+    let title = chart.first("title").unwrap().text();
+    let info = frame
+        .first("nvGraphicFramePr")
+        .unwrap()
+        .first("cNvPr")
+        .unwrap();
+    assert_eq!(info.attr("name"), Some(title.as_str()));
+    assert!(info.attr("descr").is_some_and(|alt| alt.contains(&title)));
+    chart.clone()
+}
+
+#[test]
+fn excel_budget_chart_links_headings_categories_and_draft_values_without_the_footer() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    w.choose("new-template");
+    w.rt.click("template-0");
+    w.rt.click("table-0-C3");
+    w.keys("925");
+    w.choose("export-excel");
+    let path = folder.0.join("Budget.xlsx");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(w.rt.state.input.text, "925");
+    assert_eq!(w.reads(0, "C3"), "325");
+    let bytes = std::fs::read(path).unwrap();
+    let chart = excel_column_chart(&bytes, 1, 4);
+    assert_eq!(chart.first("title").unwrap().text(), "Spending");
+    let drawing = &excel_parts(&bytes)["xl/drawings/drawing1.xml"];
+    assert!(drawing.contains("categories in A2:A5 and values in B2:C5"));
+    let plot = chart.first("plotArea").unwrap();
+    let bars = plot.first("barChart").unwrap();
+    assert_eq!(bars.first("barDir").unwrap().attr("val"), Some("col"));
+    assert_eq!(
+        bars.first("grouping").unwrap().attr("val"),
+        Some("clustered")
+    );
+    let series: Vec<_> = bars.all("ser").collect();
+    assert_eq!(series.len(), 2);
+    for (i, col, name, amounts) in [
+        (0, "B", "Planned", ["1200", "350", "180", "150"]),
+        (1, "C", "Actual", ["1200", "925", "160", "185"]),
+    ] {
+        let check = |tag: &str, kind: &str, reference: &str, values: &[&str]| {
+            let part = series[i].first(tag).unwrap();
+            let data = part.first(&format!("{kind}Ref")).unwrap();
+            assert_eq!(
+                data.first("f").unwrap().text(),
+                format!("'Budget'!{reference}")
+            );
+            let cache = data.first(&format!("{kind}Cache")).unwrap();
+            let count = cache.first("ptCount").unwrap().attr("val").unwrap();
+            assert_eq!(count, values.len().to_string());
+            assert_eq!(cache.all("pt").count(), values.len());
+            for (j, pt) in cache.all("pt").enumerate() {
+                assert_eq!(pt.attr("idx").unwrap(), j.to_string());
+                assert_eq!(pt.first("v").unwrap().text(), values[j]);
+            }
+        };
+        check("tx", "str", &format!("${col}$1"), &[name]);
+        check(
+            "cat",
+            "str",
+            "$A$2:$A$5",
+            &["Rent", "Groceries", "Transport", "Fun"],
+        );
+        check("val", "num", &format!("${col}$2:${col}$5"), &amounts);
+    }
+    assert!(said(&w).contains("Included 1 editable column chart."));
+    assert!(!said(&w).contains("aren’t included"));
+    let (p, report) = xlsx_read::read(&bytes, "Budget").unwrap();
+    assert_eq!(report.saved, 0);
+    assert_eq!(p.results.value(0, Pos::new(2, 5)), Value::num(2470.0));
+}
+
+#[test]
+fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Pat's A&B/Q1",
+        &[["Item", "Price"], ["A & B", "10"], ["Other", "-4"]],
+    );
+    let p = w.rt.state.project_mut();
+    let mut c = charts::Chart::new(i, charts::default_range(&p.tables[i]), [0.0; 2]);
+    c.kind = charts::ChartKind::Pie;
+    p.charts.push(c);
+    let mut c = charts::Chart::new(i, charts::default_range(&p.tables[i]), [0.0; 2]);
+    c.title = Some("A < B & C".into());
+    p.charts.push(c.clone());
+    p.charts.push(c);
+    p.charts.push(charts::Chart::new(
+        0,
+        charts::default_range(&p.tables[0]),
+        [0.0; 2],
+    ));
+    let (bytes, notice, report) = xlsx::export(p).unwrap();
+    assert!(
+        notice.contains("Included 2 editable column charts."),
+        "{notice}"
+    );
+    assert!(notice.contains("Left out 2 other canvas objects."));
+    assert_eq!(report.details(), "Canvas objects not included: 2.");
+    let first = excel_column_chart(&bytes, 1, 4);
+    assert!(first.text().contains("'Revenue'!$B$2:$B$5"));
+    let other = excel_column_chart(&bytes, i + 1, 2);
+    assert_eq!(other.first("title").unwrap().text(), "A < B & C");
+    assert!(other.text().contains("'Pat''s A&B-Q1'!$B$2:$B$3"));
+    assert!(other.text().contains("A & B"));
+    let parts = excel_parts(&bytes);
+    assert!(!parts["xl/worksheets/sheet2.xml"].contains("<drawing"));
+    assert!(!parts.contains_key("xl/worksheets/_rels/sheet2.xml.rels"));
+}
+
+#[test]
+fn excel_never_turns_a_partial_or_unlinked_chart_into_a_different_chart() {
+    let mut w = Window::open();
+    w.choose("new-template");
+    w.rt.click("template-0");
+    let p = w.rt.state.project_mut();
+    let original = p.charts[0].clone();
+    for case in ["hidden", "gap", "mixed", "unlinked", "stacked", "missing"] {
+        p.charts[0] = original.clone();
+        p.tables[0].hidden_rows.clear();
+        p.tables[0].sheet.enter(B3, "350");
+        match case {
+            "hidden" => {
+                p.tables[0].hidden_rows.insert(2);
+            }
+            "gap" => p.tables[0].sheet.enter(B3, ""),
+            "mixed" => {
+                p.charts[0].line_series.insert(1);
+            }
+            "unlinked" => p.charts[0].unlink(),
+            "stacked" => p.charts[0].stacked = true,
+            "missing" => p.tables[0].sheet.enter(B3, "=1/0"),
+            _ => unreachable!(),
+        }
+        p.recalculate();
+        let (bytes, notice, report) = xlsx::export(p).unwrap();
+        assert!(
+            notice.contains("Charts and text boxes aren’t included."),
+            "{case}"
+        );
+        assert_eq!(
+            report.details(),
+            "Canvas objects not included: 1.",
+            "{case}"
+        );
+        let parts = excel_parts(&bytes);
+        assert!(
+            !parts
+                .keys()
+                .any(|k| k.starts_with("xl/charts/") || k.starts_with("xl/drawings/"))
+        );
+        let sheet = &parts["xl/worksheets/sheet1.xml"];
+        assert!(!sheet.contains("<drawing"));
+        assert!(sheet.contains("Groceries"));
+        assert_eq!(notice.contains("includes hidden data"), case == "hidden");
+    }
 }
 
 #[test]

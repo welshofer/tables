@@ -774,6 +774,54 @@ pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
     Plot::of(p, c, c.kind).radial_column(c)
 }
 
+/// A category column followed by all the plotted series, addressable as one
+/// rectangle in a workbook. Never fill gaps in a plot with unplotted cells.
+pub(super) fn column_source(p: &Project, c: &Chart) -> Option<Rect> {
+    if c.kind != ChartKind::Column
+        || c.unlinked
+        || c.stacked
+        || c.trend
+        || c.values
+        || c.logs()[1]
+        || c.steps.is_some()
+        || c.bounds != [None; 2]
+        || c.axis_titles.iter().any(Option::is_some)
+        || !c.line_series.is_empty()
+        || !c.left_out.is_empty()
+        || c.pivot_labels.is_some()
+    {
+        return None;
+    }
+    let t = p.tables.get(c.table)?;
+    let r = c.range;
+    if t.pivot.is_some()
+        || t.failed
+        || t.categorized()
+        || !t.sheet.header
+        || !t.row_visible(0)
+        || r.max.col >= t.cols
+        || r.max.row >= t.rows
+        || r.cols() < 2
+        || t.hides(r)
+        || (r.min.row..=r.max.row).any(|row| !t.row_shown(row))
+        || t.merges.touching(r).next().is_some()
+    {
+        return None;
+    }
+    let plot = Plot::of(p, c, c.kind);
+    let (first, last) = (*plot.rows.first()?, *plot.rows.last()?);
+    if t.is_footer(last)
+        || !plot.rows.iter().copied().eq(first..=last)
+        || !plot.series.iter().copied().eq(r.min.col + 1..=r.max.col)
+    {
+        return None;
+    }
+    Some(Rect::new(
+        Pos::new(r.min.col, first),
+        Pos::new(r.max.col, last),
+    ))
+}
+
 pub(super) fn has_numbers(p: &Project, c: &Chart) -> bool {
     let plot = Plot::of(p, c, c.kind);
     if matches!(c.kind, ChartKind::Pie | ChartKind::Donut) {

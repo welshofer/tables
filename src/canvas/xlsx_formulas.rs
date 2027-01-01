@@ -47,6 +47,7 @@ pub(super) fn function(name: &str) -> Option<String> {
         | "ACSCH" | "SUBTOTAL" | "AGGREGATE" | "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE" => {
             return None;
         }
+        "TEXTBETWEEN" => return None,
         "CHAR" => "UNICHAR",
         "DURATION" | "DUR2DAYS" | "DUR2HOURS" | "DUR2MILLISECONDS" | "DUR2MINUTES"
         | "DUR2SECONDS" | "DUR2WEEKS" | "STRIPDURATION" => return None,

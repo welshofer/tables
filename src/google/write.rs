@@ -14,7 +14,7 @@ pub(super) struct Preview {
     index: usize,
 }
 
-fn local_regex(input: &str) -> bool {
+fn local_text_function(input: &str) -> Option<&'static str> {
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
         if matches!(c, '"' | '\'') {
@@ -31,17 +31,18 @@ fn local_regex(input: &str) -> bool {
                 name.push(c.to_ascii_uppercase());
             }
             while chars.next_if(|c| c.is_whitespace()).is_some() {}
-            if chars.peek() == Some(&'(')
-                && matches!(
-                    name.as_str(),
-                    "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE"
-                )
-            {
-                return true;
+            if chars.peek() == Some(&'(') {
+                match name.as_str() {
+                    "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE" => {
+                        return Some("Regular-expression");
+                    }
+                    "TEXTBETWEEN" => return Some("TEXTBETWEEN"),
+                    _ => {}
+                }
             }
         }
     }
-    false
+    None
 }
 
 pub(super) fn batch(
@@ -56,11 +57,13 @@ pub(super) fn batch(
             "Duration formulas can’t be sent to Google Sheets. Keep them in a local table.".into(),
         );
     }
-    if local
-        .values()
-        .any(|v| matches!(v, Input::Formula(f) if local_regex(f)))
-    {
-        return Err("Regular-expression formulas can’t be sent to Google Sheets. Keep them in a local table.".into());
+    if let Some(kind) = local.values().find_map(|v| match v {
+        Input::Formula(f) => local_text_function(f),
+        _ => None,
+    }) {
+        return Err(format!(
+            "{kind} formulas can’t be sent to Google Sheets. Keep them in a local table."
+        ));
     }
     if local.len() > 50_000 {
         return Err("Use at most 50,000 entries in a linked table.".into());
@@ -317,7 +320,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regex_functions_classic_sending_refuses_without_clearing_remote_cells() {
+    fn local_text_functions_classic_sending_refuses_without_clearing_remote_cells() {
         let at = Pos::new(0, 0);
         let link = Link {
             tab: Tab {
@@ -335,6 +338,12 @@ mod tests {
             live: live::Mode::Off,
             error: None,
         };
+        let local = BTreeMap::from([(
+            at,
+            Input::Formula(r#"=textbetween(Shifts!A2,"[","]")"#.into()),
+        )]);
+        assert!(batch(&link, &local).unwrap_err().contains("TEXTBETWEEN"));
+        assert_eq!(local_text_function(r#"="TEXTBETWEEN(""a"")""#), None);
         for formula in [
             r#"=REGEXMATCH("ID-42","ID-\d+")"#,
             r#"=REGEXEXTRACT(Shifts!A2,"ID-(\d+)")"#,

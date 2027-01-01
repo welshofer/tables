@@ -110,6 +110,7 @@ fn supported(e: &Expr, known: &[String]) -> bool {
                         | "DURATION"
                         | "FORMULATEXT"
                         | "SPARK"
+                        | "TEXTBETWEEN"
                         | "REGEXMATCH"
                         | "REGEXEXTRACT"
                         | "REGEXREPLACE"

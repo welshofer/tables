@@ -1121,6 +1121,22 @@ fn lambda_callbacks_name_values_preserve_grids_and_stop_bad_calls() {
 }
 
 #[test]
+fn textbetween_counts_closers_only_after_the_selected_opening() {
+    check(&[
+        (r#"=TEXTBETWEEN("a,B,c",",",",")"#, "B"),
+        (r#"=TEXTBETWEEN("[one][Two][3]","[","]",-2,-1)"#, "Two][3"),
+        (r#"=TEXTBETWEEN("]a[b]c]","[","]",,2)"#, "b]c"),
+        (r#"=TEXTBETWEEN("StraßeÄEND","STRASSE","end")"#, "Ä"),
+        (r#"=TEXTBETWEEN("[]","[","]")"#, ""),
+        (r#"=TEXTBETWEEN("]a[b","[","]")"#, "#N/A"),
+        (r#"=TEXTBETWEEN("[a]","[","]",1,-2)"#, "#N/A"),
+        (r#"=TEXTBETWEEN("[a]","[","]",0)"#, "#VALUE!"),
+        (r#"=TEXTBETWEEN("[a]","","]")"#, "#VALUE!"),
+        (r#"=TEXTBETWEEN("[a]","[")"#, "#VALUE!"),
+    ]);
+}
+
+#[test]
 fn text_arrays_split_select_unicode_and_keep_missing_fields() {
     check(&[
         (

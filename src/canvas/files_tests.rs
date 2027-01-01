@@ -83,6 +83,22 @@ fn excel_share_warns_about_hidden_data_on_other_tables_without_removing_it() {
     };
     let warn = "Excel Workbook (Includes Hidden Data)…";
     let plain = "Excel Workbook (Tables Only)…";
+    w.rt.update(|s, _| {
+        let values = ["Tea".into(), "Milk".into()].into();
+        s.project_mut()
+            .keep_rows(i, 0, Some(filters::Keep::Values(values)));
+    });
+    w.go(i, 0, 1);
+    share(&mut w, plain);
+    w.dismiss_popup();
+    w.keys("Coffee");
+    share(&mut w, warn);
+    w.dismiss_popup();
+    assert_eq!(w.reads(i, "A2"), "Tea");
+    assert!(w.rt.state.project().tables[i].row_visible(1));
+    assert_eq!(w.rt.state.input.text, "Coffee");
+    w.press(Key::Escape);
+    w.choose("filter-clear");
     w.go(0, 1, 1);
     share(&mut w, plain);
     w.rt.update(|s, _| {

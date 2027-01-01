@@ -37,6 +37,21 @@ pub(super) fn button(s: &Canvas, t: &Theme, compact: bool) -> El {
 }
 
 impl Canvas {
+    fn shares_hidden_data(&self) -> bool {
+        let p = self.project();
+        // An uncommitted edit can change a filter, even on another table.
+        let dynamic = p
+            .tables
+            .iter()
+            .any(|t| t.filter.is_some() || t.categorized());
+        super::xlsx::includes_hidden(p)
+            || dynamic
+                && self
+                    .export_draft()
+                    .as_ref()
+                    .is_some_and(super::xlsx::includes_hidden)
+    }
+
     pub(super) fn share_copy(&mut self, tx: &mut Tx) {
         if self.renaming.is_some() {
             self.refuse(
@@ -56,7 +71,7 @@ impl Canvas {
         let canvas = p.id;
         let table = p.tables[p.selected.first().copied().unwrap_or(p.active.0)].id;
         let focus = tx.focused().map(str::to_owned);
-        let hidden = super::xlsx::includes_hidden(p);
+        let hidden = self.shares_hidden_data();
         let excel = if hidden {
             "Excel Workbook (Includes Hidden Data)…"
         } else {
@@ -91,7 +106,7 @@ impl Canvas {
             };
             let p = s.project();
             if p.id != canvas
-                || id == "export-excel" && !hidden && super::xlsx::includes_hidden(p)
+                || id == "export-excel" && !hidden && s.shares_hidden_data()
                 || id == "export"
                     && (p.tables[p.selected.first().copied().unwrap_or(p.active.0)].id != table
                         || !s.available(id))

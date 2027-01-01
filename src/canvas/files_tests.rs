@@ -2075,6 +2075,183 @@ fn excel_open_cancel_bad_and_oversized_files_leave_the_workspace_alone() {
     assert_eq!(w.rt.state.projects.len(), 1);
 }
 
+fn generated_book(rows: &str) -> Vec<u8> {
+    let table = Table::new("Orders", Sheet::default());
+    let p = Project::new("Orders".into(), vec![table]);
+    let mut parts = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    parts.insert(
+        "xl/worksheets/sheet1.xml".into(),
+        format!("<worksheet><sheetData>{rows}</sheetData></worksheet>"),
+    );
+    xlsx::zip(parts.into_iter().collect()).unwrap()
+}
+
+#[test]
+fn excel_calculate_copy_requires_consent_and_keeps_live_formulas_after_reopening() {
+    let (file, folder) = (persistence_tests::Workspace::new(), Folder::new());
+    let mut w = file.open();
+    w.rt.set_viewport((740.0, 440.0), 2.0);
+    w.rt.set_full_keyboard_access(false);
+    w.rt.set_system_screen_reader(true);
+    w.rt.frame(FRAME);
+    let bytes = generated_book(
+        r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><v>12.5</v></c><c r="C1"><f>A1*B1</f></c></row>
+           <row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>5</v></c><c r="C2"><f>A2*B2</f><v/></c></row>
+           <row r="3"><c r="A3"><f>SUM(A1:A2)</f></c><c r="C3"><f>SUM($C$1:C2)</f><v/></c></row>
+           <row r="4"><c r="A4" t="inlineStr"><is><t>007</t></is></c><c r="C4"><f>(C3+2.5)/A3</f></c></row>"#,
+    );
+    assert!(xlsx_read::read(&bytes, "Orders").is_err());
+    let path = folder.0.join("Orders.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    let ask = |w: &mut Window| {
+        w.shortcut('o');
+        w.rt.resolve_file_dialog_files(Some(vec![path.clone()]))
+            .unwrap();
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("excel-calculate").is_some());
+        assert_eq!(w.rt.state.projects.len(), 1);
+        w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("excel-cancel")));
+    };
+    let original = w.rt.state.project().id;
+    w.rt.click("table-0-B2");
+    w.keys("9876");
+    let undo = w.rt.state.history.can_undo();
+    ask(&mut w);
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label()
+            .is_some_and(|s| s.contains("5 formulas without saved results"))
+    }));
+    w.press(Key::Escape);
+    assert_eq!(w.rt.state.input.text, "9876");
+    assert!(w.rt.state.editing.is_some());
+    w.rt.update(|_, tx| assert_eq!(tx.focused(), Some("cell-input")));
+    assert_eq!(w.rt.state.history.can_undo(), undo);
+    assert_eq!(w.rt.state.project().id, original);
+    w.press(Key::Escape);
+    ask(&mut w);
+    w.press(Key::Enter);
+    assert!(w.rt.find("excel-calculate").is_none());
+    assert_eq!(w.rt.state.projects.len(), 1);
+    ask(&mut w);
+    w.press(Key::Tab);
+    w.press(Key::Enter);
+    assert_eq!(w.rt.state.project().name, "Orders (Calculated)");
+    assert!(said(&w).contains("calculated 5 formulas locally"));
+    let detail = &w.rt.state.notices.recent[0];
+    assert!(detail.contains("'Orders': A3, C1, C2, C3, C4") && !detail.contains("SUM("));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, Pos::new(2, 2)), Value::num(57.5));
+    assert_eq!(p.results.value(0, Pos::new(2, 3)), Value::num(60.0 / 7.0));
+    assert_eq!(p.results.value(0, Pos::new(0, 2)), Value::num(7.0));
+    assert_eq!(p.results.value(0, Pos::new(0, 3)), Value::text("007"));
+    assert_eq!(p.results.value(0, Pos::new(1, 2)), Value::Empty);
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 1);
+    w.rt.update(|s, tx| s.undo(true, tx));
+    w.rt.frame(FRAME);
+    w.rt.click("table-0-A1");
+    w.keys("5\n");
+    w.rt.frame(1.0);
+    w.wait_save();
+    drop(w);
+    let w = file.open();
+    let p = w.rt.state.project();
+    assert_eq!(p.results.value(0, Pos::new(2, 2)), Value::num(82.5));
+    assert_eq!(w.reads(0, "C3"), "=SUM($C$1:C2)");
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn excel_calculate_copy_does_not_coerce_text_booleans_dates_or_array_formulas() {
+    for cell in [
+        r#"<c r="A1" t="inlineStr"><is><t>007</t></is></c>"#,
+        r#"<c r="A1" t="b"><v>1</v></c>"#,
+        r#"<c r="A1" t="d"><v>2026-01-05</v></c>"#,
+        r#"<c r="A1" t="e"><v>#N/A</v></c>"#,
+        r#"<c r="A1"><f t="array" ref="A1">2+2</f><v>4</v></c>"#,
+        r#"<c r="A1"><f t="shared" si="0">2+2</f></c>"#,
+        r#"<c r="A1"><f>2+2</f><f>3+2</f></c>"#,
+    ] {
+        let bytes = generated_book(&format!(
+            r#"<row r="1">{cell}<c r="B1"><f>SUM(A1,2)</f></c></row>"#
+        ));
+        assert!(xlsx_read::prepare(&bytes).is_err(), "{cell}");
+    }
+}
+
+#[test]
+fn excel_calculate_copy_rejects_ambiguous_chains_and_never_opens_partial_results() {
+    let (folder, mut w) = (Folder::new(), Window::open());
+    let path = folder.0.join("Missing.xlsx");
+    let original = w.rt.state.project().id;
+    let before = w.rt.state.history.can_undo();
+    for (input, formula) in [
+        ("", "SUM(A1:A2)"),
+        ("<v/>", "A1+1"),
+        ("<f>MYSTERY(1)</f><v>7</v>", "A1+1"),
+        ("<f>B1+1</f>", "A1*2"),
+        ("<v>4</v>", "SUM(B1:B2)"),
+        ("<v>4</v>", "SUM(A:A)"),
+        ("<v>4</v>", "SUM(A1:A2*2)"),
+        ("<v>4</v>", "Other!A1"),
+        ("<v>4</v>", "'[Other.xlsx]Sheet'!A1"),
+        ("<v>4</v>", "SUM(PriceList)"),
+        ("<v>4</v>", "_xlfn.SUM(A1)"),
+        ("<v>4</v>", "SUM(A1,)"),
+        ("<v>4</v>", "IFERROR(MYSTERY(A1),0)"),
+    ] {
+        let bytes = generated_book(&format!(
+            r#"<row r="1"><c r="A1">{input}</c><c r="B1"><f>{formula}</f></c></row>
+               <row r="2"><c r="A2"><v>2</v></c><c r="B2"><f>A2+2</f></c></row>"#
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("excel-calculate").is_none(), "{formula}");
+        assert!(said(&w).contains("Excel first"), "{formula}");
+        assert_eq!(w.rt.state.projects.len(), 1);
+        assert_eq!(w.rt.state.project().id, original);
+        assert_eq!(w.rt.state.history.can_undo(), before);
+    }
+}
+
+#[test]
+fn excel_calculate_copy_checks_results_and_uses_only_the_approved_snapshot() {
+    let (folder, mut w) = (Folder::new(), Window::open());
+    let path = folder.0.join("Generated.xlsx");
+    let formula = |from: &str, calc: &str| {
+        generated_book(&format!(
+            r#"<row r="1"><c r="A1">{from}</c><c r="B1"><f>{calc}</f></c>
+               <c r="C1"><f>MYSTERY()</f><v>18</v></c></row>"#
+        ))
+    };
+    for (input, calc) in [("<v>0</v>", "2/A1"), ("<f>2+2</f><v>8</v>", "A1+1")] {
+        std::fs::write(&path, formula(input, calc)).unwrap();
+        w.rt.update(|s, tx| s.receive_files(std::slice::from_ref(&path), None, tx));
+        w.rt.frame(FRAME);
+        w.rt.click("excel-calculate");
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.projects.len(), 1);
+        assert!(said(&w).starts_with("Couldn’t calculate a copy."));
+    }
+    std::fs::write(&path, formula("<f>2+2</f><v>4</v>", "SUM(A1, -1)")).unwrap();
+    let (x, y) = w.at("canvas");
+    w.rt.drop_files(vec![path.clone()], Some((x, y)));
+    w.rt.frame(FRAME);
+    std::fs::write(&path, b"Changed on disk").unwrap();
+    w.rt.click("excel-calculate");
+    w.rt.frame(FRAME);
+    assert_eq!(
+        w.rt.state.project().results.value(0, Pos::new(1, 0)),
+        Value::num(3.0)
+    );
+    assert_eq!(w.reads(0, "C1"), "18");
+    assert!(said(&w).contains("1 formula uses its saved value."));
+    assert!(said(&w).contains("calculated 1 formula locally"));
+    assert_eq!(std::fs::read(path).unwrap(), b"Changed on disk");
+}
+
 #[test]
 fn chosen_files_become_tables_in_one_step_and_a_bad_one_is_named() {
     let (mut w, folder) = (Window::open(), Folder::new());

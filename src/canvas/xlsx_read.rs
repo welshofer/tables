@@ -1,5 +1,7 @@
 //! Assemble checked workbook parts without changing the workspace.
 
+mod local;
+
 use super::xlsx_parts::{
     BAD, Read, input, integer, part, position, relationships, required, rich, text, value, yes,
 };
@@ -8,8 +10,9 @@ use crate::engine::{Cell, Format, Pos, Rect, Sheet, Style, Value, functions, par
 use std::collections::{BTreeMap, BTreeSet};
 
 const LARGE: &str = "A table holds up to 100 columns and 2,000 rows.";
-const REFRESH: &str =
-    "Some formulas have no saved value. Open and save the workbook in Excel first.";
+const REFRESH: &str = "Some formulas have no saved value and can’t be checked here. Recalculate and save the workbook in Excel first.";
+// Keep the complete list of affected addresses small enough to review.
+const MAX_MISSING: usize = 2_000;
 
 /// Excel's mark for a name that `LET` gives.
 const NAMED: &str = "_XLPM.";
@@ -164,6 +167,7 @@ type Filled = BTreeMap<Pos, (Rect, Vec<(Pos, Value)>)>;
 struct Worksheet {
     table: Table,
     caches: BTreeMap<Pos, Option<Value>>,
+    checked: BTreeSet<Pos>,
     filled: Filled,
     /// How many columns its merged titles go over.
     wide: u32,
@@ -310,7 +314,7 @@ fn table(
         f.and_then(|f| f.attr("ref"))
             .is_some_and(|area| area.contains(':'))
     });
-    for (at, e) in cells {
+    for &(at, e) in &cells {
         if !seen.insert(at) {
             return Err(BAD);
         }
@@ -318,10 +322,11 @@ fn table(
         if e.attr("t") == Some("d") {
             style.format = crate::engine::Format::Date;
         }
-        let cached = value(e, strings, style, later)?;
+        let mut cached = value(e, strings, style, later)?;
         let f = e.first("f");
-        if f.is_some() && cached.as_ref().is_none_or(|v| *v == Value::Empty) {
-            return Err(REFRESH);
+        if f.is_some() && cached == Some(Value::Empty) {
+            // A numeric <v/> is missing, but a cached empty string is a result.
+            cached = None;
         }
         if at.col >= layout::MAX_TABLE_COLS || at.row >= layout::MAX_TABLE_ROWS {
             if f.is_some() || cached.as_ref().is_some_and(|v| *v != Value::Empty) {
@@ -443,9 +448,11 @@ fn table(
     if let Some(checks) = checks {
         read_menus(checks, &mut t, styles[0], &calculated, report);
     }
+    let checked = local::check(&t, &cells, &caches)?;
     Ok(Worksheet {
         table: t,
         caches,
+        checked,
         filled,
         wide,
     })
@@ -489,7 +496,25 @@ fn trim_borders(t: &mut Table, filled: &Filled, report: &mut Report) {
     }
 }
 
+/// A snapshot awaiting a decision. No formulas run and no path is reopened
+/// between checking the input and asking whether to calculate a copy.
+pub(super) struct Workbook {
+    tables: Vec<Table>,
+    titles: Vec<(String, String)>,
+    caches: Vec<BTreeMap<Pos, Option<Value>>>,
+    checked: Vec<BTreeSet<Pos>>,
+    fills: Vec<Filled>,
+    report: Report,
+    pub(super) missing: usize,
+    pub(super) addresses: String,
+}
+
+#[cfg(test)]
 pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
+    open(prepare(bytes)?, name, false)
+}
+
+pub(super) fn prepare(bytes: &[u8]) -> Read<Workbook> {
     let parts = zipped::read(bytes)?;
     let roots = relationships(&parts, "")?;
     let path = roots
@@ -562,6 +587,7 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
         .is_some_and(|e| yes(e.attr("date1904")));
     let (mut tables, mut caches) = (vec![], vec![]);
     let (mut fills, mut wides) = (vec![], vec![]);
+    let (mut checked, mut missing, mut addresses) = (vec![], 0, vec![]);
     let mut targets = BTreeSet::new();
     for (i, s) in sheets.iter().enumerate() {
         let id = s
@@ -579,6 +605,24 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
         }
         let root = part(&parts, path, "worksheet")?;
         let mut sheet = table(&root, i, &titles, &styles, &strings, later, &mut report)?;
+        if !sheet.checked.is_empty() {
+            let mut cells = vec![];
+            for (&at, _) in sheet.caches.iter().filter(|(_, v)| v.is_none()) {
+                missing += 1;
+                if missing > MAX_MISSING {
+                    return Err(
+                        "More than 2,000 formulas have no saved result. Recalculate and save the workbook in Excel first.",
+                    );
+                }
+                cells.push(at.to_string());
+            }
+            let title = titles[i]
+                .0
+                .replace(char::is_control, " ")
+                .replace('\'', "''");
+            addresses.push(format!("'{title}': {}", cells.join(", ")));
+        }
+        checked.push(sheet.checked);
         sheet.table.tint = Table::tint_for(tables.len());
         tables.push(sheet.table);
         caches.push(sheet.caches);
@@ -644,10 +688,44 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
         t.join_opened();
         trim_borders(t, filled, &mut report);
     }
+    Ok(Workbook {
+        tables,
+        titles,
+        caches,
+        checked,
+        fills,
+        report,
+        missing,
+        addresses: addresses.join("\n"),
+    })
+}
+
+pub(super) fn open(book: Workbook, name: &str, calculate: bool) -> Read<(Project, Report)> {
+    if book.missing > 0 && !calculate {
+        return Err(REFRESH);
+    }
+    let Workbook {
+        tables,
+        titles,
+        mut caches,
+        checked,
+        mut fills,
+        mut report,
+        ..
+    } = book;
     let mut p = Project::new(name.into(), tables);
     for round in 0..8 {
         let mut all = vec![];
         for (i, cached) in caches.iter().enumerate() {
+            for &at in &checked[i] {
+                if !matches!(p.results.value(i, at), Value::Num(n) if n.is_finite())
+                    || !p.results.area(i, at).is_single()
+                {
+                    return Err(
+                        "A formula or its input didn’t produce a single number. Recalculate and save the workbook in Excel first.",
+                    );
+                }
+            }
             for (&at, value) in cached {
                 let safe = names::references(p.tables[i].sheet.input(at))
                     .iter()
@@ -665,11 +743,16 @@ pub(super) fn read(bytes: &[u8], name: &str) -> Read<(Project, Report)> {
                 // It has to fill the same cells with the same values, too.
                 let single = (Rect::cell(at), vec![]);
                 let (area, saved) = fills[i].get(&at).unwrap_or(&single);
-                let same = value.as_ref().is_some_and(|v| same(at, v))
-                    && p.results.area(i, at) == *area
+                let same = match value {
+                    Some(v) => same(at, v),
+                    None => calculate && checked[i].contains(&at),
+                } && p.results.area(i, at) == *area
                     && (saved.len() + 1 == area.iter().count())
                     && saved.iter().all(|(at, v)| same(*at, v));
                 if !safe || !same {
+                    if checked[i].contains(&at) {
+                        return Err(REFRESH);
+                    }
                     let why = if safe {
                         "different result"
                     } else {

@@ -2,7 +2,7 @@
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::{document, write_chosen};
-use super::{Canvas, Project, Table, rows};
+use super::{Canvas, Project, Table, rows, xlsx_read};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
 use std::io::Read;
@@ -100,6 +100,9 @@ impl Canvas {
     }
 
     pub(super) fn receive_files(&mut self, paths: &[PathBuf], at: Option<[f32; 2]>, tx: &mut Tx) {
+        if self.notices.awaiting_calculation() {
+            return self.say("Finish opening the current workbook first.".into(), tx);
+        }
         self.notice = None;
         if self.history.grouped() {
             return self.open_later(paths, at, tx);
@@ -159,63 +162,85 @@ impl Canvas {
             } else {
                 stem.trim()
             };
-            let name = (1..)
-                .map(|n| {
-                    if n == 1 {
-                        base.into()
-                    } else {
-                        format!("{base} ({n})")
-                    }
-                })
-                .find(|n| !self.projects.iter().any(|p| super::names::same(&p.name, n)))
-                .unwrap();
             let decoded = Self::workbook_bytes(&path, canvas).and_then(|b| {
                 if canvas {
-                    let read = document::read_with(&b, &self.images);
-                    read.map(|(mut p, missing)| {
-                        p.name = name.clone();
-                        let limits = match missing {
-                            0 => String::new(),
-                            1 => " One of its images is missing.".into(),
-                            n => format!(" {n} of its images are missing."),
-                        };
-                        (p, limits, String::new())
-                    })
-                } else {
-                    super::xlsx_read::read(&b, &name).map(|(p, report)| {
-                        let limits = match report.saved {
-                            0 => String::new(),
-                            1 => " 1 formula uses its saved value.".into(),
-                            n => format!(" {n} formulas use their saved values."),
-                        };
-                        (p, limits, report.details())
-                    })
+                    let (mut p, missing) = document::read_with(&b, &self.images)?;
+                    p.name = self.workbook_name(base);
+                    let limits = match missing {
+                        0 => String::new(),
+                        1 => " One of its images is missing.".into(),
+                        n => format!(" {n} of its images are missing."),
+                    };
+                    self.insert_workbook(p, limits, String::new(), tx);
+                    return Ok(());
                 }
+                let book = xlsx_read::prepare(&b)?;
+                if book.missing > 0 {
+                    self.offer_calculation(base, book, tx);
+                    return Ok(());
+                }
+                self.open_excel(base, book, false, tx)
             });
-            match decoded {
-                Ok((p, limits, details)) => {
-                    if !self.finish_command(tx) {
-                        return;
-                    }
-                    if !canvas {
-                        p.arrange(self.viewport);
-                    }
-                    self.projects.push(p);
-                    self.search.clear();
-                    self.switch_project(self.projects.len() - 1, tx);
-                    self.sidebar = true;
-                    tx.scroll_key_to(format!("project-{}", self.current), 0.0);
-                    self.say_file(format!("Opened {name}.{limits}"), details, tx);
-                }
-                Err(why) => self.say(
+            if let Err(why) = decoded {
+                self.say(
                     format!(
                         "Couldn’t open {}. {why}",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     ),
                     tx,
-                ),
+                );
             }
         }
+    }
+
+    fn workbook_name(&self, base: &str) -> String {
+        std::iter::once(base.to_owned())
+            .chain((2..).map(|n| format!("{base} ({n})")))
+            .find(|n| !self.projects.iter().any(|p| super::names::same(&p.name, n)))
+            .unwrap()
+    }
+
+    pub(super) fn open_excel(
+        &mut self,
+        base: &str,
+        mut book: xlsx_read::Workbook,
+        calculate: bool,
+        tx: &mut Tx,
+    ) -> Result<(), &'static str> {
+        let name = self.workbook_name(base);
+        let missing = book.missing;
+        let addresses = std::mem::take(&mut book.addresses);
+        let (p, report) = xlsx_read::open(book, &name, calculate)?;
+        let mut limits = match report.saved {
+            0 => String::new(),
+            1 => " 1 formula uses its saved value.".into(),
+            n => format!(" {n} formulas use their saved values."),
+        };
+        let mut details = report.details();
+        if missing > 0 {
+            let formulas = super::count(missing, "formula");
+            limits = format!(" Tables calculated {formulas} locally.{limits}");
+            if !details.is_empty() {
+                details.push('\n');
+            }
+            details += &format!("Calculated locally (original workbook cells):\n{addresses}");
+        }
+        p.arrange(self.viewport);
+        self.insert_workbook(p, limits, details, tx);
+        Ok(())
+    }
+
+    fn insert_workbook(&mut self, p: Project, limits: String, details: String, tx: &mut Tx) {
+        if !self.finish_command(tx) {
+            return;
+        }
+        let message = format!("Opened {}.{limits}", p.name);
+        self.projects.push(p);
+        self.search.clear();
+        self.switch_project(self.projects.len() - 1, tx);
+        self.sidebar = true;
+        tx.scroll_key_to(format!("project-{}", self.current), 0.0);
+        self.say_file(message, details, tx);
     }
 
     /// Undoing what a script did would take along what was opened meanwhile.

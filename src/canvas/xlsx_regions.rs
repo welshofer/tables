@@ -82,13 +82,13 @@ struct Region {
     range: Rect,
     name: String,
 }
-pub(super) fn split(p: Project) -> Project {
+pub(super) fn split(p: Project) -> Result<Project, &'static str> {
     if p.tables
         .iter()
         .flat_map(|t| t.sheet.cells().values())
         .any(|c| c.is_formula() && contextual(&c.input))
     {
-        return p;
+        return Ok(p);
     }
     let mut areas: Vec<_> = (0..p.tables.len()).map(|i| regions(&p, i)).collect();
     for (i, regions) in areas.iter_mut().enumerate() {
@@ -101,6 +101,7 @@ pub(super) fn split(p: Project) -> Project {
         }
     }
     for (i, t) in p.tables.iter().enumerate() {
+        super::opening::check()?;
         for c in t.sheet.cells().values().filter(|c| c.is_formula()) {
             for r in names::references(&c.input) {
                 if let Some((j, r)) = r.target(&p.tables, i) {
@@ -120,7 +121,7 @@ pub(super) fn split(p: Project) -> Project {
             .zip(&p.tables)
             .all(|(a, t)| a.len() == 1 && a[0] == full(t))
     {
-        return p;
+        return Ok(p);
     }
     let mut taken: Vec<_> = p.tables.iter().map(|t| t.name.clone()).collect();
     let mut all = vec![];
@@ -148,6 +149,7 @@ pub(super) fn split(p: Project) -> Project {
         .collect();
     let mut tables = vec![];
     for a in &all {
+        super::opening::check()?;
         let source = &p.tables[a.source];
         let mut t = Table::new(&a.name, Sheet::default());
         t.sheet.header = false;
@@ -222,16 +224,17 @@ pub(super) fn split(p: Project) -> Project {
         t.keep_some();
         tables.push(t);
     }
+    super::opening::check()?;
     let q = Project::with_id(p.id, p.name.clone(), tables);
     for (i, a) in all.iter().enumerate() {
         for &at in q.tables[i].sheet.cells().keys() {
             let old = Pos::new(at.col + a.range.min.col, at.row + a.range.min.row);
             if p.results.value(a.source, old) != q.results.value(i, at) {
-                return p;
+                return Ok(p);
             }
         }
     }
-    q
+    Ok(q)
 }
 
 #[cfg(test)]

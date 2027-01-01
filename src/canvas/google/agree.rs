@@ -32,9 +32,9 @@ impl Cells {
 fn formulas(tables: &[Table]) -> BTreeMap<At, Vec<Area>> {
     let cells = tables.iter().enumerate().flat_map(|(i, t)| {
         let formulas = t.sheet.cells().iter().filter(|(_, cell)| cell.is_formula());
-        formulas.map(move |(&at, cell)| ((i, at), &cell.input))
+        formulas.map(move |(&at, cell)| ((i, at), cell.input.as_ref()))
     });
-    let areas = |((i, at), input): (At, &std::rc::Rc<str>)| {
+    let areas = |((i, at), input): (At, &str)| {
         let areas = names::references(input).into_iter();
         ((i, at), areas.filter_map(|r| r.target(tables, i)).collect())
     };

@@ -16,11 +16,10 @@ use super::pivot::{Every, How, Key, Source, Tally};
 use super::{Project, Table, view::CELL_H};
 use crate::engine::{Format, Pos, Style, Value, value};
 use serde::{Deserialize, Serialize};
-use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 pub(super) const MOST: usize = 3;
 pub(super) const BLANK: &str = "(Blank)";
@@ -96,7 +95,7 @@ impl Show {
 }
 
 /// The values of a group and of those around it, from the outermost level on.
-type Path = Rc<[String]>;
+type Path = Arc<[String]>;
 
 /// The groups of a table as its rows stand, found again after every change.
 #[derive(Clone, Debug, Default)]
@@ -112,7 +111,7 @@ pub(super) struct Sections {
     /// The selected row has a new value, and the group of that is collapsed.
     entered: bool,
     /// Whether both have been seen to.
-    tried: Cell<bool>,
+    tried: OnceLock<()>,
     /// The group of each row when all were last in place, for as long as they aren't. A new row
     /// had none.
     homes: Option<BTreeMap<u32, Path>>,
@@ -123,12 +122,12 @@ pub(super) struct Sections {
 impl Sections {
     /// Whether rows are about to move to their groups, or one is about to be shown there.
     fn waiting(&self) -> bool {
-        (self.scattered || self.entered) && !self.tried.get()
+        (self.scattered || self.entered) && self.tried.get().is_none()
     }
 
     /// Whether the selected row is about to be shown in a group that is collapsed.
     pub(super) fn opens(&self) -> bool {
-        self.entered && !self.tried.get()
+        self.entered && self.tried.get().is_none()
     }
 
     fn folds(&self, row: u32) -> bool {
@@ -349,7 +348,7 @@ impl Table {
             rows.filter_map(|(row, path)| Some((to(row)?, path)))
                 .collect()
         };
-        let sections = Rc::make_mut(&mut self.sections);
+        let sections = Arc::make_mut(&mut self.sections);
         sections.homes = Some(carried(sections.homes()));
         sections.held = carried(std::mem::take(&mut sections.held));
     }
@@ -447,7 +446,7 @@ impl Project {
             if !sections.scattered {
                 (sections.homes, sections.held) = Default::default();
             }
-            self.tables[i].sections = Rc::new(sections);
+            self.tables[i].sections = Arc::new(sections);
         }
     }
 

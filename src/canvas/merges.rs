@@ -11,7 +11,7 @@ use crate::engine::{
 use rune::{El, Tx, el};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Why something that changes only a part of a merged cell doesn't happen.
 pub(super) const PART: &str =
@@ -49,7 +49,7 @@ fn walk() {
 /// Areas that don't overlap. Each of their columns has an entry for its top, so the last one at or
 /// above a cell is the only one that can have the cell in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Merges(Rc<BTreeMap<Pos, Rect>>);
+pub(super) struct Merges(Arc<BTreeMap<Pos, Rect>>);
 
 pub(super) fn inside(all: Rect, part: Rect) -> bool {
     all.contains(part.min) && all.contains(part.max)
@@ -120,7 +120,7 @@ impl Merges {
     }
 
     pub(super) fn add(&mut self, area: Rect) {
-        let tops = Rc::make_mut(&mut self.0);
+        let tops = Arc::make_mut(&mut self.0);
         for col in area.min.col..=area.max.col {
             tops.insert(Pos::new(col, area.min.row), area);
         }
@@ -128,7 +128,7 @@ impl Merges {
 
     pub(super) fn retain(&mut self, keep: impl Fn(Rect) -> bool) {
         if !self.iter().all(&keep) {
-            Rc::make_mut(&mut self.0).retain(|_, area| keep(*area));
+            Arc::make_mut(&mut self.0).retain(|_, area| keep(*area));
         }
     }
 

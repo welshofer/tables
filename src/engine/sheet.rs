@@ -5,7 +5,7 @@
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -178,9 +178,9 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cell {
-    pub input: Rc<str>,
+    pub input: Arc<str>,
     pub style: Style,
-    pub note: Option<Rc<str>>,
+    pub note: Option<Arc<str>>,
 }
 
 impl Default for Cell {
@@ -214,8 +214,8 @@ const START_ROWS: u32 = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
-    cells: Rc<Cells>,
-    widths: Rc<BTreeMap<u32, f32>>,
+    cells: Arc<Cells>,
+    widths: Arc<BTreeMap<u32, f32>>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     pub bands: Option<Tint>,
@@ -227,8 +227,8 @@ pub struct Sheet {
 impl Default for Sheet {
     fn default() -> Self {
         Self {
-            cells: Rc::default(),
-            widths: Rc::default(),
+            cells: Arc::default(),
+            widths: Arc::default(),
             header: false,
             bands: None,
             cols: START_COLS,
@@ -266,14 +266,14 @@ impl Sheet {
     /// Whether two sheets hold the same thing. An untouched copy answers without a comparison.
     /// Their size is left out: it only makes room for typing.
     pub fn same(&self, other: &Self) -> bool {
-        (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
-            && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
+        (Arc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
+            && (Arc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
             && self.header == other.header
             && self.bands == other.bands
     }
 
     pub(crate) fn changed_cells(&self, other: &Self) -> Vec<Pos> {
-        if Rc::ptr_eq(&self.cells, &other.cells) {
+        if Arc::ptr_eq(&self.cells, &other.cells) {
             return vec![];
         }
         self.cells.changed(&other.cells)
@@ -288,12 +288,12 @@ impl Sheet {
     }
 
     pub fn set_width(&mut self, col: u32, width: f32) {
-        Rc::make_mut(&mut self.widths).insert(col, column_width(width));
+        Arc::make_mut(&mut self.widths).insert(col, column_width(width));
     }
 
     /// As if nobody had given the column a width.
     pub fn reset_width(&mut self, col: u32) {
-        Rc::make_mut(&mut self.widths).remove(&col);
+        Arc::make_mut(&mut self.widths).remove(&col);
     }
 
     /// One past the last column and row that hold anything.
@@ -323,7 +323,7 @@ impl Sheet {
         if p.col >= MAX_COLS || p.row >= MAX_ROWS {
             return;
         }
-        let cells = Rc::make_mut(&mut self.cells);
+        let cells = Arc::make_mut(&mut self.cells);
         if cell.is_blank() {
             if cells.remove(&p).is_some() && self.used_rows == p.row + 1 {
                 self.refresh_used_rows();
@@ -489,7 +489,7 @@ impl Sheet {
 
     /// Makes several edits, one after the other, but goes through the formulas only once.
     pub fn splice_all(&mut self, edits: &[Splice]) {
-        let old = std::mem::take(Rc::make_mut(&mut self.cells));
+        let old = std::mem::take(Arc::make_mut(&mut self.cells));
         let cells = old
             .into_iter()
             .filter_map(|(p, mut c)| {
@@ -500,11 +500,11 @@ impl Sheet {
                 (p.col < MAX_COLS && p.row < MAX_ROWS).then_some((p, c))
             })
             .collect();
-        self.cells = Rc::new(cells);
+        self.cells = Arc::new(cells);
         self.refresh_used_rows();
         for edit in edits {
             if edit.cols {
-                self.widths = Rc::new(
+                self.widths = Arc::new(
                     self.widths
                         .iter()
                         .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
@@ -530,10 +530,10 @@ impl Sheet {
             *axis = to(*axis);
             (p, cell.clone())
         });
-        self.cells = Rc::new(cells.collect());
+        self.cells = Arc::new(cells.collect());
         if cols {
             let widths = self.widths.iter().map(|(&col, &width)| (to(col), width));
-            self.widths = Rc::new(widths.collect());
+            self.widths = Arc::new(widths.collect());
         }
         self.refresh_used_rows();
         self.grow();
@@ -769,7 +769,7 @@ pub(crate) fn fits(held: Format, typed: Format) -> bool {
 #[derive(Default)]
 pub struct Calc {
     values: Values,
-    links: BTreeMap<Pos, Rc<str>>,
+    links: BTreeMap<Pos, Arc<str>>,
     last_summary: StdCell<Option<(Rect, Summary)>>,
     parsed: Parsed,
     seed: StdCell<u64>,
@@ -779,7 +779,7 @@ pub struct Calc {
     pub(crate) bands: Vec<u32>,
     pub(crate) pivots: Vec<super::pivot::Pivot>,
     pub(crate) references: super::indirection::References,
-    formulas: BTreeMap<Pos, Rc<Formula>>,
+    formulas: BTreeMap<Pos, Arc<Formula>>,
     dependencies: incremental::Dependencies,
     fills: spill::Fills,
     /// Whether some formula could fill other cells. Then what a formula reads is found out while
@@ -802,7 +802,7 @@ pub(crate) struct Formula {
 }
 
 /// Formulas by what is typed.
-pub(crate) type Parsed = HashMap<Rc<str>, Rc<Formula>>;
+pub(crate) type Parsed = HashMap<Arc<str>, Arc<Formula>>;
 
 /// Makes numbers that follow each other have nothing in common.
 fn scattered(n: u64) -> u64 {
@@ -949,7 +949,7 @@ impl Calc {
     }
 
     fn work(&mut self, sheet: &Sheet, now: f64) {
-        let mut formulas: BTreeMap<Pos, Rc<Formula>> = BTreeMap::new();
+        let mut formulas: BTreeMap<Pos, Arc<Formula>> = BTreeMap::new();
         let mut parsed = HashMap::with_capacity(self.parsed.len());
         self.values.clear();
         self.links.clear();
@@ -962,7 +962,7 @@ impl Calc {
             if cell.is_formula() {
                 let f = parsed.entry(cell.input.clone()).or_insert_with(|| {
                     self.parsed.get(&cell.input).cloned().unwrap_or_else(|| {
-                        Rc::new(Formula::new(&cell.input, &self.references.bands))
+                        Arc::new(Formula::new(&cell.input, &self.references.bands))
                     })
                 });
                 formulas.insert(*p, f.clone());
@@ -996,7 +996,7 @@ impl Calc {
         Some(Computed { value, format })
     }
 
-    fn evaluate(&mut self, sheet: &Sheet, now: f64, formulas: &BTreeMap<Pos, Rc<Formula>>) {
+    fn evaluate(&mut self, sheet: &Sheet, now: f64, formulas: &BTreeMap<Pos, Arc<Formula>>) {
         #[cfg(test)]
         {
             self.evaluated = 0;
@@ -1032,8 +1032,8 @@ impl Calc {
         &mut self,
         sheet: &Sheet,
         now: f64,
-        formulas: &BTreeMap<Pos, Rc<Formula>>,
-    ) -> BTreeMap<Pos, Rc<Formula>> {
+        formulas: &BTreeMap<Pos, Arc<Formula>>,
+    ) -> BTreeMap<Pos, Arc<Formula>> {
         let mut waiting = BTreeMap::new();
         for (members, circular) in cycles::components(
             formulas,
@@ -1092,8 +1092,8 @@ impl Calc {
     fn defer(
         &mut self,
         members: &[Pos],
-        formulas: &BTreeMap<Pos, Rc<Formula>>,
-        waiting: &mut BTreeMap<Pos, Rc<Formula>>,
+        formulas: &BTreeMap<Pos, Arc<Formula>>,
+        waiting: &mut BTreeMap<Pos, Arc<Formula>>,
     ) {
         for &p in members {
             self.forget(p);
@@ -1108,7 +1108,7 @@ impl Calc {
         sheet: &Sheet,
         now: f64,
         trace: Option<&Trace>,
-    ) -> (Computed, Option<Rc<str>>, Option<Grid>) {
+    ) -> (Computed, Option<Arc<str>>, Option<Grid>) {
         let link = RefCell::new(None);
         let env = Env {
             values: &self.values,
@@ -1163,7 +1163,7 @@ impl Calc {
         &mut self,
         p: Pos,
         mut computed: Computed,
-        link: Option<Rc<str>>,
+        link: Option<Arc<str>>,
         grid: Option<Grid>,
         sheet: &Sheet,
     ) {
@@ -1254,7 +1254,7 @@ impl Calc {
 
 /// The formulas inside a rect.
 fn reads_in(
-    formulas: &BTreeMap<Pos, Rc<Formula>>,
+    formulas: &BTreeMap<Pos, Arc<Formula>>,
     r: Rect,
     used: (u32, u32),
 ) -> impl Iterator<Item = Pos> {
@@ -1342,7 +1342,7 @@ fn sp4_undo_snapshots_share_unchanged_cell_blocks() {
     let mut retained = HashMap::new();
     for step in steps.iter().chain(std::iter::once(&sheet)) {
         for cells in step.cells.blocks.values() {
-            retained.entry(Rc::as_ptr(cells)).or_insert(cells.len());
+            retained.entry(Arc::as_ptr(cells)).or_insert(cells.len());
         }
     }
     assert!(retained.values().sum::<usize>() <= 100_000 + 100 * 256);

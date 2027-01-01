@@ -7,13 +7,13 @@ use crate::engine::sheet::DEFAULT_COL_WIDTH;
 use crate::engine::value::ErrorKind;
 use crate::engine::{Cell, Pos, Style};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Empty rows, one below the other, that something is about to be entered into.
 pub(super) struct Fresh {
     rows: Range<u32>,
     /// Where each formula comes from, and what it is there.
-    formulas: Vec<(Pos, Rc<str>)>,
+    formulas: Vec<(Pos, Arc<str>)>,
 }
 
 impl Table {
@@ -152,7 +152,7 @@ impl Table {
     }
 
     /// The formulas that these rows have in common.
-    pub(super) fn shared(&self, rows: &[u32]) -> Vec<(Pos, Rc<str>)> {
+    pub(super) fn shared(&self, rows: &[u32]) -> Vec<(Pos, Arc<str>)> {
         let Some(&nearest) = rows.first() else {
             return vec![];
         };

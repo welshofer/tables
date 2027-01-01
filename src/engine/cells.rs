@@ -4,7 +4,7 @@ use super::{Cell, Pos};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::{Bound, Index, RangeBounds},
-    rc::Rc,
+    sync::Arc,
 };
 
 fn block(p: Pos) -> (u32, u32) {
@@ -13,7 +13,7 @@ fn block(p: Pos) -> (u32, u32) {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cells {
-    pub(super) blocks: BTreeMap<(u32, u32), Rc<BTreeMap<Pos, Cell>>>,
+    pub(super) blocks: BTreeMap<(u32, u32), Arc<BTreeMap<Pos, Cell>>>,
     len: usize,
 }
 
@@ -63,7 +63,7 @@ impl Cells {
 
     pub(super) fn insert(&mut self, at: Pos, cell: Cell) -> Option<Cell> {
         let cells = self.blocks.entry(block(at)).or_default();
-        let previous = Rc::make_mut(cells).insert(at, cell);
+        let previous = Arc::make_mut(cells).insert(at, cell);
         self.len += usize::from(previous.is_none());
         previous
     }
@@ -71,7 +71,7 @@ impl Cells {
     pub(super) fn remove(&mut self, at: &Pos) -> Option<Cell> {
         let key = block(*at);
         let cells = self.blocks.get_mut(&key)?;
-        let previous = Rc::make_mut(cells).remove(at);
+        let previous = Arc::make_mut(cells).remove(at);
         self.len -= usize::from(previous.is_some());
         if cells.is_empty() {
             self.blocks.remove(&key);
@@ -90,10 +90,10 @@ impl Cells {
         let mut changed = Vec::new();
         for key in blocks {
             let (a, b) = (self.blocks.get(&key), other.blocks.get(&key));
-            if a.zip(b).is_some_and(|(a, b)| Rc::ptr_eq(a, b)) {
+            if a.zip(b).is_some_and(|(a, b)| Arc::ptr_eq(a, b)) {
                 continue;
             }
-            let (a, b) = (a.map_or(&empty, Rc::as_ref), b.map_or(&empty, Rc::as_ref));
+            let (a, b) = (a.map_or(&empty, Arc::as_ref), b.map_or(&empty, Arc::as_ref));
             let (mut a, mut b) = (a.iter().peekable(), b.iter().peekable());
             while a.peek().is_some() || b.peek().is_some() {
                 match (a.peek(), b.peek()) {
@@ -147,7 +147,7 @@ impl IntoIterator for Cells {
 
     fn into_iter(self) -> Self::IntoIter {
         Box::new(self.blocks.into_values().flat_map(|cells| {
-            Rc::try_unwrap(cells)
+            Arc::try_unwrap(cells)
                 .unwrap_or_else(|cells| (*cells).clone())
                 .into_iter()
         }))

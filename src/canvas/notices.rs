@@ -123,9 +123,7 @@ impl Canvas {
         };
         self.close_notices(tx);
         let (name, book) = *pending;
-        if let Err(why) = self.open_excel(&name, book, true, tx) {
-            self.say(format!("Couldn’t calculate a copy. {why}"), tx);
-        }
+        self.begin_excel(name, super::opening::Source::Approved(Box::new(book)), tx);
     }
 
     pub(super) fn read_notice(&mut self, tx: &mut Tx) {

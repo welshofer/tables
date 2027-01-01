@@ -128,6 +128,7 @@ pub(super) fn read(bytes: &[u8]) -> Read<BTreeMap<String, Vec<u8>>> {
     }
     let (mut out, mut occupied) = (BTreeMap::new(), vec![]);
     for e in entries {
+        super::opening::check()?;
         if word(bytes, e.at)? != 0x04034b50 {
             return Err(BAD);
         }
@@ -313,6 +314,7 @@ fn inflate(bytes: &[u8], size: usize) -> Read<Vec<u8>> {
     ];
     let (mut bits, mut out) = (Bits { bytes, at: 0 }, Vec::with_capacity(size));
     for _ in 0..65_536 {
+        super::opening::check()?;
         let last = bits.take(1)? != 0;
         let kind = bits.take(2)?;
         if kind == 0 {

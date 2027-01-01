@@ -8,7 +8,7 @@ use crate::engine::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
+    sync::Arc,
 };
 
 /// What conditional totals and LOOKUP read past the ranges written in them. True if a range can't
@@ -208,7 +208,7 @@ impl Calc {
                 let formula = self
                     .parsed
                     .entry(cell.input.clone())
-                    .or_insert_with(|| Rc::new(Formula::new(&cell.input, &self.references.bands)))
+                    .or_insert_with(|| Arc::new(Formula::new(&cell.input, &self.references.bands)))
                     .clone();
                 self.know(at, &formula, true);
                 self.formulas.insert(at, formula);
@@ -250,7 +250,7 @@ impl Calc {
         }
         if self.parsed.len() > self.formulas.len() + 1_024 {
             self.parsed
-                .retain(|_, formula| Rc::strong_count(formula) > 1);
+                .retain(|_, formula| Arc::strong_count(formula) > 1);
         }
     }
 }

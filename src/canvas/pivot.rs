@@ -22,7 +22,7 @@ use rune::Tx;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 use uuid::Uuid;
 
 const TOTAL: &str = "Grand Total";
@@ -422,7 +422,7 @@ pub(super) struct Tally {
     /// All of them, for what can't be worked out as they come.
     list: Vec<f64>,
     unique: BTreeSet<Key>,
-    cached: std::cell::OnceCell<Value>,
+    cached: std::sync::OnceLock<Value>,
 }
 
 fn add_sum(sum: f64, lost: f64, n: f64) -> [f64; 2] {
@@ -841,7 +841,7 @@ pub(super) struct Made {
     footer: bool,
     grouped: [[u32; 3]; 2],
     basis: Option<drill::Basis>,
-    data: Option<Rc<data::Data>>,
+    data: Option<Arc<data::Data>>,
 }
 
 /// What a pivot table would show.
@@ -1687,7 +1687,7 @@ impl Pivot {
         let header_col = !down.is_empty();
         Ok(Made {
             data: capture.then(|| {
-                Rc::new(data::Data::new(
+                Arc::new(data::Data::new(
                     source,
                     [&down, &across],
                     &values,

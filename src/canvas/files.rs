@@ -2,7 +2,7 @@
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::{document, write_chosen};
-use super::{Canvas, Project, Table, rows, xlsx_read};
+use super::{Canvas, Project, Table, opening::Source, rows, xlsx};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
 use std::io::Read;
@@ -87,6 +87,7 @@ impl Canvas {
     }
 
     pub(super) fn choose_open(&mut self, tx: &mut Tx) {
+        self.excel.interrupt();
         let options = FileDialogOptions {
             title: "Open".into(),
             filters: vec![("Spreadsheets".into(), KINDS.map(Into::into).to_vec())],
@@ -149,6 +150,7 @@ impl Canvas {
                 tx,
             );
         }
+        self.excel.cancel();
         if !csv.is_empty() {
             self.import_files(&csv, at, tx);
         }
@@ -162,8 +164,8 @@ impl Canvas {
             } else {
                 stem.trim()
             };
-            let decoded = Self::workbook_bytes(&path, canvas).and_then(|b| {
-                if canvas {
+            let decoded = if canvas {
+                Self::workbook_bytes(&path, true).and_then(|b| {
                     let (mut p, missing) = document::read_with(&b, &self.images)?;
                     p.name = self.workbook_name(base);
                     let limits = match missing {
@@ -172,15 +174,11 @@ impl Canvas {
                         n => format!(" {n} of its images are missing."),
                     };
                     self.insert_workbook(p, limits, String::new(), tx);
-                    return Ok(());
-                }
-                let book = xlsx_read::prepare(&b)?;
-                if book.missing > 0 {
-                    self.offer_calculation(base, book, tx);
-                    return Ok(());
-                }
-                self.open_excel(base, book, false, tx)
-            });
+                    Ok(())
+                })
+            } else {
+                return self.begin_excel(base.to_owned(), Source::File(path), tx);
+            };
             if let Err(why) = decoded {
                 self.say(
                     format!(
@@ -200,17 +198,15 @@ impl Canvas {
             .unwrap()
     }
 
-    pub(super) fn open_excel(
+    pub(super) fn insert_excel(
         &mut self,
-        base: &str,
-        mut book: xlsx_read::Workbook,
-        calculate: bool,
+        mut p: Project,
+        report: xlsx::Report,
+        missing: usize,
+        addresses: String,
         tx: &mut Tx,
-    ) -> Result<(), &'static str> {
-        let name = self.workbook_name(base);
-        let missing = book.missing;
-        let addresses = std::mem::take(&mut book.addresses);
-        let (p, report) = xlsx_read::open(book, &name, calculate)?;
+    ) {
+        p.name = self.workbook_name(&p.name);
         let mut limits = match report.saved {
             0 => String::new(),
             1 => " 1 formula uses its saved value.".into(),
@@ -227,7 +223,6 @@ impl Canvas {
         }
         p.arrange(self.viewport);
         self.insert_workbook(p, limits, details, tx);
-        Ok(())
     }
 
     fn insert_workbook(&mut self, p: Project, limits: String, details: String, tx: &mut Tx) {
@@ -266,10 +261,19 @@ impl Canvas {
         if self.history.grouped() || self.scripts.files.is_empty() {
             return false;
         }
-        for (paths, at) in std::mem::take(&mut self.scripts.files) {
+        if self.excel.pending() || self.notices.awaiting_calculation() {
+            return false;
+        }
+        // Replaying the next request immediately would cancel the preceding workbook.
+        let mut waiting = std::mem::take(&mut self.scripts.files).into_iter();
+        for (paths, at) in waiting.by_ref() {
             self.receive_files(&paths, at, tx);
             self.record();
+            if self.excel.pending() {
+                break;
+            }
         }
+        self.scripts.files = waiting.collect();
         true
     }
 

@@ -71,6 +71,7 @@ mod numbers;
 mod numerals;
 mod object_keys;
 mod objects;
+mod opening;
 mod organize;
 mod overflow;
 mod painter;
@@ -166,7 +167,7 @@ struct Table {
     sort: Vec<(u32, bool)>,
     categories: categories::Categories,
     /// The groups its rows are in, found again with every change.
-    sections: std::rc::Rc<categories::Sections>,
+    sections: std::sync::Arc<categories::Sections>,
     /// Rows that someone gave a height.
     heights: BTreeMap<u32, f32>,
     /// Rows and columns that someone hid.
@@ -186,7 +187,7 @@ struct Table {
     /// Where the groups are in its cells.
     grouped: Option<[[u32; 3]; 2]>,
     basis: Option<pivot::drill::Basis>,
-    data: Option<std::rc::Rc<pivot::data::Data>>,
+    data: Option<std::sync::Arc<pivot::data::Data>>,
     ideas: Vec<pivot::ideas::Idea>,
 }
 
@@ -430,7 +431,7 @@ fn app(size: (f32, f32)) -> rune::App<Canvas> {
         setup: Some(|s: &mut Canvas, waker| s.images.wake(waker)),
         ..AppSpec::new("Tables Canvas", size, Canvas::new, view::view)
     })
-    .on_key_capture(Canvas::cancel_copy_key)
+    .on_key_capture(Canvas::opening_key)
     .tab_visits_controls(true)
     .on_open_files(Canvas::open_documents)
     .in_window_popup_menus(rune::is_headless())
@@ -713,6 +714,7 @@ struct Canvas {
     images: std::rc::Rc<images::Store>,
     /// Images that were added and are still being read.
     arriving: Vec<images::Arrival>,
+    excel: opening::Reader,
     /// The image whose opacity is being dragged.
     fading: Option<Uuid>,
     menu: Option<rune::PopupMenuRequest>,
@@ -876,6 +878,7 @@ impl Canvas {
             inspector_arrange: Default::default(),
             images: Default::default(),
             arriving: vec![],
+            excel: Default::default(),
             fading: None,
             menu: None,
             menus: Default::default(),

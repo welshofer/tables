@@ -3,12 +3,12 @@ use super::eval::{Arg, Computed, Env, Res, several};
 use super::functions::Args;
 use super::parse::Expr;
 use super::value::{ErrorKind, Format, Value};
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub struct Grid {
     pub cols: u32,
-    pub cells: Rc<[Computed]>,
+    pub cells: Arc<[Computed]>,
 }
 impl Grid {
     pub fn new(cols: u32, cells: Vec<Computed>) -> Self {

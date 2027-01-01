@@ -446,7 +446,9 @@ fn footer(s: &Canvas, t: &Theme) -> El {
         && p.cells_selected()
         && !p.one_cell()
         && !s.footer_taken();
-    let leading = if show_totals {
+    let leading = if let Some(progress) = s.excel.status(t, s.save_failure().or(error)) {
+        progress
+    } else if show_totals {
         row()
             .key("selection-totals")
             .role("group")

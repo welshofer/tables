@@ -2,7 +2,7 @@ use super::Rect;
 use super::eval::{Computed, Env, Res};
 use super::parse::Expr;
 use super::value::{ErrorKind, Value};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) trait Source {
     fn get(&self, value: &str, items: &[(String, Value)]) -> Res<Computed>;
@@ -10,7 +10,7 @@ pub(crate) trait Source {
 
 pub(crate) struct Pivot {
     pub range: Rect,
-    pub source: Rc<dyn Source>,
+    pub source: Arc<dyn Source + Send + Sync>,
 }
 
 pub(crate) fn get(env: &Env<'_>, args: &[Expr]) -> Res<Computed> {

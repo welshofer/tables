@@ -6,9 +6,12 @@ use super::rules::{Rule, Test};
 use super::table_styles::Design;
 use super::{Canvas, Project, Table, names};
 use crate::engine::{Format, HAlign, NumericControl, NumericKind, Pos, Rect, Sheet, Style, Tint};
-use crate::theme::{Theme, font};
+use crate::theme::{Theme, font, icons};
 use crate::ui;
-use rune::{El, Key, KeyEvent, LiveRegion, Tx, col, el, row, text};
+use rune::{
+    Color, El, Key, KeyEvent, LiveRegion, Path, Shape, Tx, canvas, col, el, icon, row, text,
+};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 struct Template {
     name: &'static str,
@@ -214,8 +217,12 @@ const ALL: [Template; 8] = [
     },
 ];
 
-/// Where the keyboard was before the templates came up.
-pub(super) struct Panel(Option<(String, bool)>);
+pub(super) struct Panel {
+    previous: Option<(String, bool)>,
+    focused: Option<usize>,
+    hovered: Option<usize>,
+    tints: [Tint; ALL.len()],
+}
 
 impl Part {
     fn table(&self, money: Format) -> Table {
@@ -308,8 +315,18 @@ impl Template {
 
 impl Canvas {
     pub(super) fn show_templates(&mut self, tx: &mut Tx) {
-        let focus = tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
-        self.templates = Some(Panel(focus));
+        // Resolve the designs once without building the eight example sheets on every draw.
+        let mut swatch = Table::new("", Sheet::default());
+        let tints = ALL.each_ref().map(|template| {
+            swatch.wear(template.parts[0].design);
+            swatch.tint
+        });
+        self.templates = Some(Panel {
+            previous: tx.focused().map(|key| (key.to_owned(), tx.focus_visible())),
+            focused: Some(0),
+            hovered: None,
+            tints,
+        });
         tx.focus("template-0", true);
         tx.instant();
     }
@@ -333,9 +350,9 @@ impl Canvas {
 }
 
 fn close(s: &mut Canvas, tx: &mut Tx) {
-    match s.templates.take() {
-        Some(Panel(Some((key, ring)))) => tx.focus(key, ring),
-        _ => tx.blur(),
+    match s.templates.take().and_then(|panel| panel.previous) {
+        Some((key, ring)) => tx.focus(key, ring),
+        None => tx.blur(),
     }
     tx.instant();
 }
@@ -348,79 +365,144 @@ pub(super) fn key(s: &mut Canvas, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-/// A table and a chart in miniature.
-fn picture(t: &Theme, template: &Template) -> El {
-    let table = template.parts[0].table(Format::Auto);
-    let ink = t.ink(table.tint);
-    let checks = matches!(template.parts[0].looks[0].0, Look::Checkbox);
-    let line = |i: u32| {
-        let start = if checks {
-            let done = if i < 3 { ink } else { ink.alpha(0.25) };
-            el().size(6.0, 6.0).radius(1.5).fill(done)
-        } else {
-            el().size(12.0, 3.0).radius(1.5).fill(t.muted.alpha(0.5))
-        };
-        let end = if checks { 34.0 } else { 8.0 };
-        let cells = el().size(end, 3.0).radius(1.5).fill(t.muted.alpha(0.3));
-        let more = el().size(8.0, 3.0).radius(1.5).fill(t.muted.alpha(0.3));
+fn amounts(t: &Theme, ink: Color) -> El {
+    let center = [15.0, 15.0];
+    let mut ring = Shape::new();
+    let mut start = -FRAC_PI_2;
+    for (end, color) in [
+        (0.84, ink),
+        (0.95, t.ink(Tint::Green)),
+        (1.0, t.ink(Tint::Orange)),
+    ] {
+        let end = end * TAU - FRAC_PI_2;
+        ring = ring.fill_path(
+            &Path::arc(center, 14.5, start + 0.05, end - 0.05)
+                .line_to(center)
+                .close(),
+            color,
+        );
+        start = end;
+    }
+    canvas(ring.rounded_rect([8.0, 8.0, 14.0, 14.0], 7.0, t.bg)).size(30.0, 30.0)
+}
+
+fn balance(ink: Color) -> El {
+    let points = vec![
+        [1.0, 2.0],
+        [7.0, 4.5],
+        [13.0, 8.0],
+        [19.0, 12.5],
+        [25.0, 19.0],
+        [31.0, 28.0],
+    ];
+    let area = points[1..]
+        .iter()
+        .copied()
+        .fold(Path::new().move_to(points[0]), Path::line_to)
+        .line_to([1.0, 28.0])
+        .close();
+    canvas(
+        Shape::new()
+            .fill_path(&area, ink.alpha(0.28))
+            .stroke(points, 2.0, ink),
+    )
+    .size(32.0, 30.0)
+}
+
+/// The tables and chart in miniature.
+fn picture(t: &Theme, template: &Template, tint: Tint) -> El {
+    let ink = t.ink(tint);
+    let paper = |w, h| col().size(w, h).radius(4.0).fill(t.bg).border(0.5, t.edge);
+    let heading = |h| {
+        el().w_full()
+            .h(h)
+            .corners([4.0, 4.0, 0.0, 0.0])
+            .fill(ink.alpha(0.55))
+    };
+    let dash = |w, color| el().size(w, 3.0).radius(1.5).fill(color);
+    let label = t.muted.alpha(0.5);
+    let value = t.muted.alpha(0.3);
+    let pair = |w, amount, color| {
         row()
             .w_full()
             .px(5.0)
-            .gap(5.0)
-            .items_center()
-            .child(start)
-            .child(el().grow(if checks { 0.0 } else { 1.0 }))
-            .child(cells)
-            .children((!checks).then_some(more))
+            .justify_between()
+            .child(dash(w, label))
+            .child(dash(amount, color))
     };
-    let paper = |width: f32| {
-        el().w(width)
-            .h_full()
-            .radius(4.0)
-            .fill(t.bg)
-            .border(0.5, t.edge)
-    };
-    let sheet = paper(if template.chart.is_some() { 56.0 } else { 76.0 }).child(
-        col()
-            .w_full()
-            .h_full()
+    let sheet = match template.chart {
+        None => paper(76.0, 48.0).gap(3.0).child(heading(8.0)).children(
+            [38.0, 47.0, 34.0].into_iter().enumerate().map(|(i, w)| {
+                let done = i < 2;
+                let check = el()
+                    .size(9.0, 9.0)
+                    .radius(2.0)
+                    .center()
+                    .fill(if done { ink } else { t.bg })
+                    .border(1.0, ink)
+                    .children(done.then(|| icon(&icons::CHECK, 10.0).color(t.bg)));
+                row()
+                    .pl(5.0)
+                    .items_center()
+                    .gap(6.0)
+                    .child(check)
+                    .child(dash(w, if done { value } else { label }))
+            }),
+        ),
+        Some((ChartKind::Area, ..)) => col().gap(4.0).children([21.0, 15.0].map(|w| {
+            paper(56.0, 22.0)
+                .gap(3.0)
+                .child(heading(6.0))
+                .child(pair(w, 12.0, value))
+                .child(pair(w - 4.0, 15.0, value))
+        })),
+        Some((ChartKind::Donut, ..)) => paper(56.0, 48.0)
             .gap(4.5)
-            .child(
-                el().w_full()
-                    .h(9.0)
-                    .corners([4.0, 4.0, 0.0, 0.0])
-                    .fill(ink.alpha(0.55)),
-            )
-            .children((1..if checks { 4 } else { 5 }).map(line)),
-    );
-    let bars = |heights: [f32; 4]| {
-        let bar = |h: f32| el().size(6.0, h).radius(1.0).fill(ink);
-        row().gap(3.0).items_end().children(heights.map(bar))
+            .child(heading(9.0))
+            .children([23.0, 17.0, 20.0].map(|w| pair(w, 9.0, value)))
+            .child(pair(12.0, 15.0, ink)),
+        _ => paper(56.0, 48.0)
+            .gap(4.5)
+            .child(heading(9.0))
+            .children((0..4).map(|_| {
+                row()
+                    .w_full()
+                    .px(5.0)
+                    .gap(5.0)
+                    .child(dash(12.0, label))
+                    .child(el().grow(1.0))
+                    .child(dash(8.0, value))
+                    .child(dash(8.0, value))
+            })),
     };
     let chart = template.chart.as_ref().map(|(kind, ..)| {
         let drawing = match kind {
-            ChartKind::Donut => el().size(26.0, 26.0).radius(13.0).border(7.0, ink),
+            ChartKind::Donut => amounts(t, ink),
+            ChartKind::Area => balance(ink),
             ChartKind::Bar => col()
                 .gap(3.0)
                 .children([26.0, 16.0, 21.0, 9.0].map(|w| el().size(w, 5.0).radius(1.0).fill(ink))),
-            ChartKind::Area => bars([28.0, 23.0, 16.0, 7.0]),
-            _ => bars([12.0, 26.0, 18.0, 22.0]),
+            _ => row().gap(3.0).items_end().children(
+                [12.0, 26.0, 18.0, 22.0].map(|h| el().size(6.0, h).radius(1.0).fill(ink)),
+            ),
         };
-        paper(44.0).center().child(drawing)
+        paper(44.0, 48.0).center().child(drawing)
     });
     row()
         .h(48.0)
         .gap(6.0)
         .child(sheet)
         .children(chart)
+        .inert()
         .a11y_hidden()
 }
 
-fn card(t: &Theme, i: usize) -> El {
+fn card(t: &Theme, i: usize, tint: Tint) -> El {
     let template = &ALL[i];
     ui::button(t, &format!("template-{i}"), template.name)
         .label(format!("{}. {}.", template.name, template.about))
-        .help(template.about)
+        .help("")
+        .focus_ring(2.0, 1.0, t.accent)
         .tab_always(true)
         .press_on_return()
         .h(94.0)
@@ -433,22 +515,39 @@ fn card(t: &Theme, i: usize) -> El {
             col()
                 .items_center()
                 .gap(8.0)
-                .child(picture(t, template))
+                .child(picture(t, template, tint))
                 .child(text(template.name).font(font(13.0, 500.0)).color(t.text)),
         )
+        .on_focus_change(move |s: &mut Canvas, on, _| {
+            if let Some(panel) = &mut s.templates
+                && (on || panel.focused == Some(i))
+            {
+                panel.focused = on.then_some(i);
+                panel.hovered = None;
+            }
+        })
+        .on_hover_change(move |s: &mut Canvas, on, _| {
+            if let Some(panel) = &mut s.templates
+                && (on || panel.hovered == Some(i))
+            {
+                panel.hovered = on.then_some(i);
+            }
+        })
         .on_press(move |s: &mut Canvas, tx: &mut Tx| s.start_from(&ALL[i], tx))
 }
 
 pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El> {
-    s.templates.as_ref()?;
+    let panel = s.templates.as_ref()?;
+    let about = panel.hovered.or(panel.focused).map_or("", |i| ALL[i].about);
     let cards = [0, 4].map(|first| {
         row()
             .w_full()
             .gap(10.0)
-            .children((first..first + 4).map(|i| card(t, i)))
+            .children((first..first + 4).map(|i| card(t, i, panel.tints[i])))
     });
     let cancel = ui::button(t, "templates-cancel", "Cancel")
         .tab_always(true)
+        .focus_ring(2.0, 1.0, t.accent)
         .press_on_return()
         .px(10.0)
         .min_w(72.0)
@@ -464,7 +563,22 @@ pub(super) fn view(s: &Canvas, t: &Theme, width: f32, height: f32) -> Option<El>
                 .color(t.text),
         )
         .child(col().w_full().gap(10.0).directional_focus().children(cards))
-        .child(row().w_full().justify_end().child(cancel));
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .child(
+                    text(about)
+                        .key("template-about")
+                        .font(font(13.0, 400.0))
+                        .color(t.muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .a11y_hidden(),
+                )
+                .child(cancel),
+        );
     Some(
         el().absolute(0.0, 0.0).size(width, height).center().child(
             ui::panel(t)

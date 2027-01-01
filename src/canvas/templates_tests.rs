@@ -112,6 +112,66 @@ fn loan_slider_updates_the_payment_interest_and_chart_in_one_step() {
 }
 
 #[test]
+fn template_hints_follow_focus_and_hover_without_displacing_the_cards() {
+    for (size, dark) in [((740.0, 440.0), true), ((1330.0, 740.0), false)] {
+        let mut w = Window {
+            rt: build().headless_runtime(size, Env::new(dark, 2.0)),
+        };
+        w.rt.set_system_increased_contrast(dark);
+        w.rt.set_full_keyboard_access(false);
+        w.rt.frame(FRAME);
+        w.rt.update(|_, tx| tx.focus("insert", true));
+        w.rt.frame(FRAME);
+        w.choose("new-template");
+        let cards = w.rt.presented("template-0").unwrap().0;
+        let hint = |w: &Window, i: usize| {
+            let all = w.rt.elements();
+            let key = format!("template-{i}");
+            let line = all
+                .iter()
+                .find(|e| e.key.as_deref() == Some("template-about"))
+                .unwrap();
+            let about = line.text.as_deref().unwrap();
+            assert!(!about.is_empty() && !line.text_cut);
+            let suffix = format!(". {about}.");
+            assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+                node.author_id() == Some(key.as_str())
+                    && node.label().is_some_and(|label| label.ends_with(&suffix))
+            }));
+            assert_eq!(w.rt.presented("template-0").unwrap().0, cards);
+        };
+        for i in 0..8 {
+            let key = format!("template-{i}");
+            w.rt.update(|_, tx| {
+                assert_eq!(tx.focused(), Some(key.as_str()));
+                assert!(tx.focus_visible());
+            });
+            hint(&w, i);
+            w.press(Key::Tab);
+        }
+        w.press(Key::Escape);
+        w.rt.update(|_, tx| {
+            assert_eq!((tx.focused(), tx.focus_visible()), (Some("insert"), true));
+        });
+        w.choose("new-template");
+        let (x, y) = w.at("template-6");
+        w.rt.pointer_move(x, y);
+        w.rt.frame(FRAME);
+        hint(&w, 6);
+        w.rt.pointer_move(0.0, 0.0);
+        w.rt.frame(FRAME);
+        hint(&w, 0);
+        w.rt.pointer_move(x, y);
+        w.rt.frame(FRAME);
+        hint(&w, 6);
+        w.press(Key::Right);
+        hint(&w, INVOICE);
+        w.press(Key::Enter);
+        assert_eq!(w.rt.state.project().name, "Invoice");
+    }
+}
+
+#[test]
 fn the_template_chooser_works_with_the_keyboard_and_leaves_things_alone_on_escape() {
     let mut w = Window::open();
     w.rt.click("table-0-B2");

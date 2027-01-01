@@ -1950,6 +1950,83 @@ fn excel_cell(sheet: &str, col: char, row: usize) -> &str {
     cell.split_once("</c>").unwrap().0
 }
 
+fn highlighted_workbook() -> Project {
+    use rules::{Rule, Test};
+
+    let mut t = Table::new("Sales", Sheet::default());
+    (t.cols, t.rows) = (20, 2_000);
+    t.sheet.header = false;
+    let area = Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1));
+    for at in area.iter() {
+        t.sheet.enter(at, "8");
+    }
+    t.sheet.enter(Pos::new(0, 0), "=25+25");
+    t.sheet.enter(Pos::new(1, 0), "50");
+    t.sheet.enter(Pos::new(0, 1), "100");
+    t.hidden_rows.insert(1);
+    t.rules = (1..=8)
+        .map(|n| Rule {
+            area: [0, area.max.col, 0, area.max.row],
+            test: if n == 1 { Test::Top } else { Test::More },
+            values: vec![n.to_string()],
+            fill: Some(if n == 1 { Tint::Green } else { Tint::Blue }),
+            color: None,
+            bold: false,
+        })
+        .collect();
+    let mut plain = Table::new("Other", Sheet::default());
+    plain.sheet.enter(B2, "50");
+    Project::new("Report".into(), vec![t, plain])
+}
+
+#[test]
+fn excel_highlighting_prepares_rules_once_and_keeps_the_first_matching_colors() {
+    let mut p = highlighted_workbook();
+    rules::NUMBER_READS.with(|n| n.set(0));
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    assert!(notice.contains("Highlighting was exported as colors"));
+    let actual = excel_parts(&bytes);
+    assert!(
+        excel_cell(&actual["xl/worksheets/sheet1.xml"], 'A', 1).contains("<f>25+25</f><v>50</v>")
+    );
+    let t = &mut p.tables[0];
+    let reads = rules::NUMBER_READS.with(|n| n.replace(0));
+    assert_eq!(reads, t.rules.len());
+    // The largest visible values tie. The hidden 100 must not win the top-value rule.
+    t.rules.clear();
+    let all = Rect::new(Pos::new(0, 0), Pos::new(t.cols - 1, t.rows - 1));
+    t.sheet.restyle(all, |s| s.fill = Some(Tint::Blue));
+    let top = Rect::new(Pos::new(0, 0), Pos::new(1, 0));
+    t.sheet.restyle(top, |s| s.fill = Some(Tint::Green));
+    p.recalculate();
+    p.results.displays.set(0);
+    let expected = excel_parts(&xlsx::workbook(&p).unwrap().0);
+    assert_eq!(p.results.displays.get(), 0);
+    for part in [
+        "xl/worksheets/sheet1.xml",
+        "xl/worksheets/sheet2.xml",
+        "xl/styles.xml",
+    ] {
+        assert!(actual[part] == expected[part], "{part}");
+    }
+}
+
+#[test]
+#[ignore = "release timing for Excel export"]
+fn timing_excel_highlighting() {
+    let p = highlighted_workbook();
+    let warm = xlsx::workbook(&p).unwrap();
+    let mut times = [0.0; 20];
+    for ms in &mut times {
+        let start = std::time::Instant::now();
+        let book = xlsx::workbook(&p).unwrap();
+        *ms = start.elapsed().as_secs_f64() * 1_000.0;
+        assert!(book == warm);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!("Excel export, 40,000 cells with 8 rules: {times:?} ms");
+}
+
 #[test]
 fn excel_export_preserves_cells_and_cancel_or_failure_writes_nothing() {
     use crate::engine::VAlign;

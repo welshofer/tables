@@ -251,7 +251,13 @@ struct Writer<'a> {
     filling: BTreeSet<(usize, Pos)>,
 }
 impl Writer<'_> {
-    fn cell(&mut self, i: usize, at: Pos, slot: u32) -> Written<String> {
+    fn cell(
+        &mut self,
+        i: usize,
+        at: Pos,
+        slot: u32,
+        highlight: Option<&impl Fn(Pos, &Value, &str, &mut Style)>,
+    ) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
         // All of a merged cell looks like its first, which alone has the content.
@@ -268,8 +274,8 @@ impl Writer<'_> {
         };
         let input = t.sheet.input(at);
         let mut style = t.sheet.style(at);
-        if !t.rules.is_empty() {
-            t.highlighter(&p.results, i)(at, &value, &p.results.display(i, at), &mut style);
+        if let Some(highlight) = highlight {
+            highlight(at, &value, &p.results.display(i, at), &mut style);
         }
         if matches!(style.format, Format::Auto | Format::Menu(_)) {
             style.format = p.results.format(i, at);
@@ -328,7 +334,8 @@ impl Writer<'_> {
     fn sheet(&mut self, i: usize) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
-        self.skipped[2] |= !t.rules.is_empty();
+        let highlight = (!t.rules.is_empty()).then(|| t.highlighter(&p.results, i));
+        self.skipped[2] |= highlight.is_some();
         let last = Pos::new(t.cols - 1, t.rows - 1);
         let grid = u8::from(t.gridlines);
         let mut out = String::new();
@@ -365,7 +372,7 @@ impl Writer<'_> {
             let hidden = u8::from(!t.row_shown(r));
             append!(out => "<row r=\"{row}\" ht=\"{height}\" customHeight=\"1\" hidden=\"{hidden}\">");
             for c in 0..t.cols {
-                out += &self.cell(i, Pos::new(c, r), slot)?;
+                out += &self.cell(i, Pos::new(c, r), slot, highlight.as_ref())?;
             }
             slot += u32::from(t.row_shown(r));
             out += "</row>";

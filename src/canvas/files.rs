@@ -249,7 +249,7 @@ impl Canvas {
     }
 
     /// Apply a pending cell edit to a copy only. Otherwise export the live project as is.
-    fn export_draft(&self) -> Option<Project> {
+    pub(super) fn export_draft(&self) -> Option<Project> {
         self.editing?;
         if !self.replacing && self.raw() == self.input.text {
             return None;

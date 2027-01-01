@@ -713,6 +713,21 @@ fn applescript_changes_are_one_step_all_or_nothing_and_listed_once() {
 }
 
 #[test]
+fn applescript_cannot_target_the_previous_canvas_during_excel_open() {
+    let mut w = Window::open();
+    let gate = w.rt.state.excel.pause();
+    let file = "tests/fixtures/open-1900.xlsx".into();
+    w.rt.update(|s, tx| s.open_documents(&[file], tx));
+    let cell = "value of cell \"B2\" of table 1 of current canvas";
+    assert_eq!(w.set(cell, json!(0)).unwrap_err().0, -47);
+    assert_eq!(w.get(cell).unwrap_err().0, -47);
+    gate.send(()).unwrap();
+    w.wait_excel();
+    w.is("name of current canvas", json!("open-1900"));
+    w.is("value of cell \"B2\" of table 1 of canvas 1", json!(4800));
+}
+
+#[test]
 fn applescript_waits_for_someone_who_is_in_the_middle_of_something() {
     let mut w = Window::open();
     let (sales, other) = (

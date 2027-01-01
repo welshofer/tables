@@ -1509,7 +1509,6 @@ impl Canvas {
     }
 
     pub(super) fn leave(&mut self, tx: &mut Tx) {
-        self.excel.cancel();
         self.script_guide = None;
         self.templates = None;
         self.quick = None;
@@ -1597,6 +1596,7 @@ impl Canvas {
             }
             self.storage = None;
         }
+        self.excel.cancel();
         true
     }
 }

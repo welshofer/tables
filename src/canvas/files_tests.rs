@@ -689,7 +689,7 @@ fn said(w: &Window) -> &str {
 }
 
 impl Window {
-    fn wait_excel(&mut self) {
+    pub(super) fn wait_excel(&mut self) {
         use std::time::{Duration, Instant};
         let until = Instant::now() + Duration::from_secs(10);
         while self.rt.state.excel.reading() {
@@ -2161,6 +2161,8 @@ fn excel_cancel_replacement_and_close_discard_even_late_results() {
     };
     let gate = w.rt.state.excel.pause();
     start(&mut w, folder.excel("Cancelled.xlsx"));
+    start(&mut w, folder.file("Unsupported.bin", ""));
+    assert!(w.rt.state.excel.reading());
     w.press(Key::Escape);
     assert!(w.rt.find("cancel-excel").is_none());
     start(&mut w, folder.file("Broken.xlsx", "broken"));

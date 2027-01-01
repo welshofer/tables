@@ -93,15 +93,14 @@ impl Reader {
         let (resume, wait) = mpsc::channel();
         let (signal, begun) = mpsc::channel();
         let caller = std::thread::current().id();
+        let timeout = std::time::Duration::from_secs(10);
         self.submit(Box::new(move || {
             assert_ne!(std::thread::current().id(), caller);
             signal.send(()).unwrap();
-            let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+            let _ = wait.recv_timeout(timeout);
         }))
         .unwrap();
-        begun
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
+        begun.recv_timeout(timeout).unwrap();
         resume
     }
 
@@ -127,12 +126,10 @@ impl Reader {
     }
 
     pub(super) fn cancel(&mut self) {
-        if let Some(job) = self.pending.take() {
+        if let (Some(job), Some(worker)) = (self.pending.take(), &self.worker) {
             drop(job.interest);
             // Releasing a large, already calculated workbook can itself take a frame.
-            if let Some(worker) = &self.worker {
-                let _ = worker.send(Box::new(move || drop((job.ready, job.reply))));
-            }
+            let _ = worker.send(Box::new(move || drop((job.ready, job.reply))));
         }
     }
 
@@ -142,13 +139,13 @@ impl Reader {
         }
     }
 
-    pub(super) fn status(&self, t: &Theme) -> Option<El> {
+    pub(super) fn status(&self, t: &Theme, error: Option<&str>) -> Option<El> {
         let job = self.pending.as_ref()?;
         let ready = job.ready.is_some();
-        let message = if ready {
-            format!("Ready: {}", job.name)
-        } else {
-            format!("Opening “{}”…", job.name)
+        let (message, color) = match (error, ready) {
+            (Some(why), _) => (why.to_owned(), t.danger),
+            (_, true) => (format!("Ready: {}", job.name), t.text),
+            (_, false) => (format!("Opening “{}”…", job.name), t.text),
         };
         let button = |key, title: &'static str, primary| {
             let ink = if primary { t.on_accent } else { t.text };
@@ -162,7 +159,7 @@ impl Reader {
                 .fill(if primary { t.accent } else { t.field })
                 .child(text(title).font(font(12.0, 550.0)).color(ink))
         };
-        let label = text(&message).font(font(12.0, 500.0)).color(t.text);
+        let label = text(&message).font(font(12.0, 500.0)).color(color);
         let label = label.role("status").label(&message).help(message);
         let cancel = button("cancel-excel", "Cancel", false);
         let open = || button("open-excel", "Open", true).on_press(Canvas::take_excel);
@@ -285,10 +282,7 @@ impl Canvas {
 
     fn take_excel(&mut self, tx: &mut Tx) {
         if !self.can_take_excel() {
-            return self.refuse(
-                "Finish the current action before opening this workbook.",
-                tx,
-            );
+            return self.refuse("Finish editing before opening this workbook.", tx);
         }
         let Some(job) = self.excel.pending.take() else {
             return;
@@ -310,12 +304,17 @@ impl Canvas {
     }
 
     pub(super) fn opening_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.excel.pending.is_some() {
-            if ev.key == Key::Escape && self.can_take_excel() && !tx.text_focused() {
-                self.cancel_excel(tx);
-                return true;
-            }
-            self.excel.interrupt();
+        self.excel.interrupt();
+        if ev.key == Key::Escape
+            && self.excel.pending.is_some()
+            && self.can_take_excel()
+            && !tx.text_focused()
+            && self.clip.is_none()
+            && self.project().cells_selected()
+            && self.number_open.is_none()
+        {
+            self.cancel_excel(tx);
+            return true;
         }
         self.cancel_copy_key(ev, tx)
     }

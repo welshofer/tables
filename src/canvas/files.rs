@@ -104,7 +104,6 @@ impl Canvas {
         if self.notices.awaiting_calculation() {
             return self.say("Finish opening the current workbook first.".into(), tx);
         }
-        self.excel.cancel();
         self.notice = None;
         if self.history.grouped() {
             return self.open_later(paths, at, tx);
@@ -151,6 +150,7 @@ impl Canvas {
                 tx,
             );
         }
+        self.excel.cancel();
         if !csv.is_empty() {
             self.import_files(&csv, at, tx);
         }
@@ -164,20 +164,21 @@ impl Canvas {
             } else {
                 stem.trim()
             };
-            if !canvas {
+            let decoded = if canvas {
+                Self::workbook_bytes(&path, true).and_then(|b| {
+                    let (mut p, missing) = document::read_with(&b, &self.images)?;
+                    p.name = self.workbook_name(base);
+                    let limits = match missing {
+                        0 => String::new(),
+                        1 => " One of its images is missing.".into(),
+                        n => format!(" {n} of its images are missing."),
+                    };
+                    self.insert_workbook(p, limits, String::new(), tx);
+                    Ok(())
+                })
+            } else {
                 return self.begin_excel(base.to_owned(), Source::File(path), tx);
-            }
-            let decoded = Self::workbook_bytes(&path, true).and_then(|b| {
-                let (mut p, missing) = document::read_with(&b, &self.images)?;
-                p.name = self.workbook_name(base);
-                let limits = match missing {
-                    0 => String::new(),
-                    1 => " One of its images is missing.".into(),
-                    n => format!(" {n} of its images are missing."),
-                };
-                self.insert_workbook(p, limits, String::new(), tx);
-                Ok(())
-            });
+            };
             if let Err(why) = decoded {
                 self.say(
                     format!(
@@ -257,11 +258,10 @@ impl Canvas {
     /// Opens the files that came while a script was running.
     #[cfg(target_os = "macos")]
     pub(super) fn open_waiting(&mut self, tx: &mut Tx) -> bool {
-        if self.history.grouped()
-            || self.scripts.files.is_empty()
-            || self.excel.pending()
-            || self.notices.awaiting_calculation()
-        {
+        if self.history.grouped() || self.scripts.files.is_empty() {
+            return false;
+        }
+        if self.excel.pending() || self.notices.awaiting_calculation() {
             return false;
         }
         // Replaying the next request immediately would cancel the preceding workbook.

@@ -187,6 +187,11 @@ fn reply_to(answer: Answer) -> Json {
 /// Does what an event asks for and sends the answer, or leaves that to a script that has to run
 /// first. Says whether something may look different now.
 pub(super) fn take(s: &mut Canvas, event: &str, answer: mpsc::Sender<Answer>, tx: &mut Tx) -> bool {
+    if s.excel.pending() || s.notices.awaiting_calculation() {
+        let busy = Failure::new(number::BUSY, "Finish opening the workbook and try again.");
+        let _ = answer.send(Err(busy));
+        return false;
+    }
     s.lay_out_early();
     for p in &mut s.projects {
         p.ensure_calculated();

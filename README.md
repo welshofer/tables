@@ -426,6 +426,8 @@ Under **Axes**, choose where x and y begin and end with numbers such as `0`, `2p
 
 ### Linked charts
 
+For a trend inside a cell, enter `=SPARK(B2:B6)`. The line follows the numbers, with a dot at the latest value. VoiceOver reads the first and last plotted values. Editing or **View → Show Formulas** shows the formula instead. Text copies, Excel and print keep the small block characters.
+
 Select Revenue A1 through D5 and choose **Insert → Chart → Column** to compare sales, costs and profit by channel. For separate columns, such as only the channel and its profit, Command-click their letters first. A chart follows changes to its source values, including calculated results. With one cell or a table title selected, **Insert → Chart** uses the table and skips a recognized closing total.
 
 Charts use their source table’s name. If the canvas has only its original **Table1**, they use the canvas name instead; your own chart title always stays.

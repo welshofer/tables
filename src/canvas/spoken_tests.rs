@@ -164,6 +164,9 @@ fn cells_and_headings_say_what_they_are() {
     }
     sheet.enter(pos("A5"), "");
     sheet.set_note(pos("A5"), Some("Ask Anna"));
+    sheet.enter(pos("B2"), "=SPARK(-2,5,1)");
+    sheet.enter(pos("B3"), "=SPARK(7)");
+    sheet.enter(pos("B4"), "=SPARK(A5)");
     sheet.enter(pos("C1"), "");
     p.recalculate();
     for (at, name) in [
@@ -171,6 +174,9 @@ fn cells_and_headings_say_what_they_are() {
         ("A3", "A3, not checked"),
         ("A4", "A4, 4 of 5 stars"),
         ("A5", "A5, empty, has a note"),
+        ("B2", "B2, sparkline, starts at -2, ends at 1, formula"),
+        ("B3", "B3, sparkline, one value: 7, formula"),
+        ("B4", "B4, sparkline, no numbers, formula"),
     ] {
         let value = p.results.value(0, pos(at));
         assert_eq!(p.cell_name(0, pos(at), &value), name);

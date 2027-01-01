@@ -2,7 +2,7 @@
 
 use super::layout::{GAP, MAX_TABLE_COLS, MAX_TABLE_ROWS};
 use super::persistence::{document, write_chosen};
-use super::{Canvas, Table, rows};
+use super::{Canvas, Project, Table, rows};
 use crate::engine::{Pos, Sheet, delimited};
 use rune::{FileDialogOptions, Tx};
 use std::io::Read;
@@ -243,9 +243,27 @@ impl Canvas {
         true
     }
 
-    pub(super) fn export_excel(&mut self, tx: &mut Tx) {
-        self.finish(true, tx);
+    /// Apply a pending cell edit to a copy only. Otherwise export the live project as is.
+    fn export_draft(&self) -> Option<Project> {
+        self.editing?;
+        if !self.replacing && self.raw() == self.input.text {
+            return None;
+        }
         let p = self.project();
+        let mut copy = super::sidebar::duplicate(p);
+        copy.name.clone_from(&p.name);
+        let text = if p.style().format == crate::engine::Format::Text {
+            self.input.text.clone()
+        } else {
+            super::names::tidy(&self.input.text)
+        };
+        Self::write_in(&mut copy, &text);
+        Some(copy)
+    }
+
+    pub(super) fn export_excel(&mut self, tx: &mut Tx) {
+        let draft = self.export_draft();
+        let p = draft.as_ref().unwrap_or_else(|| self.project());
         let (bytes, limits) = match super::xlsx::workbook(p) {
             Ok(book) => book,
             Err(message) => return self.refuse(message, tx),
@@ -281,17 +299,9 @@ impl Canvas {
         {
             return self.refuse("Finish editing before exporting the canvas.", tx);
         }
-        let mut p = super::sidebar::duplicate(self.project());
-        p.name = self.project().name.clone();
-        if self.editing.is_some() && self.raw() != self.input.text {
-            let text = if self.project().style().format == crate::engine::Format::Text {
-                self.input.text.clone()
-            } else {
-                super::names::tidy(&self.input.text)
-            };
-            Self::write_in(&mut p, &text);
-        }
-        let (bytes, missing) = match document::write_with(&p, &self.images) {
+        let draft = self.export_draft();
+        let p = draft.as_ref().unwrap_or_else(|| self.project());
+        let (bytes, missing) = match document::write_with(p, &self.images) {
             Ok(written) => written,
             Err(e) => return self.refuse(e, tx),
         };

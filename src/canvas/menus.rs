@@ -1423,7 +1423,8 @@ impl Canvas {
                 | "show-formulas"
                 | "settings"
                 | "quick"
-        ) || (self.typing_words() && styles(id))
+        ) || (id == "export-excel" && self.editing.is_some())
+            || (self.typing_words() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
         if !looking && !id.starts_with("zoom-") {

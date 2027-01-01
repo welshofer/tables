@@ -1242,6 +1242,69 @@ fn canvas_file_system_launch_before_first_frame_preserves_layout_and_undo() {
 }
 
 #[test]
+fn excel_export_keeps_the_focused_draft_through_cancel_failure_and_success() {
+    for place in [Place::Cell, Place::Bar] {
+        let (mut w, folder) = (Window::open(), Folder::new());
+        let i = w.with_table(
+            "Costs",
+            &[["Item", "Cost", "Double"], ["Tea", "40", "=B2*2"]],
+        );
+        w.go(i, 1, 1);
+        w.keys("50");
+        if place == Place::Bar {
+            w.rt.click("formula");
+        }
+        let history = |s: &Canvas| (s.history.can_undo(), s.history.can_redo());
+        let before = history(&w.rt.state);
+        let path = folder.file("Costs.xlsx", "Original");
+        for target in [
+            None,
+            Some(folder.0.join("missing/Costs.xlsx")),
+            Some(path.clone()),
+        ] {
+            if place == Place::Bar {
+                w.rt.click("share");
+                w.pick("export-excel");
+            } else {
+                w.choose("export-excel");
+            }
+            let saving = target.as_ref() == Some(&path);
+            w.rt.resolve_file_dialog(target).unwrap();
+            w.rt.frame(FRAME);
+            assert_eq!(w.rt.state.editing, Some(place));
+            w.rt.update(|_, tx| assert_eq!(tx.focused(), Some(place.key())));
+            assert_eq!(w.rt.state.input.text, "50");
+            assert_eq!(w.reads(i, "B2 C2"), "40|=B2*2");
+            assert_eq!(history(&w.rt.state), before);
+            if !saving {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), "Original");
+            }
+        }
+        let bytes = std::fs::read(path).unwrap();
+        let (p, _) = xlsx_read::read(&bytes, "Copy").unwrap();
+        assert_eq!(p.results.value(i, B2), Value::num(50.0));
+        assert_eq!(p.results.value(i, Pos::new(2, 1)), Value::num(100.0));
+        w.keys("0\n");
+        assert_eq!(w.reads(i, "B2"), "500");
+        w.shortcut('z');
+        assert_eq!(w.reads(i, "B2"), "40");
+    }
+}
+
+#[test]
+fn excel_export_from_quick_actions_still_finishes_typing() {
+    let mut w = Window::open();
+    w.rt.click("table-0-B2");
+    w.keys("50");
+    w.shortcut('k');
+    w.keys("export to excel\n");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!(w.reads(0, "B2"), "50");
+}
+
+#[test]
 fn canvas_file_export_snapshot_keeps_live_drafts_on_cancel_failure_and_success() {
     let (mut w, folder) = (Window::open(), Folder::new());
     w.rt.click("table-0-B2");

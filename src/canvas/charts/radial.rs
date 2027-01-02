@@ -5,7 +5,7 @@ use crate::theme::{Theme, font, text_width};
 use rune::{Align, Color, El, LineCap, Path, Shape, row, text};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-const LIMIT: usize = 8;
+pub(super) const LIMIT: usize = 8;
 const TOP: f32 = 40.0;
 
 struct Layout {

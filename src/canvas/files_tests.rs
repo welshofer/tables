@@ -248,6 +248,84 @@ fn excel_category_charts_keep_their_kind_and_live_template_ranges() {
 }
 
 #[test]
+fn excel_radial_charts_link_only_the_series_visible_after_stepping() {
+    let folder = Folder::new();
+    for (kind, tag) in [("pie", "pieChart"), ("donut", "doughnutChart")] {
+        let mut w = Window::open();
+        w.rt.click("table-0-title");
+        w.choose(&format!("add-chart-{kind}"));
+        w.choose("inspector");
+        w.rt.click("chart-0-next");
+        w.rt.frame(FRAME);
+        assert!(w.rt.find("chart-0-slice-C2").is_some());
+        w.rt.click("share");
+        w.pick("export-excel");
+        let path = folder.0.join(format!("{kind}.xlsx"));
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.rt.frame(FRAME);
+        assert!(said(&w).contains(&format!("1 editable {kind} chart")));
+        let bytes = std::fs::read(path).unwrap();
+        let chart = excel_chart(&bytes, 1, 4);
+        let plot = chart.first("plotArea").unwrap();
+        assert!(plot.first("catAx").is_none() && plot.first("valAx").is_none());
+        let graph = plot.first(tag).unwrap();
+        assert!(graph.first("grouping").is_none());
+        assert_eq!(graph.first("holeSize").is_some(), kind == "donut");
+        assert_eq!(graph.all("ser").count(), 1);
+        let series = graph.first("ser").unwrap();
+        assert_eq!(series.all("dPt").count(), 4);
+        for (part, ty, address) in [
+            ("tx", "strRef", "$C$1"),
+            ("cat", "strRef", "$A$2:$A$5"),
+            ("val", "numRef", "$C$2:$C$5"),
+        ] {
+            let linked = series.first(part).unwrap().first(ty).unwrap();
+            assert_eq!(
+                linked.first("f").unwrap().text(),
+                format!("'Revenue'!{address}")
+            );
+        }
+        let cache = series.first("val").unwrap().first("numRef").unwrap();
+        let points = cache.first("numCache").unwrap().all("pt");
+        assert!(
+            points
+                .map(xml::Element::text)
+                .eq(["1900", "1650", "1100", "550"])
+        );
+        let drawing = &excel_parts(&bytes)["xl/drawings/drawing1.xml"];
+        assert!(drawing.contains("categories in A2:A5 and values in C2:C5"));
+    }
+}
+
+#[test]
+fn excel_omits_radial_charts_when_slices_do_not_match_source_rows() {
+    let mut w = Window::open();
+    let mut rows = vec![["Label", "Amount"]];
+    rows.extend([["Category", "5"]; 9]);
+    let i = w.with_table("Slices", &rows);
+    let p = w.rt.state.project_mut();
+    let mut chart = charts::Chart::new(i, charts::default_range(&p.tables[i]), [0.0; 2]);
+    chart.kind = charts::ChartKind::Donut;
+    p.charts.push(chart);
+    let included = |p: &Project| {
+        let (bytes, _) = xlsx::workbook(p).unwrap();
+        excel_parts(&bytes).contains_key(&format!("xl/charts/chart{}.xml", i + 1))
+    };
+    assert!(!included(p), "Other is not a single source cell");
+    p.charts[0].range.max.row = 8;
+    assert!(included(p));
+    for bad in ["0", "-1", "", "1/1/2026", "=1/0"] {
+        p.tables[i].sheet.enter(B3, bad);
+        p.recalculate();
+        assert!(!included(p), "{bad}");
+    }
+    p.tables[i].sheet.enter(B3, "5");
+    p.tables[i].hidden_rows.insert(B3.row);
+    p.recalculate();
+    assert!(!included(p));
+}
+
+#[test]
 fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
     let mut w = Window::open();
     let i = w.with_table(

@@ -406,6 +406,16 @@ impl Results {
         self.calc.references.owners.keys().any(|at| r.contains(*at))
     }
 
+    /// Outputs of array formulas, excluding the formula cells themselves.
+    pub(super) fn spilled(&self, i: usize) -> impl Iterator<Item = Pos> + '_ {
+        let band = self.bands[i];
+        self.calc
+            .references
+            .owners
+            .range(band.min..=band.max)
+            .map(move |(at, _)| Pos::new(at.col - band.min.col, at.row))
+    }
+
     fn address(&self, i: usize, p: Pos) -> Pos {
         Pos::new(self.bands[i].min.col + p.col, p.row)
     }

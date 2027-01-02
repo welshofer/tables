@@ -578,6 +578,48 @@ fn replacing_changes_typed_text_only_and_all_of_it_is_one_undo() {
 }
 
 #[test]
+fn replacing_a_new_query_can_visit_a_cell_completed_by_the_previous_query() {
+    for navigate in [false, true] {
+        let mut w = Window::open();
+        w.go(0, 0, 1);
+        w.choose("find-replace");
+        w.keys("Online\n");
+        w.rt.click("find-replacement");
+        w.keys("Online pending");
+        for _ in 0..2 {
+            w.rt.click("replace-one");
+            w.rt.frame(FRAME);
+            assert_eq!(w.input(0, 0, 1), "Online pending");
+        }
+
+        w.rt.click("find-query");
+        w.shortcut('a');
+        w.keys("pending");
+        if navigate {
+            w.press(Key::Enter);
+            assert_eq!(w.at_cell(), (0, "A2".into()));
+        }
+        w.rt.click("find-replacement");
+        w.shortcut('a');
+        w.keys("paid");
+        w.rt.click(if navigate {
+            "replace-one"
+        } else {
+            "replace-all"
+        });
+        w.rt.frame(FRAME);
+        assert_eq!(w.input(0, 0, 1), "Online paid", "navigate={navigate}");
+        if navigate {
+            w.press(Key::Escape);
+        }
+        w.shortcut('z');
+        assert_eq!(w.input(0, 0, 1), "Online pending");
+        w.shortcut('z');
+        assert_eq!(w.input(0, 0, 1), "Online");
+    }
+}
+
+#[test]
 fn replacing_goes_on_from_a_row_that_a_filter_then_hides() {
     let mut w = Window::open();
     w.rt.update(|s, tx| {

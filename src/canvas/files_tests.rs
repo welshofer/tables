@@ -3035,6 +3035,82 @@ fn timing_excel_highlighting() {
     time_excel(&highlighted_workbook(), "40,000 cells with 8 rules");
 }
 
+fn sparse_workbook() -> Project {
+    let mut t = Table::new("Sparse", Sheet::default());
+    (t.cols, t.rows, t.sheet.header) = (100, 2_000, false);
+    t.sheet.enter(Pos::new(0, 0), "Sales");
+    t.sheet.enter(B2, "123");
+    t.sheet.enter(Pos::new(99, 1999), "=COUNTBLANK(A1:A1999)");
+    t.hidden_rows.insert(400);
+    t.heights.insert(400, 60.0);
+    t.sheet.set_width(23, 175.0);
+    Project::new("Report".into(), vec![t])
+}
+
+#[test]
+fn excel_sparse_exports_keep_full_extent_and_live_references_without_blank_records() {
+    let (bytes, _) = xlsx::workbook(&sparse_workbook()).unwrap();
+    assert!(bytes.len() < 256 * 1024, "{} bytes", bytes.len());
+    let parts = excel_parts(&bytes);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    assert_eq!(sheet.matches("<c ").count(), 3);
+    assert!(sheet.contains("<dimension ref=\"A1:CV2000\""));
+    let (copy, _) = xlsx_read::read(&bytes, "Sparse").unwrap();
+    let t = &copy.tables[0];
+    assert_eq!((t.cols, t.rows), (100, 2000));
+    assert!(t.hidden_rows.contains(&400));
+    assert_eq!(t.heights[&400], 60.0);
+    assert!((t.sheet.width(23) - 175.0).abs() < 0.01);
+    assert_eq!(copy.results.value(0, B2), Value::Num(123.0));
+    let last = Pos::new(99, 1999);
+    assert_eq!(t.sheet.input(last), "=COUNTBLANK(A1:A1999)");
+    assert_eq!(copy.results.value(0, last), Value::Num(1998.0));
+}
+
+#[test]
+fn excel_sparse_output_keeps_implicit_styles_merged_cells_notes_and_spills() {
+    let mut t = Table::new("Layout", Sheet::default());
+    (t.cols, t.banded, t.footer) = (6, true, true);
+    t.sheet.enter(B2, "=SEQUENCE(3)");
+    t.sheet
+        .restyle(Rect::cell(Pos::new(2, 1)), |s| s.format = Format::Percent);
+    t.sheet.set_note(Pos::new(3, 1), Some("Comment"));
+    t.merges.add(Rect::new(Pos::new(4, 1), Pos::new(5, 1)));
+    t.rules.push(rules::Rule {
+        area: [0, 0, 3, 3],
+        test: rules::Test::Empty,
+        values: vec![],
+        fill: Some(Tint::Red),
+        color: None,
+        bold: false,
+    });
+    let p = Project::new("Report".into(), vec![t]);
+    let (bytes, _, _) = xlsx::export(&p, true).unwrap();
+    let parts = excel_parts(&bytes);
+    let sheet = &parts["xl/worksheets/sheet1.xml"];
+    for at in ["A1", "C2", "D2", "E2", "F2", "A3", "A4", "A6"] {
+        assert!(sheet.contains(&format!("<c r=\"{at}\"")), "{at}");
+    }
+    assert!(excel_cell(sheet, 'B', 4).contains("<v>3</v>"));
+    assert!(parts["xl/comments1.xml"].contains("Comment"));
+    assert!(!sheet.contains("<c r=\"C4\""));
+}
+
+#[test]
+#[ignore = "release timing for Excel export"]
+fn timing_excel_sparse() {
+    let p = sparse_workbook();
+    let (bytes, _) = xlsx::workbook(&p).unwrap();
+    let parts = zipped::read(&bytes).unwrap();
+    let sheet = std::str::from_utf8(&parts["xl/worksheets/sheet1.xml"]).unwrap();
+    eprintln!(
+        "Sparse export: {} bytes, {} cells",
+        bytes.len(),
+        sheet.matches("<c ").count()
+    );
+    time_excel(&p, "3 of 200,000 cells");
+}
+
 #[test]
 #[ignore = "release timing for Excel export"]
 fn timing_excel_many_styles() {

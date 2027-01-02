@@ -216,6 +216,68 @@ impl Target {
 }
 
 impl Canvas {
+    pub(super) fn convert_formula_values(&mut self, tx: &mut Tx) {
+        let p = self.project();
+        let i = p.active.0;
+        let table = &p.tables[i];
+        let mut changes = Vec::new();
+        let mut skipped = 0;
+        // Capture all results before changing any input, including volatile dependencies.
+        for at in p.picked() {
+            let Some(cell) = table.sheet.cell(at).filter(|c| c.is_formula()) else {
+                continue;
+            };
+            if !table.visible(at) {
+                continue;
+            }
+            let value = p.results.value(i, at);
+            if !table.area(at).is_single()
+                || !p.results.area(i, at).is_single()
+                || cell.style.control.is_some()
+                || super::controls::known(cell.style.format)
+                || p.results.link(i, at).is_some()
+                || matches!(value, Value::Empty | Value::Err(_) | Value::Spark(_))
+            {
+                skipped += 1;
+                continue;
+            }
+            let mut fixed = actions::constant(value.clone(), &table.sheet, at);
+            if fixed.style.format == Format::Auto && matches!(value, Value::Num(_)) {
+                fixed.style.format = p.results.format(i, at);
+            }
+            if fixed.style.format == Format::Text
+                || fixed.is_formula()
+                || value::parse_literal(&fixed.input).0 != value
+            {
+                skipped += 1;
+                continue;
+            }
+            changes.push((at, fixed));
+        }
+        let n = changes.len();
+        if n > 0 {
+            self.history.name = Some("Convert Formulas to Values".into());
+            let p = self.project_mut();
+            for (at, cell) in changes {
+                p.tables[i].sheet.put(at, cell);
+            }
+            p.recalculate();
+            let at = p.cell();
+            self.keep_in_view(i, at);
+        }
+        let message = match (n, skipped) {
+            (0, 0) => "No visible formulas selected.".into(),
+            (0, _) => "No selected formulas can be converted to single values.".into(),
+            (_, 0) => format!("Converted {} to values.", super::count(n, "formula")),
+            _ => format!(
+                "Converted {} to values. Skipped {skipped}.",
+                super::count(n, "formula")
+            ),
+        };
+        self.say(message, tx);
+        tx.instant();
+    }
+
     pub(super) fn can_stamp(&self) -> bool {
         let p = self.project();
         let (i, at) = p.active;

@@ -229,6 +229,7 @@ const BAR: &[(&str, &[Row])] = &[
                     Do("Autofill Left", "autofill-left", ""),
                 ],
             ),
+            Do("Convert Formulas to Values", "formula-values", ""),
             Do("Transpose", "transpose-table", ""),
             Do("New Table from Selection", "table-from-selection", ""),
             Line,
@@ -1235,6 +1236,15 @@ impl Canvas {
             "trim-text" | "upper-text" | "lower-text" | "title-text" => {
                 cells && !self.is_typing() && self.renaming.is_none()
             }
+            "formula-values" => {
+                cells
+                    && !self.is_typing()
+                    && self.renaming.is_none()
+                    && !self.link_draft
+                    && self.chart_data.is_none()
+                    && p.zoom >= super::layout::GRID_ZOOM
+                    && !(0..p.tables.len()).any(|i| self.cut_from(i))
+            }
             "join-space" | "join-comma" | "join-none" => {
                 let taken = p.taken(true);
                 cells
@@ -1510,6 +1520,7 @@ impl Canvas {
             "empty-rows" => self.show_empty_rows(tx),
             "split-column" => self.show_split(tx),
             "trim-text" | "upper-text" | "lower-text" | "title-text" => self.clean_text(id, tx),
+            "formula-values" => self.convert_formula_values(tx),
             "join-space" | "join-comma" | "join-none" => self.join_columns(id, tx),
             "transpose-table" => self.transpose_table(tx),
             "paste-transposed" => self.paste_special(super::clipboard::Paste::Transposed, tx),

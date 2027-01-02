@@ -33,6 +33,16 @@ fn simple(e: &Expr, range: bool) -> bool {
             "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "PRODUCT" => {
                 args.iter().all(|a| simple(a, true))
             }
+            "SUMPRODUCT" if args.len() >= 2 => {
+                let shape = |arg: &Expr| match arg {
+                    Expr::Ref(r) if r.end.is_some() && simple(arg, true) => {
+                        Some((r.rect().cols(), r.rect().rows()))
+                    }
+                    _ => None,
+                };
+                let first = shape(&args[0]);
+                first.is_some() && args[1..].iter().all(|arg| shape(arg) == first)
+            }
             // COUNT skips errors. Only count literals and cells we verify individually.
             "COUNT" => args
                 .iter()

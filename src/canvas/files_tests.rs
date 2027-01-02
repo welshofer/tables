@@ -2293,6 +2293,42 @@ fn annotated_book(notes: &str, mode: &str) -> Vec<u8> {
 }
 
 #[test]
+fn excel_warns_about_skipped_drawings_but_not_note_boxes() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let book = annotated_book(
+        r#"<comment ref="A1"><text><t>Check</t></text></comment>"#,
+        "Internal",
+    );
+    let with = |drawing: &str| {
+        let mut parts = excel_parts(&book);
+        let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+        *sheet = sheet.replace(
+            "</worksheet>",
+            &format!(r#"{drawing}<legacyDrawing r:id="notes"/></worksheet>"#),
+        );
+        xlsx::zip(parts.into_iter().collect()).unwrap()
+    };
+    let (_, report) = xlsx_read::read(&with(""), "Notes").unwrap();
+    assert!(!report.details().contains("Drawings"));
+    let bytes = with(r#"<drawing r:id="missing"/>"#);
+    let path = folder.0.join("Review.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    w.rt.set_system_screen_reader(true);
+    w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+    w.wait_excel();
+    let message = said(&w).to_owned();
+    assert!(message.contains("1 formula uses its saved value."));
+    assert!(message.contains("Skipped drawings on 1 worksheet."));
+    assert!(w.rt.take_announcements().iter().any(|(m, _)| *m == message));
+    let detail = &w.rt.state.notices.recent[0];
+    assert!(detail.contains("Keep the original workbook") && detail.contains("B1"));
+    assert_eq!(w.table(0).sheet.note(Pos::new(0, 0)), Some("Check"));
+    w.shortcut('z');
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn excel_notes_stay_editable_on_values_and_blank_regions_without_being_shared() {
     let bytes = annotated_book(
         r#"<comment ref="B1"><text><r><t>Inspect &amp; </t></r><r><t>confirm_x000A_today</t></r></text></comment>

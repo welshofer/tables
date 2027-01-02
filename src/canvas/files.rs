@@ -212,6 +212,10 @@ impl Canvas {
             1 => " 1 formula uses its saved value.".into(),
             n => format!(" {n} formulas use their saved values."),
         };
+        if report.sheets_missing_drawings > 0 {
+            let sheets = super::count(report.sheets_missing_drawings, "worksheet");
+            limits += &format!(" Skipped drawings on {sheets}.");
+        }
         let mut details = report.details();
         if missing > 0 {
             let formulas = super::count(missing, "formula");

@@ -2680,6 +2680,53 @@ fn excel_calculate_copy_keeps_numeric_summaries_live_only_after_consent() {
 }
 
 #[test]
+fn excel_calculate_copy_rounds_live_amounts_only_after_approval() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let bytes = generated_book(
+        r#"<row r="1"><c r="A1"><v>-2.675</v></c><c r="B1"><v>3</v></c>
+            <c r="C1"><f>ROUND(A1,2)</f></c><c r="D1"><f>ROUNDUP(A1,1)</f></c>
+            <c r="E1"><f>ROUNDDOWN(A1,1)</f></c><c r="F1"><f>INT(A1)</f></c>
+            <c r="G1"><f>TRUNC(A1)</f></c><c r="H1"><f>ABS(C1)</f></c>
+            <c r="I1"><f>ROUND(ABS(A1)*B1,-1)</f></c><c r="J1"><f>SIGN(A1)</f></c>
+            <c r="K1"><f>TRUNC(A1,+2)</f></c></row>"#,
+    );
+    assert!(xlsx_read::read(&bytes, "Amounts").is_err());
+    let path = folder.0.join("Amounts.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    for approve in [false, true] {
+        w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+        w.wait_excel();
+        assert_eq!(w.rt.state.projects.len(), 1);
+        assert!(w.rt.state.notices.awaiting_calculation());
+        if approve {
+            w.rt.click("excel-calculate");
+            w.wait_excel();
+        } else {
+            w.press(Key::Escape);
+        }
+    }
+    let check = |p: &Project, amounts: [f64; 9]| {
+        for (n, value) in amounts.into_iter().enumerate() {
+            let at = Pos::new(n as u32 + 2, 0);
+            assert!(p.tables[0].sheet.input(at).starts_with('='));
+            assert_eq!(p.results.value(0, at), Value::num(value), "{at}");
+        }
+    };
+    check(
+        w.rt.state.project(),
+        [-2.68, -2.7, -2.6, -3., -2., 2.68, 10., -1., -2.67],
+    );
+    w.go(0, 0, 0);
+    w.keys("7.25\n");
+    let edited = [7.25, 7.3, 7.2, 7., 7., 7.25, 20., 1., 7.25];
+    check(w.rt.state.project(), edited);
+    let (copy, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+    let (reopened, _) = xlsx_read::read(&copy, "Amounts").unwrap();
+    check(&reopened, edited);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn excel_calculate_copy_does_not_coerce_text_booleans_dates_or_array_formulas() {
     for cell in [
         r#"<c r="A1" t="inlineStr"><is><t>007</t></is></c>"#,
@@ -2711,6 +2758,15 @@ fn excel_calculate_copy_rejects_ambiguous_chains_and_never_opens_partial_results
         ("<v>4</v>", "PRODUCT(A1,UNKNOWN(A2))"),
         ("<v>4</v>", "MEDIAN(A:A)"),
         ("<v>4</v>", "MAX()"),
+        ("<v>4</v>", "ROUND(A1)"),
+        ("<v>4</v>", "ROUNDUP(A1,16)"),
+        ("<v>4</v>", "ROUNDDOWN(A1,-16)"),
+        ("<v>4</v>", "ROUND(A1,1.5)"),
+        ("<v>4</v>", "ROUND(A1,A2)"),
+        ("<v>4</v>", "TRUNC(A1,1+1)"),
+        ("<v>4</v>", "ABS(A1:A2)"),
+        ("<v>4</v>", "INT(A1,2)"),
+        ("<v>4</v>", "SIGN()"),
         ("<v/>", "A1+1"),
         ("<f>MYSTERY(1)</f><v>7</v>", "A1+1"),
         ("<f>B1+1</f>", "A1*2"),
@@ -2750,7 +2806,11 @@ fn excel_calculate_copy_checks_results_and_uses_only_the_approved_snapshot() {
                <c r="C1"><f>MYSTERY()</f><v>18</v></c></row>"#
         ))
     };
-    for (input, calc) in [("<v>0</v>", "2/A1"), ("<f>2+2</f><v>8</v>", "A1+1")] {
+    for (input, calc) in [
+        ("<v>0</v>", "2/A1"),
+        ("<v>0</v>", "ROUND(2/A1,2)"),
+        ("<f>2+2</f><v>8</v>", "A1+1"),
+    ] {
         std::fs::write(&path, formula(input, calc)).unwrap();
         w.rt.update(|s, tx| s.receive_files(std::slice::from_ref(&path), None, tx));
         w.rt.frame(FRAME);

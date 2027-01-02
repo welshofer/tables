@@ -392,6 +392,40 @@ fn exact(e: &Expr, place: Place, env: &Env<'_>) -> bool {
     }
 }
 
+// Filtered rows become hidden rows in Excel. Only the 100-series codes
+// skip both, and an inner total exported as a value would be counted twice.
+fn visible_total(
+    p: &Project,
+    owner: usize,
+    at: Pos,
+    args: &[Expr],
+    refs: &[names::ReferenceSpan],
+) -> bool {
+    let [Expr::Num(code), Expr::Ref(_)] = args else {
+        return false;
+    };
+    let [source] = refs else { return false };
+    let t = &p.tables[owner];
+    let r = source.reference.rect();
+    let numeric = |cell| {
+        p.results.format(owner, cell).kind() != Format::Date
+            && matches!(p.results.value(owner, cell), Value::Num(n) if n.is_finite())
+    };
+    matches!(*code, 101.0 | 102.0 | 104.0 | 105.0 | 109.0)
+        && source.name.is_none()
+        && source.reference.end.is_some()
+        && r.min.col == at.col
+        && r.max.col == at.col
+        && r.max.row < at.row
+        && t.merges.touching(r).next().is_none()
+        && numeric(at)
+        && r.iter().all(|cell| {
+            !t.sheet.cell(cell).is_some_and(|c| c.is_formula())
+                && p.results.area(owner, cell).is_single()
+                && (numeric(cell) || p.results.value(owner, cell) == Value::Empty)
+        })
+}
+
 #[cfg(test)]
 pub(super) fn formula(input: &str, p: &Project, owner: usize, sheets: &[String]) -> Option<String> {
     formula_at(input, p, owner, Pos::new(0, 0), sheets).map(|f| f.text)
@@ -445,7 +479,14 @@ pub(super) fn formula_at(
         edits.push((r.span.clone(), address));
     }
     let mut lists = false;
+    let mut subtotal = false;
     let same = p.results.inspect(&p.tables, owner, at, input, |expr, env| {
+        if let Expr::Call(name, args) = expr
+            && name == "SUBTOTAL"
+        {
+            subtotal = visible_total(p, owner, at, args, &refs);
+            return subtotal;
+        }
         let place = Place {
             range: false,
             lists,
@@ -516,6 +557,7 @@ pub(super) fn formula_at(
                     _ => n.clone(),
                 }
             }
+            Tok::Name(n) if called && subtotal && n == "SUBTOTAL" => n.clone(),
             Tok::Name(n) if called => function(n)?,
             Tok::Name(n) if given.iter().any(|g| names::same(n, g)) => {
                 format!("_xlpm.{}", &input[token.span.clone()])

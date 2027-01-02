@@ -62,6 +62,7 @@ fn reading(id: &str) -> bool {
             | "export-canvas"
             | "export-pdf"
             | "find-next"
+            | "find-notes"
             | "find-previous"
             | "find-replace"
             | "open-link"

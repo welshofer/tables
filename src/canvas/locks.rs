@@ -58,6 +58,7 @@ fn reading(id: &str) -> bool {
             | "fit"
             | "export"
             | "export-excel"
+            | "export-excel-notes"
             | "export-canvas"
             | "export-pdf"
             | "find-next"

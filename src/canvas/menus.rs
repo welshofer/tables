@@ -50,6 +50,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Share a Copy…", "share", "cmd+shift+e"),
             Do("Export Table as CSV…", "export", ""),
             Do("Export to Excel…", "export-excel", ""),
+            Do("Export to Excel with All Notes…", "export-excel-notes", ""),
             Do("Export as Canvas…", "export-canvas", ""),
             #[cfg(target_os = "macos")]
             Do("Export as PDF…", "export-pdf", ""),
@@ -1317,7 +1318,7 @@ impl Canvas {
             "paste-style" => self.can_paste_style(),
             _ if styles(id) && p.words().is_some() => true,
             "export" => p.chart.is_none() && p.selected.len() < 2,
-            "export-excel" | "export-canvas" => !p.tables.is_empty(),
+            "export-excel" | "export-excel-notes" | "export-canvas" => !p.tables.is_empty(),
             #[cfg(target_os = "macos")]
             "print" | "export-pdf" => true,
             #[cfg(target_os = "macos")]
@@ -1452,7 +1453,7 @@ impl Canvas {
                 | "settings"
                 | "quick"
         ) || id.starts_with("heatmap-")
-            || (id == "export-excel" && self.editing.is_some())
+            || (matches!(id, "export-excel" | "export-excel-notes") && self.editing.is_some())
             || (self.typing_words() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1611,7 +1612,8 @@ impl Canvas {
             "open" => self.choose_open(tx),
             "import" => self.choose_files(tx),
             "export" => self.export_table(tx),
-            "export-excel" => self.export_excel(tx),
+            "export-excel" => self.export_excel(false, tx),
+            "export-excel-notes" => self.export_excel(true, tx),
             #[cfg(target_os = "macos")]
             "print" | "export-pdf" => self.show_print(id == "print", tx),
             "export-canvas" => self.export_canvas(tx),

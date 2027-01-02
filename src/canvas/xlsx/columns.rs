@@ -189,10 +189,6 @@ pub(super) fn write(
         let id = i + 1;
         let frame = format!("drawings/drawing{id}.xml");
         let plot = format!("charts/chart{id}.xml");
-        parts.push((
-            format!("xl/worksheets/_rels/sheet{id}.xml.rels"),
-            relationship("drawing", &frame),
-        ));
         parts.push((format!("xl/{frame}"), drawing));
         parts.push((
             format!("xl/drawings/_rels/drawing{id}.xml.rels"),

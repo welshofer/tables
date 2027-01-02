@@ -46,6 +46,7 @@ mod formula_view;
 mod formulas;
 mod google;
 mod guides;
+mod heatmap;
 mod hidden;
 mod history;
 mod html_copy;
@@ -670,6 +671,7 @@ struct Canvas {
     find: find::Find,
     references: references::State,
     show_formulas: bool,
+    heatmap: heatmap::Scheme,
     quick: Option<crate::quick::Quick>,
     quick_focus: Option<(String, bool)>,
     shortcuts: Option<shortcuts::Panel>,
@@ -841,6 +843,7 @@ impl Canvas {
             find: Default::default(),
             references: Default::default(),
             show_formulas: false,
+            heatmap: Default::default(),
             quick: None,
             quick_focus: None,
             shortcuts: None,

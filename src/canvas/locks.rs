@@ -72,6 +72,7 @@ fn reading(id: &str) -> bool {
         || id.starts_with("shape-")
         || id.starts_with("google-")
         || id.starts_with("copy-stat-")
+        || id.starts_with("heatmap-")
         || id.starts_with("jump-")
         || id.starts_with("script-")
         || id.starts_with("script:")

@@ -113,7 +113,7 @@ fn picture(s: &Canvas, target: super::agent_picture::Target, cx: &mut Cx<Canvas>
                 let i = p.tables.iter().position(|t| t.id == id).unwrap();
                 let card = match &overview {
                     Some(areas) => overview_table(s, i, &t, areas, w / p.zoom - p.pan.get()[0]),
-                    None => table(s, i, &t, &links, Some(p.logical([w, h]))),
+                    None => table(s, i, &t, &links, Some(p.logical([w, h])), None),
                 };
                 card.absolute(0.0, 0.0).live_offset(&p.tables[i].position)
             }
@@ -158,6 +158,11 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     let clip = p.culls_cells().then_some(viewport);
     let end = viewport[0] - p.pan.get()[0];
     let overview = (p.zoom < GRID_ZOOM).then(|| s.areas(&[], None));
+    let heatmap = if overview.is_none() && s.chart_data.is_none() {
+        s.heatmap.scale(p, t.dark)
+    } else {
+        None
+    };
     let data = s
         .chart_data
         .filter(|data| p.has_cells(*data))
@@ -183,7 +188,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
                 }
                 let card = match &overview {
                     Some(all) => overview_table(s, i, &t, all, end),
-                    None => table(s, i, &t, &links, clip),
+                    None => table(s, i, &t, &links, clip, heatmap.as_ref()),
                 };
                 world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
             }
@@ -192,7 +197,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     if let Some(i) = data {
         let card = match &overview {
             Some(all) => overview_table(s, i, &t, all, end).on_press(Canvas::edit_chart),
-            None => table(s, i, &t, &links, clip),
+            None => table(s, i, &t, &links, clip, None),
         };
         world = world.child(card.absolute(0.0, 0.0).live_offset(&p.tables[i].position));
     }
@@ -316,7 +321,7 @@ pub(super) fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
             .fill(t.bg),
         )
         .child(rule())
-        .child(formula(s, &t, &links).fill(t.bg))
+        .child(formula(s, &t, &links, heatmap.as_ref()).fill(t.bg))
         .child(rule())
         .child(content)
         .child(rule())
@@ -662,7 +667,12 @@ fn cell_editor(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> Option<El>
     )
 }
 
-fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
+fn formula(
+    s: &Canvas,
+    t: &Theme,
+    links: &formulas::Links<'_>,
+    heatmap: Option<&super::heatmap::Scale>,
+) -> El {
     let p = s.project();
     let base = row().w_full().h(FORMULA).px(14.0).items_center().gap(12.0);
     if p.chart.is_some() {
@@ -745,6 +755,11 @@ fn formula(s: &Canvas, t: &Theme, links: &formulas::Links<'_>) -> El {
     .child(el().size(1.0, 16.0).fill(t.edge))
     .child(formulas::button(s, t))
     .child(field.grow(1.0).min_w(0.0).h_full())
+    .children(
+        heatmap
+            .filter(|_| !s.is_typing())
+            .map(|scale| scale.legend(t)),
+    )
 }
 
 fn toolbar(s: &Canvas, t: &Theme, lights: f32, width: f32, alignment: bool) -> El {
@@ -1147,6 +1162,7 @@ fn table(
     t: &Theme,
     links: &formulas::Links<'_>,
     clip: Option<[f32; 2]>,
+    heatmap: Option<&super::heatmap::Scale>,
 ) -> El {
     let table = &s.project().tables[i];
     let [width, height] = table.size();
@@ -1165,6 +1181,7 @@ fn table(
         false => vec![],
     };
     let active = (!ranges.is_empty()).then(|| project.cell());
+    let heatmap = heatmap.filter(|_| active.is_some());
     let highlights = links.outlines(s, i);
     let chart_highlight = charts::highlights(s, i, t);
     let mut body = el()
@@ -1344,7 +1361,7 @@ fn table(
         }
         x += w;
     }
-    let highlight = (!rows.is_empty() && !columns.is_empty())
+    let highlight = (!table.rules.is_empty() && !rows.is_empty() && !columns.is_empty())
         .then(|| table.highlighter(&s.project().results, i));
     let paint = |p: Pos, slot: usize, style: &Style| palette.paint(t, table, p, slot, style);
     let gap = if table.gridlines { 1.0 } else { 0.0 };
@@ -1429,11 +1446,30 @@ fn table(
                 let calculated = project.results.value(i, p);
                 let formula = s.formula_text(i, p);
                 let linked = formula.is_none() && project.cell_link(i, p).is_some();
+                let typing = chosen && s.editing.is_some();
+                let mut heat = heatmap
+                    .filter(|_| !typing && formula.is_none())
+                    .filter(|_| style.control.is_none() && !controls::known(style.format))
+                    .and_then(|scale| scale.shade(p, &calculated));
                 if let Some(highlight) = &highlight {
-                    highlight(p, &calculated, &project.results.display(i, p), &mut style);
+                    let shown = project.results.display(i, p);
+                    if heat.is_some() {
+                        // A rule wins even when its fill already matches the saved one.
+                        let mut mark = Style::default();
+                        highlight(p, &calculated, &shown, &mut mark);
+                        if mark != Style::default() {
+                            heat = None;
+                        }
+                    }
+                    if heat.is_none() {
+                        highlight(p, &calculated, &shown, &mut style);
+                    }
+                }
+                if let Some((_, tint)) = heat {
+                    style.fill = Some(tint);
+                    style.color = None;
                 }
                 let value = formula.map_or_else(|| calculated.clone(), Value::text);
-                let typing = chosen && s.editing.is_some();
                 let control = controls::control(i, p, style.format, &value, [w - gap, h - gap], t);
                 let arrow = controls::arrow(i, p, style.format, [w - gap, h - gap], t)
                     .or_else(|| super::numbers::buttons(s, i, p, [w - gap, h - gap], t))
@@ -1544,9 +1580,13 @@ fn table(
                 let mut cell = drawn.cell(i, y, gap, inside.collect());
                 cell = cell.fill(fill).cursor(Cursor::Default);
                 if drawn.is_whole() {
+                    let mut label = s.formula_label(i, p, &calculated);
+                    if let Some((level, _)) = heat {
+                        label += &format!("; heatmap level {level} of 5");
+                    }
                     cell = cell
                         .role("gridcell")
-                        .label(s.formula_label(i, p, &calculated))
+                        .label(label)
                         .row_index(p.row as usize + 1)
                         .column_index(p.col as usize + 1)
                         .row_span(drawn.area.rows() as usize)

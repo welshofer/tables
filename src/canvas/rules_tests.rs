@@ -1,6 +1,145 @@
 use super::rules::{Rule, Test};
 use super::*;
 
+#[test]
+fn heatmap_view_follows_the_column_without_editing_or_exporting_the_colors() {
+    let file = persistence_tests::Workspace::new();
+    let mut w = file.open();
+    w.go(0, 1, 1);
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    w.shortcut('c');
+    let copied = clipboard.text().unwrap();
+    let pages = |w: &Window| {
+        printing::pages(w.rt.state.project(), &rune::PrintOptions::new(), true).unwrap()
+    };
+    let printed = pages(&w);
+    let before = xlsx::workbook(w.rt.state.project()).unwrap();
+    let undo = w.rt.state.history.last();
+    let runs = w.rt.state.project().results.runs;
+    let pixels = |w: &mut Window| {
+        w.rt.frame(1.0);
+        w.rt.capture_subtree_pixels("table-0-B2")
+            .unwrap()
+            .rgba()
+            .to_vec()
+    };
+    let original = pixels(&mut w);
+    w.choose("heatmap-blue");
+    assert!(pixels(&mut w) != original);
+    assert_eq!(w.rt.state.checked("heatmap-blue"), Some(true));
+    let tree = w.rt.accessibility_tree();
+    let marked = |key: &str, level: &str| {
+        tree.nodes.iter().any(|(_, n)| {
+            n.author_id() == Some(key) && n.label().is_some_and(|s| s.contains(level))
+        })
+    };
+    assert!(marked("table-0-B2", "heatmap level 5 of 5"));
+    assert!(marked("table-0-B4", "heatmap level 2 of 5"));
+    assert!(marked("table-0-B5", "heatmap level 1 of 5"));
+    for key in ["table-0-B1", "table-0-C2", "table-0-B6", "table-1-B2"] {
+        assert!(!marked(key, "heatmap"));
+    }
+    assert_eq!(w.rt.state.project().results.runs, runs);
+    assert_eq!(w.rt.state.history.last(), undo);
+    assert!(xlsx::workbook(w.rt.state.project()).unwrap() == before);
+    assert_eq!(pages(&w), printed);
+    w.shortcut('c');
+    assert_eq!(clipboard.text().unwrap(), copied);
+    w.rt.click("heatmap-legend");
+    assert!(pixels(&mut w) == original);
+    w.shortcut('k');
+    w.keys("heatmap teal\n");
+    assert_eq!(w.rt.state.checked("heatmap-teal"), Some(true));
+    assert_eq!(w.rt.request_close(), rune::CloseResponse::Close);
+    drop(w);
+    assert!(file.open().rt.find("heatmap-legend").is_none());
+}
+
+#[test]
+fn heatmap_selection_recomputes_with_edits_hiding_and_ties() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        let t = &mut p.tables[0];
+        t.footer = true;
+        for (r, n) in ["300", "0", "5", "=B3*2", "10", "500"]
+            .into_iter()
+            .enumerate()
+        {
+            t.sheet.enter(Pos::new(1, r as u32), n);
+        }
+        p.recalculate();
+        p.active = (0, B2);
+        p.far = Some(Pos::new(1, 3));
+    });
+    w.rt.frame(FRAME);
+    w.choose("heatmap-orange-blue");
+    let levels = |w: &Window| {
+        let p = w.rt.state.project();
+        let scale = w.rt.state.heatmap.scale(p, true).unwrap();
+        [1, 2, 3, 4].map(|r| {
+            let at = Pos::new(1, r);
+            scale.shade(at, &p.results.value(0, at)).map(|pair| pair.0)
+        })
+    };
+    assert_eq!(levels(&w), [Some(1), Some(3), Some(5), None]);
+    w.go(0, 1, 2);
+    w.keys("10\n");
+    assert_eq!(levels(&w), [Some(1), Some(3), Some(5), Some(3)]);
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.active = (0, B2);
+        p.tables[0].hidden_rows.insert(3);
+    });
+    assert_eq!(levels(&w)[1], Some(5));
+    w.rt.update(|s, _| s.write("10"));
+    assert_eq!(levels(&w)[0], Some(3));
+    w.rt.update(|s, _| s.project_mut().tables[0].hidden_rows.clear());
+    assert_eq!(levels(&w)[0], Some(1));
+}
+
+#[test]
+fn heatmap_keeps_matching_highlights_and_never_finishes_a_draft() {
+    let mut w = Window::open();
+    w.go(0, 1, 1);
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[0];
+        t.sheet
+            .restyle(Rect::cell(B2), |s| s.fill = Some(Tint::Red));
+        t.rules.push(Rule {
+            area: [1, 1, 1, 4],
+            test: Test::More,
+            values: vec!["4000".into()],
+            fill: Some(Tint::Red),
+            color: None,
+            bold: false,
+        });
+    });
+    w.choose("heatmap-purple-green");
+    let tree = w.rt.accessibility_tree();
+    let shown = |key: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some(key))
+            .unwrap()
+            .1
+            .label()
+            .unwrap()
+            .contains("heatmap")
+    };
+    assert!(!shown("table-0-B2"));
+    assert!(shown("table-0-B3"));
+    w.keys("123");
+    assert!(!w.enabled("heatmap-blue"));
+    assert!(w.rt.find("heatmap-legend").is_none());
+    w.rt.update(|s, tx| s.act("heatmap-off", tx));
+    assert_eq!(w.rt.state.input.text, "123");
+    assert_eq!(w.rt.state.project().tables[0].sheet.input(B2), "$4800");
+    w.press(Key::Escape);
+    assert!(w.rt.find("heatmap-legend").is_some());
+}
+
 impl Window {
     fn rules(&self) -> &[Rule] {
         &self.rt.state.project().tables[0].rules

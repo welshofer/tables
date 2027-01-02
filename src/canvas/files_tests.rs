@@ -2861,17 +2861,74 @@ fn excel_highlighting_prepares_rules_once_and_keeps_the_first_matching_colors() 
 #[test]
 #[ignore = "release timing for Excel export"]
 fn timing_excel_highlighting() {
-    let p = highlighted_workbook();
-    let warm = xlsx::workbook(&p).unwrap();
+    time_excel(&highlighted_workbook(), "40,000 cells with 8 rules");
+}
+
+#[test]
+#[ignore = "release timing for Excel export"]
+fn timing_excel_many_styles() {
+    use crate::engine::pattern::Pattern;
+    let mut t = Table::new("Styles", Sheet::default());
+    (t.cols, t.rows, t.sheet.header, t.banded) = (64, 512, false, false);
+    for row in 0..t.rows {
+        let pattern = Pattern::new(&format!("\"unit{}\"0", row % 128));
+        for col in 0..t.cols {
+            let at = Pos::new(col, row);
+            t.sheet.enter(at, "1");
+            t.sheet.restyle(Rect::cell(at), |s| {
+                s.size = Some(6 + col as u8);
+                s.format = Format::Custom(pattern);
+            });
+        }
+    }
+    let p = Project::new("Report".into(), vec![t]);
+    time_excel(&p, "32,768 cells with 8,192 styles");
+}
+
+fn time_excel(p: &Project, label: &str) {
+    use sha2::{Digest, Sha256};
+    let warm = xlsx::workbook(p).unwrap();
     let mut times = [0.0; 20];
     for ms in &mut times {
         let start = std::time::Instant::now();
-        let book = xlsx::workbook(&p).unwrap();
+        let book = xlsx::workbook(p).unwrap();
         *ms = start.elapsed().as_secs_f64() * 1_000.0;
         assert!(book == warm);
     }
     times.sort_by(f64::total_cmp);
-    eprintln!("Excel export, 40,000 cells with 8 rules: {times:?} ms");
+    eprintln!(
+        "Excel export, {label}: {times:?} ms, {:x}",
+        Sha256::digest(&warm.0)
+    );
+}
+
+#[test]
+fn excel_paint_ids_are_shared_across_sheets_and_stable_between_exports() {
+    use crate::engine::{NumericControl, NumericKind};
+    let tables = ["First", "Second"].map(|name| {
+        let mut t = Table::new(name, Sheet::default());
+        (t.cols, t.rows, t.sheet.header) = (3, 1, false);
+        for (col, min) in [(0, -0.0), (1, 0.0), (2, 0.0)] {
+            let at = Pos::new(col, 0);
+            t.sheet.enter(at, "10");
+            t.sheet.restyle(Rect::cell(at), |s| {
+                s.control = Some(NumericControl::new(NumericKind::Slider, [min, 20., 1.]).unwrap());
+                s.bold = col == 2;
+            });
+        }
+        t
+    });
+    let p = Project::new("Report".into(), tables.into());
+    let bytes = xlsx::workbook(&p).unwrap().0;
+    assert!(xlsx::workbook(&p).unwrap().0 == bytes);
+    let parts = excel_parts(&bytes);
+    assert!(parts["xl/styles.xml"].contains("<cellXfs count=\"3\">"));
+    for i in [1, 2] {
+        let sheet = &parts[&format!("xl/worksheets/sheet{i}.xml")];
+        for (col, id) in [('A', 1), ('B', 1), ('C', 2)] {
+            assert!(excel_cell(sheet, col, 1).contains(&format!("s=\"{id}\"")));
+        }
+    }
 }
 
 #[test]

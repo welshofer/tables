@@ -645,6 +645,9 @@ pub(super) fn prepare(bytes: &[u8]) -> Read<Workbook> {
         }
         let root = part(&parts, path, "worksheet")?;
         let mut sheet = table(&root, i, &titles, &styles, &strings, later, &mut report)?;
+        if root.first("drawing").is_some() {
+            report.sheets_missing_drawings += 1;
+        }
         if let Some(notes) = comments(&parts, path)? {
             if !note_parts.insert(notes.clone()) {
                 return Err(BAD);

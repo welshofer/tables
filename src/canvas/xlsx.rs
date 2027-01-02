@@ -88,6 +88,7 @@ pub(super) fn sheet_names(tables: &[Table]) -> Vec<String> {
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) saved: usize,
+    pub(super) sheets_missing_drawings: usize,
     reasons: BTreeMap<&'static str, usize>,
     examples: Vec<String>,
     omitted: BTreeMap<&'static str, usize>,
@@ -142,6 +143,12 @@ impl Report {
 
     pub(super) fn details(self) -> String {
         let mut lines = Vec::new();
+        if self.sheets_missing_drawings > 0 {
+            let sheets = super::count(self.sheets_missing_drawings, "worksheet");
+            lines.push(format!(
+                "Drawings were skipped on {sheets}. Keep the original workbook for charts, images and shapes."
+            ));
+        }
         if self.saved > 0 {
             let reasons: Vec<_> = self
                 .reasons

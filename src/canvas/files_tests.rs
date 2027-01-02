@@ -2727,6 +2727,40 @@ fn excel_calculate_copy_rounds_live_amounts_only_after_approval() {
 }
 
 #[test]
+fn excel_calculate_copy_keeps_quantity_times_price_ranges_live() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let bytes = generated_book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>3.5</v></c>
+            <c r="C1"><f>SUMPRODUCT(A1:A2,$B$1:$B$2)</f></c></row>
+            <row r="2"><c r="A2"><v>3</v></c><c r="B2"><v>4</v></c></row>"#,
+    );
+    assert!(xlsx_read::read(&bytes, "Invoice").is_err());
+    let path = folder.0.join("Invoice.xlsx");
+    std::fs::write(&path, &bytes).unwrap();
+    w.rt.update(|s, tx| s.open_documents(std::slice::from_ref(&path), tx));
+    w.wait_excel();
+    assert_eq!(w.rt.state.projects.len(), 1);
+    assert!(w.rt.state.notices.awaiting_calculation());
+    w.rt.click("excel-calculate");
+    w.wait_excel();
+    let total = Pos::new(2, 0);
+    assert_eq!(
+        w.rt.state.project().results.value(0, total),
+        Value::num(19.0)
+    );
+    w.go(0, 0, 0);
+    w.keys("4\n");
+    let (copy, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+    let (p, _) = xlsx_read::read(&copy, "Invoice").unwrap();
+    assert_eq!(
+        p.tables[0].sheet.input(total),
+        "=SUMPRODUCT(A1:A2,$B$1:$B$2)"
+    );
+    assert_eq!(p.results.value(0, total), Value::num(26.0));
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn excel_calculate_copy_does_not_coerce_text_booleans_dates_or_array_formulas() {
     for cell in [
         r#"<c r="A1" t="inlineStr"><is><t>007</t></is></c>"#,
@@ -2756,6 +2790,11 @@ fn excel_calculate_copy_rejects_ambiguous_chains_and_never_opens_partial_results
         ("<v>4</v>", "COUNT(1/0,A1)"),
         ("<v>4</v>", "MIN(A1:A2*2)"),
         ("<v>4</v>", "PRODUCT(A1,UNKNOWN(A2))"),
+        ("<v>4</v>", "SUMPRODUCT(A1:A2,A2:B2)"),
+        ("<v>4</v>", "SUMPRODUCT(A1:A2,A1:A2*2)"),
+        ("<v>4</v>", "SUMPRODUCT(A1:A2)"),
+        ("<v>4</v>", "SUMPRODUCT(A:A,A:A)"),
+        ("", "SUMPRODUCT(A1:A2,A1:A2)"),
         ("<v>4</v>", "MEDIAN(A:A)"),
         ("<v>4</v>", "MAX()"),
         ("<v>4</v>", "ROUND(A1)"),

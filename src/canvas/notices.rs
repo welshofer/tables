@@ -99,7 +99,7 @@ impl Canvas {
         }
         let formulas = super::count(book.missing, "formula");
         let message = format!(
-            "“{base}” has {formulas} without saved results. Tables can calculate the arithmetic and numeric summaries in a new canvas. Results may differ from Excel. The original file won’t change."
+            "“{base}” has {formulas} without saved results. Tables can calculate these numeric formulas in a new canvas. Results may differ from Excel. The original file won’t change."
         );
         self.notices.panel = Some(Panel {
             title: "Calculate missing results?",

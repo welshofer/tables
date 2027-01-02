@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const INPUT: &str = "A formula needs a number, but an input is missing or not numeric. Recalculate and save the workbook in Excel first.";
 
+fn places(e: &Expr) -> bool {
+    let magnitude = match e {
+        Expr::Neg(a) | Expr::Plus(a) => a.as_ref(),
+        other => other,
+    };
+    matches!(magnitude, Expr::Num(n) if (0.0..=15.0).contains(n) && n.fract() == 0.0)
+}
+
 fn simple(e: &Expr, range: bool) -> bool {
     match e {
         Expr::Num(n) => n.is_finite(),
@@ -18,6 +26,10 @@ fn simple(e: &Expr, range: bool) -> bool {
             simple(a, false) && simple(b, false)
         }
         Expr::Call(name, args) if (1..=255).contains(&args.len()) => match name.as_str() {
+            "ABS" | "INT" | "SIGN" | "TRUNC" if args.len() == 1 => simple(&args[0], false),
+            "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "TRUNC" => {
+                matches!(args.as_slice(), [number, digits] if simple(number, false) && places(digits))
+            }
             "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "PRODUCT" => {
                 args.iter().all(|a| simple(a, true))
             }

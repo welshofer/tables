@@ -330,6 +330,99 @@ impl Window {
 }
 
 #[test]
+fn find_in_notes_wraps_visible_notes_and_leaves_cell_search_and_history_alone() {
+    let mut w = Window::open();
+    w.rt.set_system_screen_reader(true);
+    let blank = Pos::new(2, 1);
+    let long = format!("{}Check Été\nbefore filing", "İ".repeat(160));
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.set_note(B2, Some(&long));
+        p.tables[0].sheet.set_note(D5, Some("Check hidden"));
+        p.tables[0].hidden_rows.insert(D5.row);
+        p.tables[1].sheet.enter(blank, "");
+        p.tables[1].sheet.set_note(blank, Some("CHECK tax"));
+        p.tables[1].locked = true;
+        p.recalculate();
+    });
+    w.go(0, 0, 0);
+    w.shortcut('f');
+    w.keys("costs\n");
+    assert_eq!(w.at_cell(), (0, "C1".into()));
+    w.press(Key::Escape);
+    let undo = w.rt.state.history.last();
+    let runs = w.rt.state.project().results.runs;
+    w.shortcut('k');
+    w.keys("find in notes\n");
+    assert!(w.rt.find("find-replacing").is_none());
+    assert!(w.rt.find("replace-all").is_none());
+    w.press(Key::Enter);
+    assert_eq!(w.at_cell(), (0, "B2".into()));
+    w.keys("check\n");
+    let preview = |w: &mut Window| {
+        let tree = w.rt.accessibility_tree();
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.author_id() == Some("find-note-preview"))
+            .unwrap()
+            .1
+            .label()
+            .unwrap()
+            .to_owned()
+    };
+    let message = preview(&mut w);
+    assert!(message.contains("Check Été before filing"), "{message}");
+    assert!(message.chars().count() < 130);
+    w.shortcut('g');
+    assert_eq!(w.at_cell(), (1, "C2".into()));
+    assert!(preview(&mut w).contains("CHECK tax"));
+    assert!(
+        w.rt.take_announcements()
+            .iter()
+            .any(|(m, _)| m.contains("CHECK tax"))
+    );
+    w.press(Key::Enter);
+    assert_eq!(w.at_cell(), (0, "B2".into()));
+    w.rt.click("find-prev");
+    w.rt.frame(FRAME);
+    assert_eq!(w.at_cell(), (1, "C2".into()));
+    w.press(Key::Escape);
+    assert!(w.rt.find("find-note-preview").is_none());
+    assert!(w.rt.state.notices.recent.iter().all(|m| !m.contains("tax")));
+    assert_eq!(w.rt.state.project().results.runs, runs);
+    assert_eq!(w.rt.state.history.last(), undo);
+    assert_eq!(w.table(0).sheet.note(B2), Some(long.as_str()));
+    w.shortcut('g');
+    assert_eq!(w.at_cell(), (1, "A3".into()));
+}
+
+#[test]
+fn find_notes_does_not_match_cell_input_or_filtered_notes_or_commit_a_draft() {
+    let mut w = Window::open();
+    w.go(0, 0, 1);
+    w.rt.update(|s, tx| {
+        s.project_mut().tables[0]
+            .sheet
+            .set_note(Pos::new(0, 2), Some("Sales"));
+        s.command("filter:0:1", tx);
+    });
+    assert!(!w.table(0).row_visible(2));
+    w.choose("find-notes");
+    w.keys("Sales\n");
+    assert_eq!(w.at_cell(), (0, "A2".into()));
+    assert!(w.rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.author_id() == Some("find-count") && n.label() == Some("No matches found.")
+    }));
+    w.press(Key::Escape);
+    w.keys("Draft");
+    assert!(!w.enabled("find-notes"));
+    w.rt.update(|s, tx| s.act("find-notes", tx));
+    assert_eq!(w.rt.state.input.text, "Draft");
+    assert_eq!(w.input(0, 0, 1), "Online");
+    assert!(!w.rt.state.find.visible);
+}
+
+#[test]
 fn find_goes_through_every_table_in_order_and_round_again() {
     let mut w = Window::open();
     w.rt.click("table-0-D2");

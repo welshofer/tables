@@ -1,6 +1,6 @@
 //! Finds text in every table of the canvas, and can put other text in its place.
 
-use super::{Canvas, count};
+use super::{Canvas, count, names};
 use crate::engine::{Cell, Pos};
 use crate::theme::{Theme, font, icons};
 use crate::ui;
@@ -17,6 +17,7 @@ pub(super) struct Find {
     pub(super) visible: bool,
     replacing: bool,
     query: TextEdit,
+    notes: Option<NoteSearch>,
     replacement: TextEdit,
     /// The words the list is for, and every cell with them, table by table in reading order.
     hits: Option<(String, Vec<Hit>)>,
@@ -26,12 +27,18 @@ pub(super) struct Find {
     done: Vec<Hit>,
 }
 
+struct NoteSearch {
+    query: TextEdit,
+    preview: Option<String>,
+}
+
 impl Default for Find {
     fn default() -> Self {
         Self {
             visible: false,
             replacing: false,
             query: TextEdit::new(""),
+            notes: None,
             replacement: TextEdit::new(""),
             hits: None,
             last: None,
@@ -41,6 +48,10 @@ impl Default for Find {
 }
 
 impl Find {
+    fn query(&self) -> &TextEdit {
+        self.notes.as_ref().map_or(&self.query, |n| &n.query)
+    }
+
     /// Knows the cells again where Replace was after rows went to other places.
     pub(super) fn follow(&mut self, to: impl Fn(usize, Pos) -> Pos) {
         for (table, at) in &mut self.done {
@@ -61,12 +72,39 @@ impl Find {
         let hits = self
             .hits
             .as_ref()
-            .filter(|(words, _)| self.visible && *words == self.query.text);
+            .filter(|(words, _)| self.visible && *words == self.query().text);
         hits.is_some_and(|(_, hits)| {
             hits.binary_search_by_key(&place(&(table, at)), place)
                 .is_ok()
         })
     }
+}
+
+fn excerpt(note: &str, words: &str) -> Option<String> {
+    let offset = note.to_lowercase().find(&words.to_lowercase())?;
+    // A lowercase match can have a different byte length from the original.
+    let mut bytes = 0;
+    let before = note
+        .chars()
+        .take_while(|c| {
+            bytes += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            bytes <= offset
+        })
+        .count();
+    let start = before.saturating_sub(18);
+    let mut chars = note.chars().skip(start);
+    let mut text = String::new();
+    if start > 0 {
+        text.push('…');
+    }
+    text.extend(chars.by_ref().take(112).map(|c| match c {
+        '\n' | '\r' | '\t' => ' ',
+        _ => c,
+    }));
+    if chars.next().is_some() {
+        text.push('…');
+    }
+    Some(text)
 }
 
 /// Puts `new` in place of every `old`, whatever its capitals. None if there is none.
@@ -103,6 +141,15 @@ fn replaced(input: &str, old: &str, new: &str) -> Option<String> {
 }
 
 impl Canvas {
+    pub(super) fn find_notes(&mut self, tx: &mut Tx) {
+        self.show_find(false, tx);
+        self.find.notes = Some(NoteSearch {
+            query: TextEdit::new(""),
+            preview: None,
+        });
+        self.look();
+    }
+
     pub(super) fn show_find(&mut self, replacing: bool, tx: &mut Tx) {
         self.notice = None;
         self.find.visible = true;
@@ -119,6 +166,9 @@ impl Canvas {
     fn hide_find(&mut self, tx: &mut Tx) {
         self.find.visible = false;
         self.find.hits = None;
+        if self.find.notes.take().is_some() {
+            self.find.last = None;
+        }
         tx.blur();
         tx.instant();
     }
@@ -134,13 +184,16 @@ impl Canvas {
     /// The same after rows went to other places, and the selection with them.
     pub(super) fn look_anew(&mut self) {
         self.find.hits = None;
+        if let Some(notes) = &mut self.find.notes {
+            notes.preview = None;
+        }
         if self.find.visible {
             self.look();
         }
     }
 
     fn look(&mut self) {
-        let words = &self.find.query.text;
+        let words = &self.find.query().text;
         // Only while the bar is open does nobody change the tables but it and agents.
         let known = self.find.hits.as_ref().filter(|_| self.find.visible);
         if known.is_some_and(|(known, _)| known == words) {
@@ -148,11 +201,25 @@ impl Canvas {
         }
         let p = self.project();
         let needle = words.to_lowercase();
+        let notes = self.find.notes.is_some();
         let mut hits: Vec<Hit> = vec![];
-        for (i, t) in p.tables.iter().enumerate().filter(|_| !needle.is_empty()) {
+        for (i, t) in p
+            .tables
+            .iter()
+            .enumerate()
+            .filter(|_| notes || !needle.is_empty())
+        {
             for (&at, cell) in t.sheet.cells() {
+                if (notes && cell.note.is_none()) || !t.visible(at) {
+                    continue;
+                }
                 let has = |s: &str| s.to_lowercase().contains(&needle);
-                if t.visible(at) && (has(&cell.input) || has(&p.results.display(i, at))) {
+                let found = if notes {
+                    needle.is_empty() || cell.note.as_deref().is_some_and(has)
+                } else {
+                    has(&cell.input) || has(&p.results.display(i, at))
+                };
+                if found {
                     hits.push((i, at));
                 }
             }
@@ -162,7 +229,7 @@ impl Canvas {
     }
 
     pub(super) fn find_next(&mut self, back: bool, tx: &mut Tx) {
-        if self.find.query.text.is_empty() {
+        if self.find.notes.is_none() && self.find.query.text.is_empty() {
             return self.show_find(self.find.replacing, tx);
         }
         self.look();
@@ -177,7 +244,7 @@ impl Canvas {
 
     /// Goes from a cell to the next of these.
     fn find_from(&mut self, from: Hit, hits: &[Hit], back: bool, tx: &mut Tx) {
-        let words = self.find.query.text.clone();
+        let words = self.find.query().text.clone();
         let again = self.find.last.as_ref() == Some(&words);
         let n = hits.len();
         if n == 0 {
@@ -198,6 +265,17 @@ impl Canvas {
         p.far = None;
         p.leave_overview();
         self.reveal_cell(table, at);
+        if let Some(notes) = &mut self.find.notes {
+            let t = &self.projects[self.current].tables[table];
+            notes.preview = t
+                .sheet
+                .note(at)
+                .and_then(|note| excerpt(note, &words))
+                .map(|text| format!("Note at {}{} · {text}", names::qualifier(&t.name), at));
+            if let Some(label) = &notes.preview {
+                tx.announce(label.clone(), rune::LiveRegion::Polite);
+            }
+        }
         self.find.last = Some(words);
         tx.instant();
     }
@@ -205,6 +283,9 @@ impl Canvas {
     /// The cell with the words replaced. Formulas are left alone, and so is a cell that only
     /// shows the words, as in $4,800 typed as 4800.
     fn replacement(&self, (table, at): Hit) -> Option<Cell> {
+        if self.find.notes.is_some() {
+            return None;
+        }
         let table = &self.project().tables[table];
         let cell = table
             .sheet
@@ -321,10 +402,19 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
             .child(text(label.to_owned()).font(font(12.0, 550.0)).color(t.text))
             .on_press(act)
     };
-    let known = f.hits.as_ref().filter(|(words, _)| *words == f.query.text);
+    let heading = if f.notes.is_some() {
+        "Find in Notes"
+    } else {
+        "Find on This Canvas"
+    };
+    let known = f
+        .hits
+        .as_ref()
+        .filter(|(words, _)| *words == f.query().text);
     let status = known.map(|(_, hits)| {
         let here = hits.binary_search_by_key(&place(&s.project().active), place);
         let label = match (hits.len(), here) {
+            (0, _) if f.notes.is_some() && f.query().text.is_empty() => "No visible notes.".into(),
             (0, _) => "No matches found.".into(),
             (n, Ok(i)) => format!("{} of {n}", i + 1),
             (n, Err(_)) => format!("{n} found"),
@@ -341,15 +431,21 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
         .items_center()
         .gap(6.0)
         .child(
-            field(&f.query, "find-query", "Find on This Canvas")
-                .on_edit(|s: &mut Canvas| &mut s.find.query),
+            field(f.query(), "find-query", heading).on_edit(|s: &mut Canvas| {
+                if let Some(notes) = &mut s.find.notes {
+                    notes.preview = None;
+                    &mut notes.query
+                } else {
+                    &mut s.find.query
+                }
+            }),
         )
         .children(status)
         .child(action("find-prev", "Previous", |s, tx| {
             s.find_next(true, tx)
         }))
         .child(action("find-next", "Next", |s, tx| s.find_next(false, tx)));
-    if !f.replacing {
+    if !f.replacing && f.notes.is_none() {
         first = first.child(action("find-replacing", "Replace…", |s, tx| {
             s.find.replacing = true;
             tx.focus("find-replacement", false);
@@ -358,7 +454,7 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
     }
     let close = ui::icon_button(t, "close-find", "Close Find", &icons::CLOSE, false);
     let first = first.child(close.on_press(Canvas::hide_find));
-    let second = f.replacing.then(|| {
+    let second = (f.replacing && f.notes.is_none()).then(|| {
         row()
             .w_full()
             .items_center()
@@ -370,11 +466,34 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
             .child(action("replace-one", "Replace", Canvas::replace_one))
             .child(action("replace-all", "Replace All", Canvas::replace_all))
     });
+    let preview = f.notes.as_ref().map(|notes| {
+        let detail = match &notes.preview {
+            Some(message) => message.as_str(),
+            None if known.is_some_and(|(_, hits)| hits.is_empty()) => {
+                "Only notes in visible cells are searched."
+            }
+            None if notes.query.text.is_empty() => "Press Return to browse all visible notes.",
+            None => "Press Return to search visible notes.",
+        };
+        text(detail.to_owned())
+            .key("find-note-preview")
+            .role("status")
+            .label(detail.to_owned())
+            .font(font(12.0, 450.0))
+            .color(if notes.preview.is_some() {
+                t.text
+            } else {
+                t.muted
+            })
+            .w_full()
+            .max_lines(2)
+            .px(8.0)
+    });
     Some(
         ui::panel(t)
             .key("find-bar")
             .role("search")
-            .label("Find on This Canvas")
+            .label(heading)
             .w(520.0)
             .anchored("toolbar", Side::Bottom, Align::Center, 5.0)
             .modal_tx(true, Canvas::hide_find)
@@ -384,7 +503,8 @@ pub(super) fn bar(s: &Canvas, t: &Theme) -> Option<El> {
                     .padding(8.0)
                     .gap(6.0)
                     .child(first)
-                    .children(second),
+                    .children(second)
+                    .children(preview),
             ),
     )
 }

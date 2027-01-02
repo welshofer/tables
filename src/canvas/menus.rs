@@ -105,6 +105,7 @@ const BAR: &[(&str, &[Row])] = &[
                 "Find",
                 &[
                     Do("Find…", "find", "cmd+f"),
+                    Do("Find in Notes…", "find-notes", ""),
                     Do("Find and Replace…", "find-replace", "cmd+alt+f"),
                     Do("Find Next", "find-next", "cmd+g"),
                     Do("Find Previous", "find-previous", "cmd+shift+g"),
@@ -1285,7 +1286,7 @@ impl Canvas {
                     && (id == "heatmap-off" || cells && !p.in_pivot())
             }
             "table-from-selection" => self.can_table_from_selection(),
-            "show-formulas" => {
+            "show-formulas" | "find-notes" => {
                 !self.is_typing()
                     && self.renaming.is_none()
                     && !self.link_draft
@@ -1543,6 +1544,7 @@ impl Canvas {
                 self.notice = (!opened).then_some("Couldn’t open this spreadsheet.");
             }
             "find" | "find-replace" => self.show_find(id == "find-replace", tx),
+            "find-notes" => self.find_notes(tx),
             "find-next" | "find-previous" => self.find_next(id == "find-previous", tx),
             "next-error" | "previous-error" => self.next_error(id == "previous-error", tx),
             "add-table" => self.add_table(tx),

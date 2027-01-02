@@ -366,6 +366,7 @@ const BAR: &[(&str, &[Row])] = &[
             Do("Show Assistant", "assistant", "cmd+alt+a"),
             Do("Show References", "show-references", ""),
             Do("Show Formulas", "show-formulas", "ctrl+`"),
+            More("Heatmap", super::heatmap::MENU),
             Line,
             Do("Quick Actions…", "quick", "cmd+k"),
             Line,
@@ -928,6 +929,7 @@ impl Canvas {
         match id {
             "show-references" => Some(self.references.enabled),
             "show-formulas" => Some(self.show_formulas),
+            _ if let Some(scheme) = super::heatmap::Scheme::of(id) => Some(scheme == self.heatmap),
             "autocomplete" => Some(self.autocompleting),
             "spelling" => Some(self.spelling.on),
             "bold" => Some(styled && style.bold),
@@ -1274,6 +1276,13 @@ impl Canvas {
                     && self.chart_data.is_none()
             }
             "show-references" => !self.is_typing() && self.renaming.is_none() && !self.link_draft,
+            _ if id.starts_with("heatmap-") => {
+                !self.is_typing()
+                    && self.renaming.is_none()
+                    && !self.link_draft
+                    && self.chart_data.is_none()
+                    && (id == "heatmap-off" || cells && !p.in_pivot())
+            }
             "table-from-selection" => self.can_table_from_selection(),
             "show-formulas" => {
                 !self.is_typing()
@@ -1442,7 +1451,8 @@ impl Canvas {
                 | "show-formulas"
                 | "settings"
                 | "quick"
-        ) || (id == "export-excel" && self.editing.is_some())
+        ) || id.starts_with("heatmap-")
+            || (id == "export-excel" && self.editing.is_some())
             || (self.typing_words() && styles(id))
             || (self.field_draft() && matches!(id, "undo" | "redo"))
             || super::layers::named(id);
@@ -1464,6 +1474,7 @@ impl Canvas {
             "share" => self.share_copy(tx),
             "lock" | "unlock" => self.lock(id == "lock", tx),
             "show-formulas" => self.toggle_formulas(tx),
+            _ if let Some(scheme) = super::heatmap::Scheme::of(id) => self.show_heatmap(scheme, tx),
             "shape-rectangle" => self.add_shape(super::shapes::Kind::Rectangle, tx),
             "shape-rounded" => self.add_shape(super::shapes::Kind::RoundedRectangle, tx),
             "shape-oval" => self.add_shape(super::shapes::Kind::Oval, tx),

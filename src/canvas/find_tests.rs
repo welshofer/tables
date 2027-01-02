@@ -423,6 +423,77 @@ fn find_notes_does_not_match_cell_input_or_filtered_notes_or_commit_a_draft() {
 }
 
 #[test]
+fn find_includes_unstored_spill_results_once_in_visible_reading_order() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Batches",
+        &[
+            ["Name", "First", "Second"],
+            ["A", "=SEQUENCE(4,2,871)", ""],
+            ["B", "", ""],
+            ["C", "", ""],
+            ["D", "", ""],
+        ],
+    );
+    w.rt.update(|s, _| {
+        let t = &mut s.project_mut().tables[i];
+        t.sheet.set_note(Pos::new(2, 1), Some("Reference"));
+        t.hidden_rows.insert(3);
+    });
+    let child = Pos::new(2, 2);
+    assert!(w.table(i).sheet.cell(child).is_none());
+    assert_eq!(w.rt.state.project().results.display(i, child), "874");
+    w.go(i, 0, 0);
+    w.shortcut('f');
+    w.keys("87");
+    for expected in ["B2", "C2", "B3", "C3", "B5", "C5", "B2"] {
+        w.press(Key::Enter);
+        assert_eq!(w.at_cell(), (i, expected.into()));
+    }
+    w.rt.click("find-prev");
+    w.rt.frame(FRAME);
+    assert_eq!(w.at_cell(), (i, "C5".into()));
+    w.press(Key::Escape);
+    w.rt.frame(FRAME);
+    assert!(!w.rt.state.find.visible);
+    w.choose("find-notes");
+    w.keys("874\n");
+    assert_eq!(w.at_cell(), (i, "C5".into()));
+}
+
+#[test]
+fn find_and_replace_skips_generated_results_but_replaces_typed_peers() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Codes",
+        &[
+            ["Typed", "Generated"],
+            ["", "=SEQUENCE(2,1,870)"],
+            ["871", ""],
+        ],
+    );
+    w.go(i, 1, 1);
+    w.choose("find-replace");
+    w.keys("871\n");
+    assert_eq!(w.at_cell(), (i, "A3".into()));
+    w.press(Key::Enter);
+    assert_eq!(w.at_cell(), (i, "B3".into()));
+    w.rt.click("find-replacement");
+    w.keys("900");
+    w.rt.click("replace-all");
+    w.rt.frame(FRAME);
+    assert_eq!(w.input(i, 0, 2), "900");
+    assert_eq!(w.input(i, 1, 2), "");
+    assert_eq!(
+        w.rt.state.project().results.display(i, Pos::new(1, 2)),
+        "871"
+    );
+    assert!(w.rt.state.said.as_ref().unwrap().message.contains("Left 1"));
+    w.shortcut('z');
+    assert_eq!(w.input(i, 0, 2), "871");
+}
+
+#[test]
 fn find_goes_through_every_table_in_order_and_round_again() {
     let mut w = Window::open();
     w.rt.click("table-0-D2");

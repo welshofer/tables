@@ -201,6 +201,7 @@ impl Canvas {
         }
         let p = self.project();
         let needle = words.to_lowercase();
+        let has = |s: &str| s.to_lowercase().contains(&needle);
         let notes = self.find.notes.is_some();
         let mut hits: Vec<Hit> = vec![];
         for (i, t) in p
@@ -213,7 +214,6 @@ impl Canvas {
                 if (notes && cell.note.is_none()) || !t.visible(at) {
                     continue;
                 }
-                let has = |s: &str| s.to_lowercase().contains(&needle);
                 let found = if notes {
                     needle.is_empty() || cell.note.as_deref().is_some_and(has)
                 } else {
@@ -221,6 +221,15 @@ impl Canvas {
                 };
                 if found {
                     hits.push((i, at));
+                }
+            }
+            if !notes {
+                for at in p.results.spilled(i) {
+                    // A spill with a note or style was already visited above.
+                    if t.sheet.cell(at).is_none() && t.visible(at) && has(&p.results.display(i, at))
+                    {
+                        hits.push((i, at));
+                    }
                 }
             }
         }

@@ -22,6 +22,7 @@ macro_rules! append {
     };
 }
 mod columns;
+mod notes;
 
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -510,7 +511,7 @@ impl Writer<'_> {
         };
         cell(at, &value, &holds, index, style.format)
     }
-    fn sheet(&mut self, i: usize, drawing: bool) -> Written<String> {
+    fn sheet(&mut self, i: usize, drawing: bool, notes: bool) -> Written<String> {
         let p = self.project;
         let t = &p.tables[i];
         let highlight = (!t.rules.is_empty()).then(|| t.highlighter(&p.results, i));
@@ -570,6 +571,9 @@ impl Writer<'_> {
         if drawing {
             append!(out => "<drawing xmlns:r=\"{REL}\" r:id=\"rId1\"/>");
         }
+        if notes {
+            append!(out => "<legacyDrawing xmlns:r=\"{REL}\" r:id=\"rId3\"/>");
+        }
         Ok(out + "</worksheet>")
     }
 }
@@ -583,7 +587,7 @@ pub(super) fn includes_hidden(p: &Project) -> bool {
 }
 
 pub(super) fn workbook(p: &Project) -> Written<(Vec<u8>, String)> {
-    let (bytes, mut notice, report) = export(p)?;
+    let (bytes, mut notice, report) = export(p, false)?;
     if report.saved > 0 {
         notice.push('\n');
         notice += &report.details();
@@ -610,7 +614,23 @@ fn reopen_notice(total: usize, largest: usize, sheet: Option<&str>) -> String {
     format!(" {why}. Tables can’t reopen this copy. Keep an editable Canvas copy.")
 }
 
-pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
+// A worksheet has one relationship part, shared by the chart and any notes.
+fn sheet_links(id: usize, chart: bool, notes: bool) -> (String, String) {
+    let mut out = format!("<Relationships xmlns=\"{PACKAGE}/relationships\">");
+    if chart {
+        append!(out => "<Relationship Id=\"rId1\" Type=\"{REL}/drawing\" Target=\"../drawings/drawing{id}.xml\"/>");
+    }
+    if notes {
+        append!(out => "<Relationship Id=\"rId2\" Type=\"{REL}/comments\" Target=\"../comments{id}.xml\"/>\
+            <Relationship Id=\"rId3\" Type=\"{REL}/vmlDrawing\" Target=\"../drawings/notes{id}.vml\"/>");
+    }
+    (
+        format!("xl/worksheets/_rels/sheet{id}.xml.rels"),
+        out + "</Relationships>",
+    )
+}
+
+pub(super) fn export(p: &Project, include_notes: bool) -> Written<(Vec<u8>, String, Report)> {
     if p.tables.is_empty() {
         return Err("Add a table before exporting to Excel.");
     }
@@ -629,10 +649,22 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         (vec![], String::new(), String::new(), String::new());
     let mut drawings = Vec::new();
     let included = columns::write(p, &writer.names, &mut drawings, &mut types);
-    for i in 0..p.tables.len() {
+    let mut note_bytes = zipped::MAX_BYTES;
+    let mut note_count = 0;
+    for (i, table) in p.tables.iter().enumerate() {
         let id = i + 1;
         let name = text(&writer.names[i])?;
-        let sheet = writer.sheet(i, included.contains_key(&i))?;
+        let chart = included.contains_key(&i);
+        let count = if include_notes {
+            notes::write(table, id, &mut note_bytes, &mut drawings, &mut types)?
+        } else {
+            0
+        };
+        note_count += count;
+        if chart || count > 0 {
+            drawings.push(sheet_links(id, chart, count > 0));
+        }
+        let sheet = writer.sheet(i, chart, count > 0)?;
         entries.push((format!("xl/worksheets/sheet{id}.xml"), sheet));
         append!(sheets => "<sheet name=\"{name}\" sheetId=\"{id}\" r:id=\"rId{id}\"/>");
         append!(rels => "<Relationship Id=\"rId{id}\" Type=\"{REL}/worksheet\" Target=\"worksheets/sheet{id}.xml\"/>");
@@ -695,7 +727,10 @@ pub(super) fn export(p: &Project) -> Written<(Vec<u8>, String, Report)> {
         };
     }
     writer.report.omit("Canvas objects", omitted);
-    if writer.notes {
+    if note_count > 0 {
+        let notes = super::count(note_count, "cell note");
+        append!(notice => " Included {notes}.");
+    } else if writer.notes {
         notice += " Notes aren’t included.";
     }
     if writer.highlights {

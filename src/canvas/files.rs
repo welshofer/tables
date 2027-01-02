@@ -306,17 +306,27 @@ impl Canvas {
         Some(copy)
     }
 
-    pub(super) fn export_excel(&mut self, tx: &mut Tx) {
+    pub(super) fn export_excel(&mut self, include_notes: bool, tx: &mut Tx) {
         let draft = self.export_draft();
         let p = draft.as_ref().unwrap_or_else(|| self.project());
-        let (bytes, limits, report) = match super::xlsx::export(p) {
+        let (bytes, limits, report) = match xlsx::export(p, include_notes) {
             Ok(book) => book,
             Err(message) => return self.refuse(message, tx),
         };
         let tables = super::count(p.tables.len(), "table");
-        let name = p.name.replace(['/', ':'], "-");
+        let mut name = p.name.replace(['/', ':'], "-");
+        let title = if include_notes {
+            name += " with Notes";
+            if xlsx::includes_hidden(p) {
+                "Export to Excel with All Notes (Includes Hidden Data)"
+            } else {
+                "Export to Excel with All Notes"
+            }
+        } else {
+            "Export to Excel"
+        };
         let options = FileDialogOptions {
-            title: "Export to Excel".into(),
+            title: title.into(),
             file_name: Some(format!("{name}.xlsx")),
             filters: vec![("Excel".into(), vec!["xlsx".into()])],
             ..Default::default()

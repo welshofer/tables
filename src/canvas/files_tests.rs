@@ -267,7 +267,7 @@ fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
         charts::default_range(&p.tables[0]),
         [0.0; 2],
     ));
-    let (bytes, notice, report) = xlsx::export(p).unwrap();
+    let (bytes, notice, report) = xlsx::export(p, false).unwrap();
     assert!(
         notice.contains("Included 2 editable column charts."),
         "{notice}"
@@ -284,7 +284,7 @@ fn excel_charts_use_their_own_sheet_names_and_count_only_omitted_objects() {
     assert!(!parts["xl/worksheets/sheet2.xml"].contains("<drawing"));
     assert!(!parts.contains_key("xl/worksheets/_rels/sheet2.xml.rels"));
     p.charts[1].kind = charts::ChartKind::Line;
-    let (bytes, notice, _) = xlsx::export(p).unwrap();
+    let (bytes, notice, _) = xlsx::export(p, false).unwrap();
     assert!(notice.contains("Included 2 editable charts. Left out 2 other canvas objects."));
     let other = excel_chart(&bytes, i + 1, 2);
     assert!(
@@ -322,7 +322,7 @@ fn excel_never_turns_a_partial_or_unlinked_chart_into_a_different_chart() {
             _ => unreachable!(),
         }
         p.recalculate();
-        let (bytes, notice, report) = xlsx::export(p).unwrap();
+        let (bytes, notice, report) = xlsx::export(p, false).unwrap();
         assert!(
             notice.contains("Charts and text boxes aren’t included."),
             "{case}"
@@ -2260,6 +2260,97 @@ fn excel_notes_stay_editable_on_values_and_blank_regions_without_being_shared() 
         Some("Inspect & confirm\ntoday")
     );
     assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn excel_with_notes_is_explicit_and_round_trips_beside_a_chart() {
+    let (mut w, folder) = (Window::open(), Folder::new());
+    let blank = Pos::new(2, 2);
+    let special = "  Check <Q1> & _x0041_\nNext line  ";
+    w.rt.update(|s, _| {
+        let p = s.project_mut();
+        p.tables[0].sheet.set_note(B2, Some(special));
+        p.tables[0].sheet.set_note(D5, Some("=literal"));
+        p.tables[1].sheet.enter(blank, "");
+        p.tables[1].sheet.set_note(blank, Some("Internal only"));
+        p.tables[1].hidden_rows.insert(blank.row);
+        p.charts.push(charts::Chart::new(
+            0,
+            charts::default_range(&p.tables[0]),
+            [0.0; 2],
+        ));
+        p.recalculate();
+    });
+    w.go(0, 1, 1);
+    w.keys("5150");
+    let path = folder.file("Copy.xlsx", "Original");
+    w.choose("export-excel-notes");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.rt.frame(FRAME);
+    assert_eq!(std::fs::read(&path).unwrap(), b"Original");
+    w.choose("export-excel-notes");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    assert!(said(&w).contains("Included 3 cell notes."), "{}", said(&w));
+    assert!(said(&w).contains("hidden data"));
+    assert!(!said(&w).contains("Internal only"));
+    assert_eq!(w.rt.state.input.text, "5150");
+    assert_eq!(w.reads(0, "B2"), "$4800");
+    let bytes = std::fs::read(&path).unwrap();
+    let chart = excel_chart(&bytes, 1, 4);
+    assert!(chart.text().contains("'Revenue'!$B$2:$B$5"));
+    let parts = zipped::read(&bytes).unwrap();
+    for (id, coords) in [(1, &[(1, 1), (4, 3)][..]), (2, &[(2, 2)][..])] {
+        let sheet = format!("xl/worksheets/sheet{id}.xml");
+        let root = xlsx_parts::part(&parts, &sheet, "worksheet").unwrap();
+        let rels = xlsx_parts::relationships(&parts, &sheet).unwrap();
+        let link = root.first("legacyDrawing").unwrap().attr("r:id").unwrap();
+        let (ty, path) = &rels[link];
+        assert!(ty.ends_with("/vmlDrawing"));
+        let shapes = xlsx_parts::part(&parts, path, "xml").unwrap();
+        let positions: Vec<_> = shapes
+            .all("shape")
+            .map(|shape| {
+                let data = shape.first("ClientData").unwrap();
+                assert_eq!(data.attr("ObjectType"), Some("Note"));
+                let n = |tag| data.first(tag).unwrap().text().parse::<u32>().unwrap();
+                (n("Row"), n("Column"))
+            })
+            .collect();
+        assert_eq!(positions, coords);
+    }
+    let (restored, _) = xlsx_read::read(&bytes, "Copy").unwrap();
+    assert_eq!(restored.tables[0].sheet.note(B2), Some(special));
+    assert_eq!(restored.results.value(0, B2), Value::Num(5150.0));
+    assert_eq!(restored.tables[0].sheet.note(D5), Some("=literal"));
+    assert_eq!(restored.tables[0].sheet.input(D5), "=B5-C5");
+    assert_eq!(restored.tables[1].sheet.note(blank), Some("Internal only"));
+    assert_eq!(restored.results.value(1, blank), Value::Empty);
+    w.rt.click("share");
+    w.pick("export-excel");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.rt.frame(FRAME);
+    let copy = std::fs::read(path).unwrap();
+    assert!(said(&w).contains("Notes aren’t included."));
+    assert!(excel_parts(&copy).iter().all(|(path, xml)| {
+        !path.ends_with(".vml") && !xml.contains("comments") && !xml.contains("Internal only")
+    }));
+    excel_chart(&copy, 1, 4);
+}
+
+#[test]
+fn excel_with_notes_refuses_an_overlong_note_without_affecting_ordinary_export() {
+    let mut w = Window::open();
+    w.rt.update(|s, _| {
+        s.project_mut().tables[0]
+            .sheet
+            .set_note(B2, Some(&"a".repeat(32_768)));
+    });
+    w.shortcut('k');
+    w.keys("excel with all notes\n");
+    assert!(w.rt.state.notice.unwrap().contains("note is too long"));
+    assert!(w.rt.resolve_file_dialog(None).is_err());
+    assert!(xlsx::workbook(w.rt.state.project()).is_ok());
 }
 
 #[test]

@@ -774,9 +774,14 @@ pub(super) fn shown_series(p: &Project, c: &Chart) -> Option<u32> {
     Plot::of(p, c, c.kind).radial_column(c)
 }
 
-/// A category column followed by all the plotted series, addressable as one
-/// rectangle in a workbook. Never fill gaps in a plot with unplotted cells.
-pub(super) fn category_source(p: &Project, c: &Chart) -> Option<Rect> {
+pub(super) struct CategorySource {
+    pub(super) categories: Rect,
+    pub(super) amounts: Rect,
+    pub(super) slices: Option<Vec<Color>>,
+}
+
+/// Excel must be able to link to exactly the categories and amounts shown.
+pub(super) fn category_source(p: &Project, c: &Chart, theme: &Theme) -> Option<CategorySource> {
     if c.unlinked
         || c.stacked
         || c.trend
@@ -815,10 +820,26 @@ pub(super) fn category_source(p: &Project, c: &Chart) -> Option<Rect> {
     {
         return None;
     }
-    Some(Rect::new(
-        Pos::new(r.min.col, first),
-        Pos::new(r.max.col, last),
-    ))
+    let columns = |a, b| Rect::new(Pos::new(a, first), Pos::new(b, last));
+    let (amounts, slices) = if c.kind.radial() {
+        // Each row must have its own positive slice, not a share of Other.
+        if plot.rows.len() > radial::LIMIT {
+            return None;
+        }
+        let col = plot.radial_column(c)?;
+        let colors = plot.slice_colors(col, theme);
+        let slices = (first..=last)
+            .map(|row| colors[row as usize])
+            .collect::<Option<Vec<_>>>()?;
+        (columns(col, col), Some(slices))
+    } else {
+        (columns(r.min.col + 1, r.max.col), None)
+    };
+    Some(CategorySource {
+        categories: columns(r.min.col, r.min.col),
+        amounts,
+        slices,
+    })
 }
 
 pub(super) fn has_numbers(p: &Project, c: &Chart) -> bool {

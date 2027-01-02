@@ -373,6 +373,72 @@ fn fb3_hidden_only_runs_do_not_count_a_visible_closing_total_or_block_labels() {
 }
 
 #[test]
+fn excel_filtered_column_totals_stay_live_on_reopening_and_revealing_rows() {
+    for (command, code, filtered, all, edited) in [
+        ("total-sum", 109, 30.0, 70.0, 65.0),
+        ("total-average", 101, 15.0, 70.0 / 3.0, 65.0 / 3.0),
+        ("total-min", 105, 10.0, 10.0, 5.0),
+        ("total-max", 104, 20.0, 40.0, 40.0),
+        ("total-count", 102, 2.0, 3.0, 3.0),
+    ] {
+        let mut w = Window::open();
+        let i = fb3_footer(&mut w, &FB3_ORDERS);
+        w.rt.update(|s, tx| s.command("filter:0:1", tx));
+        w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(1, 3)));
+        w.choose(command);
+        let (bytes, _) = xlsx::workbook(w.rt.state.project()).unwrap();
+        let parts = files_tests::excel_parts(&bytes);
+        let xml = &parts[&format!("xl/worksheets/sheet{}.xml", i + 1)];
+        let formula = format!("SUBTOTAL({code},B2:B4)");
+        assert!(xml.contains(&format!("<f>{formula}</f><v>{filtered}</v>")));
+        let (mut copy, _) = xlsx_read::read(&bytes, "Orders").unwrap();
+        let total = Pos::new(1, 4);
+        assert_eq!(copy.tables[i].sheet.input(total), format!("={formula}"));
+        assert_eq!(copy.results.value(i, total), Value::Num(filtered));
+        assert!(copy.tables[i].hidden_rows.remove(&2));
+        copy.recalculate();
+        assert_eq!(copy.results.value(i, total), Value::Num(all));
+        copy.tables[i].sheet.enter(B2, "5");
+        copy.recalculate();
+        assert_eq!(copy.results.value(i, total), Value::Num(edited));
+    }
+}
+
+#[test]
+fn excel_subtotal_keeps_ambiguous_visibility_and_nested_inputs_as_values() {
+    let mut w = Window::open();
+    let i = fb3_footer(&mut w, &FB3_ORDERS);
+    let p = w.rt.state.project_mut();
+    for (input, middle) in [
+        ("=SUBTOTAL(9,B2:B4)", "40"),
+        ("=SUBTOTAL(109,B2:B4)", "=SUBTOTAL(109,B2:B2)"),
+        ("=SUBTOTAL(109,B2:B4)", "1/5/2026"),
+        ("=SUBTOTAL(109,B2:B4)", "=40"),
+        ("=SUBTOTAL(109,B2:B2,B4:B4)", "40"),
+        ("=SUBTOTAL(109,Revenue::B2:B4)", "40"),
+        ("=SUBTOTAL(100+9,B2:B4)", "40"),
+        ("=SUBTOTAL(109,B2:B4)+1", "40"),
+        ("=AGGREGATE(9,1,B2:B4)", "40"),
+    ] {
+        p.tables[i].sheet.enter(Pos::new(1, 2), middle);
+        p.tables[i].sheet.enter(Pos::new(1, 4), input);
+        p.recalculate();
+        let (bytes, notice) = xlsx::workbook(p).unwrap();
+        let parts = files_tests::excel_parts(&bytes);
+        let xml = &parts[&format!("xl/worksheets/sheet{}.xml", i + 1)];
+        let cell = xml
+            .split_once("<c r=\"B5\"")
+            .unwrap()
+            .1
+            .split("</c>")
+            .next()
+            .unwrap();
+        assert!(!cell.contains("<f") && cell.contains("<v>"), "{input}");
+        assert!(notice.contains("formulas were exported as values"));
+    }
+}
+
+#[test]
 fn fb3_hidden_label_runs_leave_adjacent_visible_amounts_available() {
     let mut w = Window::open();
     let i = fb3_footer(&mut w, &FB3_ORDERS);

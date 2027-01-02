@@ -2,6 +2,118 @@ use super::*;
 use crate::engine::Value;
 
 #[test]
+fn formula_values_freeze_one_snapshot_with_inferred_format_notes_and_one_undo() {
+    let mut w = Window::open();
+    let clipboard = rune::clipboard::memory();
+    w.rt.use_clipboard(&clipboard);
+    let i = w.with_table(
+        "Snapshot",
+        &[
+            ["Source", "Rate", "Code", "Paid", "Dependent"],
+            ["25%", "=A2", "=\"=1+2\"", "=TRUE()", "=B2*2"],
+            ["10%", "=A3", "=\"007\"", "=FALSE()", "=B3*2"],
+            ["35%", "=A4", "=\"007\"", "=FALSE()", "=B4*2"],
+        ],
+    );
+    w.go(i, 0, 1);
+    w.rt.update(|s, tx| {
+        tx.copy("Unrelated clipboard text");
+        let p = s.project_mut();
+        p.tables[i].sheet.set_note(B2, Some("Final"));
+        p.tables[i].sheet.restyle(Rect::cell(B2), |s| s.bold = true);
+        p.tables[i].hidden_rows.insert(2);
+        p.far = Some(Pos::new(4, 3));
+        p.recalculate();
+    });
+    w.rt.frame(FRAME);
+    let before = w.rt.state.project().results.display(i, B2);
+    let runs = w.rt.state.project().results.runs;
+    w.shortcut('k');
+    w.keys("convert formulas to values\n");
+    let p = w.rt.state.project();
+    assert_eq!(p.results.runs, runs + 1);
+    assert_eq!(p.results.display(i, B2), before);
+    assert_eq!(p.tables[i].sheet.style(B2).format, Format::Percent);
+    assert!(p.tables[i].sheet.style(B2).bold);
+    assert_eq!(p.tables[i].sheet.note(B2), Some("Final"));
+    assert_eq!(w.input(i, 0, 1), "25%");
+    assert_eq!(w.input(i, 1, 1), "0.25");
+    assert_eq!(w.input(i, 2, 1), "'=1+2");
+    assert_eq!(p.results.value(i, Pos::new(2, 1)), Value::text("=1+2"));
+    assert_eq!(p.results.value(i, Pos::new(3, 1)), Value::Bool(true));
+    assert_eq!(w.input(i, 4, 1), "0.5");
+    assert_eq!(w.input(i, 1, 2), "=A3");
+    assert_eq!(w.input(i, 2, 3), "'007");
+    assert_eq!(p.results.value(i, Pos::new(2, 3)), Value::text("007"));
+    assert_eq!(
+        clipboard.text().unwrap().as_str(),
+        "Unrelated clipboard text"
+    );
+    w.shortcut('z');
+    assert_eq!(w.input(i, 1, 1), "=A2");
+    assert_eq!(w.input(i, 2, 1), "=\"=1+2\"");
+    assert_eq!(w.input(i, 3, 1), "=TRUE()");
+    assert_eq!(w.input(i, 4, 1), "=B2*2");
+    w.choose("redo");
+    w.go(i, 0, 1);
+    w.keys("75%\n");
+    assert_eq!(w.rt.state.project().results.value(i, B2), Value::Num(0.25));
+}
+
+#[test]
+fn formula_values_leave_spills_errors_links_and_drafts_intact() {
+    let mut w = Window::open();
+    let i = w.with_table(
+        "Mixed",
+        &[
+            ["List", "Error", "Link", "Value"],
+            [
+                "=SEQUENCE(2)",
+                "=1/0",
+                "=HYPERLINK(\"https://example.com\",\"Site\")",
+                "=1/3",
+            ],
+            ["", "", "", "Other"],
+        ],
+    );
+    w.go(i, 0, 1);
+    w.rt.update(|s, _| s.project_mut().far = Some(Pos::new(3, 1)));
+    w.choose("formula-values");
+    assert_eq!(w.input(i, 0, 1), "=SEQUENCE(2)");
+    assert_eq!(w.input(i, 1, 1), "=1/0");
+    assert!(w.input(i, 2, 1).starts_with("=HYPERLINK"));
+    assert_eq!(w.input(i, 3, 1), (1.0_f64 / 3.0).to_string());
+    assert_eq!(
+        w.rt.state.project().results.value(i, Pos::new(0, 2)),
+        Value::Num(2.0)
+    );
+    assert!(
+        w.rt.state
+            .said
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("Skipped 3")
+    );
+    let undo = w.rt.state.history.last();
+    w.choose("formula-values");
+    assert_eq!(w.rt.state.history.last(), undo);
+    w.go(i, 1, 1);
+    w.keys("=10+");
+    assert!(!w.enabled("formula-values"));
+    w.rt.update(|s, tx| s.act("formula-values", tx));
+    assert_eq!(w.rt.state.input.text, "=10+");
+    assert_eq!(w.input(i, 1, 1), "=1/0");
+    w.press(Key::Escape);
+    w.rt.frame(FRAME);
+    w.shortcut('x');
+    assert!(!w.enabled("formula-values"));
+    w.press(Key::Escape);
+    w.rt.update(|s, _| s.project_mut().tables[i].locked = true);
+    assert!(!w.enabled("formula-values"));
+}
+
+#[test]
 fn regex_replacement_follows_keyboard_edits_undo_and_reopening() {
     let file = persistence_tests::Workspace::new();
     let mut w = file.open();

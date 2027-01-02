@@ -93,7 +93,10 @@ fn gives<'e>(expr: &'e Expr, names: &mut Names<'e>) -> Option<Gives<'e>> {
             if crate::engine::lambda::known(name) {
                 return None;
             }
-            if matches!(&**name, "TEXTSPLIT" | "TEXTBEFORE" | "TEXTAFTER") {
+            if matches!(
+                &**name,
+                "TEXTSPLIT" | "TEXTBEFORE" | "TEXTAFTER" | "TEXTBETWEEN"
+            ) {
                 return None;
             }
             let f = FUNCTIONS.iter().find(|f| f.name == name)?;
@@ -320,6 +323,11 @@ pub(super) fn include_references(tabs: &mut [Tab]) {
 mod tests {
     use super::*;
     use crate::engine::Style;
+
+    #[test]
+    fn textbetween_stays_local_even_when_nested() {
+        assert_eq!(translate(r#"=LEN(TEXTBETWEEN(A1,"[","]"))"#, &[]), None);
+    }
 
     #[test]
     fn regex_functions_canvas_google_uses_cached_values() {

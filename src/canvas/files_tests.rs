@@ -3488,6 +3488,21 @@ fn durations_export_as_values_without_financial_duration_formulas() {
 }
 
 #[test]
+fn textbetween_exports_the_calculated_field() {
+    let mut t = Table::new("Orders", Sheet::default());
+    t.sheet.enter(Pos::new(0, 0), "Order [Blue] ready");
+    t.sheet.enter(B2, r#"=TEXTBETWEEN(A1,"[","]")"#);
+    let p = Project::new("Orders".into(), vec![t]);
+    assert_eq!(p.results.value(0, B2), Value::text("Blue"));
+    let (bytes, notice) = xlsx::workbook(&p).unwrap();
+    let parts = excel_parts(&bytes);
+    assert!(!excel_cell(&parts["xl/worksheets/sheet1.xml"], 'B', 2).contains("<f>"));
+    assert!(notice.contains("Some formulas were exported as values"));
+    let (copy, _) = xlsx_read::read(&bytes, "Orders").unwrap();
+    assert_eq!(copy.results.value(0, B2), Value::text("Blue"));
+}
+
+#[test]
 fn regex_functions_export_values_not_different_excel_regex_formulas() {
     let mut t = Table::new("Orders", Sheet::default());
     t.sheet.enter(B2, r#"=REGEXEXTRACT("ID-42","ID-(\d+)")"#);

@@ -394,6 +394,7 @@ pub const FUNCTIONS: &[Function] = functions! {
     "TEXT" "number, format" "Formats a number as text";
     "TEXTAFTER" "text, delimiter, [instance], [match], [match_end], [if_not_found]" "Text after a delimiter";
     "TEXTBEFORE" "text, delimiter, [instance], [match], [match_end], [if_not_found]" "Text before a delimiter";
+    "TEXTBETWEEN" "text, start, end, [start_occurrence], [end_occurrence]" "Text between two literal delimiters, ignoring case. Negative occurrences count from the end.";
     "TEXTJOIN" "separator, skip_empty, text, …" "Joins text with a separator";
     "TEXTSPLIT" "text, column_delimiter, [row_delimiter], [ignore_empty], [match], [pad]" "Splits text into rows and columns";
     "TIME" "hour, minute, second" "Makes a time of day";

@@ -6,7 +6,10 @@ use super::value::{ErrorKind, Format, Value, parse_literal};
 use std::collections::HashSet;
 
 pub(crate) fn known(name: &str) -> bool {
-    matches!(name, "SPLIT" | "TEXTSPLIT" | "TEXTBEFORE" | "TEXTAFTER")
+    matches!(
+        name,
+        "SPLIT" | "TEXTSPLIT" | "TEXTBEFORE" | "TEXTAFTER" | "TEXTBETWEEN"
+    )
 }
 
 fn flag(a: &Args<'_, '_>, i: usize, default: bool) -> Res<bool> {
@@ -105,6 +108,29 @@ pub(super) fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Arg> {
     let a = Args { env, args };
     let bad = ErrorKind::Value;
     let text = a.text(0)?;
+    if name == "TEXTBETWEEN" {
+        if !(3..=5).contains(&args.len()) {
+            return Err(bad);
+        }
+        let find = |s: &str, i: usize| -> Res<(usize, usize)> {
+            let delimiter = a.text(i)?;
+            let n = if a.has(i + 2) { a.int(i + 2)? } else { 1 };
+            if delimiter.is_empty() || n == 0 {
+                return Err(bad);
+            }
+            let hits = spans(s, &delimiter, false, true, n < 0);
+            let index = if n < 0 {
+                hits.len().checked_sub((-n) as usize).ok_or(ErrorKind::NA)?
+            } else {
+                n as usize - 1
+            };
+            hits.get(index).copied().ok_or(ErrorKind::NA)
+        };
+        let (_, start) = find(&text, 1)?;
+        let rest = &text[start..];
+        let (end, _) = find(rest, 2)?;
+        return Ok(Arg::Val(Value::text(&rest[..end])));
+    }
     if matches!(name, "TEXTBEFORE" | "TEXTAFTER") {
         if !(2..=6).contains(&args.len()) {
             return Err(bad);

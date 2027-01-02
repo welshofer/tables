@@ -125,7 +125,8 @@ fn chart_parts(p: &Project, index: usize, name: &str, limit: usize) -> Option<(S
         }
     }
     if data.slices.is_some() {
-        out += "<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:showVal val=\"0\"/>\
+        out += "<c:dLbls><c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/><c:showLegendKey val=\"0\"/>\
+            <c:showVal val=\"0\"/><c:showCatName val=\"0\"/><c:showSerName val=\"0\"/>\
             <c:showPercent val=\"1\"/></c:dLbls><c:firstSliceAng val=\"0\"/>";
         if c.kind == ChartKind::Donut {
             out += "<c:holeSize val=\"52\"/>";
@@ -134,8 +135,10 @@ fn chart_parts(p: &Project, index: usize, name: &str, limit: usize) -> Option<(S
     } else {
         axes(&mut out, c, tag);
     }
-    if c.legend {
+    // Radial charts always label their slices, even after switching from a chart without a legend.
+    if c.legend || data.slices.is_some() {
         let pos = match c.legend_position {
+            _ if data.slices.is_some() => "r",
             Position::Top => "t",
             Position::Bottom => "b",
             Position::Right => "r",

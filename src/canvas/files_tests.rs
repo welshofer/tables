@@ -255,6 +255,7 @@ fn excel_radial_charts_link_only_the_series_visible_after_stepping() {
         w.rt.click("table-0-title");
         w.choose(&format!("add-chart-{kind}"));
         w.choose("inspector");
+        w.rt.update(|s, _| s.project_mut().charts[0].legend = false);
         w.rt.click("chart-0-next");
         w.rt.frame(FRAME);
         assert!(w.rt.find("chart-0-slice-C2").is_some());
@@ -266,6 +267,7 @@ fn excel_radial_charts_link_only_the_series_visible_after_stepping() {
         assert!(said(&w).contains(&format!("1 editable {kind} chart")));
         let bytes = std::fs::read(path).unwrap();
         let chart = excel_chart(&bytes, 1, 4);
+        assert!(chart.first("legend").is_some());
         let plot = chart.first("plotArea").unwrap();
         assert!(plot.first("catAx").is_none() && plot.first("valAx").is_none());
         let graph = plot.first(tag).unwrap();

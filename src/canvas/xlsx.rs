@@ -428,7 +428,8 @@ impl Writer<'_> {
         let p = self.project;
         let t = &p.tables[i];
         // All of a merged cell looks like its first, which alone has the content.
-        let (part, at) = (at, t.holder(at));
+        let merged = t.area(at);
+        let (part, at) = (at, merged.min);
         let slot = if part.row == at.row {
             slot
         } else {
@@ -439,10 +440,11 @@ impl Writer<'_> {
         } else {
             p.results.value(i, at)
         };
-        let input = t.sheet.input(at);
-        let mut style = t.sheet.style(at);
+        let stored = t.sheet.cell(at);
+        let input = stored.map_or("", |cell| cell.input.as_ref());
+        let mut style = stored.map_or_else(Style::default, |cell| cell.style);
         if style.borders.iter().any(Option::is_some) {
-            if t.in_grid(at) && t.area(at).is_single() {
+            if t.in_grid(at) && merged.is_single() {
                 style.borders = borders::for_excel(t, at);
             } else {
                 if part == at && style.borders.iter().flatten().any(|b| b.line != Line::None) {
@@ -457,8 +459,6 @@ impl Writer<'_> {
         if matches!(style.format, Format::Auto | Format::Menu(_)) {
             style.format = p.results.format(i, at);
         }
-        style.align = Some(view::alignment(style.align, &value));
-        style.wrap |= input.contains('\n');
         let theme = theme(false, false);
         let fill = style.fill.map(|f| theme.fill(f)).or_else(|| {
             if (t.sheet.header && at.row == 0) || (t.header_col && at.col == 0) {
@@ -473,6 +473,19 @@ impl Writer<'_> {
                 None
             }
         });
+        // Unstored cells can still carry a table fill, a rule or a spilled result.
+        let area = p.results.area(i, at);
+        if stored.is_none()
+            && value == Value::Empty
+            && merged.is_single()
+            && area.is_single()
+            && fill.is_none()
+            && style == Style::default()
+        {
+            return Ok(String::new());
+        }
+        style.align = Some(view::alignment(style.align, &value));
+        style.wrap |= input.contains('\n');
         let ink = match (&value, style.color) {
             (Value::Err(_), _) => theme.danger,
             (_, Some(f)) => theme.ink(f),
@@ -486,8 +499,7 @@ impl Writer<'_> {
         if part != at {
             return cell(part, &Value::Empty, &Holds::Entry, index, style.format);
         }
-        let is_formula =
-            !t.failed && t.pivot.is_none() && t.sheet.cell(at).is_some_and(|c| c.is_formula());
+        let is_formula = !t.failed && t.pivot.is_none() && stored.is_some_and(|c| c.is_formula());
         let f = is_formula
             .then(|| formula_at(input, p, i, at, &self.names))
             .flatten()
@@ -496,8 +508,7 @@ impl Writer<'_> {
             self.report
                 .value(&self.names[i], at, "not compatible with Excel");
         }
-        self.notes |= t.sheet.cell(at).is_some_and(|c| c.note.is_some());
-        let area = p.results.area(i, at);
+        self.notes |= stored.is_some_and(|c| c.note.is_some());
         let holds = match f {
             Some(f) => {
                 if f.lists {
